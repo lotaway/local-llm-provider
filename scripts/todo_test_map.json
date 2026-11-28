@@ -26,6 +26,12 @@
     "tests/test_tts_regression_repository.py",
     "tests/test_tts_regression_scheduler.py",
     "tests/test_tts_regression_wiring.py",
-    "tests/test_tts_feedback_monitor.py"
+    "tests/test_tts_feedback_monitor.py",
+    "tests/test_external_auth.py",
+    "tests/test_mcp_auth_transport.py",
+    "tests/test_mcp_policy_negotiation.py",
+    "tests/test_auth_routes.py",
+    "tests/test_mcp_approval_replay.py",
+    "tests/test_mcp_loader_auth.py"
   ]
 }

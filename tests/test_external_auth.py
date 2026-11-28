@@ -1,0 +1,149 @@
+import json
+
+import pytest
+
+from infrastructure.external_auth import audit
+from infrastructure.external_auth.credentials import CredentialStore
+from infrastructure.external_auth.discovery import parse_www_authenticate
+from infrastructure.external_auth.oauth import OAuthFlows, challenge
+from infrastructure.external_auth.providers import GitHubProvider, Token
+
+
+class FakeProvider:
+    def __init__(self):
+        self.codes = []
+        self.revoked = []
+        self.pending = True
+
+    def authorize_url(self, state, challenge_value, redirect_uri, scopes):
+        return f"https://example.com/auth?state={state}&challenge={challenge_value}"
+
+    def exchange_code(self, code, verifier, redirect_uri):
+        self.codes.append((code, verifier, redirect_uri))
+        return Token(access_token="web-token", refresh_token="refresh", scope="repo")
+
+    def exchange_device_code(self, scopes):
+        from infrastructure.external_auth.providers import DeviceGrant
+
+        return DeviceGrant("device", "ABCD", "https://example.com/device")
+
+    def poll_device_code(self, device_code):
+        if self.pending:
+            return None
+        return Token(access_token="device-token")
+
+    def refresh(self, token):
+        return Token(access_token="refreshed", refresh_token="refresh-2")
+
+    def revoke(self, token):
+        self.revoked.append(token.access_token)
+
+
+@pytest.fixture
+def auth_files(monkeypatch, tmp_path):
+    for name, path in (
+        ("LLP_AUTH_CREDENTIALS_FILE", tmp_path / "credentials.json"),
+        ("LLP_AUTH_FLOWS_FILE", tmp_path / "flows.json"),
+        ("LLP_AUTH_AUDIT_FILE", tmp_path / "audit.jsonl"),
+    ):
+        monkeypatch.setenv(name, str(path))
+    monkeypatch.delenv("GITHUB_TOKEN", raising=False)
+    monkeypatch.delenv("GITHUB_PAT", raising=False)
+    return tmp_path
+
+
+def test_pkce_challenge_matches_rfc_vector():
+    verifier = "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk"
+    assert challenge(verifier) == "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM"
+
+
+def test_credential_store_env_fallback_and_persistence(monkeypatch, auth_files):
+    monkeypatch.setenv("GITHUB_TOKEN", "env-token")
+    store = CredentialStore()
+    assert store.access_token("github") == "env-token"
+
+    store.save("github", {"access_token": "saved-token"})
+    assert store.access_token("github") == "saved-token"
+    assert store.list() == ["github"]
+
+    store.delete("github")
+    assert store.access_token("github") == "env-token"
+
+
+def test_web_flow_persists_token_and_consumes_state(auth_files, monkeypatch):
+    provider = FakeProvider()
+    monkeypatch.setattr(OAuthFlows, "_provider", staticmethod(lambda name: provider))
+    flows = OAuthFlows()
+
+    started = flows.start_web("github", "http://localhost/callback", ["repo"])
+    token = flows.complete_web(started["state"], "code-1")
+
+    assert "challenge=" in started["authorize_url"]
+    assert token["access_token"] == "web-token"
+    assert CredentialStore().access_token("github") == "web-token"
+    assert provider.codes[0][0] == "code-1"
+    with pytest.raises(ValueError):
+        flows.complete_web(started["state"], "code-1")
+
+
+def test_device_flow_polls_until_complete(auth_files, monkeypatch):
+    provider = FakeProvider()
+    monkeypatch.setattr(OAuthFlows, "_provider", staticmethod(lambda name: provider))
+    flows = OAuthFlows()
+
+    grant = flows.start_device("github", ["repo"])
+    first = flows.poll_device(grant["device_code"])
+    provider.pending = False
+    token = flows.poll_device(grant["device_code"])
+
+    assert grant["user_code"] == "ABCD"
+    assert first is None
+    assert token["access_token"] == "device-token"
+    with pytest.raises(ValueError):
+        flows.poll_device(grant["device_code"])
+
+
+def test_refresh_and_revoke_update_store(auth_files, monkeypatch):
+    provider = FakeProvider()
+    monkeypatch.setattr(OAuthFlows, "_provider", staticmethod(lambda name: provider))
+    store = CredentialStore()
+    store.save("github", {"access_token": "old", "refresh_token": "refresh"})
+    flows = OAuthFlows(store=store)
+
+    assert flows.refresh("github")["access_token"] == "refreshed"
+    assert store.access_token("github") == "refreshed"
+    assert flows.revoke("github") is True
+    assert provider.revoked == ["refreshed"]
+    assert store.access_token("github") == ""
+
+
+def test_github_installation_token_uses_app_jwt(monkeypatch):
+    captured = {}
+
+    def fake_post(self, url, data, headers=None):
+        captured.update(url=url, headers=headers)
+        return {"token": "installation-token", "expires_in": 3600}
+
+    monkeypatch.setattr(GitHubProvider, "_post", fake_post)
+    monkeypatch.setattr(GitHubProvider, "_app_jwt", staticmethod(lambda app_id, key: "jwt"))
+    provider = GitHubProvider(base_url="https://ghe.example.com")
+    token = provider.installation_token("1", "2", "private-key")
+
+    assert token.access_token == "installation-token"
+    assert captured["url"].endswith("/app/installations/2/access_tokens")
+    assert captured["headers"]["Authorization"] == "Bearer jwt"
+
+
+def test_discovery_and_audit_helpers(auth_files):
+    parsed = parse_www_authenticate(
+        'Bearer realm="mcp", resource_metadata="https://example.com/.well-known/oauth-protected-resource"'
+    )
+    assert parsed["scheme"] == "bearer"
+    assert parsed["resource_metadata"].endswith("oauth-protected-resource")
+
+    audit.emit("oauth_web_started", provider="github")
+    records = audit.tail()
+    assert records[-1]["event"] == "oauth_web_started"
+    assert (auth_files / "audit.jsonl").is_file()
+    flows_file = auth_files / "flows.json"
+    assert not flows_file.is_file() or json.loads(flows_file.read_text()) == {}

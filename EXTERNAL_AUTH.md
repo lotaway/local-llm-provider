@@ -1,0 +1,117 @@
+# External authorization and MCP access
+
+This project is a **single-user client**. Credentials are stored per provider, not per end user.
+MCP servers run independently; this repository only connects to them over stdio, HTTP, or SSE.
+
+## Configuration
+
+Set the connection config path and define one or more connections:
+
+```bash
+LLP_MCP_CONNECTIONS_FILE=/path/to/mcp.yaml
+LLP_MCP_DEFAULT_SAFETY=MEDIUM
+```
+
+`mcp.yaml`:
+
+```yaml
+connections:
+  - name: github_local
+    transport: stdio
+    command: npx
+    args: ["-y", "@modelcontextprotocol/server-github"]
+    env:
+      GITHUB_TOKEN: "${auth:github}"
+    tools:
+      - name: search_repositories
+        safety: LOW
+      - name: create_issue
+        safety: HIGH
+        requires_human: true
+
+  - name: github_remote
+    transport: http
+    url: https://mcp.example.com/message
+    auth: github
+    scopes: ["repo", "read:user"]
+    redirect_uri: http://localhost:8434/auth/github/callback
+    read_only: false
+    max_response_chars: 24000
+    tools:
+      - search_repositories
+      - get_file_contents
+      - create_or_update_file
+```
+
+`transport` accepts `stdio`, `http`, and `sse`. `auth` selects the credential provider used to
+inject `Authorization: Bearer <token>` into HTTP/SSE requests. `${auth:<provider>}` in `env`
+resolves to the same credential for local stdio servers. `tools` is an allowlist; discovered
+tools outside it are ignored. Each entry may set `allow`, `safety`, `read_only`, and
+`requires_human`. `read_only: true` drops write tools for the whole connection.
+
+## Credentials
+
+| Variable | Purpose |
+| --- | --- |
+| `GITHUB_TOKEN` / `GITHUB_PAT` | PAT fallback when no stored OAuth token exists |
+| `GITHUB_CLIENT_ID` / `GITHUB_CLIENT_SECRET` | OAuth App credentials |
+| `GITHUB_BASE_URL` | GitHub Enterprise Server base URL; defaults to `https://github.com` |
+| `LLP_AUTH_CREDENTIALS_FILE` | Token store, default `.auth/credentials.json` |
+| `LLP_AUTH_FLOWS_FILE` | Short-lived OAuth state store, default `.auth/oauth_flows.json` |
+| `LLP_AUTH_AUDIT_FILE` | JSONL audit log, default `.auth/audit.jsonl` |
+
+Token files are written atomically with `0600` permissions. The `/auth/*/callback`,
+`/auth/*/device`, and `/auth/*/device/poll` endpoints are public so a browser or CLI can finish
+a flow; every other `/auth/*` endpoint requires the same admin token as `/v1/*`.
+
+## OAuth endpoints
+
+| Method | Path | Description |
+| --- | --- | --- |
+| GET | `/auth/{provider}/authorize?redirect_uri=&scopes=` | Start Web Authorization Code + PKCE; returns `state` and `authorize_url` |
+| GET | `/auth/{provider}/callback?state=&code=` | Exchange the code, save the token, return metadata only |
+| POST | `/auth/{provider}/device?scopes=` | Start Device Code Flow; returns `user_code` and `verification_uri` |
+| GET | `/auth/{provider}/device/poll?device_code=` | Poll until completion; returns `status: pending` or token metadata |
+| POST | `/auth/{provider}/refresh` | Refresh the stored token |
+| POST | `/auth/{provider}/revoke` | Revoke and delete the stored token |
+| POST | `/auth/{provider}/installation` | GitHub App installation token from `app_id`, `installation_id`, `private_key` |
+| GET | `/auth/{provider}/status` | Token metadata without secrets |
+
+Example CLI device flow:
+
+```bash
+curl -X POST "http://localhost:8434/auth/github/device?scopes=repo"
+curl "http://localhost:8434/auth/github/device/poll?device_code=<device_code>"
+```
+
+For GitHub App access, send the PEM private key in the `private_key` JSON field. The client signs
+a short-lived app JWT and exchanges it for an installation token; no user PAT is required.
+
+## Protocol, pagination, and truncation
+
+Connections negotiate `2025-03-26`, `2024-11-05`, then `2024-10-07` during `initialize`.
+`tools/list` follows `nextCursor` across pages. `max_response_chars` truncates large tool results
+and records `{"truncated": true, ...}` instead of flooding the agent context. A `401` triggers
+WWW-Authenticate/RFC9728 metadata logging and one token refresh + retry.
+
+## Write approval and audit
+
+Write-like tools (create, update, push, delete, merge, comment, and similar names) are promoted to
+`HIGH` safety unless a policy says otherwise. The permission check returns `NEEDS_HUMAN`; the
+runtime stores the exact tool name and arguments. `AgentRuntime.handle_decision(approved=True)`
+replays the original call through `MCPTaskAgent.execute_approved()` and records
+`mcp_tool_approved`. `mcp_tool_call`, `oauth_*`, and `mcp_unauthorized` events are appended to the
+JSONL audit log. Access tokens are never written to audit records.
+
+No proxy MCP server is hosted here, so there is no token passthrough layer to maintain. The client
+injects credentials only into the endpoint selected in the connection config.
+
+## Adding another provider
+
+1. Add env token fallbacks in `infrastructure/external_auth/credentials.py`.
+2. Add an `AuthProvider` subclass with authorize/token/device/refresh/revoke URLs in
+   `infrastructure/external_auth/providers.py`, and register it in `PROVIDERS`.
+3. Point a connection at it with `auth: <provider>` and the desired `scopes`.
+
+The routes, token store, transport injection, policy filtering, and audit log are shared; no
+per-user identity or multi-user changes are needed for Tencent Docs, Figma, or Google Docs.

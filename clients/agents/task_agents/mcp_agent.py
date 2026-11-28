@@ -2,6 +2,7 @@ from typing import Any, Dict, List, Optional
 import asyncio
 import time
 from ..agent_base import BaseAgent, AgentResult, AgentStatus
+from infrastructure.external_auth.audit import emit
 from schemas.evolution_trace import ToolCallTrace
 from schemas.permission import PermissionNames
 
@@ -20,6 +21,13 @@ class MCPTaskAgent(BaseAgent):
 
     def get_available_tools(self) -> list:
         return list(self.tools.keys())
+
+    async def execute_approved(self, tool_name: str, task: str, context: Dict[str, Any]) -> AgentResult:
+        if tool_name not in self.tools:
+            return AgentResult(AgentStatus.FAILURE, None, f"Unknown tool: {tool_name}")
+        result = await self._invoke_tool(tool_name, task, context)
+        emit("mcp_tool_approved", tool=tool_name, status=result.status.value)
+        return result
 
     async def execute(
         self,
@@ -70,13 +78,22 @@ class MCPTaskAgent(BaseAgent):
             return AgentResult(AgentStatus.FAILURE, None, f"Denied: {res['reason']}")
             
         if res["needs_human"]:
-            return AgentResult(
-                AgentStatus.NEEDS_HUMAN, 
-                {"tool": name, "task": desc, "safety": res["safety_level"]},
-                message=f"Approval required",
-                next_agent="planning"
-            )
+            return self._human_required(name, desc, context, res)
         return None
+
+    def _human_required(self, name, desc, context, res) -> AgentResult:
+        arguments = context.get("tool_arguments") or {"description": desc}
+        return AgentResult(
+            AgentStatus.NEEDS_HUMAN,
+            {
+                "tool": name,
+                "task": desc,
+                "arguments": arguments,
+                "safety": res["safety_level"],
+            },
+            message="Approval required",
+            next_agent="planning",
+        )
 
     async def _invoke_tool(self, name, desc, context) -> AgentResult:
         tool_info = self.tools[name]

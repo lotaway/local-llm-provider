@@ -44,6 +44,7 @@ from routers import version_router
 from controllers.base_controller import router as base_router
 from interfaces.http.routes.chat_routes import router as chat_router
 from interfaces.http.routes.rag_routes import router as rag_router
+from interfaces.http.routes.auth_routes import is_public_path, router as auth_router
 import auth
 from auth import get_multimodal_headers
 
@@ -244,6 +245,7 @@ app.include_router(chat_router)
 app.include_router(rag_router)
 app.include_router(version_router)
 app.include_router(base_router)
+app.include_router(auth_router)
 
 
 DEFAULT_MODEL_INFO = {
@@ -256,26 +258,31 @@ DEFAULT_MODEL_INFO = {
 VERSION = DEFAULT_MODEL_INFO["api_version"]
 
 
+def _is_protected(path: str) -> bool:
+    if path.startswith(f"/{VERSION}"):
+        return True
+    return path.startswith("/auth/") and not is_public_path(path)
+
+
 @app.middleware("http")
 async def verify_admin_token(request: Request, call_next):
-    if request.url.path.startswith(f"/{VERSION}"):
-        if request.method == "OPTIONS":
-            return await call_next(request)
+    if not _is_protected(request.url.path) or request.method == "OPTIONS":
+        return await call_next(request)
 
-        auth_header = request.headers.get("Authorization")
-        if not auth_header:
-            return JSONResponse(
-                status_code=401, content={"detail": "Missing Authorization header"}
-            )
+    auth_header = request.headers.get("Authorization")
+    if not auth_header:
+        return JSONResponse(
+            status_code=401, content={"detail": "Missing Authorization header"}
+        )
 
-        token = auth_header
-        if token.startswith("Bearer "):
-            token = token[7:]
+    token = auth_header
+    if token.startswith("Bearer "):
+        token = token[7:]
 
-        if token != auth.ADMIN_TOKEN:
-            return JSONResponse(
-                status_code=401, content={"detail": "Invalid admin token"}
-            )
+    if token != auth.ADMIN_TOKEN:
+        return JSONResponse(
+            status_code=401, content={"detail": "Invalid admin token"}
+        )
 
     return await call_next(request)
 

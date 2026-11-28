@@ -91,6 +91,9 @@ vllm = [
 # torch/torchaudio are deliberately NOT declared here: they must come from the
 # host-specific ROCm/CUDA/CPU wheel, otherwise pip can replace the accelerator
 # build with the default PyPI package. Install them before this extra.
+auth = [
+    "PyJWT[crypto]>=2.8.0",
+]
 tts = [
     "einops>=0.6",
     "einops-exts>=0.0.4",

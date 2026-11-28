@@ -9,11 +9,18 @@ from typing import Any, Dict, List, Optional
 import yaml
 
 from schemas.permission import SAFETY_LEVEL_NAMES, SafetyLevel, normalize_safety_level
+from infrastructure.external_auth.audit import emit
+from infrastructure.external_auth.credentials import CredentialStore
+from infrastructure.mcp_transport.headers import AuthHeaders
+from infrastructure.mcp_transport.http_transport import HttpMCPTransport
+from utils.mcp_negotiation import discover_tools, negotiate
+from utils.mcp_policy import ToolPolicy, filter_specs, parse_tool_policies, permission_for
 from utils.mcp_protocol import JsonRpcTransport, MCPError
 
 logger = logging.getLogger(__name__)
 
 INITIALIZE_TIMEOUT_SECONDS = 3.0
+TRANSPORT_TYPES = ("stdio", "http", "sse")
 
 
 class ConnectionStatus(Enum):
@@ -29,6 +36,7 @@ class MCPToolSpec:
     description: str = ""
     input_schema: Dict[str, Any] = field(default_factory=dict)
     source: str = "config"
+    annotations: Dict[str, Any] = field(default_factory=dict)
 
     def as_payload(self) -> Dict[str, Any]:
         return {
@@ -36,28 +44,36 @@ class MCPToolSpec:
             "description": self.description,
             "inputSchema": self.input_schema,
             "source": self.source,
+            "annotations": self.annotations,
         }
 
 
 @dataclass
 class MCPConnection:
     name: str
-    command: str
+    command: str = ""
     args: List[str] = field(default_factory=list)
     env: Dict[str, str] = field(default_factory=dict)
     workdir: Optional[str] = None
     safety: str = "MEDIUM"
     status: ConnectionStatus = ConnectionStatus.INIT
     process: Optional[subprocess.Popen] = None
-    transport: Optional[JsonRpcTransport] = field(default=None, repr=False)
+    transport: Optional[Any] = field(default=None, repr=False)
     last_heartbeat: float = 0.0
     tools: List[str] = field(default_factory=list)
     tool_specs: Dict[str, MCPToolSpec] = field(default_factory=dict)
+    transport_type: str = "stdio"
+    url: str = ""
+    auth_provider: str = ""
+    scopes: List[str] = field(default_factory=list)
+    redirect_uri: str = ""
+    read_only: bool = False
+    max_response_chars: Optional[int] = None
+    policies: Dict[str, ToolPolicy] = field(default_factory=dict)
+    protocol_version: str = ""
 
 
 class MCPConnectionRegistry:
-    """Process-wide registry of live MCP connections (replaces module global state)."""
-
     def __init__(self) -> None:
         self._connections: Dict[str, MCPConnection] = {}
 
@@ -81,7 +97,6 @@ class MCPConnectionRegistry:
 
     def values(self) -> List[MCPConnection]:
         return list(self._connections.values())
-
 
 
 def _get_default_safety() -> str:
@@ -154,58 +169,106 @@ def _parse_tool_spec(item: Any, source: str) -> Optional[MCPToolSpec]:
     if not name:
         return None
     schema = item.get("inputSchema") or item.get("input_schema") or {}
+    annotations = item.get("annotations") or item.get("toolAnnotations") or {}
     return MCPToolSpec(
         name=str(name),
         description=str(item.get("description", "")),
         input_schema=schema if isinstance(schema, dict) else {},
         source=source,
+        annotations=annotations if isinstance(annotations, dict) else {},
     )
+
+
+def _resolve_env(values: Any, store: CredentialStore) -> Dict[str, str]:
+    env: Dict[str, str] = {}
+    for key, value in (values or {}).items():
+        text = str(value)
+        if text.startswith("${auth:") and text.endswith("}"):
+            text = store.access_token(text[7:-1])
+        env[str(key)] = text
+    return env
 
 
 def _start_connection(cfg: Dict[str, Any], registry: MCPConnectionRegistry) -> Optional[MCPConnection]:
     name = cfg.get("name")
-    command = cfg.get("command")
-    if not name or not command:
-        logger.warning("MCP connection config missing name or command", extra={"config": cfg})
+    transport_type = str(cfg.get("transport") or "stdio").lower()
+    if not _valid_config(name, transport_type, cfg):
+        logger.warning("MCP connection config is invalid", extra={"config": cfg})
         return None
     try:
-        process = _spawn_process(cfg)
-        connection = _build_connection(cfg, process)
-        connection.transport = JsonRpcTransport(process)
-        registry.set(connection)
-        return connection
-    except (OSError, MCPError) as error:
+        conn = _build_connection(cfg)
+        conn.transport = _create_transport(cfg, conn)
+        registry.set(conn)
+        return conn
+    except (OSError, MCPError, ValueError) as error:
         logger.error("failed to start MCP connection", extra={"connection": name, "error": str(error)})
         return None
 
 
-def _spawn_process(cfg: Dict[str, Any]) -> subprocess.Popen:
-    env = os.environ.copy()
-    env.update({str(key): str(value) for key, value in (cfg.get("env") or {}).items()})
+def _valid_config(name: Any, transport_type: str, cfg: Dict[str, Any]) -> bool:
+    if not name or transport_type not in TRANSPORT_TYPES:
+        return False
+    if transport_type == "stdio":
+        return bool(cfg.get("command"))
+    return bool(cfg.get("url"))
+
+
+def _create_transport(cfg: Dict[str, Any], conn: MCPConnection) -> Any:
+    if conn.transport_type != "stdio":
+        headers = AuthHeaders(conn.auth_provider) if conn.auth_provider else None
+        return HttpMCPTransport(
+            conn.url, headers, max_response_chars=conn.max_response_chars
+        )
+    conn.process = _spawn_process(cfg, conn.env)
+    return JsonRpcTransport(conn.process)
+
+
+def _spawn_process(cfg: Dict[str, Any], env: Dict[str, str]) -> subprocess.Popen:
+    process_env = os.environ.copy()
+    process_env.update(env)
     return subprocess.Popen(
         [cfg["command"]] + list(cfg.get("args") or []),
         cwd=cfg.get("workdir") or None,
-        env=env,
+        env=process_env,
         stdin=subprocess.PIPE,
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
     )
 
 
-def _build_connection(cfg: Dict[str, Any], process: subprocess.Popen) -> MCPConnection:
+def _build_connection(cfg: Dict[str, Any]) -> MCPConnection:
     specs = _parse_tool_specs(cfg.get("tools"), "config")
-    return MCPConnection(
-        name=str(cfg["name"]),
-        command=str(cfg["command"]),
-        args=list(cfg.get("args") or []),
-        env={str(key): str(value) for key, value in (cfg.get("env") or {}).items()},
-        workdir=cfg.get("workdir") or None,
-        safety=_normalize_safety(cfg.get("safety")),
-        process=process,
-        last_heartbeat=time.time(),
-        tools=list(specs),
-        tool_specs=specs,
-    )
+    values = _connection_values(cfg, specs)
+    return MCPConnection(**values)
+
+
+def _connection_values(cfg: Dict[str, Any], specs: Dict[str, MCPToolSpec]) -> Dict[str, Any]:
+    values = {
+        "name": str(cfg["name"]),
+        "command": str(cfg.get("command") or ""),
+        "args": list(cfg.get("args") or []),
+        "env": _resolve_env(cfg.get("env"), CredentialStore()),
+        "workdir": cfg.get("workdir") or None,
+        "safety": _normalize_safety(cfg.get("safety")),
+        "last_heartbeat": time.time(),
+        "tools": list(specs),
+        "tool_specs": specs,
+        "transport_type": str(cfg.get("transport") or "stdio").lower(),
+    }
+    values.update(_remote_values(cfg))
+    return values
+
+
+def _remote_values(cfg: Dict[str, Any]) -> Dict[str, Any]:
+    return {
+        "url": str(cfg.get("url") or ""),
+        "auth_provider": str(cfg.get("auth") or ""),
+        "scopes": list(cfg.get("scopes") or []),
+        "redirect_uri": str(cfg.get("redirect_uri") or ""),
+        "read_only": bool(cfg.get("read_only", False)),
+        "max_response_chars": cfg.get("max_response_chars"),
+        "policies": parse_tool_policies(cfg.get("tools")),
+    }
 
 
 def _discover_tools_via_mcp(
@@ -214,25 +277,16 @@ def _discover_tools_via_mcp(
     if conn.transport is None:
         return {}
     try:
-        conn.transport.request("initialize", _initialize_params(), timeout=timeout)
-        conn.transport.notify("notifications/initialized")
-        result = conn.transport.request("tools/list", {}, timeout=timeout)
+        version, _ = negotiate(conn.transport, timeout)
+        conn.protocol_version = version
+        tools = discover_tools(conn.transport, timeout)
+        return _parse_tool_specs(tools, "discovered")
     except MCPError as error:
         logger.warning(
             "MCP tool discovery degraded",
             extra={"connection": conn.name, "kind": error.kind.value, "error": str(error)},
         )
         return None
-    tools = result.get("tools", []) if isinstance(result, dict) else []
-    return _parse_tool_specs(tools, "discovered")
-
-
-def _initialize_params() -> Dict[str, Any]:
-    return {
-        "protocolVersion": "2024-11-05",
-        "capabilities": {},
-        "clientInfo": {"name": "local-llm-provider", "version": "1.0.0"},
-    }
 
 
 def _select_tool_specs(
@@ -253,29 +307,64 @@ def _select_tool_specs(
 
 
 def _heartbeat(conn: MCPConnection) -> bool:
-    if conn.process is None or conn.process.poll() is not None:
+    if conn.transport is None:
+        conn.status = ConnectionStatus.DEAD
+        return False
+    if conn.process is not None and conn.process.poll() is not None:
         conn.status = ConnectionStatus.DEAD
         return False
     conn.last_heartbeat = time.time()
     return True
 
 
-def _register_tool(mcp_agent, conn: MCPConnection, spec: MCPToolSpec) -> None:
-    from schemas.permission import PermissionNames
+def _prepare_specs(
+    conn: MCPConnection, discovered: Optional[Dict[str, MCPToolSpec]]
+) -> bool:
+    if discovered is None and not _is_alive(conn):
+        _stop_process(conn.process)
+        return False
+    specs = _select_tool_specs(conn, discovered)
+    allowlist = set(conn.tool_specs) if conn.tool_specs else None
+    specs = filter_specs(specs, conn.policies, conn.read_only, allowlist)
+    if not specs:
+        conn.status = ConnectionStatus.DEAD
+        return False
+    conn.status = ConnectionStatus.READY if discovered else ConnectionStatus.DEGRADED
+    conn.tool_specs = specs
+    conn.tools = list(specs)
+    return True
 
-    permission = PermissionNames.from_tool_name(spec.name)
+
+def _is_alive(conn: MCPConnection) -> bool:
+    return conn.process is None or conn.process.poll() is None
+
+
+def _register_tool(mcp_agent, conn: MCPConnection, spec: MCPToolSpec) -> None:
+    permission, safety, human = permission_for(spec, conn.policies, conn.safety)
+    _register_permission(mcp_agent, spec.name, permission, safety, human)
     callable_tool = _build_tool_callable(conn, spec)
     try:
-        mcp_agent.register_tool(
-            spec.name, callable_tool, permission, safety_level=conn.safety
-        )
+        mcp_agent.register_tool(spec.name, callable_tool, permission, safety_level=safety)
     except TypeError:
         mcp_agent.register_tool(spec.name, callable_tool, permission)
+
+
+def _register_permission(mcp_agent, name: str, permission: str, safety: str, human: bool) -> None:
+    manager = getattr(mcp_agent, "permission_manager", None)
+    register = getattr(manager, "register_permission", None)
+    if not callable(register):
+        return
+    from permission_manager import Permission
+    from schemas.permission import SafetyLevel
+
+    level = SafetyLevel[safety] if safety in SafetyLevel.__members__ else SafetyLevel.MEDIUM
+    register(Permission(name=permission, safety_level=level, description=name, requires_human=human))
 
 
 def _build_tool_callable(conn: MCPConnection, spec: MCPToolSpec):
     def invoke(query: str, task: str, context: Optional[Dict[str, Any]] = None):
         arguments = (context or {}).get("tool_arguments") or {"query": query, "task": task}
+        emit("mcp_tool_call", connection=conn.name, tool=spec.name, arguments=arguments)
         return conn.transport.call_tool(spec.as_payload(), arguments)
 
     return invoke
@@ -289,28 +378,12 @@ def load_from_env(mcp_agent, registry: MCPConnectionRegistry) -> List[MCPConnect
     connections: List[MCPConnection] = []
     for cfg in _parse_config():
         conn = _start_connection(cfg, registry)
-        if conn is None:
-            continue
-        if not _heartbeat(conn):
-            continue
-        if conn.status == ConnectionStatus.DEAD:
+        if conn is None or not _heartbeat(conn):
             continue
         discovered = _discover_tools_via_mcp(conn)
-        if discovered is None and (
-            conn.process is None or conn.process.poll() is not None
-        ):
-            # Discovery could not run because the process died; never fall back
-            # to the configured tool specs for a connection that is no longer alive.
-            _stop_process(conn.process)
+        if not _prepare_specs(conn, discovered):
             continue
-        specs = _select_tool_specs(conn, discovered)
-        if not specs:
-            conn.status = ConnectionStatus.DEAD
-            continue
-        conn.status = ConnectionStatus.READY if discovered else ConnectionStatus.DEGRADED
-        conn.tool_specs = specs
-        conn.tools = list(specs)
-        for spec in specs.values():
+        for spec in conn.tool_specs.values():
             _register_tool(mcp_agent, conn, spec)
         connections.append(conn)
     return connections

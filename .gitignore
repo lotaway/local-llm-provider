@@ -172,3 +172,5 @@ __marimo__/
 
 # third party imported or generated
 llama.cpp
+# Local credentials and audit data
+.auth/

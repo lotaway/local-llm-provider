@@ -1,0 +1,105 @@
+import asyncio
+import json
+
+from clients.agents.agent_base import AgentResult, AgentStatus
+from clients.agents.agent_runtime import AgentRuntime, RuntimeStatus
+from clients.agents.task_agents.mcp_agent import MCPTaskAgent
+
+
+class ReplayAgent:
+    name = "task_mcp"
+
+    def __init__(self):
+        self.calls = []
+
+    async def execute_approved(self, tool, task, context):
+        self.calls.append((tool, task, dict(context.get("tool_arguments") or {})))
+        return AgentResult(AgentStatus.SUCCESS, "done", next_agent="verification")
+
+
+class FinishAgent:
+    name = "verification"
+
+    async def execute(self, *args, **kwargs):
+        return AgentResult(AgentStatus.COMPLETE, "finished")
+
+
+class CompleteAgent:
+    name = "qa"
+
+    async def execute(self, *args, **kwargs):
+        return AgentResult(AgentStatus.COMPLETE, "finished")
+
+
+def _audit_path(tmp_path, monkeypatch):
+    path = tmp_path / "audit.jsonl"
+    monkeypatch.setenv("LLP_AUTH_AUDIT_FILE", str(path))
+    return path
+
+
+def test_execute_approved_invokes_tool_and_audits(tmp_path, monkeypatch):
+    path = _audit_path(tmp_path, monkeypatch)
+    agent = MCPTaskAgent(None)
+    agent.register_tool(
+        "push_files",
+        lambda query, task, context: {"arguments": context["tool_arguments"]},
+        "mcp.push_files",
+    )
+
+    result = asyncio.run(
+        agent.execute_approved(
+            "push_files", "push", {"tool_arguments": {"owner": "o", "repo": "r"}}
+        )
+    )
+
+    assert result.status == AgentStatus.SUCCESS
+    assert result.data["arguments"] == {"owner": "o", "repo": "r"}
+    assert json.loads(path.read_text().splitlines()[-1])["event"] == "mcp_tool_approved"
+
+
+def test_handle_decision_replays_original_arguments():
+    runtime = AgentRuntime(None, max_iterations=5)
+    replay = ReplayAgent()
+    runtime.register_agent(replay.name, replay)
+    runtime.register_agent(FinishAgent.name, FinishAgent())
+    runtime.state.status = RuntimeStatus.WAITING_HUMAN
+    runtime.state.current_agent = "planning"
+    runtime.state.context["pending_human_tool"] = {
+        "agent": "task_mcp",
+        "tool": "push_files",
+        "task": "push commit",
+        "arguments": {"owner": "o", "repo": "r", "branch": "main"},
+        "original_query": "ship it",
+    }
+
+    state = asyncio.run(runtime.handle_decision(True, ""))
+
+    assert replay.calls == [
+        ("push_files", "push commit", {"owner": "o", "repo": "r", "branch": "main"})
+    ]
+    assert state.status.value == "completed"
+    assert "pending_human_tool" not in state.context
+    assert state.context["human_decision"]["approved"] is True
+
+
+def test_rejection_does_not_replay(tmp_path, monkeypatch):
+    _audit_path(tmp_path, monkeypatch)
+    runtime = AgentRuntime(None, max_iterations=5)
+    replay = ReplayAgent()
+    runtime.register_agent(replay.name, replay)
+    runtime.state.status = RuntimeStatus.WAITING_HUMAN
+    runtime.state.context["pending_human_tool"] = {"agent": "task_mcp", "tool": "push"}
+
+    asyncio.run(runtime.handle_decision(False, "rejected"))
+
+    assert replay.calls == []
+
+
+def test_registry_survives_runtime_execute():
+    runtime = AgentRuntime(None, max_iterations=5)
+    runtime.register_agent(CompleteAgent.name, CompleteAgent())
+    runtime.state.context["mcp_registry"] = "sentinel"
+
+    state = asyncio.run(runtime.execute("hello"))
+
+    assert state.context["mcp_registry"] == "sentinel"

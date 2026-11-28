@@ -9,7 +9,7 @@ RUN apt-get update \
     && apt-get install -y --no-install-recommends ffmpeg \
     && rm -rf /var/lib/apt/lists/* \
     && python scripts/check_torch_build.py --constraints /tmp/torch-constraints.txt \
-    && pip install --upgrade-strategy only-if-needed -c /tmp/torch-constraints.txt ".[tts]" \
+    && pip install --upgrade-strategy only-if-needed -c /tmp/torch-constraints.txt ".[tts,auth]" \
         --index-url https://pypi.tuna.tsinghua.edu.cn/simple
 ENV PORT=11434
 CMD sh -c "uvicorn main:app --host 0.0.0.0 --port ${PORT}"

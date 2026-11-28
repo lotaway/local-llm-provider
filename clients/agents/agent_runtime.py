@@ -6,6 +6,15 @@ from .agent_base import BaseAgent, AgentResult, AgentStatus
 from .context_storage import ContextStorage
 from .runtime_state import RuntimeState, RuntimeStatus
 
+PRESERVED_CONTEXT_KEYS = (
+    "mcp_registry",
+    "available_mcp_tools",
+    "available_skills",
+    "capabilities",
+    "planning_hints",
+)
+
+
 class AgentRuntime:
     def __init__(
         self,
@@ -52,10 +61,10 @@ class AgentRuntime:
         stream_callback=None,
         initial_context: Dict[str, Any] = None,
     ) -> RuntimeState:
+        preserved = self._preserved_context()
         self.state = RuntimeState(max_iterations=self.state.max_iterations)
-        self.state.context["initial_input"] = initial_input
-        if initial_context:
-            self.state.context.update(initial_context)
+        self.state.context.update(preserved, initial_input=initial_input)
+        self.state.context.update(initial_context or {})
         self.state.current_agent = start_agent
 
         if self.trace_collector:
@@ -92,9 +101,28 @@ class AgentRuntime:
         if result.private_data:
             self.state.private_contexts.setdefault(agent.name, {}).update(result.private_data)
             
+        if result.status == AgentStatus.NEEDS_HUMAN:
+            self.state.context["pending_human_tool"] = self._pending_payload(agent.name, result)
         self.state.add_to_history(agent.name, result)
         self._notify_trace_collector(agent.name, current_input, result)
         return result
+
+    def _preserved_context(self) -> Dict[str, Any]:
+        return {
+            key: value
+            for key, value in self.state.context.items()
+            if key in PRESERVED_CONTEXT_KEYS
+        }
+
+    def _pending_payload(self, name, result) -> Dict[str, Any]:
+        data = result.data if isinstance(result.data, dict) else {}
+        return {
+            "agent": name,
+            "tool": data.get("tool", ""),
+            "task": data.get("task", ""),
+            "arguments": data.get("arguments", {}),
+            "original_query": self.state.context.get("original_query", ""),
+        }
 
     def _notify_trace_collector(self, name, input_pay, result):
         if not self.trace_collector:
@@ -177,6 +205,7 @@ class AgentRuntime:
         if self.state.status != RuntimeStatus.WAITING_HUMAN:
             raise Exception("Agent is not waiting for human decision")
 
+        pending = self.state.context.pop("pending_human_tool", {})
         self.state.context["human_decision"] = {
             "approved": approved,
             "feedback": feedback,
@@ -186,10 +215,39 @@ class AgentRuntime:
         if not approved:
             current_input = feedback or "User rejected the previous step."
         else:
-            current_input = data if data is not None else (self.state.history[-1]["data"] if self.state.history else None)
+            current_input = await self._replay_approved(pending, data)
 
-        self.state.status = RuntimeStatus.RUNNING
+        if self.state.status != RuntimeStatus.FAILED:
+            self.state.status = RuntimeStatus.RUNNING
         return await self._run_loop(current_input)
+
+    async def _replay_approved(self, pending: Dict[str, Any], data: Any) -> Any:
+        tool = pending.get("tool", "")
+        agent = self.agents.get(pending.get("agent", ""))
+        replay = getattr(agent, "execute_approved", None)
+        if not tool or not callable(replay):
+            return self._fallback_input(data)
+        context = dict(self.state.context)
+        context["tool_arguments"] = pending.get("arguments") or {
+            "description": pending.get("task", "")
+        }
+        context["original_query"] = pending.get("original_query", "")
+        result = await replay(tool, pending.get("task", ""), context)
+        self.state.add_to_history(pending.get("agent", "task_mcp"), result)
+        return self._after_replay(result, data)
+
+    def _after_replay(self, result, data: Any) -> Any:
+        if result.next_agent:
+            self.state.current_agent = result.next_agent
+        if result.status == AgentStatus.FAILURE:
+            self.state.status = RuntimeStatus.FAILED
+            self.state.error_message = result.message
+        return result.data if result.data is not None else self._fallback_input(data)
+
+    def _fallback_input(self, data: Any) -> Any:
+        if data is not None:
+            return data
+        return self.state.history[-1]["data"] if self.state.history else None
 
     async def handle_client_result(self, result_data: Any, success: bool = True, error: str = "") -> RuntimeState:
         if self.state.status != RuntimeStatus.WAITING_CLIENT:
