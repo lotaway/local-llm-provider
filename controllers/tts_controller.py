@@ -148,3 +148,8 @@ async def tts_metrics():
 @limiter.limit("2/minute")
 async def tts_regression(request: Request, speaker_id: str = ""):
     return await get_tts_service().run_regression(speaker_id)
+
+
+@router.get("/regression/history")
+async def tts_regression_history(limit: int = 30):
+    return get_tts_service().regression_history(limit=limit)

@@ -20,6 +20,12 @@
     "tests/test_tts_quality_statistics.py",
     "tests/test_tts_request_sampler.py",
     "tests/test_tts_model_assets.py",
-    "tests/test_dnsmos_inference.py"
+    "tests/test_dnsmos_inference.py",
+    "tests/test_tts_regression_suite.py",
+    "tests/test_tts_regression_version.py",
+    "tests/test_tts_regression_repository.py",
+    "tests/test_tts_regression_scheduler.py",
+    "tests/test_tts_regression_wiring.py",
+    "tests/test_tts_feedback_monitor.py"
   ]
 }

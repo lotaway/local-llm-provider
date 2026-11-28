@@ -1,6 +1,7 @@
 import asyncio
 import base64
 import logging
+import time
 from typing import Any, AsyncGenerator, Dict, List, Optional
 
 from interfaces.tts_types import ITTSAdapter, ITTSQualityObserver
@@ -56,6 +57,7 @@ class TTSService:
         speaker_id: str = "",
         user_id: str = "",
         reference_audio: Optional[bytes] = None,
+        events_out: Optional[List[Dict[str, Any]]] = None,
     ) -> AsyncGenerator[bytes, None]:
         audio_chunks: List[bytes] = []
         events: List[Dict[str, Any]] = []
@@ -65,6 +67,8 @@ class TTSService:
             payload = self._decode_chunk(chunk)
             audio_chunks.append(payload)
             yield payload
+        if events_out is not None:
+            events_out.extend(events)
         await asyncio.to_thread(
             self._record_request, text or "", b"".join(audio_chunks),
             reference_audio, events, speaker_id or user_id or "anonymous",
@@ -96,22 +100,63 @@ class TTSService:
             "daily": self.trends.daily_breakdown(),
             "alerts": self.alerts.alerts(limit=20),
             "feedback": self.feedback.distribution(),
+            "regression": self.regression_metrics(),
+        }
+
+    def regression_metrics(self) -> Dict[str, Any]:
+        latest = self.regression.latest()
+        return {
+            "latest": latest,
+            "history": self.regression.history(),
+            "comparison": self.regression.compare(latest, self.regression.previous(latest)),
+        }
+
+    def regression_history(self, limit: int = 30) -> Dict[str, Any]:
+        history = self.regression.history(limit=limit)
+        current = history[0] if history else None
+        return {
+            "history": history,
+            "comparison": self.regression.compare(current, self.regression.previous(current)),
         }
 
     async def run_regression(self, speaker_id: str = "") -> Dict[str, Any]:
         results = []
         for sentence in self.regression.sentences:
-            audio = b""
-            async for chunk in self.stream(sentence, speaker_id=speaker_id):
-                audio += chunk
-            results.append(
-                {
-                    "sentence": sentence,
-                    "duration_seconds": self.audio_quality.duration_seconds(audio),
-                    "bytes": len(audio),
-                }
-            )
-        return {"results": results}
+            events: List[Dict[str, Any]] = []
+            started = time.monotonic()
+            try:
+                audio = b""
+                async for chunk in self.stream(sentence, speaker_id=speaker_id, events_out=events):
+                    audio += chunk
+                results.append(self._regression_result(sentence, audio, events, started))
+            except Exception as error:
+                logger.warning(
+                    "tts_regression_sentence_failed",
+                    extra={"sentence": sentence, "error": type(error).__name__},
+                )
+                results.append(self._regression_failure(sentence, error, started))
+        return self.regression.record(results)
+
+    def _regression_result(
+        self, sentence: str, audio: bytes, events: List[Dict[str, Any]], started: float
+    ) -> Dict[str, Any]:
+        return {
+            "sentence": sentence,
+            "status": "passed",
+            "duration_seconds": self.audio_quality.duration_seconds(audio),
+            "bytes": len(audio),
+            "first_chunk_ms": self._first_chunk_ms(events),
+            "latency_ms": round((time.monotonic() - started) * 1000, 3),
+        }
+
+    @staticmethod
+    def _regression_failure(sentence: str, error: Exception, started: float) -> Dict[str, Any]:
+        return {
+            "sentence": sentence,
+            "status": "failed",
+            "error": type(error).__name__,
+            "latency_ms": round((time.monotonic() - started) * 1000, 3),
+        }
 
     def _record_request(
         self, text: str, audio: bytes, reference_audio: Optional[bytes],

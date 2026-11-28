@@ -104,10 +104,17 @@ async def init_molt_scheduler() -> None:
 def init_tts_service() -> None:
     try:
         from bootstrap.tts_composition import build_tts_service
+        from constants import TTS_REGRESSION_ENABLED
         from controllers.tts_controller import set_tts_service
 
         backend_globals.tts_service = build_tts_service()
         set_tts_service(backend_globals.tts_service)
+        if TTS_REGRESSION_ENABLED:
+            from services.tts_regression_scheduler import TTSRegressionScheduler
+
+            scheduler = TTSRegressionScheduler(backend_globals.tts_service.run_regression)
+            asyncio.create_task(scheduler.start())
+            backend_globals.tts_regression_scheduler = scheduler
     except Exception as e:
         logger.error(f"Failed to init TTS service: {e}")
 
@@ -119,7 +126,10 @@ async def init_container_runtime() -> None:
     if not get_settings().container_enabled:
         return
     try:
-        await initialize_container()
+        container = await initialize_container()
+        scheduler = getattr(backend_globals, "tts_regression_scheduler", None)
+        if scheduler is not None:
+            scheduler.attach_task_scheduler(container.task_scheduler())
     except Exception:
         logger.exception("Failed to initialize dependency container")
 
@@ -135,6 +145,8 @@ async def shutdown_runtime() -> None:
 async def _stop_schedulers() -> None:
     if backend_globals.task_scheduler:
         await backend_globals.task_scheduler.stop()
+    if getattr(backend_globals, "tts_regression_scheduler", None):
+        await backend_globals.tts_regression_scheduler.stop()
     if backend_globals.molt_scheduler:
         await backend_globals.molt_scheduler.stop()
     if backend_globals.molt_controller:
