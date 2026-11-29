@@ -6,7 +6,7 @@ from infrastructure.external_auth import audit
 from infrastructure.external_auth.credentials import CredentialStore
 from infrastructure.external_auth.discovery import parse_www_authenticate
 from infrastructure.external_auth.oauth import OAuthFlows, challenge
-from infrastructure.external_auth.providers import GitHubProvider, Token
+from infrastructure.external_auth.providers import AuthProvider, GitHubProvider, Token
 
 
 class FakeProvider:
@@ -115,6 +115,35 @@ def test_refresh_and_revoke_update_store(auth_files, monkeypatch):
     assert flows.revoke("github") is True
     assert provider.revoked == ["refreshed"]
     assert store.access_token("github") == ""
+
+
+def test_poll_device_code_uses_keyword_data(monkeypatch):
+    captured = {}
+
+    class Response:
+        status_code = 200
+
+        def json(self):
+            return {"access_token": "device-token"}
+
+        def raise_for_status(self):
+            return None
+
+    def fake_post(url, **kwargs):
+        captured["url"] = url
+        captured.update(kwargs)
+        return Response()
+
+    monkeypatch.setattr("infrastructure.external_auth.providers.httpx.post", fake_post)
+    provider = AuthProvider(
+        {"token_url": "https://example.com/token", "client_id": "cid"}
+    )
+
+    token = provider.poll_device_code("device-1")
+
+    assert token.access_token == "device-token"
+    assert captured["data"]["device_code"] == "device-1"
+    assert captured["headers"] == {"Accept": "application/json"}
 
 
 def test_github_installation_token_uses_app_jwt(monkeypatch):

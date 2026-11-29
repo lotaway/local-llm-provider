@@ -108,7 +108,7 @@ class AuthProvider:
     def poll_device_code(self, device_code: str) -> Optional[Token]:
         response = httpx.post(
             self.config["token_url"],
-            {
+            data={
                 "grant_type": "urn:ietf:params:oauth:grant-type:device_code",
                 "device_code": device_code,
                 "client_id": self.config.get("client_id", ""),
