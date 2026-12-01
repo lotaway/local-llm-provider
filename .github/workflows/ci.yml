@@ -30,6 +30,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - name: Init StyleTTS2 vendor submodule
+        run: git submodule update --init --depth 1 third_party/StyleTTS2
       - uses: actions/setup-python@v5
         with:
           python-version: "3.13"
