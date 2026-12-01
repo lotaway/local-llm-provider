@@ -108,10 +108,25 @@ injects credentials only into the endpoint selected in the connection config.
 
 ## Adding another provider
 
+Provider code is split by platform:
+
+- `infrastructure/external_auth/providers/base.py`: shared `Token`, `DeviceGrant`, and `AuthProvider`
+- `infrastructure/external_auth/providers/github.py`: GitHub-specific implementation
+- `infrastructure/external_auth/providers/__init__.py`: `PROVIDERS` registry and `build_provider()`
+
+To add a new platform:
+
 1. Add env token fallbacks in `infrastructure/external_auth/credentials.py`.
-2. Add an `AuthProvider` subclass with authorize/token/device/refresh/revoke URLs in
-   `infrastructure/external_auth/providers.py`, and register it in `PROVIDERS`.
-3. Point a connection at it with `auth: <provider>` and the desired `scopes`.
+2. Create `infrastructure/external_auth/providers/<platform>.py` with an `AuthProvider` subclass.
+3. Register it in `infrastructure/external_auth/providers/__init__.py`:
+
+   ```python
+   from infrastructure.external_auth.providers.figma import FigmaProvider
+
+   PROVIDERS = {"github": GitHubProvider, "figma": FigmaProvider}
+   ```
+
+4. Point a connection at it with `auth: <provider>` and the desired `scopes`.
 
 The routes, token store, transport injection, policy filtering, and audit log are shared; no
 per-user identity or multi-user changes are needed for Tencent Docs, Figma, or Google Docs.

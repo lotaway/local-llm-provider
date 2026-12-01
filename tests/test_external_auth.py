@@ -134,7 +134,7 @@ def test_poll_device_code_uses_keyword_data(monkeypatch):
         captured.update(kwargs)
         return Response()
 
-    monkeypatch.setattr("infrastructure.external_auth.providers.httpx.post", fake_post)
+    monkeypatch.setattr("infrastructure.external_auth.providers.base.httpx.post", fake_post)
     provider = AuthProvider(
         {"token_url": "https://example.com/token", "client_id": "cid"}
     )
