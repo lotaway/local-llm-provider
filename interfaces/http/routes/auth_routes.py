@@ -1,6 +1,7 @@
 from typing import Any, Dict, List
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Request
+from fastapi.responses import HTMLResponse
 from pydantic import BaseModel
 
 from infrastructure.external_auth.oauth import OAuthFlows
@@ -37,6 +38,22 @@ def _token_meta(token: Any) -> Dict[str, Any]:
     }
 
 
+def _callback_html(provider: str, ok: bool, message: str) -> str:
+    import html
+
+    title = "Authorization Complete" if ok else "Authorization Failed"
+    color = "#1a7f37" if ok else "#b42318"
+    safe_provider = html.escape(provider)
+    safe_message = html.escape(message)
+    return (
+        "<!doctype html><html><head><meta charset='utf-8'>"
+        f"<title>{title}</title></head><body style='font-family:sans-serif;padding:40px'>"
+        f"<h2 style='color:{color}'>{title}</h2>"
+        f"<p>Provider: {safe_provider}</p><p>{safe_message}</p>"
+        "</body></html>"
+    )
+
+
 @router.get("/{provider}/authorize")
 def authorize(provider: str, redirect_uri: str, scopes: str = "") -> Any:
     try:
@@ -46,12 +63,17 @@ def authorize(provider: str, redirect_uri: str, scopes: str = "") -> Any:
 
 
 @router.get("/{provider}/callback")
-def callback(provider: str, state: str, code: str) -> Any:
+def callback(provider: str, state: str, code: str, request: Request) -> Any:
     try:
         token = _flows().complete_web(state, code)
     except ValueError as error:
+        if "text/html" in request.headers.get("accept", ""):
+            return HTMLResponse(_callback_html(provider, False, str(error)), status_code=400)
         raise HTTPException(status_code=400, detail=str(error))
-    return {"provider": provider, **_token_meta(token)}
+    payload = {"provider": provider, **_token_meta(token)}
+    if "text/html" in request.headers.get("accept", ""):
+        return HTMLResponse(_callback_html(provider, True, "Authorization completed. You can close this window."))
+    return payload
 
 
 @router.post("/{provider}/device")

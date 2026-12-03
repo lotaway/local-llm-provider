@@ -6,6 +6,7 @@ import httpx
 from infrastructure.external_auth.audit import emit
 from infrastructure.external_auth.discovery import parse_www_authenticate
 from utils.mcp_protocol import (
+    MCPAuthRequiredError,
     MCPProtocolError,
     MCPRemoteError,
     MCPToolExecutionError,
@@ -43,24 +44,24 @@ class HttpMCPTransport:
 
     def request(self, method: str, params: Optional[Dict[str, Any]] = None, timeout=None) -> Any:
         options = {"timeout": timeout} if timeout is not None else {}
+        last_401 = None
         for attempt in range(2):
-            payload = {
-                "jsonrpc": "2.0",
-                "id": self._next_id(),
-                "method": method,
-                "params": params or {},
-            }
-            response = self._client.post(
-                self._url, json=payload, headers=self._headers(), **options
-            )
-            if response.status_code == 401 and attempt == 0:
-                self._on_unauthorized(response)
-                continue
+            response = self._post(method, params, options)
+            if response.status_code == 401:
+                last_401 = response
+                if attempt == 0:
+                    self._on_unauthorized(response)
+                    continue
+                raise self._auth_required(response)
             if response.status_code >= 400:
                 raise MCPRemoteError(f"mcp http status {response.status_code}", code=response.status_code)
             self._remember_session(response)
             return self._parse_response(response)
-        raise MCPTransportError("mcp request unauthorized after refresh")
+        raise self._auth_required(last_401)
+
+    def _post(self, method: str, params: Optional[Dict[str, Any]], options: Dict[str, Any]) -> httpx.Response:
+        payload = {"jsonrpc": "2.0", "id": self._next_id(), "method": method, "params": params or {}}
+        return self._client.post(self._url, json=payload, headers=self._headers(), **options)
 
     def notify(self, method: str, params: Optional[Dict[str, Any]] = None) -> None:
         payload = {"jsonrpc": "2.0", "method": method, "params": params or {}}
@@ -128,3 +129,21 @@ class HttpMCPTransport:
             refresher()
         except Exception as error:
             emit("oauth_refresh_failed", error=str(error))
+
+    def _auth_required(self, response: Optional[httpx.Response]) -> MCPAuthRequiredError:
+        headers = response.headers if response is not None else {}
+        info = parse_www_authenticate(headers.get("www-authenticate", ""))
+        provider = getattr(self._headers_provider, "provider", "") or getattr(
+            self._headers_provider, "_provider", ""
+        )
+        scopes = list(getattr(self._headers_provider, "scopes", []) or [])
+        redirect_uri = str(getattr(self._headers_provider, "redirect_uri", "") or "")
+        emit("mcp_auth_required", provider=str(provider), resource_metadata=info.get("resource_metadata", ""))
+        return MCPAuthRequiredError(
+            "mcp authorization required",
+            provider=str(provider),
+            resource_metadata=info.get("resource_metadata", ""),
+            scheme=info.get("scheme", ""),
+            scopes=scopes,
+            redirect_uri=redirect_uri,
+        )

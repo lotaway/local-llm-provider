@@ -11,10 +11,14 @@ class AuthHeaders:
         provider: str,
         store: Optional[CredentialStore] = None,
         flows: Optional[OAuthFlows] = None,
+        scopes: Optional[list] = None,
+        redirect_uri: str = "",
     ) -> None:
         self._provider = provider
         self._store = store or CredentialStore()
         self._flows = flows or OAuthFlows(store=self._store)
+        self.scopes = list(scopes or [])
+        self.redirect_uri = redirect_uri
 
     def __call__(self) -> Dict[str, str]:
         record = self._store.get(self._provider)

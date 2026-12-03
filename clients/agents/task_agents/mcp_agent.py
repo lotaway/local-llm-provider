@@ -3,6 +3,7 @@ import asyncio
 import time
 from ..agent_base import BaseAgent, AgentResult, AgentStatus
 from infrastructure.external_auth.audit import emit
+from utils.mcp_protocol import MCPAuthRequiredError
 from schemas.evolution_trace import ToolCallTrace
 from schemas.permission import PermissionNames
 
@@ -95,6 +96,43 @@ class MCPTaskAgent(BaseAgent):
             next_agent="planning",
         )
 
+    def _auth_required(self, name, desc, context, error) -> AgentResult:
+        arguments = context.get("tool_arguments") or {"description": desc}
+        err_ctx = getattr(error, "context", None) or {}
+        provider = str(err_ctx.get("provider") or "")
+        auth = self._start_auth_flow(provider, err_ctx)
+        emit("mcp_auth_required", tool=name, provider=provider, authorize_url=auth.get("authorize_url", ""))
+        payload = {
+            "action": "mcp_auth_required", "provider": provider,
+            "resource_metadata": str(err_ctx.get("resource_metadata") or ""),
+            "tool": name, "task": desc, "arguments": arguments, "safety": "HIGH", **auth,
+        }
+        return AgentResult(
+            AgentStatus.NEEDS_HUMAN, payload,
+            message=f"Authorization required for MCP provider {provider or 'unknown'}",
+            next_agent="planning",
+        )
+
+    def _start_auth_flow(self, provider: str, err_ctx: Dict[str, Any]) -> Dict[str, Any]:
+        if not provider:
+            return {}
+        redirect_uri = str(err_ctx.get("redirect_uri") or "")
+        scopes = list(err_ctx.get("scopes") or [])
+        if not redirect_uri:
+            return {"scopes": scopes}
+        try:
+            from infrastructure.external_auth.oauth import OAuthFlows
+
+            flow = OAuthFlows().start_web(provider, redirect_uri, scopes)
+            url = str(flow.get("authorize_url") or "")
+            if url:
+                import webbrowser
+
+                webbrowser.open(url)
+            return {"authorize_url": url, "state": flow.get("state", ""), "scopes": scopes}
+        except Exception:
+            return {"scopes": scopes, "redirect_uri": redirect_uri}
+
     async def _invoke_tool(self, name, desc, context) -> AgentResult:
         tool_info = self.tools[name]
         start_time = time.time()
@@ -109,6 +147,8 @@ class MCPTaskAgent(BaseAgent):
             context.setdefault("skills_used", []).append(f"mcp:{name}")
 
             return AgentResult(AgentStatus.SUCCESS, obs, f"Tool {name} executed", next_agent="verification", tool_calls=[trace])
+        except MCPAuthRequiredError as e:
+            return self._auth_required(name, desc, context, e)
         except Exception as e:
             return AgentResult(AgentStatus.FAILURE, None, f"Execution error: {str(e)}")
 

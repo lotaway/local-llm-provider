@@ -120,3 +120,25 @@ def test_auth_headers_refresh_expired_token(tmp_path):
     headers = AuthHeaders("github", store=store, flows=FakeFlows(store))
 
     assert headers() == {"Authorization": "Bearer proactive"}
+
+
+def test_http_transport_raises_auth_required_after_401(tmp_path):
+    from utils.mcp_protocol import MCPAuthRequiredError
+
+    store = CredentialStore(str(tmp_path / "credentials.json"))
+    store.save("github", {"access_token": "old"})
+    headers = AuthHeaders("github", store=store)
+    transport = HttpMCPTransport("https://mcp.example.com/message", headers)
+    transport._client = FakeClient(
+        [
+            FakeResponse(401, headers={"www-authenticate": "Bearer"}),
+            FakeResponse(401, headers={"www-authenticate": "Bearer"}),
+        ]
+    )
+
+    try:
+        transport.request("tools/list", {})
+    except MCPAuthRequiredError as error:
+        assert error.context["provider"] == "github"
+    else:
+        raise AssertionError("MCPAuthRequiredError expected")

@@ -116,13 +116,17 @@ class AgentRuntime:
 
     def _pending_payload(self, name, result) -> Dict[str, Any]:
         data = result.data if isinstance(result.data, dict) else {}
-        return {
+        payload = {
             "agent": name,
             "tool": data.get("tool", ""),
             "task": data.get("task", ""),
             "arguments": data.get("arguments", {}),
             "original_query": self.state.context.get("original_query", ""),
         }
+        for key in ("action", "provider", "resource_metadata", "safety"):
+            if data.get(key):
+                payload[key] = data[key]
+        return payload
 
     def _notify_trace_collector(self, name, input_pay, result):
         if not self.trace_collector:

@@ -90,3 +90,18 @@ def test_admin_auth_routes(monkeypatch):
     assert installed["scope"] == "installation"
     assert status["provider"] == "github"
     assert ("installation", "1", "2") in flows.calls
+
+
+def test_callback_returns_html_for_browser(monkeypatch):
+    flows = FakeFlows()
+    client = _client(monkeypatch, flows)
+
+    response = client.get(
+        "/auth/github/callback",
+        params={"state": "s1", "code": "code-1"},
+        headers={"accept": "text/html"},
+    )
+
+    assert response.status_code == 200
+    assert "Authorization Complete" in response.text
+    assert "github" in response.text

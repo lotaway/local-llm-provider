@@ -215,7 +215,11 @@ def _valid_config(name: Any, transport_type: str, cfg: Dict[str, Any]) -> bool:
 
 def _create_transport(cfg: Dict[str, Any], conn: MCPConnection) -> Any:
     if conn.transport_type != "stdio":
-        headers = AuthHeaders(conn.auth_provider) if conn.auth_provider else None
+        headers = (
+            AuthHeaders(conn.auth_provider, scopes=conn.scopes, redirect_uri=conn.redirect_uri)
+            if conn.auth_provider
+            else None
+        )
         return HttpMCPTransport(
             conn.url, headers, max_response_chars=conn.max_response_chars
         )

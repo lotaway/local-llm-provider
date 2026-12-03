@@ -103,3 +103,39 @@ def test_registry_survives_runtime_execute():
     state = asyncio.run(runtime.execute("hello"))
 
     assert state.context["mcp_registry"] == "sentinel"
+
+
+def test_auth_required_returns_needs_human_and_replays(tmp_path, monkeypatch):
+    from utils.mcp_protocol import MCPAuthRequiredError
+
+    _audit_path(tmp_path, monkeypatch)
+    calls = {"count": 0}
+
+    def flaky_tool(query, task, context):
+        calls["count"] += 1
+        if calls["count"] == 1:
+            raise MCPAuthRequiredError("mcp authorization required", provider="github")
+        return {"ok": True}
+
+    agent = MCPTaskAgent(None)
+    agent.register_tool("list_repos", flaky_tool, "mcp.list_repos")
+    runtime = AgentRuntime(None, max_iterations=5)
+    runtime.register_agent(agent.name, agent)
+    runtime.register_agent(FinishAgent.name, FinishAgent())
+    runtime.state.status = RuntimeStatus.RUNNING
+    runtime.state.current_agent = agent.name
+    runtime.state.context["original_query"] = "list repos"
+    runtime.state.context["tool_arguments"] = {"owner": "o"}
+
+    state = asyncio.run(runtime._run_loop({"tool_name": "list_repos", "description": "list repos"}))
+
+    assert state.status == RuntimeStatus.WAITING_HUMAN
+    pending = state.context["pending_human_tool"]
+    assert pending["action"] == "mcp_auth_required"
+    assert pending["provider"] == "github"
+    assert pending["arguments"] == {"owner": "o"}
+
+    state = asyncio.run(runtime.handle_decision(True, ""))
+
+    assert calls["count"] == 2
+    assert state.status.value == "completed"

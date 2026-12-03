@@ -16,22 +16,9 @@ LLP_MCP_DEFAULT_SAFETY=MEDIUM
 
 ```yaml
 connections:
-  - name: github_local
-    transport: stdio
-    command: npx
-    args: ["-y", "@modelcontextprotocol/server-github"]
-    env:
-      GITHUB_TOKEN: "${auth:github}"
-    tools:
-      - name: search_repositories
-        safety: LOW
-      - name: create_issue
-        safety: HIGH
-        requires_human: true
-
   - name: github_remote
     transport: http
-    url: https://mcp.example.com/message
+    url: https://api.githubcopilot.com/mcp/
     auth: github
     scopes: ["repo", "read:user"]
     redirect_uri: http://localhost:8434/auth/github/callback
@@ -49,12 +36,43 @@ resolves to the same credential for local stdio servers. `tools` is an allowlist
 tools outside it are ignored. Each entry may set `allow`, `safety`, `read_only`, and
 `requires_human`. `read_only: true` drops write tools for the whole connection.
 
+## GitHub OAuth App registration
+
+Using GitHub Remote MCP with standard OAuth requires a pre-registered GitHub OAuth App (or GitHub App). Dynamic Client Registration is not used.
+
+1. Open GitHub Developer Settings:
+   - Personal account: `https://github.com/settings/developers`
+   - Organization: `https://github.com/organizations/<org>/settings/applications`
+2. Create an **OAuth App** (or use a GitHub App if you need installation-level access).
+3. Set the callback URL to match your local service, for example:
+   - `http://localhost:8434/auth/github/callback`
+4. Copy the **Client ID** and **Client Secret** into `.env`:
+
+```env
+GITHUB_CLIENT_ID=<client-id>
+GITHUB_CLIENT_SECRET=<client-secret>
+GITHUB_BASE_URL=https://github.com
+```
+
+5. In your MCP connection config, set `auth`, `scopes`, and `redirect_uri`:
+
+```yaml
+connections:
+  - name: github
+    transport: http
+    url: https://api.githubcopilot.com/mcp/
+    auth: github
+    scopes: ["repo", "read:user"]
+    redirect_uri: http://localhost:8434/auth/github/callback
+```
+
+When authorization is required, the agent generates an authorize URL and opens the system browser. After the user completes GitHub authorization, the callback stores the token and the pending MCP tool call can be replayed.
+
 ## Credentials
 
 | Variable | Purpose |
 | --- | --- |
-| `GITHUB_TOKEN` / `GITHUB_PAT` | PAT fallback when no stored OAuth token exists |
-| `GITHUB_CLIENT_ID` / `GITHUB_CLIENT_SECRET` | OAuth App credentials |
+| `GITHUB_CLIENT_ID` / `GITHUB_CLIENT_SECRET` | GitHub OAuth App / GitHub App credentials for standard OAuth |
 | `GITHUB_BASE_URL` | GitHub Enterprise Server base URL; defaults to `https://github.com` |
 | `LLP_AUTH_CREDENTIALS_FILE` | Token store, default `.auth/credentials.json` |
 | `LLP_AUTH_FLOWS_FILE` | Short-lived OAuth state store, default `.auth/oauth_flows.json` |

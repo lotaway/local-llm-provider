@@ -131,6 +131,25 @@ Finally, download the desired pretrained weights into `models/tts/`
 setup checker also honours `TTS_MODEL_DIR` and `TTS_MODEL_CHECKPOINT` when the
 weights live elsewhere.
 
+## GitHub MCP Authorization
+
+This project uses standard GitHub OAuth (Authorization Code + PKCE) for GitHub MCP access. PAT is not the target flow.
+
+1. Register a GitHub OAuth App in [GitHub Developer Settings](https://github.com/settings/developers).
+2. Set the callback URL, for example `http://localhost:8434/auth/github/callback`.
+3. Configure `.env`:
+
+```env
+GITHUB_CLIENT_ID=<client-id>
+GITHUB_CLIENT_SECRET=<client-secret>
+GITHUB_BASE_URL=https://github.com
+```
+
+4. Configure MCP connection in `LLP_MCP_CONNECTIONS_FILE` with `auth: github`, `scopes`, and `redirect_uri`.
+5. When authorization is required, the agent generates an authorize URL and opens the system browser. After callback, the token is stored and the original MCP tool call can be replayed.
+
+See [EXTERNAL_AUTH.md](EXTERNAL_AUTH.md) for endpoint details, device flow, GitHub App installation tokens, and provider extension.
+
 ## Voice ASR (VibeVoice) Integration
 
 This project integrates VibeVoice‑ASR via environment variables. You need a local checkout of the official repository and point the paths accordingly.

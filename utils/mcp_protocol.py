@@ -18,6 +18,7 @@ class MCPErrorKind(str, Enum):
     PROTOCOL = "PROTOCOL"
     VALIDATION = "VALIDATION"
     TOOL_EXECUTION = "TOOL_EXECUTION"
+    AUTH_REQUIRED = "AUTH_REQUIRED"
 
 
 class MCPError(RuntimeError):
@@ -34,6 +35,10 @@ class MCPTimeoutError(MCPError):
 
 class MCPTransportError(MCPError):
     kind = MCPErrorKind.TRANSPORT
+
+
+class MCPAuthRequiredError(MCPTransportError):
+    kind = MCPErrorKind.AUTH_REQUIRED
 
 
 class MCPProtocolError(MCPError):
