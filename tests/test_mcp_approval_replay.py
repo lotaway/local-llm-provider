@@ -139,3 +139,22 @@ def test_auth_required_returns_needs_human_and_replays(tmp_path, monkeypatch):
 
     assert calls["count"] == 2
     assert state.status.value == "completed"
+
+
+def test_auth_required_opens_browser_with_authorize_url(tmp_path, monkeypatch):
+    import webbrowser
+    from infrastructure.external_auth import oauth
+    from utils.mcp_protocol import MCPAuthRequiredError
+    _audit_path(tmp_path, monkeypatch)
+    opened = []
+    class Flow:
+        def start_web(self, provider, redirect_uri, scopes):
+            return {"state": "s1", "authorize_url": "https://github.com/authorize"}
+    monkeypatch.setattr(oauth, "OAuthFlows", Flow)
+    monkeypatch.setattr(webbrowser, "open", lambda url: opened.append(url))
+    agent = MCPTaskAgent(None)
+    error = MCPAuthRequiredError("need auth", provider="github", scopes=["repo"], redirect_uri="http://localhost/cb")
+    result = agent._auth_required("list_repos", "list", {}, error)
+    assert opened == ["https://github.com/authorize"]
+    assert result.data["authorize_url"] == "https://github.com/authorize"
+    assert result.data["state"] == "s1"

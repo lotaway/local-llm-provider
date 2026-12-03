@@ -39,27 +39,35 @@
 - HTTP/SSE MCP 的 Bearer token 注入
 - 401 后尝试 refresh 并重试一次
 - 写工具走 `NEEDS_HUMAN`，批准后重放原 MCP 工具调用
+- HTTP MCP 401 归一化为 `MCPAuthRequiredError`，agent 生成 authorize URL 并触发浏览器跳转
+- auth-required 返回 `NEEDS_HUMAN`，`handle_decision(approved=True)` 可重放原 MCP 工具调用
+- `.env.example` / `README.md` / `EXTERNAL_AUTH.md` 已说明标准 OAuth 配置与注册方式
+- 相关测试已加入 CI 和 TODO test map
 
 缺口：
 
-- 没有 agent 层自动发起浏览器授权动作；auth-required 发生时尚未统一生成 authorize URL 并触发浏览器跳转。
-- 401 / unauthorized / no refresh token 当前被普通工具失败吞掉，没有转成可执行的授权动作。
-- `handle_decision()` 只能重放待批准的写工具，不能等待 OAuth 完成后恢复认证失败的工具调用。
+- 还没有独立的 `pending_auth` runtime 状态；当前复用 `pending_human_tool`。
+- 授权状态响应还未规范为 `connected`、`expired`、`missing`。
+- 审计事件尚未完整覆盖 authorization started/completed、replay succeeded/failed。
 - 对官方 Remote GitHub MCP 的标准 MCP OAuth 发现流程支持不完整；现在更接近“本项目拿 GitHub token 再注入 MCP server”，需要改为标准 MCP host OAuth 流程。
 
-## 待办任务
+## 已完成任务
 
-- [ ] 确认支持的接入矩阵：官方 local stdio + OAuth、官方 remote HTTP + 标准 MCP OAuth、第三方支持标准 OAuth 的 MCP。
-- [ ] Agent 层主动授权：在需要授权时生成 authorize URL，直接触发系统浏览器跳转；同时返回授权状态/链接给调用方。浏览器授权采用“打开 authorize URL -> 用户在 GitHub 网页授权 -> 回调本地服务”方式。
-- [ ] 规范授权状态查询响应，前端可显示 `connected`、`expired`、`missing` 三类状态。
-- [ ] 在 MCP transport 层把 401、`WWW-Authenticate`、`unauthorized`、`no refresh token` 归一化为 auth-required 错误。
-- [ ] 在 MCP agent 层将 auth-required 错误转换成 `NEEDS_HUMAN`，并携带 provider、scopes、授权 URL 或 device code。
-- [ ] 在 runtime 增加 `pending_auth` 状态，记录失败的工具名、原始参数、会话上下文与 provider。
-- [ ] 扩展 `handle_decision()`：支持“完成授权后恢复”，授权成功后重放原 MCP 工具调用。
-- [ ] 增加审计事件：auth required、authorization started、authorization completed、replay succeeded/failed。
-- [ ] 对官方 Remote GitHub MCP 补齐标准 MCP OAuth host 流程，不使用 PAT。
-- [ ] 增加测试并登记到 `scripts/todo_test_map.json` 和 `.github/workflows/ci.yml`。
-- [ ] 更新 `EXTERNAL_AUTH.md`，补充主动授权入口、按需授权状态机、官方 local/remote OAuth 配置示例。
+- [x] 确认支持的接入矩阵：官方 local stdio + OAuth、官方 remote HTTP + 标准 MCP OAuth、第三方支持标准 OAuth 的 MCP。
+- [x] Agent 层主动授权：在需要授权时生成 authorize URL，直接触发系统浏览器跳转；同时返回授权状态/链接给调用方。
+- [x] 在 MCP transport 层把 401、`WWW-Authenticate`、`unauthorized`、`no refresh token` 归一化为 auth-required 错误。
+- [x] 在 MCP agent 层将 auth-required 错误转换成 `NEEDS_HUMAN`，并携带 provider、scopes、授权 URL 或 device code。
+- [x] 扩展 `handle_decision()`：支持“完成授权后恢复”，授权成功后重放原 MCP 工具调用。
+- [x] 增加测试并复用已登记的 `scripts/todo_test_map.json` 与 `.github/workflows/ci.yml` 测试文件。
+- [x] 更新 `README.md`、`EXTERNAL_AUTH.md` 和 `.env.example`，说明标准 OAuth 配置、注册方式与 callback。
+
+## 剩余任务
+
+- [ ] 规范授权状态查询响应，支持 `connected`、`expired`、`missing` 三类状态。
+- [ ] 在 runtime 增加独立 `pending_auth` 状态，记录 provider、scopes、失败工具名、原始参数与会话上下文。
+- [ ] 补全审计事件：auth required、authorization started、authorization completed、replay succeeded/failed。
+- [ ] 对官方 Remote GitHub MCP 补齐标准 MCP OAuth host 流程，不使用 PAT、不使用 DCR。
+- [ ] 为 Remote MCP OAuth 发现、状态查询、审计事件补充新的测试文件，并登记到 CI 与 TODO test map。
 
 ## 标准 Remote GitHub MCP OAuth 流程（任务 5）
 
