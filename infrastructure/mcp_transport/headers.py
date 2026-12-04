@@ -33,6 +33,16 @@ class AuthHeaders:
 
     def token_info(self) -> Dict[str, Any]:
         record = dict(self._store.get(self._provider))
+        status = self._status(record)
         record.pop("access_token", None)
         record.pop("refresh_token", None)
+        record["status"] = status
         return record
+
+    @staticmethod
+    def _status(record: Dict[str, Any]) -> str:
+        if not record.get("access_token"):
+            return "missing"
+        if Token.from_dict(record).expired():
+            return "expired"
+        return "connected"

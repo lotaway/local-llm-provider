@@ -72,7 +72,7 @@ def test_credential_store_env_fallback_and_persistence(monkeypatch, auth_files):
 
 def test_web_flow_persists_token_and_consumes_state(auth_files, monkeypatch):
     provider = FakeProvider()
-    monkeypatch.setattr(OAuthFlows, "_provider", staticmethod(lambda name: provider))
+    monkeypatch.setattr(OAuthFlows, "_provider", staticmethod(lambda name, metadata=None: provider))
     flows = OAuthFlows()
 
     started = flows.start_web("github", "http://localhost/callback", ["repo"])
@@ -88,7 +88,7 @@ def test_web_flow_persists_token_and_consumes_state(auth_files, monkeypatch):
 
 def test_device_flow_polls_until_complete(auth_files, monkeypatch):
     provider = FakeProvider()
-    monkeypatch.setattr(OAuthFlows, "_provider", staticmethod(lambda name: provider))
+    monkeypatch.setattr(OAuthFlows, "_provider", staticmethod(lambda name, metadata=None: provider))
     flows = OAuthFlows()
 
     grant = flows.start_device("github", ["repo"])
@@ -105,7 +105,7 @@ def test_device_flow_polls_until_complete(auth_files, monkeypatch):
 
 def test_refresh_and_revoke_update_store(auth_files, monkeypatch):
     provider = FakeProvider()
-    monkeypatch.setattr(OAuthFlows, "_provider", staticmethod(lambda name: provider))
+    monkeypatch.setattr(OAuthFlows, "_provider", staticmethod(lambda name, metadata=None: provider))
     store = CredentialStore()
     store.save("github", {"access_token": "old", "refresh_token": "refresh"})
     flows = OAuthFlows(store=store)

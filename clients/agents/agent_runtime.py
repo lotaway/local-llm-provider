@@ -2,6 +2,8 @@ import logging
 import asyncio
 import time
 from typing import Dict, Any, List, Optional
+
+from infrastructure.external_auth.audit import emit
 from .agent_base import BaseAgent, AgentResult, AgentStatus
 from .context_storage import ContextStorage
 from .runtime_state import RuntimeState, RuntimeStatus
@@ -122,9 +124,10 @@ class AgentRuntime:
             "task": data.get("task", ""),
             "arguments": data.get("arguments", {}),
             "original_query": self.state.context.get("original_query", ""),
+            "kind": data.get("kind") or data.get("action") or "tool_approval",
         }
-        for key in ("action", "provider", "resource_metadata", "safety"):
-            if data.get(key):
+        for key in ("action", "provider", "resource_metadata", "safety", "scopes", "authorize_url", "state", "redirect_uri"):
+            if key in data and data.get(key) not in (None, ""):
                 payload[key] = data[key]
         return payload
 
@@ -230,6 +233,7 @@ class AgentRuntime:
         agent = self.agents.get(pending.get("agent", ""))
         replay = getattr(agent, "execute_approved", None)
         if not tool or not callable(replay):
+            emit("replay_failed", tool=tool, reason="missing_replay_handler")
             return self._fallback_input(data)
         context = dict(self.state.context)
         context["tool_arguments"] = pending.get("arguments") or {
@@ -238,6 +242,8 @@ class AgentRuntime:
         context["original_query"] = pending.get("original_query", "")
         result = await replay(tool, pending.get("task", ""), context)
         self.state.add_to_history(pending.get("agent", "task_mcp"), result)
+        event = "replay_succeeded" if result.status != AgentStatus.FAILURE else "replay_failed"
+        emit(event, tool=tool, agent=pending.get("agent", ""), status=result.status.value)
         return self._after_replay(result, data)
 
     def _after_replay(self, result, data: Any) -> Any:

@@ -43,13 +43,14 @@
 - auth-required 返回 `NEEDS_HUMAN`，`handle_decision(approved=True)` 可重放原 MCP 工具调用
 - `.env.example` / `README.md` / `EXTERNAL_AUTH.md` 已说明标准 OAuth 配置与注册方式
 - 相关测试已加入 CI 和 TODO test map
+- `/auth/{provider}/status` 返回 `connected`、`expired`、`missing` 三类状态
+- 统一人类介入 pending payload：`WAITING_HUMAN` + `pending_human_tool`，通过 `kind/action` 细分审批与授权
+- 审计事件覆盖 auth required、authorization started/completed、replay succeeded/failed
+- Remote MCP OAuth 发现：401 `WWW-Authenticate` resource_metadata -> protected resource metadata -> authorization server metadata -> PKCE web flow，带 discovered endpoints 的 token 交换/refresh
 
-缺口：
+当前缺口：
 
-- 还没有独立的 `pending_auth` runtime 状态；当前复用 `pending_human_tool`。
-- 授权状态响应还未规范为 `connected`、`expired`、`missing`。
-- 审计事件尚未完整覆盖 authorization started/completed、replay succeeded/failed。
-- 对官方 Remote GitHub MCP 的标准 MCP OAuth 发现流程支持不完整；现在更接近“本项目拿 GitHub token 再注入 MCP server”，需要改为标准 MCP host OAuth 流程。
+- 无。后续如需支持更多 MCP provider 的 OAuth 发现差异、自动 resume（callback 后自动重放，无需手动 decision）或更细粒度 scope 协商，可另开 TODO。
 
 ## 已完成任务
 
@@ -63,11 +64,11 @@
 
 ## 剩余任务
 
-- [ ] 规范授权状态查询响应，支持 `connected`、`expired`、`missing` 三类状态。
-- [ ] 在 runtime 增加独立 `pending_auth` 状态，记录 provider、scopes、失败工具名、原始参数与会话上下文。
-- [ ] 补全审计事件：auth required、authorization started、authorization completed、replay succeeded/failed。
-- [ ] 对官方 Remote GitHub MCP 补齐标准 MCP OAuth host 流程，不使用 PAT、不使用 DCR。
-- [ ] 为 Remote MCP OAuth 发现、状态查询、审计事件补充新的测试文件，并登记到 CI 与 TODO test map。
+- [x] 规范授权状态查询响应，支持 `connected`、`expired`、`missing` 三类状态。
+- [x] 统一人类介入 pending payload：保持 `WAITING_HUMAN` + `pending_human_tool` 统一模型，用 `action/kind` 细分审批与授权，并确保字段完整（provider、scopes、tool、task、arguments、authorize_url 等）。
+- [x] 补全审计事件：auth required、authorization started、authorization completed、replay succeeded/failed。
+- [x] 对官方 Remote GitHub MCP 补齐标准 MCP OAuth host 流程，不使用 PAT、不使用 DCR。
+- [x] 为 Remote MCP OAuth 发现、状态查询、审计事件补充新的测试文件，并登记到 CI 与 TODO test map。
 
 ## 标准 Remote GitHub MCP OAuth 流程（任务 5）
 

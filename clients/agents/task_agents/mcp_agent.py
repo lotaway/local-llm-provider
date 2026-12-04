@@ -87,6 +87,8 @@ class MCPTaskAgent(BaseAgent):
         return AgentResult(
             AgentStatus.NEEDS_HUMAN,
             {
+                "kind": "tool_approval",
+                "action": "tool_approval",
                 "tool": name,
                 "task": desc,
                 "arguments": arguments,
@@ -103,6 +105,7 @@ class MCPTaskAgent(BaseAgent):
         auth = self._start_auth_flow(provider, err_ctx)
         emit("mcp_auth_required", tool=name, provider=provider, authorize_url=auth.get("authorize_url", ""))
         payload = {
+            "kind": "mcp_auth_required",
             "action": "mcp_auth_required", "provider": provider,
             "resource_metadata": str(err_ctx.get("resource_metadata") or ""),
             "tool": name, "task": desc, "arguments": arguments, "safety": "HIGH", **auth,
@@ -121,17 +124,22 @@ class MCPTaskAgent(BaseAgent):
         if not redirect_uri:
             return {"scopes": scopes}
         try:
+            from infrastructure.external_auth.mcp_discovery import discover
             from infrastructure.external_auth.oauth import OAuthFlows
 
-            flow = OAuthFlows().start_web(provider, redirect_uri, scopes)
-            url = str(flow.get("authorize_url") or "")
-            if url:
-                import webbrowser
-
-                webbrowser.open(url)
-            return {"authorize_url": url, "state": flow.get("state", ""), "scopes": scopes}
+            metadata = discover(str(err_ctx.get("resource_metadata") or ""))
+            flow = OAuthFlows().start_web(provider, redirect_uri, scopes, metadata=metadata or None)
+            return self._open_auth_flow(flow, scopes)
         except Exception:
             return {"scopes": scopes, "redirect_uri": redirect_uri}
+
+    def _open_auth_flow(self, flow: Dict[str, Any], scopes: list) -> Dict[str, Any]:
+        url = str(flow.get("authorize_url") or "")
+        if url:
+            import webbrowser
+
+            webbrowser.open(url)
+        return {"authorize_url": url, "state": flow.get("state", ""), "scopes": scopes}
 
     async def _invoke_tool(self, name, desc, context) -> AgentResult:
         tool_info = self.tools[name]

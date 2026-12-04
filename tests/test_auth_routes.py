@@ -105,3 +105,25 @@ def test_callback_returns_html_for_browser(monkeypatch):
     assert response.status_code == 200
     assert "Authorization Complete" in response.text
     assert "github" in response.text
+
+
+def test_status_reports_connected_expired_missing(monkeypatch, tmp_path):
+    from infrastructure.external_auth.credentials import CredentialStore
+
+    store_path = str(tmp_path / "credentials.json")
+    monkeypatch.setenv("LLP_AUTH_CREDENTIALS_FILE", store_path)
+    monkeypatch.delenv("GITHUB_TOKEN", raising=False)
+    monkeypatch.delenv("GITHUB_PAT", raising=False)
+    client = _client(monkeypatch, FakeFlows())
+
+    missing = client.get("/auth/github/status").json()
+    assert missing["status"] == "missing"
+
+    store = CredentialStore(store_path)
+    store.save("github", {"access_token": "tok", "expires_at": 1})
+    expired = client.get("/auth/github/status").json()
+    assert expired["status"] == "expired"
+
+    store.save("github", {"access_token": "tok", "expires_at": 9999999999})
+    connected = client.get("/auth/github/status").json()
+    assert connected["status"] == "connected"

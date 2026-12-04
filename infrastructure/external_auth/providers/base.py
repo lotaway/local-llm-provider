@@ -70,6 +70,8 @@ class AuthProvider:
             "code_challenge": challenge,
             "code_challenge_method": "S256",
         }
+        if self.config.get("resource"):
+            params["resource"] = self.config["resource"]
         return f"{self.config['authorize_url']}?{urlencode(params)}"
 
     def _post(
@@ -82,17 +84,17 @@ class AuthProvider:
         return response.json()
 
     def exchange_code(self, code: str, verifier: str, redirect_uri: str) -> Token:
-        payload = self._post(
-            self.config["token_url"],
-            {
-                "grant_type": "authorization_code",
-                "code": code,
-                "client_id": self.config.get("client_id", ""),
-                "client_secret": self.config.get("client_secret", ""),
-                "redirect_uri": redirect_uri,
-                "code_verifier": verifier,
-            },
-        )
+        data = {
+            "grant_type": "authorization_code",
+            "code": code,
+            "client_id": self.config.get("client_id", ""),
+            "client_secret": self.config.get("client_secret", ""),
+            "redirect_uri": redirect_uri,
+            "code_verifier": verifier,
+        }
+        if self.config.get("resource"):
+            data["resource"] = self.config["resource"]
+        payload = self._post(self.config["token_url"], data)
         return Token.from_dict(payload)
 
     def exchange_device_code(self, scopes: list) -> DeviceGrant:
@@ -122,15 +124,15 @@ class AuthProvider:
         return Token.from_dict(response.json())
 
     def refresh(self, token: Token) -> Token:
-        payload = self._post(
-            self.config["token_url"],
-            {
-                "grant_type": "refresh_token",
-                "refresh_token": token.refresh_token,
-                "client_id": self.config.get("client_id", ""),
-                "client_secret": self.config.get("client_secret", ""),
-            },
-        )
+        data = {
+            "grant_type": "refresh_token",
+            "refresh_token": token.refresh_token,
+            "client_id": self.config.get("client_id", ""),
+            "client_secret": self.config.get("client_secret", ""),
+        }
+        if self.config.get("resource"):
+            data["resource"] = self.config["resource"]
+        payload = self._post(self.config["token_url"], data)
         return Token.from_dict(payload)
 
     def revoke(self, token: Token) -> None:

@@ -32,6 +32,7 @@
     "tests/test_mcp_policy_negotiation.py",
     "tests/test_auth_routes.py",
     "tests/test_mcp_approval_replay.py",
-    "tests/test_mcp_loader_auth.py"
+    "tests/test_mcp_loader_auth.py",
+    "tests/test_mcp_oauth_discovery.py"
   ]
 }

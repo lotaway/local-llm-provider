@@ -148,7 +148,7 @@ def test_auth_required_opens_browser_with_authorize_url(tmp_path, monkeypatch):
     _audit_path(tmp_path, monkeypatch)
     opened = []
     class Flow:
-        def start_web(self, provider, redirect_uri, scopes):
+        def start_web(self, provider, redirect_uri, scopes, metadata=None):
             return {"state": "s1", "authorize_url": "https://github.com/authorize"}
     monkeypatch.setattr(oauth, "OAuthFlows", Flow)
     monkeypatch.setattr(webbrowser, "open", lambda url: opened.append(url))
