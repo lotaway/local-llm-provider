@@ -82,6 +82,12 @@ Token files are written atomically with `0600` permissions. The `/auth/*/callbac
 `/auth/*/device`, and `/auth/*/device/poll` endpoints are public so a browser or CLI can finish
 a flow; every other `/auth/*` endpoint requires the same admin token as `/v1/*`.
 
+Agent Host Adapter endpoints are exposed under `/v1/agents/*` and are protected by the same `/v1`
+admin-token middleware. Remote clients should not receive the server admin token as a long-lived
+shared secret; local single-user mode may store it in OS secure storage on the client host, while
+remote deployments should introduce a revocable, least-privilege client credential layer before
+exposing Agent APIs beyond a trusted network.
+
 ## OAuth endpoints
 
 | Method | Path | Description |
@@ -116,10 +122,21 @@ WWW-Authenticate/RFC9728 metadata logging and one token refresh + retry.
 
 Write-like tools (create, update, push, delete, merge, comment, and similar names) are promoted to
 `HIGH` safety unless a policy says otherwise. The permission check returns `NEEDS_HUMAN`; the
-runtime stores the exact tool name and arguments. `AgentRuntime.handle_decision(approved=True)`
-replays the original call through `MCPTaskAgent.execute_approved()` and records
-`mcp_tool_approved`. `mcp_tool_call`, `oauth_*`, and `mcp_unauthorized` events are appended to the
-JSONL audit log. Access tokens are never written to audit records.
+runtime stores the exact tool name and arguments. Agent decisions are submitted through the Host
+Adapter decision API with `session_id`, `run_id`, `pending_id`, and `decision`
+(`approve`, `reject`, `authorization_completed`, `cancel`). `authorization_completed` verifies the
+provider credential status is `connected` before replaying the original tool call. Decision handling
+is idempotent for previously decided `pending_id` values. `mcp_tool_call`, `oauth_*`,
+`mcp_unauthorized`, and replay audit events are appended to the JSONL audit log. Access tokens are
+never written to audit records.
+
+## Agent HITL browser behavior
+
+When MCP auth is required, the runtime returns a HITL pending payload containing `authorize_url`.
+Automatic browser opening is disabled by default. Set `LLP_AUTH_OPEN_BROWSER=true` only for trusted
+local desktop sessions where the agent process shares the user's browser session. Remote or
+container deployments should leave it disabled and let the Host/client open the URL after explicit
+user confirmation.
 
 No proxy MCP server is hosted here, so there is no token passthrough layer to maintain. The client
 injects credentials only into the endpoint selected in the connection config.

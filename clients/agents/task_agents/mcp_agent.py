@@ -135,11 +135,18 @@ class MCPTaskAgent(BaseAgent):
 
     def _open_auth_flow(self, flow: Dict[str, Any], scopes: list) -> Dict[str, Any]:
         url = str(flow.get("authorize_url") or "")
-        if url:
+        if url and self._should_open_browser():
             import webbrowser
 
             webbrowser.open(url)
         return {"authorize_url": url, "state": flow.get("state", ""), "scopes": scopes}
+
+    @staticmethod
+    def _should_open_browser() -> bool:
+        import os
+
+        value = os.getenv("LLP_AUTH_OPEN_BROWSER", "false").strip().lower()
+        return value in {"1", "true", "yes", "on"}
 
     async def _invoke_tool(self, name, desc, context) -> AgentResult:
         tool_info = self.tools[name]

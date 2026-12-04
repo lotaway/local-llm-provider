@@ -65,6 +65,7 @@ def test_mcp_agent_auth_flow_uses_discovered_metadata(tmp_path, monkeypatch):
 
     monkeypatch.setenv("LLP_AUTH_CREDENTIALS_FILE", str(tmp_path / "credentials.json"))
     monkeypatch.setenv("LLP_AUTH_FLOWS_FILE", str(tmp_path / "flows.json"))
+    monkeypatch.setenv("LLP_AUTH_OPEN_BROWSER", "true")
     monkeypatch.setenv("GITHUB_CLIENT_ID", "client-1")
     opened = []
     monkeypatch.setattr(webbrowser, "open", lambda url: opened.append(url))

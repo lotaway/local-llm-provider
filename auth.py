@@ -22,7 +22,7 @@ def ensure_admin_token():
         f.write(token)
     os.chmod(token_file, 0o600)
     ADMIN_TOKEN = token
-    logger.info(f"Generated new admin token and saved to {token_file}: {token}")
+    logger.info(f"Generated new admin token and saved to {token_file}")
 
 
 def get_multimodal_headers():

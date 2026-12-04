@@ -1,6 +1,7 @@
 import logging
 import asyncio
 import time
+import uuid
 from typing import Dict, Any, List, Optional
 
 from infrastructure.external_auth.audit import emit
@@ -119,6 +120,7 @@ class AgentRuntime:
     def _pending_payload(self, name, result) -> Dict[str, Any]:
         data = result.data if isinstance(result.data, dict) else {}
         payload = {
+            "pending_id": str(uuid.uuid4()),
             "agent": name,
             "tool": data.get("tool", ""),
             "task": data.get("task", ""),
@@ -208,25 +210,72 @@ class AgentRuntime:
         if self.session_id and self.context_storage:
             self.context_storage.save(self.session_id, self.state.to_dict())
 
-    async def handle_decision(self, approved: bool, feedback: str, data: Any = None) -> RuntimeState:
+    async def handle_decision(
+        self, approved: bool = False, feedback: str = "", data: Any = None,
+        decision: str = "", pending_id: str = "",
+    ) -> RuntimeState:
+        pending = self.state.context.get("pending_human_tool", {})
+        idem = self._idempotent_decision(pending_id, pending)
+        if idem is not None:
+            return idem
         if self.state.status != RuntimeStatus.WAITING_HUMAN:
             raise Exception("Agent is not waiting for human decision")
-
-        pending = self.state.context.pop("pending_human_tool", {})
-        self.state.context["human_decision"] = {
-            "approved": approved,
-            "feedback": feedback,
-            "data": data,
-        }
-
-        if not approved:
-            current_input = feedback or "User rejected the previous step."
-        else:
-            current_input = await self._replay_approved(pending, data)
-
+        self._assert_pending(pending_id, pending)
+        action = self._normalize_decision(decision, approved)
+        self._record_decision(pending, action, feedback, data)
+        self.state.context.pop("pending_human_tool", None)
+        current_input = await self._resolve_decision(action, pending, feedback, data)
         if self.state.status != RuntimeStatus.FAILED:
             self.state.status = RuntimeStatus.RUNNING
         return await self._run_loop(current_input)
+
+    def _idempotent_decision(self, pending_id: str, pending: Dict[str, Any]):
+        current = str(pending.get("pending_id") or "")
+        decided = self.state.context.get("decided_pending_ids", {})
+        if pending_id and pending_id in decided and pending_id != current:
+            return self.state
+        return None
+
+    def _assert_pending(self, pending_id: str, pending: Dict[str, Any]) -> None:
+        current = str(pending.get("pending_id") or "")
+        decided = self.state.context.get("decided_pending_ids", {})
+        if pending_id and current and pending_id != current:
+            raise ValueError("pending_id does not match current pending action")
+        if current and current in decided:
+            raise ValueError("pending action already decided")
+
+    @staticmethod
+    def _normalize_decision(decision: str, approved: bool) -> str:
+        if decision:
+            return decision
+        return "approve" if approved else "reject"
+
+    def _record_decision(self, pending, action, feedback, data) -> None:
+        pid = str(pending.get("pending_id") or "")
+        decided = self.state.context.setdefault("decided_pending_ids", {})
+        if pid:
+            decided[pid] = {"decision": action, "at": time.time()}
+        self.state.context["human_decision"] = {
+            "approved": action in {"approve", "authorization_completed"},
+            "decision": action, "feedback": feedback, "data": data,
+        }
+
+    async def _resolve_decision(self, action, pending, feedback, data) -> Any:
+        if action in {"reject", "cancel"}:
+            return feedback or f"User {action}ed the previous step."
+        if action == "authorization_completed":
+            self._assert_authorized(pending)
+        return await self._replay_approved(pending, data)
+
+    def _assert_authorized(self, pending: Dict[str, Any]) -> None:
+        provider = str(pending.get("provider") or "")
+        if not provider:
+            return
+        from infrastructure.mcp_transport.headers import AuthHeaders
+
+        status = str(AuthHeaders(provider).token_info().get("status") or "missing")
+        if status != "connected":
+            raise ValueError(f"provider {provider} is not authorized: {status}")
 
     async def _replay_approved(self, pending: Dict[str, Any], data: Any) -> Any:
         tool = pending.get("tool", "")
@@ -235,16 +284,17 @@ class AgentRuntime:
         if not tool or not callable(replay):
             emit("replay_failed", tool=tool, reason="missing_replay_handler")
             return self._fallback_input(data)
-        context = dict(self.state.context)
-        context["tool_arguments"] = pending.get("arguments") or {
-            "description": pending.get("task", "")
-        }
-        context["original_query"] = pending.get("original_query", "")
-        result = await replay(tool, pending.get("task", ""), context)
+        result = await replay(tool, pending.get("task", ""), self._replay_context(pending))
         self.state.add_to_history(pending.get("agent", "task_mcp"), result)
         event = "replay_succeeded" if result.status != AgentStatus.FAILURE else "replay_failed"
         emit(event, tool=tool, agent=pending.get("agent", ""), status=result.status.value)
         return self._after_replay(result, data)
+
+    def _replay_context(self, pending: Dict[str, Any]) -> Dict[str, Any]:
+        context = dict(self.state.context)
+        context["tool_arguments"] = pending.get("arguments") or {"description": pending.get("task", "")}
+        context["original_query"] = pending.get("original_query", "")
+        return context
 
     def _after_replay(self, result, data: Any) -> Any:
         if result.next_agent:
@@ -262,14 +312,9 @@ class AgentRuntime:
     async def handle_client_result(self, result_data: Any, success: bool = True, error: str = "") -> RuntimeState:
         if self.state.status != RuntimeStatus.WAITING_CLIENT:
             raise Exception("Agent is not waiting for client execution result")
-
         self.state.context["last_client_execution"] = {
-            "success": success,
-            "data": result_data,
-            "error": error,
-            "timestamp": time.time() if hasattr(time, "time") else 0
+            "success": success, "data": result_data, "error": error, "timestamp": time.time()
         }
-
         current_input = result_data if success else f"Error from client: {error}"
         self.state.status = RuntimeStatus.RUNNING
         return await self._run_loop(current_input)

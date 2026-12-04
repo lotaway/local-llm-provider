@@ -1,0 +1,140 @@
+import asyncio
+
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+
+from clients.agents.agent_base import AgentResult, AgentStatus
+from clients.agents.agent_runtime import AgentRuntime
+from clients.agents.runtime_state import RuntimeStatus
+from interfaces.http.routes import agent_routes
+
+
+class CompleteAgent:
+    name = "qa"
+
+    async def execute(self, *args, **kwargs):
+        return AgentResult(AgentStatus.COMPLETE, "ok")
+
+
+class WaitAgent:
+    name = "qa"
+
+    async def execute(self, *args, **kwargs):
+        return AgentResult(
+            AgentStatus.NEEDS_HUMAN,
+            {"kind": "tool_approval", "action": "tool_approval", "tool": "t", "task": "d", "arguments": {"x": 1}},
+            next_agent="qa",
+        )
+
+
+class ReplayAgent:
+    name = "task_mcp"
+
+    def __init__(self):
+        self.calls = 0
+
+    async def execute_approved(self, tool, task, context):
+        self.calls += 1
+        return AgentResult(AgentStatus.SUCCESS, "done", next_agent="qa")
+
+
+class AuthWaitAgent:
+    name = "task_mcp"
+
+    async def execute(self, *args, **kwargs):
+        return AgentResult(
+            AgentStatus.NEEDS_HUMAN,
+            {"kind": "mcp_auth_required", "action": "mcp_auth_required", "provider": "github", "tool": "push", "task": "t", "arguments": {}},
+            next_agent="planning",
+        )
+
+
+def _runtime(agent):
+    runtime = AgentRuntime(None, max_iterations=5)
+    runtime.register_agent(agent.name, agent)
+    if agent.name != "qa":
+        runtime.register_agent("qa", CompleteAgent())
+    return runtime
+
+
+def _client(monkeypatch, runtime_factory):
+    manager = agent_routes.AgentRunManager()
+    monkeypatch.setattr(manager, "create_runtime", runtime_factory)
+    monkeypatch.setattr(agent_routes, "manager", manager)
+    app = FastAPI()
+    app.include_router(agent_routes.router)
+    return TestClient(app), manager
+
+
+def test_run_status_and_session_status(monkeypatch):
+    client, _ = _client(monkeypatch, lambda session_id: _runtime(CompleteAgent()))
+    created = client.post("/v1/agents/runs", json={"query": "hello", "session_id": "s1"}).json()
+    assert created["session_id"] == "s1"
+    assert created["status"] == "completed"
+    run = client.get(f"/v1/agents/runs/{created['run_id']}").json()
+    assert run["run_id"] == created["run_id"]
+    session = client.get("/v1/agents/sessions/s1/status").json()
+    assert session["run_id"] == created["run_id"]
+
+
+def test_decision_requires_matching_session_and_pending(monkeypatch):
+    runtime = _runtime(WaitAgent())
+    runtime.register_agent("task_mcp", ReplayAgent())
+    client, _ = _client(monkeypatch, lambda session_id: runtime)
+    created = client.post("/v1/agents/runs", json={"query": "hello", "session_id": "s1"}).json()
+    pending = created["pending"]
+    bad_session = client.post(
+        f"/v1/agents/runs/{created['run_id']}/decisions",
+        json={"session_id": "s2", "pending_id": pending["pending_id"], "decision": "approve"},
+    )
+    assert bad_session.status_code == 409
+    bad_pending = client.post(
+        f"/v1/agents/runs/{created['run_id']}/decisions",
+        json={"session_id": "s1", "pending_id": "wrong", "decision": "approve"},
+    )
+    assert bad_pending.status_code == 409
+
+
+def test_decision_is_idempotent(monkeypatch):
+    class WaitMcp(ReplayAgent):
+        async def execute(self, *args, **kwargs):
+            return AgentResult(
+                AgentStatus.NEEDS_HUMAN,
+                {"kind": "tool_approval", "action": "tool_approval", "tool": "t", "task": "d", "arguments": {"x": 1}},
+                next_agent="qa",
+            )
+
+    agent = WaitMcp()
+    runtime = AgentRuntime(None, max_iterations=5)
+    runtime.register_agent("task_mcp", agent)
+    runtime.register_agent("qa", CompleteAgent())
+    client, _ = _client(monkeypatch, lambda session_id: runtime)
+    created = client.post(
+        "/v1/agents/runs",
+        json={"query": "hello", "session_id": "s1", "start_agent": "task_mcp"},
+    ).json()
+    pending_id = created["pending"]["pending_id"]
+    body = {"session_id": "s1", "pending_id": pending_id, "decision": "approve"}
+    first = client.post(f"/v1/agents/runs/{created['run_id']}/decisions", json=body)
+    second = client.post(f"/v1/agents/runs/{created['run_id']}/decisions", json=body)
+    assert first.status_code == 200
+    assert second.status_code == 200
+    assert agent.calls == 1
+
+
+def test_sessions_are_isolated(monkeypatch):
+    runtimes = {}
+
+    def factory(session_id):
+        agent = WaitAgent()
+        runtime = _runtime(agent)
+        runtimes[session_id] = runtime
+        return runtime
+
+    client, _ = _client(monkeypatch, factory)
+    a = client.post("/v1/agents/runs", json={"query": "a", "session_id": "s1"}).json()
+    b = client.post("/v1/agents/runs", json={"query": "b", "session_id": "s2"}).json()
+    assert a["run_id"] != b["run_id"]
+    assert a["session_id"] == "s1"
+    assert b["session_id"] == "s2"
+    assert runtimes["s1"] is not runtimes["s2"]

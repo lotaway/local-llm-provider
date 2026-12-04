@@ -1,0 +1,143 @@
+import logging
+import uuid
+from typing import Any, Dict, Optional
+
+from fastapi import APIRouter, HTTPException
+from pydantic import BaseModel, Field
+
+from clients.agents.agent_runtime import AgentRuntime
+from clients.agents.runtime_factory import RuntimeFactory
+from clients.agents.runtime_state import RuntimeStatus
+
+logger = logging.getLogger(__name__)
+router = APIRouter(prefix="/v1/agents", tags=["agents"])
+
+
+class RunRequest(BaseModel):
+    query: Any = None
+    messages: Optional[list] = None
+    session_id: str = ""
+    start_agent: str = "qa"
+    context: Dict[str, Any] = Field(default_factory=dict)
+
+
+class DecisionRequest(BaseModel):
+    session_id: str = ""
+    pending_id: str = ""
+    decision: str
+    feedback: str = ""
+    data: Any = None
+
+
+class AgentRunManager:
+    def __init__(self) -> None:
+        self.runs: Dict[str, Dict[str, Any]] = {}
+        self.session_latest: Dict[str, str] = {}
+
+    def create_runtime(self, session_id: str) -> AgentRuntime:
+        model = self._load_model()
+        rag = self._load_rag(model)
+        runtime = RuntimeFactory.create_with_all_agents(model, rag_instance=rag, session_id=session_id)
+        return runtime
+
+    @staticmethod
+    def _load_model():
+        from model_providers import LocalLLModel
+
+        return LocalLLModel.init_local_model()
+
+    @staticmethod
+    def _load_rag(model):
+        from globals import local_rag
+        from rag import LocalRAG
+        from constants import DATA_PATH
+
+        return local_rag or LocalRAG(model, data_path=DATA_PATH)
+
+    async def start_run(self, req: RunRequest) -> Dict[str, Any]:
+        session_id = req.session_id or str(uuid.uuid4())
+        run_id = str(uuid.uuid4())
+        runtime = self.create_runtime(session_id)
+        query = req.query if req.query is not None else (req.messages or "")
+        state = await runtime.execute(query, start_agent=req.start_agent, initial_context=req.context)
+        record = self._record(run_id, session_id, runtime, state)
+        self.runs[run_id] = record
+        self.session_latest[session_id] = run_id
+        return self._response(record)
+
+    def _record(self, run_id: str, session_id: str, runtime: AgentRuntime, state) -> Dict[str, Any]:
+        return {"run_id": run_id, "session_id": session_id, "runtime": runtime, "state": state}
+
+    def _response(self, record: Dict[str, Any]) -> Dict[str, Any]:
+        state = record["runtime"].get_state()
+        pending = state.context.get("pending_human_tool")
+        return {
+            "run_id": record["run_id"],
+            "session_id": record["session_id"],
+            "status": state.status.value,
+            "current_agent": state.current_agent,
+            "pending": pending,
+            "state": state.to_dict(),
+        }
+
+    def get_run(self, run_id: str) -> Dict[str, Any]:
+        record = self.runs.get(run_id)
+        if not record:
+            raise HTTPException(status_code=404, detail="Run not found")
+        return self._response(record)
+
+    def get_session_status(self, session_id: str) -> Dict[str, Any]:
+        run_id = self.session_latest.get(session_id)
+        if not run_id:
+            raise HTTPException(status_code=404, detail="Session not found")
+        return self.get_run(run_id)
+
+    async def decide(self, run_id: str, req: DecisionRequest) -> Dict[str, Any]:
+        record = self.runs.get(run_id)
+        if not record:
+            raise HTTPException(status_code=404, detail="Run not found")
+        self._assert_session(record, req.session_id)
+        runtime: AgentRuntime = record["runtime"]
+        try:
+            await runtime.handle_decision(
+                approved=req.decision in {"approve", "authorization_completed"},
+                feedback=req.feedback, data=req.data,
+                decision=req.decision, pending_id=req.pending_id,
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        return self._response(record)
+
+    @staticmethod
+    def _assert_session(record: Dict[str, Any], session_id: str) -> None:
+        if session_id and session_id != record["session_id"]:
+            raise HTTPException(status_code=409, detail="session_id does not match run")
+
+
+manager = AgentRunManager()
+
+
+def get_manager() -> AgentRunManager:
+    return manager
+
+
+@router.post("/runs")
+async def create_run(req: RunRequest):
+    return await get_manager().start_run(req)
+
+
+@router.get("/runs/{run_id}")
+async def get_run(run_id: str):
+    return get_manager().get_run(run_id)
+
+
+@router.post("/runs/{run_id}/decisions")
+async def decide_run(run_id: str, req: DecisionRequest):
+    return await get_manager().decide(run_id, req)
+
+
+@router.get("/sessions/{session_id}/status")
+async def session_status(session_id: str):
+    return get_manager().get_session_status(session_id)

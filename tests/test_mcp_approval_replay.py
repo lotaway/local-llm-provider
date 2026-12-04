@@ -146,6 +146,7 @@ def test_auth_required_opens_browser_with_authorize_url(tmp_path, monkeypatch):
     from infrastructure.external_auth import oauth
     from utils.mcp_protocol import MCPAuthRequiredError
     _audit_path(tmp_path, monkeypatch)
+    monkeypatch.setenv("LLP_AUTH_OPEN_BROWSER", "true")
     opened = []
     class Flow:
         def start_web(self, provider, redirect_uri, scopes, metadata=None):
@@ -158,3 +159,22 @@ def test_auth_required_opens_browser_with_authorize_url(tmp_path, monkeypatch):
     assert opened == ["https://github.com/authorize"]
     assert result.data["authorize_url"] == "https://github.com/authorize"
     assert result.data["state"] == "s1"
+
+
+def test_auth_required_does_not_open_browser_by_default(tmp_path, monkeypatch):
+    import webbrowser
+    from infrastructure.external_auth import oauth
+    from utils.mcp_protocol import MCPAuthRequiredError
+    _audit_path(tmp_path, monkeypatch)
+    monkeypatch.delenv("LLP_AUTH_OPEN_BROWSER", raising=False)
+    opened = []
+    class Flow:
+        def start_web(self, provider, redirect_uri, scopes, metadata=None):
+            return {"state": "s1", "authorize_url": "https://github.com/authorize"}
+    monkeypatch.setattr(oauth, "OAuthFlows", Flow)
+    monkeypatch.setattr(webbrowser, "open", lambda url: opened.append(url))
+    agent = MCPTaskAgent(None)
+    error = MCPAuthRequiredError("need auth", provider="github", scopes=["repo"], redirect_uri="http://localhost/cb")
+    result = agent._auth_required("list_repos", "list", {}, error)
+    assert opened == []
+    assert result.data["authorize_url"] == "https://github.com/authorize"
