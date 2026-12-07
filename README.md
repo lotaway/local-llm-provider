@@ -146,9 +146,75 @@ GITHUB_BASE_URL=https://github.com
 ```
 
 4. Configure MCP connection in `LLP_MCP_CONNECTIONS_FILE` with `auth: github`, `scopes`, and `redirect_uri`.
-5. When authorization is required, the agent generates an authorize URL and opens the system browser. After callback, the token is stored and the original MCP tool call can be replayed.
+5. When authorization is required, the agent returns a HITL pending payload with `authorize_url`. The Host/client should open the URL after user confirmation. Set `LLP_AUTH_OPEN_BROWSER=true` only for trusted local desktop sessions where the server may open the browser itself.
 
 See [EXTERNAL_AUTH.md](EXTERNAL_AUTH.md) for endpoint details, device flow, GitHub App installation tokens, and provider extension.
+
+## Agent / Client Integration
+
+`local-llm-provider` exposes an Agent Host Adapter for desktop/web clients (for example `meta-note`). The server runs the agent; the client owns HITL UI, browser-open confirmation, and decision submission.
+
+### Auth
+
+- All `/v1/*` endpoints require `Authorization: Bearer <ADMIN_TOKEN>`.
+- `/auth/{provider}/callback`, `/auth/{provider}/device`, and `/auth/{provider}/device/poll` are public.
+- Other `/auth/*` endpoints require the same admin token.
+- Local single-user clients should keep the token in OS secure storage and inject it from a trusted backend/main process. Renderer code must not hold or log the token.
+
+### Agent API
+
+| Method | Path | Purpose |
+|---|---|---|
+| POST | `/v1/agents/runs` | Create and execute an agent run |
+| GET | `/v1/agents/runs/{run_id}` | Query run status and pending action |
+| POST | `/v1/agents/runs/{run_id}/decisions` | Submit a HITL decision |
+| GET | `/v1/agents/sessions/{session_id}/status` | Query latest run status for a session |
+
+Create run request:
+
+```json
+{
+  "query": "user task",
+  "session_id": "optional-session-id",
+  "start_agent": "qa",
+  "context": {}
+}
+```
+
+Decision request:
+
+```json
+{
+  "session_id": "session-id",
+  "pending_id": "pending-id",
+  "decision": "approve|reject|authorization_completed|cancel",
+  "feedback": "optional",
+  "data": {}
+}
+```
+
+### HITL Flow
+
+When a run returns `status=waiting_human`, inspect `pending`:
+
+- `tool_approval`: show tool/task/arguments/safety. Submit `approve` or `reject` with the same `session_id` and `pending_id`.
+- `mcp_auth_required`: show provider/scopes and `authorize_url`. Open the URL only after user confirmation and URL validation. After the user completes browser authorization, submit `authorization_completed`. The server verifies provider credentials are connected before replaying the original tool call.
+
+Rules:
+
+- Use `pending_id` as the decision key. Do not use OAuth `state` as the pending key.
+- Repeated decisions for the same `pending_id` are idempotent; do not retry tool execution blindly on `409`.
+- Validate `authorize_url` before opening: `https` only, no embedded credentials, no `javascript/file/data` URLs, and domain allowlist/confirmation.
+- Browser opening is disabled on the server by default; clients should handle it.
+
+### OAuth Status
+
+```http
+GET /auth/{provider}/status
+Authorization: Bearer <ADMIN_TOKEN>
+```
+
+Returns auth metadata such as `connected`, `expired`, or `missing` without exposing access tokens.
 
 ## Voice ASR (VibeVoice) Integration
 
