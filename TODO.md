@@ -9,3 +9,11 @@
 - [ ] [Harden remote client auth for Agent APIs] — 远程部署不依赖长期 ADMIN_TOKEN；引入可撤销、限权的 client credential 方案，并文档化 `/v1` 与 `/auth/*` 边界。
 - [ ] [Finalize OAuth callback deployment model] — 明确本地 localhost / 远程 HTTPS callback / 客户端接收 code 三种模式的支持边界；客户端接收 code 模式需重设计 PKCE state/verifier 持有。
 - [ ] [Remove or isolate deprecated agent_controller] — 清理未注册的旧 `/agents/*` controller 或明确隔离，避免与正式 `/v1/agents/*` Host Adapter 混淆。
+
+## Client Execution（本地执行）
+
+- [ ] [Expose client-execution requests in Host API] — 将 `NEEDS_CLIENT_EXECUTION/WAITING_CLIENT` 纳入正式 `/v1/agents/*` 契约：run/status 返回结构化 `pending_client_execution`（含 `execution_id/pending_id`、`session_id/run_id`、tool、arguments、context）。
+- [ ] [Add client execution result endpoint] — 新增受保护的客户端执行结果提交接口（按 `run_id/session_id/execution_id` 定位），支持 success/error/data，并做幂等与状态校验。
+- [ ] [Unify HITL and client-execution pending model] — 明确 `waiting_human` 与 `waiting_client` 的状态机、互斥关系、超时/取消/重试规则；避免仅用 `pending_human_tool` 表达所有阻塞。
+- [ ] [Define local tool execution security boundary] — 限制客户端可执行的工具范围与参数来源；结果回传需绑定原始执行请求，防止伪造/重放/跨会话注入。
+- [ ] [Add tests for client execution loop] — 覆盖执行请求生成、结果回传恢复、重复提交幂等、错误结果处理、跨 session/run 拒绝。
