@@ -17,3 +17,11 @@
 - [ ] [Unify HITL and client-execution pending model] — 明确 `waiting_human` 与 `waiting_client` 的状态机、互斥关系、超时/取消/重试规则；避免仅用 `pending_human_tool` 表达所有阻塞。
 - [ ] [Define local tool execution security boundary] — 限制客户端可执行的工具范围与参数来源；结果回传需绑定原始执行请求，防止伪造/重放/跨会话注入。
 - [ ] [Add tests for client execution loop] — 覆盖执行请求生成、结果回传恢复、重复提交幂等、错误结果处理、跨 session/run 拒绝。
+
+## 执行位置分离
+
+- [ ] [Define execution location policy] — 明确每类 action 的执行位置（server/client）；本地文件系统、目录检查、本地进程/应用、桌面自动化等必须标记为 `client_only`，服务端不得直接执行。
+- [ ] [Route local actions to client execution] — 规划/路由/工具选择对 `client_only` 动作返回 `NEEDS_CLIENT_EXECUTION`（或等价契约），而不是在服务端 fallback 到本地文件/命令实现。
+- [ ] [Add client capability advertisement] — 客户端在 run/context 中声明可执行能力（filesystem/shell/app-specific），服务端按能力与权限决策是否下发执行请求。
+- [ ] [Audit existing tools for locality leaks] — 审计现有 tool/MCP/RAG/skill 路径，确保无“用户本机文件操作在服务端执行”的隐式行为；补测试。
+
