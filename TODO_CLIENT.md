@@ -1,6 +1,6 @@
 # TODO_CLIENT — 客户端 Agent/HITL 对接任务清单
 
-> 状态：M0 服务端基线已完成（commit `94bb988`）。本文档面向 `meta-note` 或其他 Host 客户端，说明当前可对接的契约、客户端必须完成的任务、以及服务端尚未冻结的部分。
+> 状态：M0 服务端基线已可用。本文档面向 `meta-note` 或其他 Host 客户端，说明当前可对接的契约与客户端必须完成的任务。
 
 ## 1. 当前结论
 
@@ -8,6 +8,7 @@
 - 服务端已提供正式 `/v1/agents/*` Host Adapter，不再使用旧的未注册 `/agents/*` controller。
 - 服务端默认**不会**自动打开浏览器（`LLP_AUTH_OPEN_BROWSER=false`）。客户端必须根据 `pending.authorize_url` 自行处理授权跳转。
 - 统一 HITL 模型：`status=waiting_human` + `pending` payload，通过 `kind/action` 区分 `tool_approval` 和 `mcp_auth_required`。
+- 服务端待办（M1 契约冻结等）见 `TODO.md`；客户端实现时需对未冻结字段做防御性处理。
 
 ## 2. 服务端当前可用契约（M0）
 
@@ -99,7 +100,7 @@
 | `redirect_uri` | OAuth 回调地址 |
 | `state` | OAuth state，**不是** pending 管理主键 |
 
-M1 待补字段：`expires_at`、`resume_strategy`、`status`、更严格的 `task/arguments` 语义、完整错误码/状态机。
+未冻结字段（服务端后续补齐）：`expires_at`、`resume_strategy`、`status`、更严格的 `task/arguments` 语义、完整错误码/状态机。
 
 ### 2.3 Auth API 边界
 
@@ -176,7 +177,7 @@ Authorization: Bearer <ADMIN_TOKEN>
 
 - [ ] **C4. 取消与过期体验**
   - 用户取消授权时提交 `decision=cancel` 或按产品约定的取消流程。
-  - 遇到授权过期/失效时提示重新发起；由于服务端 M1 尚未提供完整 `expires_at`，客户端需以状态查询和错误提示防御。
+  - 遇到授权过期/失效时提示重新发起；服务端尚未提供完整 `expires_at` 时，客户端需以状态查询和错误提示防御。
   - 验收：取消、过期、失败都能回到可理解状态。
 
 ### D. 安全与可观测性
@@ -223,11 +224,3 @@ Authorization: Bearer <ADMIN_TOKEN>
 - [ ] 重复决策不会导致工具重复执行。
 - [ ] `authorization_completed` 前后能正确处理“未授权”错误。
 - [ ] 敏感凭证不进入日志、UI、崩溃报告。
-
-## 6. 服务端已知缺口（客户端需防御）
-
-- M1 未完全冻结：pending 缺 `expires_at/resume_strategy/status` 生命周期字段。
-- `task/arguments` 可能仍含描述性占位，客户端应展示但不要假设它是完美 schema。
-- 当前 run 为同步执行返回；长任务可能需要客户端超时/加载策略，后续服务端可能补事件流。
-- 远程部署仍使用 ADMIN_TOKEN 模型；正式远程部署前需要可撤销、限权 client credential。
-- OAuth 回调远程部署模型仍需按部署方式确认：本地 localhost 优先；远程需 HTTPS 可达 callback；客户端接收 code 模式暂不支持。
