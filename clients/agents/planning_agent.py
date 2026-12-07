@@ -8,10 +8,11 @@ class PlanningAgent(BaseAgent):
 3. Create an execution plan with dependencies.
 4. **IMPORTANT**: Prioritize using capabilities from "Available Skills" and "Available Tools" lists. Only suggest using 'skill-creator' if existing capabilities cannot cover the requirements.
 5. If existing skills can complete the task through combination or multiple calls, do not create redundant new skills.
+6. Local user-machine actions (create/check local files or directories, local shell/process/app/desktop operations) are client_only and must never be executed on server. For such tasks set agent_type to "mcp", provide tool_name/description, and include "execution_location": "client".
 
 Output JSON format:
 {
-    "plan": [{"task_id": "T1", "description": "...", "agent_type": "...", "tool_name": "...", "dependencies": []}],
+    "plan": [{"task_id": "T1", "description": "...", "agent_type": "...", "tool_name": "...", "execution_location": "server|client", "dependencies": []}],
     "reasoning": "Rationale for selecting these steps and tools",
     "completed": false,
     "final_answer": "Final answer if the task is finished"
@@ -48,8 +49,13 @@ Output JSON format:
         from skills import registry
         skills = [f"- {s.name}: {s.description}" for s in registry.list_skills()]
         mcp = context.get("available_mcp_tools", [])
-        
-        return f"Available Skills:\n{chr(10).join(skills)}\nAvailable Tools: {', '.join(mcp)}"
+        client_caps = context.get("client_capabilities", [])
+
+        return (
+            f"Available Skills:\n{chr(10).join(skills)}\n"
+            f"Available Server Tools: {', '.join(mcp)}\n"
+            f"Client Capabilities: {', '.join(client_caps)}"
+        )
 
     def _handle_response(self, llm_res: Dict[str, str], context: Dict[str, Any]) -> AgentResult:
         plan_data = self._parse_json_response(llm_res["response"])

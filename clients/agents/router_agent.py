@@ -1,5 +1,6 @@
 from typing import Any, Dict
 from .agent_base import BaseAgent, AgentResult, AgentStatus
+from .execution_policy import build_client_execution_payload, is_client_only_task
 
 
 class RouterAgent(BaseAgent):
@@ -11,35 +12,27 @@ class RouterAgent(BaseAgent):
         stream_callback=None,
     ) -> AgentResult:
         if not isinstance(input_data, dict):
-            return AgentResult(
-                status=AgentStatus.FAILURE,
-                data=None,
-                message="路由失败：输入数据格式错误",
-            )
-
+            return AgentResult(AgentStatus.FAILURE, None, "路由失败：输入数据格式错误")
         task = input_data
-        agent_type = task.get("agent_type", "").lower()
         context["current_task"] = task
-        if agent_type == "llm":
-            next_agent = "task_llm"
-        elif agent_type == "rag":
-            next_agent = "task_rag"
-        elif agent_type == "mcp":
-            next_agent = "task_mcp"
-        else:
-            return AgentResult(
-                status=AgentStatus.FAILURE,
-                data=None,
-                message=f"路由失败：未知的agent类型 '{agent_type}'",
-            )
+        if is_client_only_task(task, context):
+            return self._client_execution(task, context)
+        next_agent = self._resolve_agent(str(task.get("agent_type", "")).lower())
+        if not next_agent:
+            return AgentResult(AgentStatus.FAILURE, None, f"路由失败：未知的agent类型 '{task.get('agent_type', '')}'")
+        self.logger.info(f"Routing to {next_agent} for task: {task.get('description', 'unknown')}")
+        return AgentResult(AgentStatus.SUCCESS, task, f"路由到 {next_agent}", next_agent=next_agent)
 
-        self.logger.info(
-            f"Routing to {next_agent} for task: {task.get('description', 'unknown')}"
-        )
+    @staticmethod
+    def _resolve_agent(agent_type: str) -> str:
+        mapping = {"llm": "task_llm", "rag": "task_rag", "mcp": "task_mcp"}
+        return mapping.get(agent_type, "")
 
+    def _client_execution(self, task: Dict[str, Any], context: Dict[str, Any]) -> AgentResult:
+        payload = build_client_execution_payload(task, context)
         return AgentResult(
-            status=AgentStatus.SUCCESS,
-            data=task,
-            message=f"路由到 {next_agent}",
-            next_agent=next_agent,
+            status=AgentStatus.NEEDS_CLIENT_EXECUTION,
+            data=payload,
+            message="Client execution required for local action",
+            next_agent="planning",
         )

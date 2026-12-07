@@ -1,0 +1,105 @@
+from typing import Any, Dict
+
+CLIENT_ONLY_TOOLS = {
+    "filesystem",
+    "local_fs",
+    "file_system",
+    "shell",
+    "terminal",
+    "desktop",
+    "create_file",
+    "write_file",
+    "read_file",
+    "list_dir",
+    "check_dir",
+}
+
+LOCAL_RESOURCE_HINTS = (
+    "local_file",
+    "filesystem",
+    "file_system",
+    "directory",
+    "folder",
+    "path",
+    "desktop",
+    "shell",
+    "terminal",
+    "local_process",
+    "文件",
+    "目录",
+    "文件夹",
+    "路径",
+    "本地",
+    "桌面",
+)
+
+LOCAL_ACTION_HINTS = (
+    "create",
+    "check",
+    "list",
+    "read",
+    "write",
+    "open",
+    "delete",
+    "exists",
+    "run",
+    "执行",
+    "创建",
+    "检查",
+    "查看",
+    "列出",
+    "读取",
+    "写入",
+    "删除",
+    "打开",
+    "是否存在",
+)
+
+
+def is_client_only_task(task: Dict[str, Any], context: Dict[str, Any]) -> bool:
+    if not isinstance(task, dict):
+        return False
+    if str(task.get("execution_location") or "").lower() == "client":
+        return True
+    tool = str(task.get("tool_name") or "").lower()
+    if tool in CLIENT_ONLY_TOOLS:
+        return True
+    return _matches_local_action(task, context)
+
+
+def _matches_local_action(task: Dict[str, Any], context: Dict[str, Any]) -> bool:
+    text = _task_text(task)
+    if not _has_hint(text, LOCAL_RESOURCE_HINTS) or not _has_hint(text, LOCAL_ACTION_HINTS):
+        return False
+    return _has_no_server_capability(task, context)
+
+
+def _task_text(task: Dict[str, Any]) -> str:
+    return " ".join(
+        [str(task.get("description") or ""), str(task.get("tool_name") or ""), str(task.get("agent_type") or "")]
+    ).lower()
+
+
+def _has_hint(text: str, hints: tuple[str, ...]) -> bool:
+    return any(hint in text for hint in hints)
+
+
+def _has_no_server_capability(task: Dict[str, Any], context: Dict[str, Any]) -> bool:
+    tool = str(task.get("tool_name") or "")
+    available = set(context.get("available_mcp_tools") or [])
+    if tool and tool in available:
+        return False
+    return True
+
+
+def build_client_execution_payload(task: Dict[str, Any], context: Dict[str, Any]) -> Dict[str, Any]:
+    return {
+        "kind": "client_execution_required",
+        "action": "client_execution_required",
+        "tool": str(task.get("tool_name") or "local_action"),
+        "task": str(task.get("description") or ""),
+        "arguments": task.get("arguments") or {"description": str(task.get("description") or "")},
+        "execution_location": "client",
+        "client_capabilities": list(context.get("client_capabilities") or []),
+        "original_query": str(context.get("original_query") or ""),
+    }

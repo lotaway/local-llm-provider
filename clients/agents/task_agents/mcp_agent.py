@@ -6,6 +6,7 @@ from infrastructure.external_auth.audit import emit
 from utils.mcp_protocol import MCPAuthRequiredError
 from schemas.evolution_trace import ToolCallTrace
 from schemas.permission import PermissionNames
+from ..execution_policy import build_client_execution_payload, is_client_only_task
 
 class MCPTaskAgent(BaseAgent):
     def __init__(self, llm_model, name: str = None):
@@ -37,7 +38,6 @@ class MCPTaskAgent(BaseAgent):
         private_context: Optional[Dict[str, Any]] = None,
         stream_callback=None,
     ) -> AgentResult:
-        # Check if resuming from client execution
         if context.get("last_client_execution"):
             last_exec = context.pop("last_client_execution")
             status = AgentStatus.SUCCESS if last_exec["success"] else AgentStatus.FAILURE
@@ -46,12 +46,12 @@ class MCPTaskAgent(BaseAgent):
         task = input_data if isinstance(input_data, dict) else {}
         name = task.get("tool_name", "")
         desc = task.get("description", "")
-        
         if not name:
             return AgentResult(AgentStatus.FAILURE, None, "No tool name specified")
-
+        if is_client_only_task(task, context):
+            return self._client_execution(task, context)
         if name not in self.tools:
-            return self._handle_missing_tool(name, desc, context)
+            return self._handle_missing_tool(name, desc, context, task)
 
         perm_error = self._check_permissions(name, desc, context)
         if perm_error:
@@ -59,13 +59,23 @@ class MCPTaskAgent(BaseAgent):
 
         return await self._invoke_tool(name, desc, context)
 
-    def _handle_missing_tool(self, name, desc, context) -> AgentResult:
-        available = self.get_available_tools()
+    def _handle_missing_tool(self, name, desc, context, task: Dict[str, Any] = None) -> AgentResult:
+        payload = build_client_execution_payload(task or {"tool_name": name, "description": desc}, context)
+        payload["backend_available"] = self.get_available_tools()
         return AgentResult(
             status=AgentStatus.NEEDS_CLIENT_EXECUTION,
-            data={"tool_name": name, "arguments": {"description": desc}, "backend_available": available},
+            data=payload,
             message=f"Tool {name} not found in backend. Requesting client execution.",
-            next_agent=self.name # Come back to this agent after client execution
+            next_agent=self.name,
+        )
+
+    def _client_execution(self, task: Dict[str, Any], context: Dict[str, Any]) -> AgentResult:
+        payload = build_client_execution_payload(task, context)
+        return AgentResult(
+            status=AgentStatus.NEEDS_CLIENT_EXECUTION,
+            data=payload,
+            message="Client execution required for local action",
+            next_agent=self.name,
         )
 
     def _check_permissions(self, name, desc, context) -> Optional[AgentResult]:
@@ -172,14 +182,3 @@ class MCPTaskAgent(BaseAgent):
         if asyncio.iscoroutinefunction(callable_obj):
             return await callable_obj(query=query, task=desc, context=context)
         return await asyncio.to_thread(callable_obj, query=query, task=desc, context=context)
-
-    def _read_file_tool(self, query: str, task: str, context: Dict[str, Any]) -> str:
-        file_map = context.get("file_map", {})
-        target = next((fid for fid in file_map if fid in task), None)
-        
-        if not target:
-            return "Error: Document ID not found in task description"
-            
-        path = file_map[target]["path"]
-        with open(path, "r", encoding="utf-8") as f:
-            return f.read()

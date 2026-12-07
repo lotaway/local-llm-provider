@@ -10,6 +10,11 @@ class CapabilityKind(Enum):
     MCP = "MCP"
 
 
+class ExecutionLocation(Enum):
+    SERVER = "server"
+    CLIENT = "client"
+
+
 @dataclass
 class Capability:
     id: str
@@ -24,6 +29,7 @@ class Capability:
     latency_hint: Optional[str] = None
     when_to_use: Optional[str] = None
     requires_approval: bool = False
+    execution_location: str = ExecutionLocation.SERVER.value
 
     def to_dict(self) -> Dict[str, Any]:
         return {
@@ -39,4 +45,5 @@ class Capability:
             "latency_hint": self.latency_hint,
             "when_to_use": self.when_to_use,
             "requires_approval": self.requires_approval,
+            "execution_location": self.execution_location,
         }

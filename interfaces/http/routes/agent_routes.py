@@ -19,6 +19,7 @@ class RunRequest(BaseModel):
     session_id: str = ""
     start_agent: str = "qa"
     context: Dict[str, Any] = Field(default_factory=dict)
+    client_capabilities: list[str] = Field(default_factory=list)
 
 
 class DecisionRequest(BaseModel):
@@ -27,6 +28,14 @@ class DecisionRequest(BaseModel):
     decision: str
     feedback: str = ""
     data: Any = None
+
+
+class ClientExecutionResultRequest(BaseModel):
+    session_id: str = ""
+    execution_id: str = ""
+    success: bool = True
+    data: Any = None
+    error: str = ""
 
 
 class AgentRunManager:
@@ -59,7 +68,10 @@ class AgentRunManager:
         run_id = str(uuid.uuid4())
         runtime = self.create_runtime(session_id)
         query = req.query if req.query is not None else (req.messages or "")
-        state = await runtime.execute(query, start_agent=req.start_agent, initial_context=req.context)
+        context = dict(req.context or {})
+        if req.client_capabilities:
+            context["client_capabilities"] = list(req.client_capabilities)
+        state = await runtime.execute(query, start_agent=req.start_agent, initial_context=context)
         record = self._record(run_id, session_id, runtime, state)
         self.runs[run_id] = record
         self.session_latest[session_id] = run_id
@@ -70,15 +82,28 @@ class AgentRunManager:
 
     def _response(self, record: Dict[str, Any]) -> Dict[str, Any]:
         state = record["runtime"].get_state()
-        pending = state.context.get("pending_human_tool")
+        pending_human = self._with_ids(state.context.get("pending_human_tool"), record)
+        pending_client = self._with_ids(state.context.get("pending_client_execution"), record)
+        pending = pending_human or pending_client
         return {
             "run_id": record["run_id"],
             "session_id": record["session_id"],
             "status": state.status.value,
             "current_agent": state.current_agent,
             "pending": pending,
+            "pending_human": pending_human,
+            "pending_client_execution": pending_client,
             "state": state.to_dict(),
         }
+
+    @staticmethod
+    def _with_ids(pending: Optional[Dict[str, Any]], record: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+        if not isinstance(pending, dict):
+            return pending
+        enriched = dict(pending)
+        enriched.setdefault("session_id", record["session_id"])
+        enriched.setdefault("run_id", record["run_id"])
+        return enriched
 
     def get_run(self, run_id: str) -> Dict[str, Any]:
         record = self.runs.get(run_id)
@@ -103,6 +128,26 @@ class AgentRunManager:
                 approved=req.decision in {"approve", "authorization_completed"},
                 feedback=req.feedback, data=req.data,
                 decision=req.decision, pending_id=req.pending_id,
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        return self._response(record)
+
+    async def submit_client_result(self, run_id: str, req: ClientExecutionResultRequest) -> Dict[str, Any]:
+        record = self.runs.get(run_id)
+        if not record:
+            raise HTTPException(status_code=404, detail="Run not found")
+        self._assert_session(record, req.session_id)
+        runtime: AgentRuntime = record["runtime"]
+        try:
+            await runtime.handle_client_result(
+                result_data=req.data,
+                success=req.success,
+                error=req.error,
+                execution_id=req.execution_id,
+                session_id=req.session_id,
             )
         except ValueError as exc:
             raise HTTPException(status_code=409, detail=str(exc)) from exc
@@ -136,6 +181,11 @@ async def get_run(run_id: str):
 @router.post("/runs/{run_id}/decisions")
 async def decide_run(run_id: str, req: DecisionRequest):
     return await get_manager().decide(run_id, req)
+
+
+@router.post("/runs/{run_id}/client-results")
+async def submit_client_result(run_id: str, req: ClientExecutionResultRequest):
+    return await get_manager().submit_client_result(run_id, req)
 
 
 @router.get("/sessions/{session_id}/status")

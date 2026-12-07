@@ -100,12 +100,14 @@ class AgentRuntime:
         result = await agent.execute(
             current_input, self.state.context, private, stream_callback
         )
-        
+
         if result.private_data:
             self.state.private_contexts.setdefault(agent.name, {}).update(result.private_data)
-            
+
         if result.status == AgentStatus.NEEDS_HUMAN:
             self.state.context["pending_human_tool"] = self._pending_payload(agent.name, result)
+        if result.status == AgentStatus.NEEDS_CLIENT_EXECUTION:
+            self.state.context["pending_client_execution"] = self._client_pending_payload(agent.name, result)
         self.state.add_to_history(agent.name, result)
         self._notify_trace_collector(agent.name, current_input, result)
         return result
@@ -129,6 +131,27 @@ class AgentRuntime:
             "kind": data.get("kind") or data.get("action") or "tool_approval",
         }
         for key in ("action", "provider", "resource_metadata", "safety", "scopes", "authorize_url", "state", "redirect_uri"):
+            if key in data and data.get(key) not in (None, ""):
+                payload[key] = data[key]
+        return payload
+
+    def _client_pending_payload(self, name, result) -> Dict[str, Any]:
+        data = result.data if isinstance(result.data, dict) else {}
+        pending_id = str(uuid.uuid4())
+        payload = {
+            "pending_id": pending_id,
+            "execution_id": pending_id,
+            "agent": name,
+            "tool": data.get("tool") or data.get("tool_name") or "",
+            "task": data.get("task") or data.get("description") or "",
+            "arguments": data.get("arguments") or {"description": data.get("description", "")},
+            "original_query": self.state.context.get("original_query", ""),
+            "kind": data.get("kind") or "client_execution_required",
+            "action": data.get("action") or "client_execution_required",
+            "execution_location": "client",
+            "client_capabilities": list(self.state.context.get("client_capabilities") or []),
+        }
+        for key in ("backend_available", "reason"):
             if key in data and data.get(key) not in (None, ""):
                 payload[key] = data[key]
         return payload
@@ -309,12 +332,43 @@ class AgentRuntime:
             return data
         return self.state.history[-1]["data"] if self.state.history else None
 
-    async def handle_client_result(self, result_data: Any, success: bool = True, error: str = "") -> RuntimeState:
+    async def handle_client_result(
+        self,
+        result_data: Any,
+        success: bool = True,
+        error: str = "",
+        execution_id: str = "",
+        session_id: str = "",
+    ) -> RuntimeState:
+        pending = self.state.context.get("pending_client_execution", {})
+        exec_id = str(execution_id or pending.get("execution_id") or pending.get("pending_id") or "")
+        if self._is_duplicate_client_result(exec_id, pending):
+            return self.state
         if self.state.status != RuntimeStatus.WAITING_CLIENT:
             raise Exception("Agent is not waiting for client execution result")
-        self.state.context["last_client_execution"] = {
-            "success": success, "data": result_data, "error": error, "timestamp": time.time()
-        }
+        self._assert_client_execution(execution_id, session_id, pending)
+        self._store_client_result(exec_id, result_data, success, error)
         current_input = result_data if success else f"Error from client: {error}"
         self.state.status = RuntimeStatus.RUNNING
         return await self._run_loop(current_input)
+
+    def _is_duplicate_client_result(self, exec_id: str, pending: Dict[str, Any]) -> bool:
+        decided = self.state.context.setdefault("decided_client_execution_ids", {})
+        return bool(exec_id and exec_id in decided and str(pending.get("execution_id") or "") != exec_id)
+
+    def _store_client_result(self, exec_id: str, result_data: Any, success: bool, error: str) -> None:
+        decided = self.state.context.setdefault("decided_client_execution_ids", {})
+        self.state.context["last_client_execution"] = {
+            "success": success, "data": result_data, "error": error, "timestamp": time.time(), "execution_id": exec_id,
+        }
+        if exec_id:
+            decided[exec_id] = {"success": success, "at": time.time()}
+        self.state.context.pop("pending_client_execution", None)
+
+    def _assert_client_execution(self, execution_id: str, session_id: str, pending: Dict[str, Any]) -> None:
+        current = str(pending.get("execution_id") or pending.get("pending_id") or "")
+        if execution_id and current and execution_id != current:
+            raise ValueError("execution_id does not match current pending client execution")
+        expected_session = str(self.session_id or "")
+        if session_id and expected_session and session_id != expected_session:
+            raise ValueError("session_id does not match runtime session")
