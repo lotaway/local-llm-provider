@@ -136,3 +136,29 @@ def test_mcp_agent_does_not_execute_local_action_on_server():
     result = asyncio.get_event_loop().run_until_complete(run())
     assert result.status == AgentStatus.NEEDS_CLIENT_EXECUTION
     assert result.data["execution_location"] == "client"
+
+def test_mcp_agent_uses_structured_arguments_from_task():
+    from clients.agents.task_agents.mcp_agent import MCPTaskAgent
+
+    async def run():
+        agent = MCPTaskAgent(None, "task_mcp")
+        seen = {}
+
+        async def tool(query, task, context):
+            seen["task"] = task
+            seen["arguments"] = context.get("tool_arguments")
+            return {"ok": True}
+
+        agent.register_tool("echo", tool)
+        result = await agent.execute(
+            {"tool_name": "echo", "description": "human readable", "arguments": {"value": 1}},
+            {"available_mcp_tools": ["echo"], "original_query": "q"},
+            {},
+        )
+        return result, seen
+
+    result, seen = asyncio.get_event_loop().run_until_complete(run())
+    assert result.status == AgentStatus.SUCCESS
+    assert seen["task"] == "human readable"
+    assert seen["arguments"] == {"value": 1}
+

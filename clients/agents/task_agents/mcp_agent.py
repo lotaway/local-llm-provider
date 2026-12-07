@@ -52,6 +52,7 @@ class MCPTaskAgent(BaseAgent):
             return self._client_execution(task, context)
         if name not in self.tools:
             return self._handle_missing_tool(name, desc, context, task)
+        self._apply_tool_arguments(task, context, desc)
 
         perm_error = self._check_permissions(name, desc, context)
         if perm_error:
@@ -68,6 +69,14 @@ class MCPTaskAgent(BaseAgent):
             message=f"Tool {name} not found in backend. Requesting client execution.",
             next_agent=self.name,
         )
+
+    @staticmethod
+    def _apply_tool_arguments(task: Dict[str, Any], context: Dict[str, Any], desc: str) -> None:
+        arguments = task.get("arguments")
+        if isinstance(arguments, dict):
+            context["tool_arguments"] = arguments
+            return
+        context.setdefault("tool_arguments", {"description": desc})
 
     def _client_execution(self, task: Dict[str, Any], context: Dict[str, Any]) -> AgentResult:
         payload = build_client_execution_payload(task, context)
@@ -161,13 +170,14 @@ class MCPTaskAgent(BaseAgent):
     async def _invoke_tool(self, name, desc, context) -> AgentResult:
         tool_info = self.tools[name]
         start_time = time.time()
-        
+
         try:
+            args = context.get("tool_arguments") or {"description": desc}
             obs = await self._call_tool_callable(tool_info["callable"], name, desc, context)
             latency = (time.time() - start_time) * 1000
-            
-            trace = ToolCallTrace(tool_name=name, arguments={"description": desc}, raw_observation=obs, latency_ms=latency)
-            
+
+            trace = ToolCallTrace(tool_name=name, arguments=args, raw_observation=obs, latency_ms=latency)
+
             context["last_agent_type"] = "mcp"
             context.setdefault("skills_used", []).append(f"mcp:{name}")
 
