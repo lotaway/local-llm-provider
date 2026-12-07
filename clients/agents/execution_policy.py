@@ -92,6 +92,22 @@ def _has_no_server_capability(task: Dict[str, Any], context: Dict[str, Any]) -> 
     return True
 
 
+def required_client_capability(task: Dict[str, Any]) -> str:
+    text = _task_text(task)
+    if _has_hint(text, ("shell", "terminal", "process", "command", "命令", "终端", "进程")):
+        return "shell"
+    if _has_hint(text, ("desktop", "app", "应用", "窗口", "桌面")):
+        return "desktop"
+    return "filesystem"
+
+
+def client_capability_allowed(task: Dict[str, Any], context: Dict[str, Any]) -> bool:
+    declared = list(context.get("client_capabilities") or [])
+    if not declared:
+        return True
+    return required_client_capability(task) in set(str(x) for x in declared)
+
+
 def build_client_execution_payload(task: Dict[str, Any], context: Dict[str, Any]) -> Dict[str, Any]:
     return {
         "kind": "client_execution_required",
@@ -100,6 +116,7 @@ def build_client_execution_payload(task: Dict[str, Any], context: Dict[str, Any]
         "task": str(task.get("description") or ""),
         "arguments": task.get("arguments") or {"description": str(task.get("description") or "")},
         "execution_location": "client",
+        "required_capability": required_client_capability(task),
         "client_capabilities": list(context.get("client_capabilities") or []),
         "original_query": str(context.get("original_query") or ""),
     }

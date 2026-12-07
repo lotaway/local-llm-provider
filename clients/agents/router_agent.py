@@ -1,6 +1,11 @@
 from typing import Any, Dict
 from .agent_base import BaseAgent, AgentResult, AgentStatus
-from .execution_policy import build_client_execution_payload, is_client_only_task
+from .execution_policy import (
+    build_client_execution_payload,
+    client_capability_allowed,
+    is_client_only_task,
+    required_client_capability,
+)
 
 
 class RouterAgent(BaseAgent):
@@ -29,6 +34,9 @@ class RouterAgent(BaseAgent):
         return mapping.get(agent_type, "")
 
     def _client_execution(self, task: Dict[str, Any], context: Dict[str, Any]) -> AgentResult:
+        if not client_capability_allowed(task, context):
+            required = required_client_capability(task)
+            return AgentResult(AgentStatus.FAILURE, None, f"Client capability not declared: {required}")
         payload = build_client_execution_payload(task, context)
         return AgentResult(
             status=AgentStatus.NEEDS_CLIENT_EXECUTION,
