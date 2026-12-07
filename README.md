@@ -168,6 +168,7 @@ See [EXTERNAL_AUTH.md](EXTERNAL_AUTH.md) for endpoint details, device flow, GitH
 | POST | `/v1/agents/runs` | Create and execute an agent run |
 | GET | `/v1/agents/runs/{run_id}` | Query run status and pending action |
 | POST | `/v1/agents/runs/{run_id}/decisions` | Submit a HITL decision |
+| POST | `/v1/agents/runs/{run_id}/client-results` | Submit local client execution result |
 | GET | `/v1/agents/sessions/{session_id}/status` | Query latest run status for a session |
 
 Create run request:
@@ -177,6 +178,7 @@ Create run request:
   "query": "user task",
   "session_id": "optional-session-id",
   "start_agent": "qa",
+  "client_capabilities": ["filesystem", "shell"],
   "context": {}
 }
 ```
@@ -193,6 +195,18 @@ Decision request:
 }
 ```
 
+Client execution result request:
+
+```json
+{
+  "session_id": "session-id",
+  "execution_id": "execution-id",
+  "success": true,
+  "data": {},
+  "error": ""
+}
+```
+
 ### HITL Flow
 
 When a run returns `status=waiting_human`, inspect `pending`:
@@ -206,6 +220,16 @@ Rules:
 - Repeated decisions for the same `pending_id` are idempotent; do not retry tool execution blindly on `409`.
 - Validate `authorize_url` before opening: `https` only, no embedded credentials, no `javascript/file/data` URLs, and domain allowlist/confirmation.
 - Browser opening is disabled on the server by default; clients should handle it.
+
+### Client Execution Flow
+
+When a run returns `status=waiting_client`, inspect `pending_client_execution`:
+
+- Server returns a structured request with `run_id`, `session_id`, `execution_id/pending_id`, `tool`, `arguments`, and `execution_location=client`.
+- The client executes the action locally only if it is within declared `client_capabilities` and user policy allows it.
+- Submit the result to `/v1/agents/runs/{run_id}/client-results` with the same `session_id` and `execution_id`.
+- Result submission is idempotent for the same `execution_id`; mismatched session/execution is rejected.
+- Local user-machine actions (local file/dir create/check, local process/app/desktop operations) are `client_only` and must not be executed by the server.
 
 ### OAuth Status
 

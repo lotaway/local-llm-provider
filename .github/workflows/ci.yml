@@ -83,6 +83,7 @@ jobs:
             tests/test_mcp_loader_auth.py \
             tests/test_mcp_oauth_discovery.py \
             tests/test_agent_host_api.py \
+            tests/test_client_execution.py \
             tests/test_todo_guard.py \
             tests/test_molt_startup.py \
             tests/test_tts_jitter.py \

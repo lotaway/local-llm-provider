@@ -1,0 +1,138 @@
+import asyncio
+
+from clients.agents.agent_base import AgentResult, AgentStatus
+from clients.agents.agent_runtime import AgentRuntime
+from clients.agents.runtime_state import RuntimeStatus
+
+
+class CompleteAgent:
+    name = "qa"
+
+    async def execute(self, *args, **kwargs):
+        return AgentResult(AgentStatus.COMPLETE, "ok")
+
+
+class ClientWaitAgent:
+    name = "task_mcp"
+
+    async def execute(self, *args, **kwargs):
+        return AgentResult(
+            AgentStatus.NEEDS_CLIENT_EXECUTION,
+            {"kind": "client_execution_required", "action": "client_execution_required", "tool": "create_file", "task": "create local file", "arguments": {"path": "demo.txt"}},
+            next_agent="task_mcp",
+        )
+
+
+def _runtime(agent):
+    runtime = AgentRuntime(None, max_iterations=5)
+    runtime.register_agent(agent.name, agent)
+    if agent.name != "qa":
+        runtime.register_agent("qa", CompleteAgent())
+    return runtime
+
+
+def _client(monkeypatch, runtime_factory):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from interfaces.http.routes import agent_routes
+
+    manager = agent_routes.AgentRunManager()
+    monkeypatch.setattr(manager, "create_runtime", runtime_factory)
+    monkeypatch.setattr(agent_routes, "manager", manager)
+    app = FastAPI()
+    app.include_router(agent_routes.router)
+    return TestClient(app), manager
+
+
+def test_run_returns_structured_client_execution_pending(monkeypatch):
+    client, _ = _client(monkeypatch, lambda session_id: _runtime(ClientWaitAgent()))
+    created = client.post("/v1/agents/runs", json={"query": "create file", "session_id": "s1", "start_agent": "task_mcp"}).json()
+    assert created["status"] == "waiting_client"
+    pending = created["pending_client_execution"]
+    assert pending["execution_id"] == pending["pending_id"]
+    assert pending["tool"] == "create_file"
+    assert pending["execution_location"] == "client"
+    assert created["pending"]["execution_id"] == pending["execution_id"]
+
+
+def test_client_result_resumes_and_is_idempotent(monkeypatch):
+    client, _ = _client(monkeypatch, lambda session_id: _runtime(ClientWaitAgent()))
+    created = client.post("/v1/agents/runs", json={"query": "create file", "session_id": "s1", "start_agent": "task_mcp"}).json()
+    execution_id = created["pending_client_execution"]["execution_id"]
+    body = {"session_id": "s1", "execution_id": execution_id, "success": True, "data": {"created": True}}
+    first = client.post(f"/v1/agents/runs/{created['run_id']}/client-results", json=body)
+    second = client.post(f"/v1/agents/runs/{created['run_id']}/client-results", json=body)
+    assert first.status_code == 200
+    assert second.status_code == 200
+    assert first.json()["status"] in {"completed", "running", "waiting_human", "waiting_client"}
+    assert second.json()["status"] == first.json()["status"]
+
+
+def test_client_result_rejects_session_and_execution_mismatch(monkeypatch):
+    client, _ = _client(monkeypatch, lambda session_id: _runtime(ClientWaitAgent()))
+    created = client.post("/v1/agents/runs", json={"query": "create file", "session_id": "s1", "start_agent": "task_mcp"}).json()
+    execution_id = created["pending_client_execution"]["execution_id"]
+    bad_session = client.post(
+        f"/v1/agents/runs/{created['run_id']}/client-results",
+        json={"session_id": "s2", "execution_id": execution_id, "success": True, "data": {}},
+    )
+    bad_exec = client.post(
+        f"/v1/agents/runs/{created['run_id']}/client-results",
+        json={"session_id": "s1", "execution_id": "wrong", "success": True, "data": {}},
+    )
+    assert bad_session.status_code == 409
+    assert bad_exec.status_code == 409
+
+
+def test_client_error_result_resumes_with_failure_path(monkeypatch):
+    client, _ = _client(monkeypatch, lambda session_id: _runtime(ClientWaitAgent()))
+    created = client.post("/v1/agents/runs", json={"query": "create file", "session_id": "s1", "start_agent": "task_mcp"}).json()
+    execution_id = created["pending_client_execution"]["execution_id"]
+    res = client.post(
+        f"/v1/agents/runs/{created['run_id']}/client-results",
+        json={"session_id": "s1", "execution_id": execution_id, "success": False, "error": "permission denied"},
+    )
+    assert res.status_code == 200
+    assert res.json()["status"] != "waiting_client"
+
+
+def test_local_file_action_is_routed_to_client_not_server():
+    from clients.agents.execution_policy import is_client_only_task
+
+    task = {"task_id": "T1", "description": "在本地创建 demo.txt 文件", "agent_type": "mcp", "tool_name": "create_file"}
+    assert is_client_only_task(task, {"available_mcp_tools": []}) is True
+
+
+def test_router_returns_client_execution_for_local_action():
+    from clients.agents.router_agent import RouterAgent
+
+    async def run():
+        agent = RouterAgent(None, "router")
+        result = await agent.execute(
+            {"task_id": "T1", "description": "检查本地目录 /tmp/demo 是否存在", "agent_type": "mcp", "tool_name": "check_directory"},
+            {"available_mcp_tools": []},
+            {},
+        )
+        return result
+
+    result = asyncio.get_event_loop().run_until_complete(run())
+    assert result.status == AgentStatus.NEEDS_CLIENT_EXECUTION
+    assert result.data["execution_location"] == "client"
+
+
+def test_mcp_agent_does_not_execute_local_action_on_server():
+    from clients.agents.task_agents.mcp_agent import MCPTaskAgent
+
+    async def run():
+        agent = MCPTaskAgent(None, "task_mcp")
+        agent.register_tool("create_file", lambda **kwargs: "server-created")
+        result = await agent.execute(
+            {"tool_name": "create_file", "description": "create local file", "execution_location": "client"},
+            {"available_mcp_tools": ["create_file"]},
+            {},
+        )
+        return result
+
+    result = asyncio.get_event_loop().run_until_complete(run())
+    assert result.status == AgentStatus.NEEDS_CLIENT_EXECUTION
+    assert result.data["execution_location"] == "client"

@@ -2,8 +2,8 @@
 
 ## Agent / HITL（服务端）
 
-- [ ] [Freeze Agent/HITL M1 contract] — 固定 Run/Status/Decision/Event JSON 契约（字段、错误码、状态机），补文档/测试。
-- [ ] [Add pending lifecycle fields] — 为 HITL pending 补齐 `expires_at`、`status`、`resume_strategy`，并明确过期/取消/失败语义。
+- [ ] [Freeze Agent/HITL M1 contract] — 固定 Run/Status/Decision/ClientResult/Event JSON 契约（字段、错误码、状态机），补文档/测试。
+- [ ] [Add pending lifecycle fields] — 为 HITL/client-execution pending 补齐 `expires_at`、`status`、`resume_strategy`，并明确过期/取消/失败语义。
 - [ ] [Clarify tool task vs structured arguments] — `task` 仅作人类可读描述，`arguments` 必须为实际传给 MCP tool 的结构化参数；补测试覆盖。
 - [ ] [Support async/streamed agent runs] — 当前 `POST /v1/agents/runs` 为同步执行返回；补充长任务执行模型（事件流/SSE 或异步 run + 轮询约定）。
 - [ ] [Harden remote client auth for Agent APIs] — 远程部署不依赖长期 ADMIN_TOKEN；引入可撤销、限权的 client credential 方案，并文档化 `/v1` 与 `/auth/*` 边界。
@@ -12,16 +12,11 @@
 
 ## Client Execution（本地执行）
 
-- [ ] [Expose client-execution requests in Host API] — 将 `NEEDS_CLIENT_EXECUTION/WAITING_CLIENT` 纳入正式 `/v1/agents/*` 契约：run/status 返回结构化 `pending_client_execution`（含 `execution_id/pending_id`、`session_id/run_id`、tool、arguments、context）。
-- [ ] [Add client execution result endpoint] — 新增受保护的客户端执行结果提交接口（按 `run_id/session_id/execution_id` 定位），支持 success/error/data，并做幂等与状态校验。
-- [ ] [Unify HITL and client-execution pending model] — 明确 `waiting_human` 与 `waiting_client` 的状态机、互斥关系、超时/取消/重试规则；避免仅用 `pending_human_tool` 表达所有阻塞。
-- [ ] [Define local tool execution security boundary] — 限制客户端可执行的工具范围与参数来源；结果回传需绑定原始执行请求，防止伪造/重放/跨会话注入。
-- [ ] [Add tests for client execution loop] — 覆盖执行请求生成、结果回传恢复、重复提交幂等、错误结果处理、跨 session/run 拒绝。
+- [ ] [Complete client-execution pending lifecycle] — 为 `waiting_client` pending 补齐超时/取消/重试/恢复语义，并与 `waiting_human` 的互斥状态机文档化。
+- [ ] [Enforce client execution capability allowlist] — 按客户端声明的 `client_capabilities` 与权限策略限制可下发的本地执行请求；拒绝未声明能力的 client-only 动作。
+- [ ] [Bind client result schema to execution request] — 为执行结果定义结构化 schema（stdout/filesystem/process 等）并校验结果与原始请求类型匹配，防止伪造/重放/跨会话注入。
 
 ## 执行位置分离
 
-- [ ] [Define execution location policy] — 明确每类 action 的执行位置（server/client）；本地文件系统、目录检查、本地进程/应用、桌面自动化等必须标记为 `client_only`，服务端不得直接执行。
-- [ ] [Route local actions to client execution] — 规划/路由/工具选择对 `client_only` 动作返回 `NEEDS_CLIENT_EXECUTION`（或等价契约），而不是在服务端 fallback 到本地文件/命令实现。
-- [ ] [Add client capability advertisement] — 客户端在 run/context 中声明可执行能力（filesystem/shell/app-specific），服务端按能力与权限决策是否下发执行请求。
-- [ ] [Audit existing tools for locality leaks] — 审计现有 tool/MCP/RAG/skill 路径，确保无“用户本机文件操作在服务端执行”的隐式行为；补测试。
-
+- [ ] [Expand execution location policy coverage] — 将规划/路由/工具元数据中的 `execution_location` 覆盖到更多动作类型（桌面自动化、应用控制、本地 shell 子命令），并补充审计测试。
+- [ ] [Audit server-owned local IO boundaries] — 明确 RAG/skill/voice 等服务端自有资源 IO 与用户本机 IO 的边界；为服务端自有 IO 添加显式标注与测试，防止误用到用户本机路径。

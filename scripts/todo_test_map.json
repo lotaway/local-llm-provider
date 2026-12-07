@@ -34,6 +34,7 @@
     "tests/test_mcp_approval_replay.py",
     "tests/test_mcp_loader_auth.py",
     "tests/test_mcp_oauth_discovery.py",
-    "tests/test_agent_host_api.py"
+    "tests/test_agent_host_api.py",
+    "tests/test_client_execution.py"
   ]
 }
