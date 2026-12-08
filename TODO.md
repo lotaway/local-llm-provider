@@ -2,7 +2,6 @@
 
 ## Agent / HITL（服务端）
 
-- [ ] [Freeze Agent/HITL M1 contract] — 固定 Run/Status/Decision/ClientResult/Event JSON 契约（字段、错误码、状态机），补文档/测试。
 - [ ] [Support async/streamed agent runs] — 当前 `POST /v1/agents/runs` 为同步执行返回；补充长任务执行模型（事件流/SSE 或异步 run + 轮询约定）。
 - [ ] [Harden remote client auth for Agent APIs] — 远程部署不依赖长期 ADMIN_TOKEN；引入可撤销、限权的 client credential 方案，并文档化 `/v1` 与 `/auth/*` 边界。
 - [ ] [Finalize OAuth callback deployment model] — 明确本地 localhost / 远程 HTTPS callback / 客户端接收 code 三种模式的支持边界；客户端接收 code 模式需重设计 PKCE state/verifier 持有。

@@ -216,3 +216,12 @@ def test_agent_server_modules_do_not_read_user_local_files():
     assert 'open(path' not in mcp_agent
     assert 'subprocess' not in router
 
+def test_agent_host_m1_contract_shape(monkeypatch):
+    client, _ = _client(monkeypatch, lambda session_id: _runtime(ClientWaitAgent()))
+    created = client.post("/v1/agents/runs", json={"query": "create file", "session_id": "s1", "start_agent": "task_mcp"}).json()
+    for key in ("run_id", "session_id", "status", "current_agent", "pending", "pending_human", "pending_client_execution", "state"):
+        assert key in created
+    pending = created["pending_client_execution"]
+    for key in ("pending_id", "execution_id", "session_id", "run_id", "kind", "action", "tool", "task", "arguments", "execution_location", "status", "expires_at", "resume_strategy"):
+        assert key in pending
+
