@@ -203,3 +203,9 @@ def test_pending_payload_includes_lifecycle_fields(monkeypatch):
     assert "expires_at" in pending
     assert pending["resume_strategy"] == "resume_after_client_result"
 
+def test_desktop_app_action_is_client_only():
+    from clients.agents.execution_policy import is_client_only_task
+
+    task = {"description": "打开本地应用并检查窗口状态", "tool_name": "desktop_app"}
+    assert is_client_only_task(task, {"available_mcp_tools": []}) is True
+

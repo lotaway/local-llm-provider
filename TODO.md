@@ -12,5 +12,4 @@
 
 ## 执行位置分离
 
-- [ ] [Expand execution location policy coverage] — 将规划/路由/工具元数据中的 `execution_location` 覆盖到更多动作类型（桌面自动化、应用控制、本地 shell 子命令），并补充审计测试。
 - [ ] [Audit server-owned local IO boundaries] — 明确 RAG/skill/voice 等服务端自有资源 IO 与用户本机 IO 的边界；为服务端自有 IO 添加显式标注与测试，防止误用到用户本机路径。

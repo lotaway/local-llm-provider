@@ -25,12 +25,16 @@ LOCAL_RESOURCE_HINTS = (
     "shell",
     "terminal",
     "local_process",
+    "localhost_app",
+    "native_app",
     "文件",
     "目录",
     "文件夹",
     "路径",
     "本地",
     "桌面",
+    "应用",
+    "进程",
 )
 
 LOCAL_ACTION_HINTS = (
