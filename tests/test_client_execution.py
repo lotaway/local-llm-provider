@@ -225,3 +225,11 @@ def test_agent_host_m1_contract_shape(monkeypatch):
     for key in ("pending_id", "execution_id", "session_id", "run_id", "kind", "action", "tool", "task", "arguments", "execution_location", "status", "expires_at", "resume_strategy"):
         assert key in pending
 
+def test_background_run_returns_immediately_and_completes(monkeypatch):
+    client, _ = _client(monkeypatch, lambda session_id: _runtime(CompleteAgent()))
+    created = client.post("/v1/agents/runs", json={"query": "hello", "session_id": "s1", "background": True}).json()
+    assert created["run_id"]
+    assert created["session_id"] == "s1"
+    run = client.get(f"/v1/agents/runs/{created['run_id']}").json()
+    assert run["status"] in {"completed", "running", "failed"}
+

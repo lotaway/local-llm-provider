@@ -1,3 +1,4 @@
+import asyncio
 import logging
 import uuid
 from typing import Any, Dict, Optional
@@ -20,6 +21,7 @@ class RunRequest(BaseModel):
     start_agent: str = "qa"
     context: Dict[str, Any] = Field(default_factory=dict)
     client_capabilities: list[str] = Field(default_factory=list)
+    background: bool = False
 
 
 class DecisionRequest(BaseModel):
@@ -71,11 +73,26 @@ class AgentRunManager:
         context = dict(req.context or {})
         if req.client_capabilities:
             context["client_capabilities"] = list(req.client_capabilities)
-        state = await runtime.execute(query, start_agent=req.start_agent, initial_context=context)
-        record = self._record(run_id, session_id, runtime, state)
+        record = self._record(run_id, session_id, runtime, runtime.get_state())
         self.runs[run_id] = record
         self.session_latest[session_id] = run_id
+        if req.background:
+            asyncio.create_task(self._run_background(record, query, req.start_agent, context))
+            return self._response(record)
+        state = await runtime.execute(query, start_agent=req.start_agent, initial_context=context)
+        record["state"] = state
         return self._response(record)
+
+    async def _run_background(self, record: Dict[str, Any], query: Any, start_agent: str, context: Dict[str, Any]) -> None:
+        runtime: AgentRuntime = record["runtime"]
+        try:
+            record["state"] = await runtime.execute(query, start_agent=start_agent, initial_context=context)
+        except Exception as exc:
+            logger.exception("Background agent run failed")
+            state = runtime.get_state()
+            state.status = RuntimeStatus.FAILED
+            state.error_message = str(exc)
+            record["state"] = state
 
     def _record(self, run_id: str, session_id: str, runtime: AgentRuntime, state) -> Dict[str, Any]:
         return {"run_id": run_id, "session_id": session_id, "runtime": runtime, "state": state}

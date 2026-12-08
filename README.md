@@ -179,9 +179,12 @@ Create run request:
   "session_id": "optional-session-id",
   "start_agent": "qa",
   "client_capabilities": ["filesystem", "shell"],
+  "background": false,
   "context": {}
 }
 ```
+
+Set `background=true` for async execution; poll `GET /v1/agents/runs/{run_id}` for status.
 
 Decision request:
 
