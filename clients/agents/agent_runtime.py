@@ -129,6 +129,9 @@ class AgentRuntime:
             "arguments": data.get("arguments", {}),
             "original_query": self.state.context.get("original_query", ""),
             "kind": data.get("kind") or data.get("action") or "tool_approval",
+            "status": "pending",
+            "expires_at": None,
+            "resume_strategy": "resume_after_decision",
         }
         for key in ("action", "provider", "resource_metadata", "safety", "scopes", "authorize_url", "state", "redirect_uri"):
             if key in data and data.get(key) not in (None, ""):
@@ -150,6 +153,9 @@ class AgentRuntime:
             "action": data.get("action") or "client_execution_required",
             "execution_location": "client",
             "client_capabilities": list(self.state.context.get("client_capabilities") or []),
+            "status": "pending",
+            "expires_at": None,
+            "resume_strategy": "resume_after_client_result",
         }
         for key in ("backend_available", "reason", "required_capability"):
             if key in data and data.get(key) not in (None, ""):

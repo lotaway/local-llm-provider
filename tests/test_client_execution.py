@@ -195,3 +195,11 @@ def test_client_result_schema_validation(monkeypatch):
     )
     assert bad.status_code == 400
 
+def test_pending_payload_includes_lifecycle_fields(monkeypatch):
+    client, _ = _client(monkeypatch, lambda session_id: _runtime(ClientWaitAgent()))
+    created = client.post("/v1/agents/runs", json={"query": "create file", "session_id": "s1", "start_agent": "task_mcp"}).json()
+    pending = created["pending_client_execution"]
+    assert pending["status"] == "pending"
+    assert "expires_at" in pending
+    assert pending["resume_strategy"] == "resume_after_client_result"
+
