@@ -6,7 +6,12 @@ from infrastructure.external_auth.audit import emit
 from utils.mcp_protocol import MCPAuthRequiredError
 from schemas.evolution_trace import ToolCallTrace
 from schemas.permission import PermissionNames
-from ..execution_policy import build_client_execution_payload, is_client_only_task
+from ..execution_policy import (
+    build_client_execution_payload,
+    client_capability_allowed,
+    is_client_only_task,
+    required_client_capability,
+)
 
 class MCPTaskAgent(BaseAgent):
     def __init__(self, llm_model, name: str = None):
@@ -79,6 +84,9 @@ class MCPTaskAgent(BaseAgent):
         context.setdefault("tool_arguments", {"description": desc})
 
     def _client_execution(self, task: Dict[str, Any], context: Dict[str, Any]) -> AgentResult:
+        if not client_capability_allowed(task, context):
+            required = required_client_capability(task)
+            return AgentResult(AgentStatus.FAILURE, None, f"Client capability not declared: {required}")
         payload = build_client_execution_payload(task, context)
         return AgentResult(
             status=AgentStatus.NEEDS_CLIENT_EXECUTION,

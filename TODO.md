@@ -12,7 +12,6 @@
 ## Client Execution（本地执行）
 
 - [ ] [Complete client-execution pending lifecycle] — 为 `waiting_client` pending 补齐超时/取消/重试/恢复语义，并与 `waiting_human` 的互斥状态机文档化。
-- [ ] [Enforce client execution capability allowlist] — 按客户端声明的 `client_capabilities` 与权限策略限制可下发的本地执行请求；拒绝未声明能力的 client-only 动作。
 - [ ] [Bind client result schema to execution request] — 为执行结果定义结构化 schema（stdout/filesystem/process 等）并校验结果与原始请求类型匹配，防止伪造/重放/跨会话注入。
 
 ## 执行位置分离

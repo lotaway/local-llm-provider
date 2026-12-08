@@ -162,3 +162,18 @@ def test_mcp_agent_uses_structured_arguments_from_task():
     assert seen["task"] == "human readable"
     assert seen["arguments"] == {"value": 1}
 
+def test_local_action_rejected_when_required_capability_missing():
+    from clients.agents.router_agent import RouterAgent
+
+    async def run():
+        agent = RouterAgent(None, "router")
+        return await agent.execute(
+            {"task_id": "T1", "description": "检查本地目录 /tmp/demo 是否存在", "agent_type": "mcp", "tool_name": "check_directory"},
+            {"available_mcp_tools": [], "client_capabilities": ["shell"]},
+            {},
+        )
+
+    result = asyncio.get_event_loop().run_until_complete(run())
+    assert result.status == AgentStatus.FAILURE
+    assert "filesystem" in (result.message or "")
+
