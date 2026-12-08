@@ -7,7 +7,6 @@
 - [ ] [Support async/streamed agent runs] — 当前 `POST /v1/agents/runs` 为同步执行返回；补充长任务执行模型（事件流/SSE 或异步 run + 轮询约定）。
 - [ ] [Harden remote client auth for Agent APIs] — 远程部署不依赖长期 ADMIN_TOKEN；引入可撤销、限权的 client credential 方案，并文档化 `/v1` 与 `/auth/*` 边界。
 - [ ] [Finalize OAuth callback deployment model] — 明确本地 localhost / 远程 HTTPS callback / 客户端接收 code 三种模式的支持边界；客户端接收 code 模式需重设计 PKCE state/verifier 持有。
-- [ ] [Remove or isolate deprecated agent_controller] — 清理未注册的旧 `/agents/*` controller 或明确隔离，避免与正式 `/v1/agents/*` Host Adapter 混淆。
 
 ## Client Execution（本地执行）
 
