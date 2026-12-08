@@ -68,6 +68,12 @@ connections:
 
 When authorization is required, the agent generates an authorize URL and opens the system browser. After the user completes GitHub authorization, the callback stores the token and the pending MCP tool call can be replayed.
 
+## OAuth Callback Deployment Model
+
+- **Local localhost callback (supported, default):** server exposes `/auth/{provider}/callback` on localhost. Best for local desktop/dev. PKCE state/verifier remain server-side.
+- **Remote HTTPS callback (supported with deployment config):** deploy the same callback endpoint behind HTTPS with a stable public domain and matching provider redirect URI. Requires secure cookie/proxy/TLS hardening at deployment layer.
+- **Client receives code (not supported in M1):** would require moving PKCE verifier/state binding to client-safe handoff and a new exchange contract. Current server-side state store does not support this mode.
+
 ## Credentials
 
 | Variable | Purpose |
