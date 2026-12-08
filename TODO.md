@@ -12,4 +12,3 @@
 
 ## 执行位置分离
 
-- [ ] [Audit server-owned local IO boundaries] — 明确 RAG/skill/voice 等服务端自有资源 IO 与用户本机 IO 的边界；为服务端自有 IO 添加显式标注与测试，防止误用到用户本机路径。

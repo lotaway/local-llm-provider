@@ -209,3 +209,10 @@ def test_desktop_app_action_is_client_only():
     task = {"description": "打开本地应用并检查窗口状态", "tool_name": "desktop_app"}
     assert is_client_only_task(task, {"available_mcp_tools": []}) is True
 
+def test_agent_server_modules_do_not_read_user_local_files():
+    mcp_agent = Path('clients/agents/task_agents/mcp_agent.py').read_text()
+    router = Path('interfaces/http/routes/agent_routes.py').read_text()
+    assert '_read_file_tool' not in mcp_agent
+    assert 'open(path' not in mcp_agent
+    assert 'subprocess' not in router
+

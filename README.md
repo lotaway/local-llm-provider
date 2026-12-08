@@ -231,6 +231,8 @@ When a run returns `status=waiting_client`, inspect `pending_client_execution`:
 - Result submission is idempotent for the same `execution_id`; mismatched session/execution is rejected.
 - Local user-machine actions (local file/dir create/check, local process/app/desktop operations) are `client_only` and must not be executed by the server.
 
+Server-owned local IO (RAG index storage under server `DATA_PATH`, skill registry scanning, voice temp/ffmpeg processing) is server-internal and must not be used as a path for user-local file/dir requests.
+
 ### Pending State Machine
 
 - `waiting_human`: only `pending_human` is active. Resolve with `/decisions` (`approve|reject|authorization_completed|cancel`).
