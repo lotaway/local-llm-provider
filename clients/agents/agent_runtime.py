@@ -142,9 +142,7 @@ class AgentRuntime:
         data = result.data if isinstance(result.data, dict) else {}
         pending_id = str(uuid.uuid4())
         payload = {
-            "pending_id": pending_id,
-            "execution_id": pending_id,
-            "agent": name,
+            "pending_id": pending_id, "execution_id": pending_id, "agent": name,
             "tool": data.get("tool") or data.get("tool_name") or "",
             "task": data.get("task") or data.get("description") or "",
             "arguments": data.get("arguments") or {"description": data.get("description", "")},
@@ -153,14 +151,16 @@ class AgentRuntime:
             "action": data.get("action") or "client_execution_required",
             "execution_location": "client",
             "client_capabilities": list(self.state.context.get("client_capabilities") or []),
-            "status": "pending",
-            "expires_at": None,
-            "resume_strategy": "resume_after_client_result",
+            "status": "pending", "expires_at": None, "resume_strategy": "resume_after_client_result",
         }
-        for key in ("backend_available", "reason", "required_capability"):
+        self._copy_optional(data, payload, ("backend_available", "reason", "required_capability"))
+        return payload
+
+    @staticmethod
+    def _copy_optional(data: Dict[str, Any], payload: Dict[str, Any], keys: tuple[str, ...]) -> None:
+        for key in keys:
             if key in data and data.get(key) not in (None, ""):
                 payload[key] = data[key]
-        return payload
 
     def _notify_trace_collector(self, name, input_pay, result):
         if not self.trace_collector:
