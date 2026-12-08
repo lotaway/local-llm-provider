@@ -177,3 +177,21 @@ def test_local_action_rejected_when_required_capability_missing():
     assert result.status == AgentStatus.FAILURE
     assert "filesystem" in (result.message or "")
 
+def test_client_result_schema_validation(monkeypatch):
+    class FsWaitAgent(ClientWaitAgent):
+        async def execute(self, *args, **kwargs):
+            return AgentResult(
+                AgentStatus.NEEDS_CLIENT_EXECUTION,
+                {"kind": "client_execution_required", "action": "client_execution_required", "tool": "create_file", "task": "create local file", "arguments": {"path": "demo.txt"}, "required_capability": "filesystem"},
+                next_agent="task_mcp",
+            )
+
+    client, _ = _client(monkeypatch, lambda session_id: _runtime(FsWaitAgent()))
+    created = client.post("/v1/agents/runs", json={"query": "create file", "session_id": "s1", "start_agent": "task_mcp"}).json()
+    execution_id = created["pending_client_execution"]["execution_id"]
+    bad = client.post(
+        f"/v1/agents/runs/{created['run_id']}/client-results",
+        json={"session_id": "s1", "execution_id": execution_id, "success": False, "error": ""},
+    )
+    assert bad.status_code == 400
+

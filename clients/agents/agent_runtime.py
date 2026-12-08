@@ -151,7 +151,7 @@ class AgentRuntime:
             "execution_location": "client",
             "client_capabilities": list(self.state.context.get("client_capabilities") or []),
         }
-        for key in ("backend_available", "reason"):
+        for key in ("backend_available", "reason", "required_capability"):
             if key in data and data.get(key) not in (None, ""):
                 payload[key] = data[key]
         return payload
@@ -347,6 +347,7 @@ class AgentRuntime:
         if self.state.status != RuntimeStatus.WAITING_CLIENT:
             raise Exception("Agent is not waiting for client execution result")
         self._assert_client_execution(execution_id, session_id, pending)
+        self._validate_client_result(pending, success, result_data, error)
         self._store_client_result(exec_id, result_data, success, error)
         current_input = result_data if success else f"Error from client: {error}"
         self.state.status = RuntimeStatus.RUNNING
@@ -372,3 +373,12 @@ class AgentRuntime:
         expected_session = str(self.session_id or "")
         if session_id and expected_session and session_id != expected_session:
             raise ValueError("session_id does not match runtime session")
+
+    def _validate_client_result(self, pending: Dict[str, Any], success: bool, result_data: Any, error: str) -> None:
+        if not success and not str(error or "").strip():
+            raise ValueError("error is required when client execution fails")
+        required = str(pending.get("required_capability") or "")
+        if required == "shell" and success and not isinstance(result_data, dict):
+            raise ValueError("shell execution result must be an object")
+        if required == "filesystem" and success and result_data is None:
+            raise ValueError("filesystem execution result must include data")
