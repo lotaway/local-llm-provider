@@ -158,6 +158,7 @@ See [EXTERNAL_AUTH.md](EXTERNAL_AUTH.md) for endpoint details, device flow, GitH
 
 - All `/v1/*` endpoints require `Authorization: Bearer <ADMIN_TOKEN>`.
 - `/auth/{provider}/callback`, `/auth/{provider}/device`, and `/auth/{provider}/device/poll` are public.
+- Optional revocable client credentials can be configured via `LLP_CLIENT_CREDENTIALS_FILE` (JSON list with `id`, `token`, `revoked`).
 - Other `/auth/*` endpoints require the same admin token.
 - Local single-user clients should keep the token in OS secure storage and inject it from a trusted backend/main process. Renderer code must not hold or log the token.
 

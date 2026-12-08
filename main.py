@@ -281,7 +281,7 @@ async def verify_admin_token(request: Request, call_next):
     if token.startswith("Bearer "):
         token = token[7:]
 
-    if token != auth.ADMIN_TOKEN:
+    if not auth.is_authorized_token(token):
         return JSONResponse(
             status_code=401, content={"detail": "Invalid admin token"}
         )

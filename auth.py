@@ -1,6 +1,8 @@
+import json
 import os
 import secrets
 import logging
+from typing import Any, Dict, List
 
 logger = logging.getLogger(__name__)
 
@@ -33,6 +35,28 @@ def get_multimodal_headers():
         raise ValueError("MULTIMODAL_ADMIN_TOKEN is not set")
     headers["Authorization"] = f"Bearer {MULTIMODAL_ADMIN_TOKEN}"
     return headers
+
+
+def load_client_credentials() -> List[Dict[str, Any]]:
+    path = os.getenv("LLP_CLIENT_CREDENTIALS_FILE", "").strip()
+    if not path or not os.path.exists(path):
+        return []
+    with open(path, "r", encoding="utf-8") as f:
+        data = json.load(f)
+    if isinstance(data, list):
+        return [item for item in data if isinstance(item, dict)]
+    return []
+
+
+def is_authorized_token(token: str) -> bool:
+    if token and token == ADMIN_TOKEN:
+        return True
+    for item in load_client_credentials():
+        if item.get("revoked") is True:
+            continue
+        if token and token == str(item.get("token") or ""):
+            return True
+    return False
 
 
 ensure_admin_token()

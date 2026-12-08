@@ -138,3 +138,14 @@ def test_sessions_are_isolated(monkeypatch):
     assert a["session_id"] == "s1"
     assert b["session_id"] == "s2"
     assert runtimes["s1"] is not runtimes["s2"]
+
+def test_client_credentials_file_authorizes_token(monkeypatch, tmp_path):
+    import json
+    import auth
+
+    creds = tmp_path / "client_creds.json"
+    creds.write_text(json.dumps([{"id": "client1", "token": "tok-1", "revoked": False}]))
+    monkeypatch.setenv("LLP_CLIENT_CREDENTIALS_FILE", str(creds))
+    assert auth.is_authorized_token("tok-1") is True
+    assert auth.is_authorized_token("bad") is False
+
