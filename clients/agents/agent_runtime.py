@@ -382,9 +382,9 @@ class AgentRuntime:
 
     def _validate_client_result(self, pending: Dict[str, Any], success: bool, result_data: Any, error: str) -> None:
         if not success and not str(error or "").strip():
-            raise ValueError("error is required when client execution fails")
+            raise RuntimeError("error is required when client execution fails")
         required = str(pending.get("required_capability") or "")
         if required == "shell" and success and not isinstance(result_data, dict):
-            raise ValueError("shell execution result must be an object")
+            raise RuntimeError("shell execution result must be an object")
         if required == "filesystem" and success and result_data is None:
-            raise ValueError("filesystem execution result must include data")
+            raise RuntimeError("filesystem execution result must include data")

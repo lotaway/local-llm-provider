@@ -85,7 +85,21 @@ def test_client_result_rejects_session_and_execution_mismatch(monkeypatch):
 
 
 def test_client_error_result_resumes_with_failure_path(monkeypatch):
-    client, _ = _client(monkeypatch, lambda session_id: _runtime(ClientWaitAgent()))
+    class ResumeAgent:
+        name = "task_mcp"
+
+        async def execute(self, input_data, context, private_context=None, stream_callback=None):
+            if context.get("last_client_execution"):
+                last = context.pop("last_client_execution")
+                status = AgentStatus.SUCCESS if last.get("success") else AgentStatus.FAILURE
+                return AgentResult(status, last.get("data"), last.get("error") or "ok", next_agent="qa")
+            return AgentResult(
+                AgentStatus.NEEDS_CLIENT_EXECUTION,
+                {"kind": "client_execution_required", "action": "client_execution_required", "tool": "create_file", "task": "create local file", "arguments": {"path": "demo.txt"}, "required_capability": "filesystem"},
+                next_agent="task_mcp",
+            )
+
+    client, _ = _client(monkeypatch, lambda session_id: _runtime(ResumeAgent()))
     created = client.post("/v1/agents/runs", json={"query": "create file", "session_id": "s1", "start_agent": "task_mcp"}).json()
     execution_id = created["pending_client_execution"]["execution_id"]
     res = client.post(
@@ -210,6 +224,8 @@ def test_desktop_app_action_is_client_only():
     assert is_client_only_task(task, {"available_mcp_tools": []}) is True
 
 def test_agent_server_modules_do_not_read_user_local_files():
+    from pathlib import Path
+
     mcp_agent = Path('clients/agents/task_agents/mcp_agent.py').read_text()
     router = Path('interfaces/http/routes/agent_routes.py').read_text()
     assert '_read_file_tool' not in mcp_agent
