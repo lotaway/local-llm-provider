@@ -231,6 +231,12 @@ When a run returns `status=waiting_client`, inspect `pending_client_execution`:
 - Result submission is idempotent for the same `execution_id`; mismatched session/execution is rejected.
 - Local user-machine actions (local file/dir create/check, local process/app/desktop operations) are `client_only` and must not be executed by the server.
 
+### Pending State Machine
+
+- `waiting_human`: only `pending_human` is active. Resolve with `/decisions` (`approve|reject|authorization_completed|cancel`).
+- `waiting_client`: only `pending_client_execution` is active. Resolve with `/client-results` (success/error). Failed/cancelled results resume the run with an error input.
+- Pending payloads include `status`, `expires_at`, and `resume_strategy`. `expires_at` is currently `null` (no server-side timeout enforcement yet); clients should still treat pending actions as user-controlled and cancel explicitly when abandoned.
+
 ### OAuth Status
 
 ```http

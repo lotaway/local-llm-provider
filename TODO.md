@@ -9,7 +9,6 @@
 
 ## Client Execution（本地执行）
 
-- [ ] [Complete client-execution pending lifecycle] — 为 `waiting_client` pending 补齐超时/取消/重试/恢复语义，并与 `waiting_human` 的互斥状态机文档化。
 
 ## 执行位置分离
 
