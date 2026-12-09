@@ -246,13 +246,15 @@ class AgentRuntime:
         decision: str = "", pending_id: str = "",
     ) -> RuntimeState:
         pending = self.state.context.get("pending_human_tool", {})
-        idem = self._idempotent_decision(pending_id, pending)
+        action = self._normalize_decision(decision, approved)
+        if action not in self.ALLOWED_DECISIONS:
+            raise ValueError(f"invalid decision: {action}")
+        idem = self._idempotent_decision(pending_id, pending, action)
         if idem is not None:
             return idem
         if self.state.status != RuntimeStatus.WAITING_HUMAN:
             raise Exception("Agent is not waiting for human decision")
         self._assert_pending(pending_id, pending)
-        action = self._normalize_decision(decision, approved)
         if action not in self.ALLOWED_DECISIONS:
             raise ValueError(f"invalid decision: {action}")
         # Validate authorization BEFORE consuming pending to avoid losing pending on auth failure.
@@ -267,10 +269,13 @@ class AgentRuntime:
         self._save_current_state()
         return result
 
-    def _idempotent_decision(self, pending_id: str, pending: Dict[str, Any]):
+    def _idempotent_decision(self, pending_id: str, pending: Dict[str, Any], action: str = ""):
         current = str(pending.get("pending_id") or "")
         decided = self.state.context.get("decided_pending_ids", {})
-        if pending_id and pending_id in decided and pending_id != current:
+        prev = decided.get(pending_id)
+        if pending_id and prev and pending_id != current:
+            if action and prev.get("decision") and prev.get("decision") != action:
+                raise ValueError("decision conflicts with previous submission")
             return self.state
         return None
 

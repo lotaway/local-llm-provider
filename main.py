@@ -139,6 +139,11 @@ async def init_container_runtime() -> None:
 async def shutdown_runtime() -> None:
     from bootstrap.container import shutdown_container
     await _stop_schedulers()
+    try:
+        from interfaces.http.routes.agent_routes import manager as agent_manager
+        await agent_manager.shutdown()
+    except Exception:
+        logger.exception("Failed to shutdown agent run manager")
     _stop_mcp_connections()
     _unload_model()
     await shutdown_container()
@@ -298,10 +303,12 @@ async def verify_admin_token(request: Request, call_next):
     if token.startswith("Bearer "):
         token = token[7:]
 
-    if not auth.is_authorized_token(token):
+    identity = auth.resolve_token(token)
+    if not identity:
         return JSONResponse(
             status_code=401, content={"detail": "Invalid admin token"}
         )
+    request.state.client_identity = identity
 
     return await call_next(request)
 

@@ -3,7 +3,7 @@ import logging
 import uuid
 from typing import Any, Dict, Optional
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, Field
 
 from clients.agents.agent_runtime import AgentRuntime
@@ -66,15 +66,26 @@ class AgentRunManager:
 
         return local_rag or LocalRAG(model, data_path=DATA_PATH)
 
-    async def start_run(self, req: RunRequest) -> Dict[str, Any]:
+    async def start_run(self, req: RunRequest, client_id: str = "") -> Dict[str, Any]:
         session_id = req.session_id or str(uuid.uuid4())
         run_id = str(uuid.uuid4())
+        # Session concurrency guard: one active run per session.
+        latest = self.session_latest.get(session_id)
+        if latest and latest in self.runs:
+            prev = self.runs[latest]
+            prev_status = prev["runtime"].get_state().status.value
+            if prev_status in {"running", "waiting_human", "waiting_client"}:
+                if client_id and prev.get("client_id") not in ("", client_id):
+                    raise HTTPException(status_code=403, detail="Session belongs to another client")
+                raise HTTPException(status_code=409, detail="Session already has an active run")
+            if client_id and prev.get("client_id") not in ("", client_id):
+                raise HTTPException(status_code=403, detail="Session belongs to another client")
         runtime = self.create_runtime(session_id)
         query = req.query if req.query is not None else (req.messages or "")
         context = dict(req.context or {})
         if req.client_capabilities:
             context["client_capabilities"] = list(req.client_capabilities)
-        record = self._record(run_id, session_id, runtime, runtime.get_state())
+        record = self._record(run_id, session_id, runtime, runtime.get_state(), client_id=client_id)
         self.runs[run_id] = record
         self.session_latest[session_id] = run_id
         if req.background:
@@ -103,8 +114,8 @@ class AgentRunManager:
             state.error_message = str(exc)
             record["state"] = state
 
-    def _record(self, run_id: str, session_id: str, runtime: AgentRuntime, state) -> Dict[str, Any]:
-        return {"run_id": run_id, "session_id": session_id, "runtime": runtime, "state": state}
+    def _record(self, run_id: str, session_id: str, runtime: AgentRuntime, state, client_id: str = "") -> Dict[str, Any]:
+        return {"run_id": run_id, "session_id": session_id, "runtime": runtime, "state": state, "client_id": client_id}
 
     def _response(self, record: Dict[str, Any]) -> Dict[str, Any]:
         state = record["runtime"].get_state()
@@ -144,22 +155,34 @@ class AgentRunManager:
         enriched.setdefault("run_id", record["run_id"])
         return enriched
 
-    def get_run(self, run_id: str) -> Dict[str, Any]:
+    def _assert_owner(self, record: Dict[str, Any], client_id: str) -> None:
+        owner = str(record.get("client_id") or "")
+        if not client_id or client_id == "admin":
+            return
+        if owner and owner != client_id:
+            raise HTTPException(status_code=403, detail="Run does not belong to client")
+
+    def get_run(self, run_id: str, client_id: str = "") -> Dict[str, Any]:
         record = self.runs.get(run_id)
         if not record:
             raise HTTPException(status_code=404, detail="Run not found")
+        self._assert_owner(record, client_id)
         return self._response(record)
 
-    def get_session_status(self, session_id: str) -> Dict[str, Any]:
+    def get_session_status(self, session_id: str, client_id: str = "") -> Dict[str, Any]:
         run_id = self.session_latest.get(session_id)
         if not run_id:
             raise HTTPException(status_code=404, detail="Session not found")
-        return self.get_run(run_id)
+        record = self.runs.get(run_id)
+        if record:
+            self._assert_owner(record, client_id)
+        return self.get_run(run_id, client_id=client_id)
 
-    async def decide(self, run_id: str, req: DecisionRequest) -> Dict[str, Any]:
+    async def decide(self, run_id: str, req: DecisionRequest, client_id: str = "") -> Dict[str, Any]:
         record = self.runs.get(run_id)
         if not record:
             raise HTTPException(status_code=404, detail="Run not found")
+        self._assert_owner(record, client_id)
         self._assert_session(record, req.session_id)
         runtime: AgentRuntime = record["runtime"]
         try:
@@ -174,10 +197,11 @@ class AgentRunManager:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         return self._response(record)
 
-    async def submit_client_result(self, run_id: str, req: ClientExecutionResultRequest) -> Dict[str, Any]:
+    async def submit_client_result(self, run_id: str, req: ClientExecutionResultRequest, client_id: str = "") -> Dict[str, Any]:
         record = self.runs.get(run_id)
         if not record:
             raise HTTPException(status_code=404, detail="Run not found")
+        self._assert_owner(record, client_id)
         self._assert_session(record, req.session_id)
         runtime: AgentRuntime = record["runtime"]
         try:
@@ -201,6 +225,31 @@ class AgentRunManager:
         if session_id != record["session_id"]:
             raise HTTPException(status_code=409, detail="session_id does not match run")
 
+    async def cancel_run(self, run_id: str, client_id: str = "") -> Dict[str, Any]:
+        record = self.runs.get(run_id)
+        if not record:
+            raise HTTPException(status_code=404, detail="Run not found")
+        self._assert_owner(record, client_id)
+        task = self.tasks.get(run_id)
+        if task and not task.done():
+            task.cancel()
+        state = record["runtime"].get_state()
+        if state.status.value in {"running", "waiting_human", "waiting_client"}:
+            state.status = RuntimeStatus.FAILED
+            state.error_message = "Run cancelled"
+        return self._response(record)
+
+    async def shutdown(self) -> None:
+        for task in list(self.tasks.values()):
+            if not task.done():
+                task.cancel()
+        for task in list(self.tasks.values()):
+            try:
+                await task
+            except Exception:
+                pass
+        self.tasks.clear()
+
 
 manager = AgentRunManager()
 
@@ -209,26 +258,38 @@ def get_manager() -> AgentRunManager:
     return manager
 
 
+def _client_id(request: Request) -> str:
+    identity = getattr(getattr(request, "state", None), "client_identity", None)
+    if isinstance(identity, dict):
+        return str(identity.get("client_id") or "")
+    return ""
+
+
 @router.post("/runs")
-async def create_run(req: RunRequest):
-    return await get_manager().start_run(req)
+async def create_run(req: RunRequest, request: Request):
+    return await get_manager().start_run(req, client_id=_client_id(request))
 
 
 @router.get("/runs/{run_id}")
-async def get_run(run_id: str):
-    return get_manager().get_run(run_id)
+async def get_run(run_id: str, request: Request):
+    return get_manager().get_run(run_id, client_id=_client_id(request))
 
 
 @router.post("/runs/{run_id}/decisions")
-async def decide_run(run_id: str, req: DecisionRequest):
-    return await get_manager().decide(run_id, req)
+async def decide_run(run_id: str, req: DecisionRequest, request: Request):
+    return await get_manager().decide(run_id, req, client_id=_client_id(request))
 
 
 @router.post("/runs/{run_id}/client-results")
-async def submit_client_result(run_id: str, req: ClientExecutionResultRequest):
-    return await get_manager().submit_client_result(run_id, req)
+async def submit_client_result(run_id: str, req: ClientExecutionResultRequest, request: Request):
+    return await get_manager().submit_client_result(run_id, req, client_id=_client_id(request))
 
 
 @router.get("/sessions/{session_id}/status")
-async def session_status(session_id: str):
-    return get_manager().get_session_status(session_id)
+async def session_status(session_id: str, request: Request):
+    return get_manager().get_session_status(session_id, client_id=_client_id(request))
+
+
+@router.post("/runs/{run_id}/cancel")
+async def cancel_run(run_id: str, request: Request):
+    return await get_manager().cancel_run(run_id, client_id=_client_id(request))
