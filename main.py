@@ -285,6 +285,8 @@ VERSION = DEFAULT_MODEL_INFO["api_version"]
 def _is_protected(path: str) -> bool:
     if path.startswith(f"/{VERSION}"):
         return True
+    if path == "/mcp" or path.startswith("/mcp/"):
+        return True
     return path.startswith("/auth/") and not is_public_path(path)
 
 

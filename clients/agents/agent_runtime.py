@@ -437,6 +437,10 @@ class AgentRuntime:
         if not success and not str(error or "").strip():
             raise RuntimeError("error is required when client execution fails")
         required = str(pending.get("required_capability") or "")
+        if required:
+            allowed = set(str(x) for x in (self.state.context.get("client_capabilities") or []))
+            if required not in allowed:
+                raise RuntimeError(f"client capability not allowed for pending execution: {required}")
         if required == "shell" and success and not isinstance(result_data, dict):
             raise RuntimeError("shell execution result must be an object")
         if required == "filesystem" and success and result_data is None:

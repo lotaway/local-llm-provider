@@ -66,7 +66,11 @@ class MCPTaskAgent(BaseAgent):
         return await self._invoke_tool(name, desc, context)
 
     def _handle_missing_tool(self, name, desc, context, task: Dict[str, Any] = None) -> AgentResult:
-        payload = build_client_execution_payload(task or {"tool_name": name, "description": desc}, context)
+        task_payload = task or {"tool_name": name, "description": desc}
+        payload = build_client_execution_payload(task_payload, context)
+        required = str(payload.get("required_capability") or required_client_capability(task_payload))
+        if not client_capability_allowed(task_payload, context):
+            return AgentResult(AgentStatus.FAILURE, None, f"Client capability not declared: {required}")
         payload["backend_available"] = self.get_available_tools()
         return AgentResult(
             status=AgentStatus.NEEDS_CLIENT_EXECUTION,

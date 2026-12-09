@@ -227,8 +227,24 @@ def _create_transport(cfg: Dict[str, Any], conn: MCPConnection) -> Any:
     return JsonRpcTransport(conn.process)
 
 
+_SAFE_ENV_KEYS = {
+    "PATH", "HOME", "USER", "LOGNAME", "SHELL", "LANG", "TERM", "TMPDIR", "TMP", "TEMP", "COLORTERM", "HOSTNAME",
+}
+_SAFE_ENV_PREFIXES = ("LC_", "XDG_", "SSL_CERT_", "CURL_CA_BUNDLE_")
+
+
+def _base_process_env() -> Dict[str, str]:
+    out: Dict[str, str] = {}
+    for key, value in os.environ.items():
+        if key in _SAFE_ENV_KEYS or key == "REQUESTS_CA_BUNDLE" or key == "CURL_CA_BUNDLE" or any(key.startswith(p) for p in _SAFE_ENV_PREFIXES):
+            out[key] = value
+    return out
+
+
 def _spawn_process(cfg: Dict[str, Any], env: Dict[str, str]) -> subprocess.Popen:
-    process_env = os.environ.copy()
+    # Do not inherit full server env (may contain API keys/DB/OAuth secrets).
+    # Only pass a minimal safe base env plus explicitly configured MCP env.
+    process_env = _base_process_env()
     process_env.update(env)
     return subprocess.Popen(
         [cfg["command"]] + list(cfg.get("args") or []),

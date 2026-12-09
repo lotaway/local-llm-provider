@@ -132,6 +132,7 @@ class AgentRunManager:
             return self._response(record)
         state = await runtime.execute(query, start_agent=req.start_agent, initial_context=context)
         record["state"] = state
+        self._cleanup_runtime_mcp_if_terminal(record)
         self._save_store()
         return self._response(record)
 
@@ -152,6 +153,7 @@ class AgentRunManager:
             state.error_message = str(exc)
             record["state"] = state
         finally:
+            self._cleanup_runtime_mcp_if_terminal(record)
             self._save_store()
 
     def _record(self, run_id: str, session_id: str, runtime: AgentRuntime, state, client_id: str = "") -> Dict[str, Any]:
@@ -437,6 +439,7 @@ class AgentRunManager:
                 raise HTTPException(status_code=409, detail=str(exc)) from exc
             except Exception as exc:
                 raise HTTPException(status_code=400, detail=str(exc)) from exc
+            self._cleanup_runtime_mcp_if_terminal(record)
             self._save_store()
             return self._response(record)
 
@@ -464,6 +467,7 @@ class AgentRunManager:
                 raise HTTPException(status_code=409, detail=str(exc)) from exc
             except Exception as exc:
                 raise HTTPException(status_code=400, detail=str(exc)) from exc
+            self._cleanup_runtime_mcp_if_terminal(record)
             self._save_store()
             return self._response(record)
 
@@ -486,6 +490,11 @@ class AgentRunManager:
                 stop_all(registry)
         except Exception:
             logger.exception("Failed to cleanup MCP registry for run")
+
+    def _cleanup_runtime_mcp_if_terminal(self, record: Dict[str, Any]) -> None:
+        status = self._record_status(record)
+        if status in {"completed", "failed", "max_iterations"}:
+            self._cleanup_runtime_mcp(record)
 
     async def cancel_run(self, run_id: str, client_id: str = "") -> Dict[str, Any]:
         record = self.runs.get(run_id)

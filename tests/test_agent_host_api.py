@@ -441,6 +441,46 @@ def test_server_mcp_init_is_config_driven_not_client_capabilities(monkeypatch):
     assert "client_capabilities" not in runtime.state.context
 
 
+def test_missing_mcp_tool_path_requires_client_capability():
+    from clients.agents.task_agents.mcp_agent import MCPTaskAgent
+    agent = MCPTaskAgent(llm_model=None)
+
+    result = asyncio.run(agent.execute(
+        {"tool_name": "read_file", "description": "read /tmp/a.txt"},
+        {"client_capabilities": []},
+    ))
+    assert result.status == AgentStatus.FAILURE
+    assert "Client capability not declared" in (result.message or "")
+
+    result2 = asyncio.run(agent.execute(
+        {"tool_name": "read_file", "description": "read /tmp/a.txt"},
+        {"client_capabilities": ["filesystem"]},
+    ))
+    assert result2.status == AgentStatus.NEEDS_CLIENT_EXECUTION
+    assert result2.data["required_capability"] == "filesystem"
+
+
+def test_handle_client_result_rejects_unauthorized_pending_capability():
+    runtime = AgentRuntime(None, max_iterations=5)
+    runtime.session_id = "s1"
+    runtime.register_agent("qa", CompleteAgent())
+    runtime.state.status = RuntimeStatus.WAITING_CLIENT
+    runtime.state.context["client_capabilities"] = []  # run not authorized
+    runtime.state.context["pending_client_execution"] = {
+        "pending_id": "p1", "execution_id": "p1", "agent": "qa",
+        "tool": "read_file", "task": "read", "kind": "client_execution_required",
+        "required_capability": "filesystem", "status": "pending",
+    }
+    try:
+        asyncio.run(runtime.handle_client_result({"ok": True}, success=True, execution_id="p1", session_id="s1"))
+        raised = False
+    except RuntimeError as e:
+        raised = True
+        assert "client capability not allowed" in str(e)
+    assert raised
+
+
+
 def test_restarted_waiting_session_does_not_crash_new_run(monkeypatch, tmp_path):
     store = tmp_path / "runs.json"
     monkeypatch.setenv("AGENT_RUN_STORE_PATH", str(store))
