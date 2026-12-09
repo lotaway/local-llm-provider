@@ -219,7 +219,7 @@ class AgentRunManager:
                     continue
                 resp = item.get("response") or {}
                 status = str(resp.get("status") or "failed")
-                if status in {"running", "waiting_human", "waiting_client"}:
+                if status == "running":
                     status = "failed"
                     resp["status"] = "failed"
                     resp.setdefault("state", {})
@@ -227,6 +227,11 @@ class AgentRunManager:
                         resp["state"]["status"] = "failed"
                         resp["state"]["error_message"] = "Interrupted by server restart"
                     resp["error"] = "Interrupted by server restart"
+                elif status in {"waiting_human", "waiting_client"}:
+                    # keep waiting state; runtime will be rehydrated on demand
+                    resp.setdefault("state", {})
+                    if isinstance(resp["state"], dict):
+                        resp["state"]["error_message"] = resp["state"].get("error_message") or ""
                 self.runs[run_id] = {
                     "run_id": run_id,
                     "session_id": session_id,
@@ -330,6 +335,24 @@ class AgentRunManager:
             self._assert_owner(record, client_id)
         return self.get_run(run_id, client_id=client_id)
 
+    def _rehydrate_runtime(self, record: Dict[str, Any]) -> Optional[AgentRuntime]:
+        runtime = record.get("runtime")
+        if runtime is not None:
+            return runtime
+        state_dict = record.get("runtime_state")
+        if not isinstance(state_dict, dict):
+            return None
+        status = str((state_dict or {}).get("status") or (record.get("stored_response") or {}).get("status") or "")
+        if status not in {"waiting_human", "waiting_client"}:
+            return None
+        runtime = self.create_runtime(str(record.get("session_id") or ""))
+        try:
+            runtime.state = runtime.state.__class__.from_dict(state_dict)
+        except Exception:
+            runtime.state = runtime.state.__class__.from_dict(state_dict)
+        record["runtime"] = runtime
+        return runtime
+
     async def decide(self, run_id: str, req: DecisionRequest, client_id: str = "") -> Dict[str, Any]:
         record = self.runs.get(run_id)
         if not record:
@@ -338,6 +361,8 @@ class AgentRunManager:
         self._assert_session(record, req.session_id)
         async with self._lock_for(run_id):
             runtime: AgentRuntime = record.get("runtime")
+            if runtime is None:
+                runtime = self._rehydrate_runtime(record)
             if runtime is None:
                 raise HTTPException(status_code=409, detail="Run is not resumable after server restart")
             try:
@@ -362,6 +387,8 @@ class AgentRunManager:
         async with self._lock_for(run_id):
             runtime: AgentRuntime = record.get("runtime")
             if runtime is None:
+                runtime = self._rehydrate_runtime(record)
+            if runtime is None:
                 raise HTTPException(status_code=409, detail="Run is not resumable after server restart")
             try:
                 await runtime.handle_client_result(
@@ -385,6 +412,19 @@ class AgentRunManager:
         if session_id != record["session_id"]:
             raise HTTPException(status_code=409, detail="session_id does not match run")
 
+    def _cleanup_runtime_mcp(self, record: Dict[str, Any]) -> None:
+        runtime = record.get("runtime")
+        if runtime is None:
+            return
+        try:
+            from utils.mcp_loader import stop_all
+            context = getattr(getattr(runtime, "state", None), "context", {})
+            registry = context.get("mcp_registry")
+            if registry is not None:
+                stop_all(registry)
+        except Exception:
+            logger.exception("Failed to cleanup MCP registry for run")
+
     async def cancel_run(self, run_id: str, client_id: str = "") -> Dict[str, Any]:
         record = self.runs.get(run_id)
         if not record:
@@ -394,12 +434,17 @@ class AgentRunManager:
             task = self.tasks.get(run_id)
             if task and not task.done():
                 task.cancel()
+                try:
+                    await asyncio.wait_for(asyncio.shield(task), timeout=0.1)
+                except Exception:
+                    pass
             runtime = record.get("runtime")
             if runtime is not None:
                 state = runtime.get_state()
                 if state.status.value in {"running", "waiting_human", "waiting_client"}:
                     state.status = RuntimeStatus.FAILED
                     state.error_message = "Run cancelled"
+                self._cleanup_runtime_mcp(record)
             else:
                 stored = record.get("stored_response") or {}
                 stored["status"] = "failed"
@@ -417,10 +462,13 @@ class AgentRunManager:
                 task.cancel()
         for task in list(self.tasks.values()):
             try:
-                await task
+                await asyncio.wait_for(task, timeout=5)
             except Exception:
                 pass
+        for record in list(self.runs.values()):
+            self._cleanup_runtime_mcp(record)
         self.tasks.clear()
+        self._save_store()
 
 
 manager = AgentRunManager()

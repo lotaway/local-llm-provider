@@ -281,3 +281,50 @@ def test_cancel_run(monkeypatch):
     body = res.json()
     assert body["status"] == "failed"
 
+
+def test_waiting_run_can_be_rehydrated_after_restart(monkeypatch, tmp_path):
+    store = tmp_path / "runs.json"
+    monkeypatch.setenv("AGENT_RUN_STORE_PATH", str(store))
+
+    class WaitMcp(ReplayAgent):
+        async def execute(self, *args, **kwargs):
+            return AgentResult(
+                AgentStatus.NEEDS_HUMAN,
+                {"kind": "tool_approval", "action": "tool_approval", "tool": "t", "task": "d", "arguments": {"x": 1}},
+                next_agent="qa",
+            )
+
+    agent = WaitMcp()
+    def factory(session_id):
+        runtime = AgentRuntime(None, max_iterations=5)
+        runtime.register_agent("task_mcp", agent)
+        runtime.register_agent("qa", CompleteAgent())
+        return runtime
+
+    manager = agent_routes.AgentRunManager()
+    monkeypatch.setattr(manager, "create_runtime", factory)
+    monkeypatch.setattr(agent_routes, "manager", manager)
+    app = FastAPI()
+    app.include_router(agent_routes.router)
+    c = TestClient(app)
+    created = c.post("/v1/agents/runs", json={"query": "hello", "session_id": "s1", "start_agent": "task_mcp", "background": False}).json()
+    assert created["status"] == "waiting_human"
+    run_id = created["run_id"]
+    pending_id = created["pending"]["pending_id"]
+
+    # simulate restart: new manager loads store
+    manager2 = agent_routes.AgentRunManager()
+    monkeypatch.setattr(manager2, "create_runtime", factory)
+    monkeypatch.setattr(agent_routes, "manager", manager2)
+    app2 = FastAPI()
+    app2.include_router(agent_routes.router)
+    c2 = TestClient(app2)
+
+    got = c2.get(f"/v1/agents/runs/{run_id}").json()
+    assert got["status"] == "waiting_human"
+    assert got["pending"]["pending_id"] == pending_id
+
+    decided = c2.post(f"/v1/agents/runs/{run_id}/decisions", json={"session_id": "s1", "pending_id": pending_id, "decision": "approve"})
+    assert decided.status_code == 200
+    assert decided.json()["status"] == "completed"
+
