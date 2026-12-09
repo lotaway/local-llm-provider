@@ -64,7 +64,10 @@ class VersionManager(IVersionManager):
     def get_version_chain(self, topic: str) -> List[Dict[str, Any]]:
         if self._neo4j_repo is None:
             return []
-        return self._neo4j_repo.get_ltm_versions_chain(topic) or []
+        getter = getattr(self._neo4j_repo, "get_ltm_versions_chain", None)
+        if not callable(getter):
+            return []
+        return getter(topic) or []
 
     def rollback_to(self, topic: str, version: int) -> Dict[str, Any]:
         if not LEARNING:
@@ -82,9 +85,7 @@ class VersionManager(IVersionManager):
         return self._rollback_detail(topic, version, restored, chain, saved)
 
     def _existing_versions(self, topic: str) -> List[Dict[str, Any]]:
-        if self._neo4j_repo is None:
-            return []
-        return self._neo4j_repo.get_ltm_versions_chain(topic) or []
+        return self.get_version_chain(topic)
 
     def _best_match(self, existing: List[Dict[str, Any]], conclusion: str) -> tuple:
         best = None

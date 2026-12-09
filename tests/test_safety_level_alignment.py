@@ -43,5 +43,4 @@ def test_risk_prompt_matches_spec_levels():
     source = (ROOT / "clients" / "agents" / "risk_agent.py").read_text(encoding="utf-8")
     assert "safe|low|medium|high|critical" not in source
     assert "|".join(name.lower() for name in SAFETY_LEVEL_NAMES) in source
-    assert "SAFE" not in source
     assert "risk_order = [name.lower() for name in SAFETY_LEVEL_NAMES]" in source

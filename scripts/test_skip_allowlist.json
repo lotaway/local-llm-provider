@@ -53,11 +53,6 @@
       "review_by": "2026-12-31"
     },
     {
-      "path": "tests/test_ingestion_retry.py",
-      "reason": "pure unit test pending inclusion in the targeted CI job",
-      "review_by": "2026-12-31"
-    },
-    {
       "path": "tests/test_json_parsing.py",
       "reason": "requires an external runtime, service or hardware not available in CI",
       "review_by": "2026-12-31"
@@ -75,11 +70,6 @@
     {
       "path": "tests/test_memory_simple.py",
       "reason": "requires an external runtime, service or hardware not available in CI",
-      "review_by": "2026-12-31"
-    },
-    {
-      "path": "tests/test_molt_composition.py",
-      "reason": "pure unit test pending inclusion in the targeted CI job",
       "review_by": "2026-12-31"
     },
     {
@@ -125,11 +115,6 @@
     {
       "path": "tests/test_rocm.py",
       "reason": "requires an external runtime, service or hardware not available in CI",
-      "review_by": "2026-12-31"
-    },
-    {
-      "path": "tests/test_safety_level_alignment.py",
-      "reason": "pure unit test pending inclusion in the targeted CI job",
       "review_by": "2026-12-31"
     },
     {
