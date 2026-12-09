@@ -328,3 +328,46 @@ def test_waiting_run_can_be_rehydrated_after_restart(monkeypatch, tmp_path):
     assert decided.status_code == 200
     assert decided.json()["status"] == "completed"
 
+
+def test_waiting_client_run_rehydrated_after_restart(monkeypatch, tmp_path):
+    store = tmp_path / "runs.json"
+    monkeypatch.setenv("AGENT_RUN_STORE_PATH", str(store))
+
+    class ClientWaitAgent:
+        name = "qa"
+        def __init__(self):
+            self.calls = 0
+        async def execute(self, *args, **kwargs):
+            self.calls += 1
+            if self.calls == 1:
+                return AgentResult(AgentStatus.NEEDS_CLIENT_EXECUTION, {"kind": "client_execution_required", "action": "client_execution_required", "tool": "local_fs", "task": "list", "arguments": {"path": "."}}, next_agent="qa")
+            return AgentResult(AgentStatus.COMPLETE, {"ok": True})
+
+    agent = ClientWaitAgent()
+    def factory(session_id):
+        runtime = AgentRuntime(None, max_iterations=5)
+        runtime.register_agent("qa", agent)
+        return runtime
+
+    manager = agent_routes.AgentRunManager()
+    monkeypatch.setattr(manager, "create_runtime", factory)
+    monkeypatch.setattr(agent_routes, "manager", manager)
+    app = FastAPI(); app.include_router(agent_routes.router)
+    c = TestClient(app)
+    created = c.post("/v1/agents/runs", json={"query": "hello", "session_id": "s1", "background": False}).json()
+    assert created["status"] == "waiting_client"
+    run_id = created["run_id"]
+    exec_id = created["pending"]["execution_id"]
+
+    manager2 = agent_routes.AgentRunManager()
+    monkeypatch.setattr(manager2, "create_runtime", factory)
+    monkeypatch.setattr(agent_routes, "manager", manager2)
+    app2 = FastAPI(); app2.include_router(agent_routes.router)
+    c2 = TestClient(app2)
+
+    got = c2.get(f"/v1/agents/runs/{run_id}").json()
+    assert got["status"] == "waiting_client"
+    res = c2.post(f"/v1/agents/runs/{run_id}/client-results", json={"session_id":"s1","execution_id":exec_id,"success":True,"data":{"files":[]}})
+    assert res.status_code == 200
+    assert res.json()["status"] == "completed"
+

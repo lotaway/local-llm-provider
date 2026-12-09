@@ -10,9 +10,9 @@
 - [x] client_id 归属绑定（middleware identity + run ownership 检查）
 - [x] Session active-run 并发限制（409）
 - [x] Session ID 语义收敛（create: 省略/null=新建，空串=400）
-- [x] Run 快照持久化（可选 JSON store）+ waiting run 按需 rehydrate（best-effort，可继续 decision/client-result）
+- [x] Run 快照持久化（JSON store）+ waiting run 按需 rehydrate（best-effort，可继续 decision/client-result；幂等记录随 runtime_state 保留）
 - [x] 生命周期基础完善（run lock、cancel 接口、shutdown 等待超时、run 级 MCP registry 清理）
-- [x] Client capability 基础绑定（identity 凭证能力校验；admin/* 兼容）
-- [ ] 完整持久化与可恢复执行（独立 Run/Decision/ClientResult 存储模型；重启后幂等记录完整恢复；running 任务恢复策略）
-- [ ] 能力模型收敛（凭证/握手注册为唯一来源，请求体声明仅兼容层；文档/schema）
-- [ ] 更多测试（重启恢复扩展、真实长耗时 run 轮询/取消、关闭清理、更多跨 client HTTP 隔离场景）
+- [x] Client capability 基础绑定（identity 凭证能力校验；admin/* 兼容；未声明能力默认拒绝显式请求能力）
+- [x] 核心回归测试补齐（状态脱敏/非法决策/空ID/授权不丢pending/跨client隔离/并发session/冲突决策/取消/重启后 waiting_human+waiting_client 恢复）
+- [ ] （可选增强）独立 DB 存储模型与 running 任务恢复策略（当前为 JSON 快照 + waiting rehydrate）
+- [ ] （可选增强）能力声明改为凭证/握手注册唯一来源（当前为 identity 校验 + 请求体声明兼容）
