@@ -104,10 +104,11 @@ class AgentRunManager:
                 raise HTTPException(status_code=409, detail="Session already has an active run")
             if client_id and prev.get("client_id") not in ("", client_id):
                 raise HTTPException(status_code=403, detail="Session belongs to another client")
-        runtime = self.create_runtime(session_id)
+        # Cheap fail-fast: validate declared client capabilities before creating runtime.
+        # Purpose: avoid unnecessary server-side runtime/server-MCP initialization on unauthorized requests.
+        # Boundary: client capabilities are delegation/authorization metadata only; client MCP lifecycle is client-owned.
         query = req.query if req.query is not None else (req.messages or "")
         context = dict(req.context or {})
-        # Never trust client_capabilities from unvalidated context.
         context.pop("client_capabilities", None)
         requested_caps = [str(c) for c in (req.client_capabilities or [])]
         allowed = self._allowed_client_capabilities(client_id, client_identity)
@@ -118,8 +119,8 @@ class AgentRunManager:
                     raise HTTPException(status_code=403, detail=f"client capabilities not allowed: {denied}")
             context["client_capabilities"] = requested_caps
         else:
-            # default deny: do not inherit injected caps; keep explicit empty/None only
             context["client_capabilities"] = []
+        runtime = self.create_runtime(session_id)
         record = self._record(run_id, session_id, runtime, runtime.get_state(), client_id=client_id)
         self.runs[run_id] = record
         self.session_latest[session_id] = run_id

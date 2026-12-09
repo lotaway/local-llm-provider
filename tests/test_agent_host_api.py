@@ -394,6 +394,53 @@ def test_context_client_capabilities_cannot_bypass_validation(monkeypatch):
     assert ctx.get("client_capabilities") == []
 
 
+def test_unauthorized_capability_rejected_before_runtime_creation(monkeypatch):
+    from fastapi import FastAPI
+    manager = agent_routes.AgentRunManager()
+    calls = {"count": 0}
+    def factory(session_id):
+        calls["count"] += 1
+        return _runtime(CompleteAgent())
+    monkeypatch.setattr(manager, "create_runtime", factory)
+    monkeypatch.setattr(agent_routes, "manager", manager)
+    app = FastAPI(); app.include_router(agent_routes.router)
+    @app.middleware("http")
+    async def inject_identity(request, call_next):
+        request.state.client_identity = {"client_id": "client-a", "role": "client", "client_capabilities": ["filesystem"]}
+        return await call_next(request)
+    c = TestClient(app)
+    res = c.post("/v1/agents/runs", json={"query": "hello", "session_id": "s1", "background": False, "client_capabilities": ["shell"]})
+    assert res.status_code == 403
+    assert calls["count"] == 0
+
+
+def test_server_mcp_init_is_config_driven_not_client_capabilities(monkeypatch):
+    # Boundary guard: server MCP loading uses env/config only; request client_capabilities are not an input.
+    from clients.agents.runtime_factory import RuntimeFactory
+    import utils.mcp_loader as mcp_loader
+
+    seen = {"calls": []}
+
+    def fake_load_from_env(mcp_agent, registry):
+        seen["calls"].append({"mcp_agent": mcp_agent, "registry": registry})
+        return []
+
+    monkeypatch.setattr(mcp_loader, "load_from_env", fake_load_from_env)
+
+    class DummyMCP:
+        def get_available_tools(self):
+            return []
+
+    runtime = type("R", (), {"state": type("S", (), {"context": {}})()})()
+    RuntimeFactory._load_mcp(DummyMCP(), runtime)
+
+    assert len(seen["calls"]) == 1
+    # no client capability argument exists; only (mcp_agent, registry)
+    assert list(seen["calls"][0].keys()) == ["mcp_agent", "registry"]
+    assert "mcp_registry" in runtime.state.context
+    assert "client_capabilities" not in runtime.state.context
+
+
 def test_restarted_waiting_session_does_not_crash_new_run(monkeypatch, tmp_path):
     store = tmp_path / "runs.json"
     monkeypatch.setenv("AGENT_RUN_STORE_PATH", str(store))
