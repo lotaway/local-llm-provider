@@ -371,3 +371,76 @@ def test_waiting_client_run_rehydrated_after_restart(monkeypatch, tmp_path):
     assert res.status_code == 200
     assert res.json()["status"] == "completed"
 
+
+def test_context_client_capabilities_cannot_bypass_validation(monkeypatch):
+    # identity has no allowed capabilities
+    from fastapi import FastAPI
+    manager = agent_routes.AgentRunManager()
+    monkeypatch.setattr(manager, "create_runtime", lambda session_id: _runtime(CompleteAgent()))
+    monkeypatch.setattr(agent_routes, "manager", manager)
+    app = FastAPI()
+    app.include_router(agent_routes.router)
+    @app.middleware("http")
+    async def inject_identity(request, call_next):
+        request.state.client_identity = {"client_id": "client-a", "role": "client", "client_capabilities": []}
+        return await call_next(request)
+    c = TestClient(app)
+    res = c.post("/v1/agents/runs", json={"query": "hello", "session_id": "s1", "background": False, "context": {"client_capabilities": ["shell", "filesystem"]}})
+    assert res.status_code == 200
+    # injected caps must not be stored in runtime context
+    run_id = res.json()["run_id"]
+    record = manager.runs[run_id]
+    ctx = record["runtime"].state.context
+    assert ctx.get("client_capabilities") == []
+
+
+def test_restarted_waiting_session_does_not_crash_new_run(monkeypatch, tmp_path):
+    store = tmp_path / "runs.json"
+    monkeypatch.setenv("AGENT_RUN_STORE_PATH", str(store))
+    class WaitMcp(ReplayAgent):
+        async def execute(self, *args, **kwargs):
+            return AgentResult(AgentStatus.NEEDS_HUMAN, {"kind": "tool_approval", "action": "tool_approval", "tool": "t", "task": "d", "arguments": {"x": 1}}, next_agent="qa")
+    def factory(session_id):
+        runtime = AgentRuntime(None, max_iterations=5)
+        runtime.register_agent("task_mcp", WaitMcp())
+        runtime.register_agent("qa", CompleteAgent())
+        return runtime
+    manager = agent_routes.AgentRunManager()
+    monkeypatch.setattr(manager, "create_runtime", factory)
+    monkeypatch.setattr(agent_routes, "manager", manager)
+    app = FastAPI(); app.include_router(agent_routes.router)
+    c = TestClient(app)
+    created = c.post("/v1/agents/runs", json={"query": "hello", "session_id": "s1", "start_agent": "task_mcp", "background": False}).json()
+    assert created["status"] == "waiting_human"
+
+    # restart
+    manager2 = agent_routes.AgentRunManager()
+    monkeypatch.setattr(manager2, "create_runtime", factory)
+    monkeypatch.setattr(agent_routes, "manager", manager2)
+    app2 = FastAPI(); app2.include_router(agent_routes.router)
+    c2 = TestClient(app2)
+    # same session new run: waiting_human is active => 409, but must not crash
+    res = c2.post("/v1/agents/runs", json={"query": "new", "session_id": "s1", "background": False})
+    assert res.status_code == 409
+
+
+def test_background_cancel_does_not_raise(monkeypatch):
+    import asyncio as _asyncio
+    class SlowAgent:
+        name = "qa"
+        async def execute(self, *args, **kwargs):
+            await _asyncio.sleep(10)
+            return AgentResult(AgentStatus.COMPLETE, "ok")
+    runtime = AgentRuntime(None, max_iterations=5)
+    runtime.register_agent("qa", SlowAgent())
+    manager = agent_routes.AgentRunManager()
+    monkeypatch.setattr(manager, "create_runtime", lambda session_id: runtime)
+    monkeypatch.setattr(agent_routes, "manager", manager)
+    app = FastAPI(); app.include_router(agent_routes.router)
+    c = TestClient(app)
+    created = c.post("/v1/agents/runs", json={"query": "hello", "session_id": "s1", "background": True}).json()
+    run_id = created["run_id"]
+    res = c.post(f"/v1/agents/runs/{run_id}/cancel")
+    assert res.status_code == 200
+    assert res.json()["status"] == "failed"
+

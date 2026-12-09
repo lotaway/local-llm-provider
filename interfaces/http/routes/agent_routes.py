@@ -97,7 +97,7 @@ class AgentRunManager:
         latest = self.session_latest.get(session_id)
         if latest and latest in self.runs:
             prev = self.runs[latest]
-            prev_status = prev["runtime"].get_state().status.value
+            prev_status = self._record_status(prev)
             if prev_status in {"running", "waiting_human", "waiting_client"}:
                 if client_id and prev.get("client_id") not in ("", client_id):
                     raise HTTPException(status_code=403, detail="Session belongs to another client")
@@ -107,14 +107,19 @@ class AgentRunManager:
         runtime = self.create_runtime(session_id)
         query = req.query if req.query is not None else (req.messages or "")
         context = dict(req.context or {})
+        # Never trust client_capabilities from unvalidated context.
+        context.pop("client_capabilities", None)
         requested_caps = [str(c) for c in (req.client_capabilities or [])]
+        allowed = self._allowed_client_capabilities(client_id, client_identity)
         if requested_caps:
-            allowed = self._allowed_client_capabilities(client_id, client_identity)
             if allowed is not None and "*" not in allowed:
                 denied = [c for c in requested_caps if c not in set(allowed)]
                 if denied:
                     raise HTTPException(status_code=403, detail=f"client capabilities not allowed: {denied}")
             context["client_capabilities"] = requested_caps
+        else:
+            # default deny: do not inherit injected caps; keep explicit empty/None only
+            context["client_capabilities"] = []
         record = self._record(run_id, session_id, runtime, runtime.get_state(), client_id=client_id)
         self.runs[run_id] = record
         self.session_latest[session_id] = run_id
@@ -151,6 +156,16 @@ class AgentRunManager:
     def _record(self, run_id: str, session_id: str, runtime: AgentRuntime, state, client_id: str = "") -> Dict[str, Any]:
         return {"run_id": run_id, "session_id": session_id, "runtime": runtime, "state": state, "client_id": client_id, "decisions": [], "client_results": []}
 
+    def _record_status(self, record: Dict[str, Any]) -> str:
+        runtime = record.get("runtime")
+        if runtime is not None:
+            try:
+                return str(runtime.get_state().status.value)
+            except Exception:
+                pass
+        stored = record.get("stored_response") or {}
+        return str(stored.get("status") or "")
+
     def _lock_for(self, run_id: str) -> asyncio.Lock:
         lock = self.locks.get(run_id)
         if lock is None:
@@ -182,24 +197,60 @@ class AgentRunManager:
         except Exception:
             logger.exception("Failed to persist agent runs")
 
+    def _json_safe(self, value: Any, depth: int = 0) -> Any:
+        if depth > 6:
+            return str(value)
+        if value is None or isinstance(value, (str, int, float, bool)):
+            return value
+        if isinstance(value, dict):
+            out = {}
+            for k, v in value.items():
+                key = str(k)
+                if key in {"mcp_registry", "registry", "transport", "process", "client"} and not isinstance(v, (str, int, float, bool, list, dict)):
+                    continue
+                out[key] = self._json_safe(v, depth + 1)
+            return out
+        if isinstance(value, (list, tuple, set)):
+            return [self._json_safe(v, depth + 1) for v in list(value)[:200]]
+        try:
+            json.dumps(value)
+            return value
+        except Exception:
+            return str(value)
+
+    def _sanitize_runtime_state(self, state_dict: Dict[str, Any]) -> Dict[str, Any]:
+        safe = self._json_safe(state_dict)
+        if isinstance(safe, dict):
+            ctx = safe.get("context")
+            if isinstance(ctx, dict):
+                # drop runtime-only objects that should be recreated
+                ctx.pop("mcp_registry", None)
+            # keep history bounded to avoid huge snapshots
+            hist = safe.get("history")
+            if isinstance(hist, list) and len(hist) > 200:
+                safe["history"] = hist[-200:]
+        return safe if isinstance(safe, dict) else {}
+
     def _snapshot_record(self, record: Dict[str, Any]) -> Optional[Dict[str, Any]]:
         try:
-            resp = self._response(record)
+            resp = self._json_safe(self._response(record))
             runtime = record.get("runtime")
             runtime_state = None
             if runtime is not None:
                 try:
-                    runtime_state = runtime.get_state().to_dict()
+                    runtime_state = self._sanitize_runtime_state(runtime.get_state().to_dict())
                 except Exception:
                     runtime_state = None
+            elif isinstance(record.get("runtime_state"), dict):
+                runtime_state = self._sanitize_runtime_state(record["runtime_state"])
             return {
                 "run_id": record.get("run_id"),
                 "session_id": record.get("session_id"),
                 "client_id": record.get("client_id", ""),
                 "response": resp,
                 "runtime_state": runtime_state,
-                "decisions": list(record.get("decisions") or []),
-                "client_results": list(record.get("client_results") or []),
+                "decisions": self._json_safe(list(record.get("decisions") or [])),
+                "client_results": self._json_safe(list(record.get("client_results") or [])),
             }
         except Exception:
             return None
@@ -347,9 +398,19 @@ class AgentRunManager:
             return None
         runtime = self.create_runtime(str(record.get("session_id") or ""))
         try:
-            runtime.state = runtime.state.__class__.from_dict(state_dict)
+            restored = runtime.state.__class__.from_dict(state_dict)
         except Exception:
-            runtime.state = runtime.state.__class__.from_dict(state_dict)
+            return None
+        # Preserve freshly initialized runtime resources (e.g. MCP registry/tools) when restoring state.
+        preserved = {}
+        try:
+            preserved = runtime._preserved_context()
+        except Exception:
+            preserved = {}
+        for k, v in preserved.items():
+            if k not in restored.context or restored.context.get(k) is None:
+                restored.context[k] = v
+        runtime.state = restored
         record["runtime"] = runtime
         return runtime
 
@@ -436,7 +497,7 @@ class AgentRunManager:
                 task.cancel()
                 try:
                     await asyncio.wait_for(asyncio.shield(task), timeout=0.1)
-                except Exception:
+                except (asyncio.CancelledError, Exception):
                     pass
             runtime = record.get("runtime")
             if runtime is not None:
@@ -463,7 +524,7 @@ class AgentRunManager:
         for task in list(self.tasks.values()):
             try:
                 await asyncio.wait_for(task, timeout=5)
-            except Exception:
+            except (asyncio.CancelledError, Exception):
                 pass
         for record in list(self.runs.values()):
             self._cleanup_runtime_mcp(record)
