@@ -9,6 +9,7 @@ from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, Field
 
 from clients.agents.agent_runtime import AgentRuntime
+from clients.agents.context_storage import ContextStorage, MemoryContextStorage
 from clients.agents.runtime_factory import RuntimeFactory
 from clients.agents.runtime_state import RuntimeStatus
 
@@ -19,7 +20,7 @@ router = APIRouter(prefix="/v1/agents", tags=["agents"])
 class RunRequest(BaseModel):
     query: Any = None
     messages: Optional[list] = None
-    session_id: str = ""
+    session_id: Optional[str] = None  # None => create new session; non-empty => existing session
     start_agent: str = "qa"
     context: Dict[str, Any] = Field(default_factory=dict)
     client_capabilities: list[str] = Field(default_factory=list)
@@ -47,6 +48,7 @@ class AgentRunManager:
         self.runs: Dict[str, Dict[str, Any]] = {}
         self.session_latest: Dict[str, str] = {}
         self.tasks: Dict[str, asyncio.Task] = {}
+        self.locks: Dict[str, asyncio.Lock] = {}
         self.store_path = os.getenv("AGENT_RUN_STORE_PATH", "").strip()
         self.store_enabled = os.getenv("AGENT_RUN_STORE_ENABLED", "").lower() in {"1","true","yes"} or bool(self.store_path)
         if self.store_enabled:
@@ -55,8 +57,22 @@ class AgentRunManager:
     def create_runtime(self, session_id: str) -> AgentRuntime:
         model = self._load_model()
         rag = self._load_rag(model)
-        runtime = RuntimeFactory.create_with_all_agents(model, rag_instance=rag, session_id=session_id)
+        storage = self._context_storage()
+        runtime = RuntimeFactory.create_with_all_agents(model, rag_instance=rag, session_id=session_id, context_storage=storage)
         return runtime
+
+    def _context_storage(self):
+        backend = os.getenv("AGENT_CONTEXT_STORAGE", "memory").lower()
+        if backend == "redis":
+            from clients.agents.context_storage import RedisContextStorage
+            redis_url = os.getenv("REDIS_URL", "redis://localhost:6379/0")
+            return RedisContextStorage(redis_url)
+        if backend == "postgres":
+            from clients.agents.context_storage import PostgresContextStorage
+            return PostgresContextStorage(os.getenv("DATABASE_URL", ""))
+        if backend == "memory":
+            return MemoryContextStorage()
+        return ContextStorage()
 
     @staticmethod
     def _load_model():
@@ -72,8 +88,10 @@ class AgentRunManager:
 
         return local_rag or LocalRAG(model, data_path=DATA_PATH)
 
-    async def start_run(self, req: RunRequest, client_id: str = "") -> Dict[str, Any]:
-        session_id = req.session_id or str(uuid.uuid4())
+    async def start_run(self, req: RunRequest, client_id: str = "", client_identity: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+        if req.session_id is not None and not str(req.session_id).strip():
+            raise HTTPException(status_code=400, detail="session_id must be omitted or non-empty")
+        session_id = str(req.session_id).strip() if req.session_id else str(uuid.uuid4())
         run_id = str(uuid.uuid4())
         # Session concurrency guard: one active run per session.
         latest = self.session_latest.get(session_id)
@@ -91,8 +109,7 @@ class AgentRunManager:
         context = dict(req.context or {})
         requested_caps = [str(c) for c in (req.client_capabilities or [])]
         if requested_caps:
-            # enforce against identity-bound capabilities when identity is present
-            allowed = self._allowed_client_capabilities(client_id)
+            allowed = self._allowed_client_capabilities(client_id, client_identity)
             if allowed is not None and "*" not in allowed:
                 denied = [c for c in requested_caps if c not in set(allowed)]
                 if denied:
@@ -132,7 +149,14 @@ class AgentRunManager:
             self._save_store()
 
     def _record(self, run_id: str, session_id: str, runtime: AgentRuntime, state, client_id: str = "") -> Dict[str, Any]:
-        return {"run_id": run_id, "session_id": session_id, "runtime": runtime, "state": state, "client_id": client_id}
+        return {"run_id": run_id, "session_id": session_id, "runtime": runtime, "state": state, "client_id": client_id, "decisions": [], "client_results": []}
+
+    def _lock_for(self, run_id: str) -> asyncio.Lock:
+        lock = self.locks.get(run_id)
+        if lock is None:
+            lock = asyncio.Lock()
+            self.locks[run_id] = lock
+        return lock
 
     def _store_file(self) -> str:
         if self.store_path:
@@ -174,6 +198,8 @@ class AgentRunManager:
                 "client_id": record.get("client_id", ""),
                 "response": resp,
                 "runtime_state": runtime_state,
+                "decisions": list(record.get("decisions") or []),
+                "client_results": list(record.get("client_results") or []),
             }
         except Exception:
             return None
@@ -209,6 +235,8 @@ class AgentRunManager:
                     "state": None,
                     "stored_response": resp,
                     "runtime_state": item.get("runtime_state"),
+                    "decisions": list(item.get("decisions") or []),
+                    "client_results": list(item.get("client_results") or []),
                 }
         except Exception:
             logger.exception("Failed to load agent run store")
@@ -265,21 +293,23 @@ class AgentRunManager:
         if owner and owner != client_id:
             raise HTTPException(status_code=403, detail="Run does not belong to client")
 
-    def _allowed_client_capabilities(self, client_id: str):
+    def _allowed_client_capabilities(self, client_id: str, client_identity: Optional[Dict[str, Any]] = None):
         # None means no identity-bound restriction (internal/direct call). Admin allows all.
-        if not client_id:
+        if not client_id and not client_identity:
             return None
-        if client_id == "admin":
+        identity = client_identity or {}
+        if str(identity.get("role") or "") == "admin" or client_id == "admin":
             return ["*"]
-        # Look up from credentials file by resolving token? not available here; store on manager? fallback: read creds.
+        if "client_capabilities" in identity:
+            caps = identity.get("client_capabilities")
+            return [str(c) for c in caps] if isinstance(caps, list) else []
+        # fallback for direct calls with client_id only
         try:
             import auth
             for item in auth.load_client_credentials():
                 if str(item.get("id") or item.get("client_id") or "") == client_id:
                     caps = item.get("client_capabilities")
-                    if isinstance(caps, list):
-                        return [str(c) for c in caps]
-                    return []  # registered client with no declared caps
+                    return [str(c) for c in caps] if isinstance(caps, list) else []
         except Exception:
             return []
         return []
@@ -306,21 +336,22 @@ class AgentRunManager:
             raise HTTPException(status_code=404, detail="Run not found")
         self._assert_owner(record, client_id)
         self._assert_session(record, req.session_id)
-        runtime: AgentRuntime = record.get("runtime")
-        if runtime is None:
-            raise HTTPException(status_code=409, detail="Run is not resumable after server restart")
-        try:
-            await runtime.handle_decision(
-                approved=req.decision in {"approve", "authorization_completed"},
-                feedback=req.feedback, data=req.data,
-                decision=req.decision, pending_id=req.pending_id,
-            )
-        except ValueError as exc:
-            raise HTTPException(status_code=409, detail=str(exc)) from exc
-        except Exception as exc:
-            raise HTTPException(status_code=400, detail=str(exc)) from exc
-        self._save_store()
-        return self._response(record)
+        async with self._lock_for(run_id):
+            runtime: AgentRuntime = record.get("runtime")
+            if runtime is None:
+                raise HTTPException(status_code=409, detail="Run is not resumable after server restart")
+            try:
+                await runtime.handle_decision(
+                    approved=req.decision in {"approve", "authorization_completed"},
+                    feedback=req.feedback, data=req.data,
+                    decision=req.decision, pending_id=req.pending_id,
+                )
+            except ValueError as exc:
+                raise HTTPException(status_code=409, detail=str(exc)) from exc
+            except Exception as exc:
+                raise HTTPException(status_code=400, detail=str(exc)) from exc
+            self._save_store()
+            return self._response(record)
 
     async def submit_client_result(self, run_id: str, req: ClientExecutionResultRequest, client_id: str = "") -> Dict[str, Any]:
         record = self.runs.get(run_id)
@@ -328,23 +359,24 @@ class AgentRunManager:
             raise HTTPException(status_code=404, detail="Run not found")
         self._assert_owner(record, client_id)
         self._assert_session(record, req.session_id)
-        runtime: AgentRuntime = record.get("runtime")
-        if runtime is None:
-            raise HTTPException(status_code=409, detail="Run is not resumable after server restart")
-        try:
-            await runtime.handle_client_result(
-                result_data=req.data,
-                success=req.success,
-                error=req.error,
-                execution_id=req.execution_id,
-                session_id=req.session_id,
-            )
-        except ValueError as exc:
-            raise HTTPException(status_code=409, detail=str(exc)) from exc
-        except Exception as exc:
-            raise HTTPException(status_code=400, detail=str(exc)) from exc
-        self._save_store()
-        return self._response(record)
+        async with self._lock_for(run_id):
+            runtime: AgentRuntime = record.get("runtime")
+            if runtime is None:
+                raise HTTPException(status_code=409, detail="Run is not resumable after server restart")
+            try:
+                await runtime.handle_client_result(
+                    result_data=req.data,
+                    success=req.success,
+                    error=req.error,
+                    execution_id=req.execution_id,
+                    session_id=req.session_id,
+                )
+            except ValueError as exc:
+                raise HTTPException(status_code=409, detail=str(exc)) from exc
+            except Exception as exc:
+                raise HTTPException(status_code=400, detail=str(exc)) from exc
+            self._save_store()
+            return self._response(record)
 
     @staticmethod
     def _assert_session(record: Dict[str, Any], session_id: str) -> None:
@@ -358,25 +390,26 @@ class AgentRunManager:
         if not record:
             raise HTTPException(status_code=404, detail="Run not found")
         self._assert_owner(record, client_id)
-        task = self.tasks.get(run_id)
-        if task and not task.done():
-            task.cancel()
-        runtime = record.get("runtime")
-        if runtime is not None:
-            state = runtime.get_state()
-            if state.status.value in {"running", "waiting_human", "waiting_client"}:
-                state.status = RuntimeStatus.FAILED
-                state.error_message = "Run cancelled"
-        else:
-            stored = record.get("stored_response") or {}
-            stored["status"] = "failed"
-            stored.setdefault("state", {})
-            if isinstance(stored.get("state"), dict):
-                stored["state"]["status"] = "failed"
-                stored["state"]["error_message"] = "Run cancelled"
-            record["stored_response"] = stored
-        self._save_store()
-        return self._response(record)
+        async with self._lock_for(run_id):
+            task = self.tasks.get(run_id)
+            if task and not task.done():
+                task.cancel()
+            runtime = record.get("runtime")
+            if runtime is not None:
+                state = runtime.get_state()
+                if state.status.value in {"running", "waiting_human", "waiting_client"}:
+                    state.status = RuntimeStatus.FAILED
+                    state.error_message = "Run cancelled"
+            else:
+                stored = record.get("stored_response") or {}
+                stored["status"] = "failed"
+                stored.setdefault("state", {})
+                if isinstance(stored.get("state"), dict):
+                    stored["state"]["status"] = "failed"
+                    stored["state"]["error_message"] = "Run cancelled"
+                record["stored_response"] = stored
+            self._save_store()
+            return self._response(record)
 
     async def shutdown(self) -> None:
         for task in list(self.tasks.values()):
@@ -397,16 +430,19 @@ def get_manager() -> AgentRunManager:
     return manager
 
 
-def _client_id(request: Request) -> str:
+def _client_identity(request: Request) -> Dict[str, Any]:
     identity = getattr(getattr(request, "state", None), "client_identity", None)
-    if isinstance(identity, dict):
-        return str(identity.get("client_id") or "")
-    return ""
+    return identity if isinstance(identity, dict) else {}
+
+
+def _client_id(request: Request) -> str:
+    return str(_client_identity(request).get("client_id") or "")
 
 
 @router.post("/runs")
 async def create_run(req: RunRequest, request: Request):
-    return await get_manager().start_run(req, client_id=_client_id(request))
+    identity = _client_identity(request)
+    return await get_manager().start_run(req, client_id=str(identity.get("client_id") or ""), client_identity=identity)
 
 
 @router.get("/runs/{run_id}")

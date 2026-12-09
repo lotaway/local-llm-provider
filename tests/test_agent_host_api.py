@@ -240,3 +240,44 @@ def test_decision_conflict_on_different_action(monkeypatch):
     conflict = client.post(f"/v1/agents/runs/{created['run_id']}/decisions", json={"session_id": "s1", "pending_id": pending_id, "decision": "reject"})
     assert conflict.status_code == 409
 
+
+def test_blank_session_id_rejected_on_create(monkeypatch):
+    client, _ = _client(monkeypatch, lambda session_id: _runtime(CompleteAgent()))
+    res = client.post("/v1/agents/runs", json={"query": "hello", "session_id": "", "background": False})
+    assert res.status_code == 400
+
+
+def test_cross_client_run_access_forbidden(monkeypatch):
+    # simulate middleware identity by calling manager directly
+    from fastapi import FastAPI
+    manager = agent_routes.AgentRunManager()
+    monkeypatch.setattr(manager, "create_runtime", lambda session_id: _runtime(CompleteAgent()))
+    monkeypatch.setattr(agent_routes, "manager", manager)
+    app = FastAPI()
+    app.include_router(agent_routes.router)
+    @app.middleware("http")
+    async def inject_identity(request, call_next):
+        token = request.headers.get("Authorization", "")
+        if token == "Bearer a":
+            request.state.client_identity = {"client_id": "client-a", "role": "client", "client_capabilities": []}
+        elif token == "Bearer b":
+            request.state.client_identity = {"client_id": "client-b", "role": "client", "client_capabilities": []}
+        return await call_next(request)
+    c = TestClient(app)
+    created = c.post("/v1/agents/runs", json={"query": "hello", "session_id": "s1", "background": False}, headers={"Authorization": "Bearer a"}).json()
+    assert created["status"] == "completed"
+    ok = c.get(f"/v1/agents/runs/{created['run_id']}", headers={"Authorization": "Bearer a"})
+    assert ok.status_code == 200
+    forbidden = c.get(f"/v1/agents/runs/{created['run_id']}", headers={"Authorization": "Bearer b"})
+    assert forbidden.status_code == 403
+
+
+def test_cancel_run(monkeypatch):
+    runtime = _runtime(WaitAgent())
+    client, _ = _client(monkeypatch, lambda session_id: runtime)
+    created = client.post("/v1/agents/runs", json={"query": "hello", "session_id": "s1", "background": False}).json()
+    res = client.post(f"/v1/agents/runs/{created['run_id']}/cancel")
+    assert res.status_code == 200
+    body = res.json()
+    assert body["status"] == "failed"
+
