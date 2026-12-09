@@ -208,3 +208,35 @@ def test_authorization_completed_keeps_pending_when_not_authorized(monkeypatch):
     assert run["status"] == "waiting_human"
     assert run["pending"]["pending_id"] == pending_id
 
+
+def test_session_rejects_second_active_run(monkeypatch):
+    runtime = _runtime(WaitAgent())
+    client, _ = _client(monkeypatch, lambda session_id: runtime)
+    first = client.post("/v1/agents/runs", json={"query": "a", "session_id": "s1", "background": False})
+    assert first.status_code == 200
+    assert first.json()["status"] == "waiting_human"
+    second = client.post("/v1/agents/runs", json={"query": "b", "session_id": "s1", "background": False})
+    assert second.status_code == 409
+
+
+def test_decision_conflict_on_different_action(monkeypatch):
+    class WaitMcp(ReplayAgent):
+        async def execute(self, *args, **kwargs):
+            return AgentResult(
+                AgentStatus.NEEDS_HUMAN,
+                {"kind": "tool_approval", "action": "tool_approval", "tool": "t", "task": "d", "arguments": {"x": 1}},
+                next_agent="qa",
+            )
+
+    agent = WaitMcp()
+    runtime = AgentRuntime(None, max_iterations=5)
+    runtime.register_agent("task_mcp", agent)
+    runtime.register_agent("qa", CompleteAgent())
+    client, _ = _client(monkeypatch, lambda session_id: runtime)
+    created = client.post("/v1/agents/runs", json={"query": "hello", "session_id": "s1", "start_agent": "task_mcp", "background": False}).json()
+    pending_id = created["pending"]["pending_id"]
+    first = client.post(f"/v1/agents/runs/{created['run_id']}/decisions", json={"session_id": "s1", "pending_id": pending_id, "decision": "approve"})
+    assert first.status_code == 200
+    conflict = client.post(f"/v1/agents/runs/{created['run_id']}/decisions", json={"session_id": "s1", "pending_id": pending_id, "decision": "reject"})
+    assert conflict.status_code == 409
+
