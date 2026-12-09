@@ -68,7 +68,7 @@ def _client(monkeypatch, runtime_factory):
 
 def test_run_status_and_session_status(monkeypatch):
     client, _ = _client(monkeypatch, lambda session_id: _runtime(CompleteAgent()))
-    created = client.post("/v1/agents/runs", json={"query": "hello", "session_id": "s1"}).json()
+    created = client.post("/v1/agents/runs", json={"query": "hello", "session_id": "s1", "background": False}).json()
     assert created["session_id"] == "s1"
     assert created["status"] == "completed"
     run = client.get(f"/v1/agents/runs/{created['run_id']}").json()
@@ -81,7 +81,7 @@ def test_decision_requires_matching_session_and_pending(monkeypatch):
     runtime = _runtime(WaitAgent())
     runtime.register_agent("task_mcp", ReplayAgent())
     client, _ = _client(monkeypatch, lambda session_id: runtime)
-    created = client.post("/v1/agents/runs", json={"query": "hello", "session_id": "s1"}).json()
+    created = client.post("/v1/agents/runs", json={"query": "hello", "session_id": "s1", "background": False}).json()
     pending = created["pending"]
     bad_session = client.post(
         f"/v1/agents/runs/{created['run_id']}/decisions",
@@ -111,7 +111,7 @@ def test_decision_is_idempotent(monkeypatch):
     client, _ = _client(monkeypatch, lambda session_id: runtime)
     created = client.post(
         "/v1/agents/runs",
-        json={"query": "hello", "session_id": "s1", "start_agent": "task_mcp"},
+        json={"query": "hello", "session_id": "s1", "start_agent": "task_mcp", "background": False},
     ).json()
     pending_id = created["pending"]["pending_id"]
     body = {"session_id": "s1", "pending_id": pending_id, "decision": "approve"}
@@ -132,8 +132,8 @@ def test_sessions_are_isolated(monkeypatch):
         return runtime
 
     client, _ = _client(monkeypatch, factory)
-    a = client.post("/v1/agents/runs", json={"query": "a", "session_id": "s1"}).json()
-    b = client.post("/v1/agents/runs", json={"query": "b", "session_id": "s2"}).json()
+    a = client.post("/v1/agents/runs", json={"query": "a", "session_id": "s1", "background": False}).json()
+    b = client.post("/v1/agents/runs", json={"query": "b", "session_id": "s2", "background": False}).json()
     assert a["run_id"] != b["run_id"]
     assert a["session_id"] == "s1"
     assert b["session_id"] == "s2"
@@ -148,4 +148,63 @@ def test_client_credentials_file_authorizes_token(monkeypatch, tmp_path):
     monkeypatch.setenv("LLP_CLIENT_CREDENTIALS_FILE", str(creds))
     assert auth.is_authorized_token("tok-1") is True
     assert auth.is_authorized_token("bad") is False
+
+
+def test_response_state_does_not_leak_internal_context(monkeypatch):
+    client, _ = _client(monkeypatch, lambda session_id: _runtime(CompleteAgent()))
+    created = client.post("/v1/agents/runs", json={"query": "hello", "session_id": "s1", "background": False}).json()
+    state = created.get("state", {})
+    assert "context" not in state
+    assert "private_contexts" not in state
+    assert "history" not in state
+    assert state.get("status") == "completed"
+
+
+def test_invalid_decision_is_rejected(monkeypatch):
+    runtime = _runtime(WaitAgent())
+    runtime.register_agent("task_mcp", ReplayAgent())
+    client, _ = _client(monkeypatch, lambda session_id: runtime)
+    created = client.post("/v1/agents/runs", json={"query": "hello", "session_id": "s1", "background": False}).json()
+    pending_id = created["pending"]["pending_id"]
+    res = client.post(
+        f"/v1/agents/runs/{created['run_id']}/decisions",
+        json={"session_id": "s1", "pending_id": pending_id, "decision": "drop_table"},
+    )
+    assert res.status_code == 409
+    # pending should still exist
+    run = client.get(f"/v1/agents/runs/{created['run_id']}").json()
+    assert run["pending"]["pending_id"] == pending_id
+
+
+def test_missing_ids_are_rejected(monkeypatch):
+    runtime = _runtime(WaitAgent())
+    client, _ = _client(monkeypatch, lambda session_id: runtime)
+    created = client.post("/v1/agents/runs", json={"query": "hello", "session_id": "s1", "background": False}).json()
+    res = client.post(
+        f"/v1/agents/runs/{created['run_id']}/decisions",
+        json={"session_id": "s1", "pending_id": "", "decision": "approve"},
+    )
+    assert res.status_code in (400, 422)
+
+
+def test_authorization_completed_keeps_pending_when_not_authorized(monkeypatch):
+    runtime = _runtime(AuthWaitAgent())
+    runtime.register_agent("task_mcp", AuthWaitAgent())
+    client, _ = _client(monkeypatch, lambda session_id: runtime)
+
+    class FakeHeaders:
+        def __init__(self, provider): self.provider = provider
+        def token_info(self): return {"status": "missing"}
+    monkeypatch.setattr("infrastructure.mcp_transport.headers.AuthHeaders", FakeHeaders)
+
+    created = client.post("/v1/agents/runs", json={"query": "hello", "session_id": "s1", "background": False, "start_agent": "task_mcp"}).json()
+    pending_id = created["pending"]["pending_id"]
+    res = client.post(
+        f"/v1/agents/runs/{created['run_id']}/decisions",
+        json={"session_id": "s1", "pending_id": pending_id, "decision": "authorization_completed"},
+    )
+    assert res.status_code in (400, 409)
+    run = client.get(f"/v1/agents/runs/{created['run_id']}").json()
+    assert run["status"] == "waiting_human"
+    assert run["pending"]["pending_id"] == pending_id
 

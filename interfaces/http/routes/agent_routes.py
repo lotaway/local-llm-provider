@@ -21,20 +21,20 @@ class RunRequest(BaseModel):
     start_agent: str = "qa"
     context: Dict[str, Any] = Field(default_factory=dict)
     client_capabilities: list[str] = Field(default_factory=list)
-    background: bool = False
+    background: bool = True
 
 
 class DecisionRequest(BaseModel):
-    session_id: str = ""
-    pending_id: str = ""
-    decision: str
+    session_id: str = Field(min_length=1)
+    pending_id: str = Field(min_length=1)
+    decision: str = Field(min_length=1)
     feedback: str = ""
     data: Any = None
 
 
 class ClientExecutionResultRequest(BaseModel):
-    session_id: str = ""
-    execution_id: str = ""
+    session_id: str = Field(min_length=1)
+    execution_id: str = Field(min_length=1)
     success: bool = True
     data: Any = None
     error: str = ""
@@ -44,6 +44,7 @@ class AgentRunManager:
     def __init__(self) -> None:
         self.runs: Dict[str, Dict[str, Any]] = {}
         self.session_latest: Dict[str, str] = {}
+        self.tasks: Dict[str, asyncio.Task] = {}
 
     def create_runtime(self, session_id: str) -> AgentRuntime:
         model = self._load_model()
@@ -77,7 +78,9 @@ class AgentRunManager:
         self.runs[run_id] = record
         self.session_latest[session_id] = run_id
         if req.background:
-            asyncio.create_task(self._run_background(record, query, req.start_agent, context))
+            task = asyncio.create_task(self._run_background(record, query, req.start_agent, context))
+            self.tasks[run_id] = task
+            task.add_done_callback(lambda _: self.tasks.pop(run_id, None))
             return self._response(record)
         state = await runtime.execute(query, start_agent=req.start_agent, initial_context=context)
         record["state"] = state
@@ -87,6 +90,12 @@ class AgentRunManager:
         runtime: AgentRuntime = record["runtime"]
         try:
             record["state"] = await runtime.execute(query, start_agent=start_agent, initial_context=context)
+        except asyncio.CancelledError:
+            state = runtime.get_state()
+            state.status = RuntimeStatus.FAILED
+            state.error_message = "Run cancelled"
+            record["state"] = state
+            raise
         except Exception as exc:
             logger.exception("Background agent run failed")
             state = runtime.get_state()
@@ -110,7 +119,20 @@ class AgentRunManager:
             "pending": pending,
             "pending_human": pending_human,
             "pending_client_execution": pending_client,
-            "state": state.to_dict(),
+            "state": self._public_state(state),
+        }
+
+    @staticmethod
+    def _public_state(state) -> Dict[str, Any]:
+        # Never expose internal context/private_contexts/history (may contain MCP config/secrets).
+        return {
+            "status": state.status.value,
+            "current_agent": state.current_agent,
+            "iteration_count": state.iteration_count,
+            "iteration_count_round": state.iteration_count_round,
+            "max_iterations": state.max_iterations,
+            "error_message": state.error_message,
+            "has_final_result": state.final_result is not None,
         }
 
     @staticmethod
@@ -174,7 +196,9 @@ class AgentRunManager:
 
     @staticmethod
     def _assert_session(record: Dict[str, Any], session_id: str) -> None:
-        if session_id and session_id != record["session_id"]:
+        if not session_id:
+            raise HTTPException(status_code=400, detail="session_id is required")
+        if session_id != record["session_id"]:
             raise HTTPException(status_code=409, detail="session_id does not match run")
 
 

@@ -108,7 +108,7 @@ def required_client_capability(task: Dict[str, Any]) -> str:
 def client_capability_allowed(task: Dict[str, Any], context: Dict[str, Any]) -> bool:
     declared = list(context.get("client_capabilities") or [])
     if not declared:
-        return True
+        return False
     return required_client_capability(task) in set(str(x) for x in declared)
 
 

@@ -160,11 +160,28 @@ async def _stop_schedulers() -> None:
 def _stop_mcp_connections() -> None:
     from utils.mcp_loader import stop_all
 
+    runtimes = []
     runtime = backend_globals.agent_runtime
-    context = getattr(getattr(runtime, "state", None), "context", {})
-    registry = context.get("mcp_registry")
-    if registry is not None:
-        stop_all(registry)
+    if runtime is not None:
+        runtimes.append(runtime)
+    try:
+        from interfaces.http.routes.agent_routes import manager as agent_manager
+        for record in getattr(agent_manager, "runs", {}).values():
+            rt = record.get("runtime")
+            if rt is not None:
+                runtimes.append(rt)
+    except Exception:
+        pass
+    seen = set()
+    for rt in runtimes:
+        rid = id(rt)
+        if rid in seen:
+            continue
+        seen.add(rid)
+        context = getattr(getattr(rt, "state", None), "context", {})
+        registry = context.get("mcp_registry")
+        if registry is not None:
+            stop_all(registry)
 
 
 def _unload_model() -> None:

@@ -239,6 +239,8 @@ class AgentRuntime:
         if self.session_id and self.context_storage:
             self.context_storage.save(self.session_id, self.state.to_dict())
 
+    ALLOWED_DECISIONS = {"approve", "reject", "authorization_completed", "cancel"}
+
     async def handle_decision(
         self, approved: bool = False, feedback: str = "", data: Any = None,
         decision: str = "", pending_id: str = "",
@@ -251,12 +253,19 @@ class AgentRuntime:
             raise Exception("Agent is not waiting for human decision")
         self._assert_pending(pending_id, pending)
         action = self._normalize_decision(decision, approved)
+        if action not in self.ALLOWED_DECISIONS:
+            raise ValueError(f"invalid decision: {action}")
+        # Validate authorization BEFORE consuming pending to avoid losing pending on auth failure.
+        if action == "authorization_completed":
+            self._assert_authorized(pending)
         self._record_decision(pending, action, feedback, data)
         self.state.context.pop("pending_human_tool", None)
         current_input = await self._resolve_decision(action, pending, feedback, data)
         if self.state.status != RuntimeStatus.FAILED:
             self.state.status = RuntimeStatus.RUNNING
-        return await self._run_loop(current_input)
+        result = await self._run_loop(current_input)
+        self._save_current_state()
+        return result
 
     def _idempotent_decision(self, pending_id: str, pending: Dict[str, Any]):
         current = str(pending.get("pending_id") or "")
@@ -268,9 +277,15 @@ class AgentRuntime:
     def _assert_pending(self, pending_id: str, pending: Dict[str, Any]) -> None:
         current = str(pending.get("pending_id") or "")
         decided = self.state.context.get("decided_pending_ids", {})
-        if pending_id and current and pending_id != current:
+        if not pending_id:
+            raise ValueError("pending_id is required")
+        if not current:
+            raise ValueError("no pending action")
+        if pending_id != current:
+            if pending_id in decided:
+                raise ValueError("pending action already decided")
             raise ValueError("pending_id does not match current pending action")
-        if current and current in decided:
+        if current in decided:
             raise ValueError("pending action already decided")
 
     @staticmethod
@@ -293,8 +308,11 @@ class AgentRuntime:
         if action in {"reject", "cancel"}:
             return feedback or f"User {action}ed the previous step."
         if action == "authorization_completed":
-            self._assert_authorized(pending)
-        return await self._replay_approved(pending, data)
+            # already validated before consuming pending
+            return await self._replay_approved(pending, data)
+        if action == "approve":
+            return await self._replay_approved(pending, data)
+        raise ValueError(f"invalid decision: {action}")
 
     def _assert_authorized(self, pending: Dict[str, Any]) -> None:
         provider = str(pending.get("provider") or "")
@@ -347,21 +365,44 @@ class AgentRuntime:
         session_id: str = "",
     ) -> RuntimeState:
         pending = self.state.context.get("pending_client_execution", {})
-        exec_id = str(execution_id or pending.get("execution_id") or pending.get("pending_id") or "")
-        if self._is_duplicate_client_result(exec_id, pending):
+        exec_id = str(execution_id or "")
+        if not exec_id:
+            raise ValueError("execution_id is required")
+        self._assert_client_session(session_id)
+        if self._is_duplicate_client_result(exec_id, pending, success, result_data, error):
             return self.state
         if self.state.status != RuntimeStatus.WAITING_CLIENT:
             raise Exception("Agent is not waiting for client execution result")
-        self._assert_client_execution(execution_id, session_id, pending)
+        self._assert_client_execution(exec_id, session_id, pending)
         self._validate_client_result(pending, success, result_data, error)
         self._store_client_result(exec_id, result_data, success, error)
         current_input = result_data if success else f"Error from client: {error}"
         self.state.status = RuntimeStatus.RUNNING
-        return await self._run_loop(current_input)
+        result = await self._run_loop(current_input)
+        self._save_current_state()
+        return result
 
-    def _is_duplicate_client_result(self, exec_id: str, pending: Dict[str, Any]) -> bool:
+    def _client_result_fingerprint(self, success: bool, result_data: Any, error: str) -> str:
+        import hashlib, json
+        try:
+            payload = json.dumps({"success": success, "data": result_data, "error": error}, sort_keys=True, default=str)
+        except Exception:
+            payload = repr({"success": success, "data": result_data, "error": error})
+        return hashlib.sha256(payload.encode("utf-8")).hexdigest()
+
+    def _is_duplicate_client_result(self, exec_id: str, pending: Dict[str, Any], success: bool, result_data: Any, error: str) -> bool:
         decided = self.state.context.setdefault("decided_client_execution_ids", {})
-        return bool(exec_id and exec_id in decided and str(pending.get("execution_id") or "") != exec_id)
+        prev = decided.get(exec_id)
+        if not prev:
+            return False
+        # if it's the current pending, don't treat as duplicate (should not happen normally)
+        current = str(pending.get("execution_id") or pending.get("pending_id") or "")
+        if current and exec_id == current:
+            return False
+        fp = self._client_result_fingerprint(success, result_data, error)
+        if prev.get("fingerprint") and prev.get("fingerprint") != fp:
+            raise ValueError("client execution result conflicts with previous submission")
+        return True
 
     def _store_client_result(self, exec_id: str, result_data: Any, success: bool, error: str) -> None:
         decided = self.state.context.setdefault("decided_client_execution_ids", {})
@@ -369,16 +410,23 @@ class AgentRuntime:
             "success": success, "data": result_data, "error": error, "timestamp": time.time(), "execution_id": exec_id,
         }
         if exec_id:
-            decided[exec_id] = {"success": success, "at": time.time()}
+            decided[exec_id] = {"success": success, "at": time.time(), "fingerprint": self._client_result_fingerprint(success, result_data, error)}
         self.state.context.pop("pending_client_execution", None)
+
+    def _assert_client_session(self, session_id: str) -> None:
+        if not session_id:
+            raise ValueError("session_id is required")
+        expected_session = str(self.session_id or "")
+        if expected_session and session_id != expected_session:
+            raise ValueError("session_id does not match runtime session")
 
     def _assert_client_execution(self, execution_id: str, session_id: str, pending: Dict[str, Any]) -> None:
         current = str(pending.get("execution_id") or pending.get("pending_id") or "")
-        if execution_id and current and execution_id != current:
+        if not current:
+            raise ValueError("no pending client execution")
+        if execution_id != current:
             raise ValueError("execution_id does not match current pending client execution")
-        expected_session = str(self.session_id or "")
-        if session_id and expected_session and session_id != expected_session:
-            raise ValueError("session_id does not match runtime session")
+        self._assert_client_session(session_id)
 
     def _validate_client_result(self, pending: Dict[str, Any], success: bool, result_data: Any, error: str) -> None:
         if not success and not str(error or "").strip():
