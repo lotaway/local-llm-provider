@@ -55,20 +55,32 @@ asyncio_default_fixture_loop_scope = "function"
 # Install [janus](https://github.com/deepseek-ai/Janus.git) manually.
 
 [tool.setuptools]
+py-modules = ["main", "auth"]
 packages = [
   "agents",
-  "rag",
+  "application",
   "bootstrap",
-  "routers",
-  "retrievers",
+  "clients",
+  "config",
+  "constants",
   "controllers",
-  "schemas",
-  "globals",
+  "domain",
   "file_loaders",
+  "globals",
+  "infrastructure",
+  "interfaces",
   "model_providers",
+  "providers",
+  "rag",
+  "remote_providers",
+  "repositories",
+  "retrievers",
+  "routers",
+  "schemas",
+  "services",
+  "skills",
   "utils",
   "adapters",
-  "clients",
 ]
 
 [project.scripts]

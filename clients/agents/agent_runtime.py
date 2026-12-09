@@ -236,8 +236,40 @@ class AgentRuntime:
             self.state = RuntimeState.from_dict(saved)
 
     def _save_current_state(self):
-        if self.session_id and self.context_storage:
-            self.context_storage.save(self.session_id, self.state.to_dict())
+        if not (self.session_id and self.context_storage):
+            return
+        try:
+            data = self.state.to_dict()
+            ctx = data.get("context")
+            if isinstance(ctx, dict):
+                ctx.pop("mcp_registry", None)
+            data = self._json_safe_snapshot(data)
+            self.context_storage.save(self.session_id, data)
+        except Exception:
+            self.logger.exception("Failed to save runtime state")
+
+    @staticmethod
+    def _json_safe_snapshot(value: Any, depth: int = 0) -> Any:
+        if depth > 6:
+            return str(value)
+        if value is None or isinstance(value, (str, int, float, bool)):
+            return value
+        if isinstance(value, dict):
+            out = {}
+            for k, v in value.items():
+                key = str(k)
+                if key in {"mcp_registry", "registry", "transport", "process", "client"} and not isinstance(v, (str, int, float, bool, list, dict)):
+                    continue
+                out[key] = AgentRuntime._json_safe_snapshot(v, depth + 1)
+            return out
+        if isinstance(value, (list, tuple, set)):
+            return [AgentRuntime._json_safe_snapshot(v, depth + 1) for v in list(value)]
+        try:
+            import json as _json
+            _json.dumps(value)
+            return value
+        except Exception:
+            return str(value)
 
     ALLOWED_DECISIONS = {"approve", "reject", "authorization_completed", "cancel"}
 

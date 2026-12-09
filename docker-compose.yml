@@ -23,7 +23,7 @@ services:
       - ${HOME}/.claude:/root/.claude
       - ${HOME}/.openclaw:/root/.openclaw
     ports:
-      - "0.0.0.0:${PORT:-8434}:${PORT:-8434}"
+      - "${BIND_HOST:-127.0.0.1}:${PORT:-8434}:${PORT:-8434}"
     environment:
       - PORT=${PORT:-8434}
       - DB_HOST=milvus

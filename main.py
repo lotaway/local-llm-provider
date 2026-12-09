@@ -398,8 +398,7 @@ def test_kernel_lab_hip():
     assert torch.allclose(result, expected)
 
 
-if __name__ == "__main__":
-    # test_kernel_lab_hip()
+def main():
     import sys
 
     if "--stdio" in sys.argv:
@@ -415,3 +414,8 @@ if __name__ == "__main__":
         except ValueError:
             port = default_port
         uvicorn.run(app, host=host, port=port)
+
+
+if __name__ == "__main__":
+    # test_kernel_lab_hip()
+    main()

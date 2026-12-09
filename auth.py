@@ -11,6 +11,13 @@ ADMIN_TOKEN = None
 
 def ensure_admin_token():
     global ADMIN_TOKEN
+    env_token = os.getenv("ADMIN_TOKEN", "").strip()
+    if env_token:
+        if len(env_token) < 16:
+            raise ValueError("ADMIN_TOKEN is too short (min 16 chars)")
+        ADMIN_TOKEN = env_token
+        logger.info("Loaded admin token from ADMIN_TOKEN environment variable")
+        return
     token_file = ".admin"
     if os.path.exists(token_file):
         with open(token_file, "r") as f:

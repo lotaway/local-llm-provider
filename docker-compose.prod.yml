@@ -1,0 +1,10 @@
+# Production-oriented app override.
+# Usage: docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d
+
+services:
+  app:
+    ports: !override
+      - "127.0.0.1:${PORT:-8434}:${PORT:-8434}"
+    environment:
+      - ADMIN_TOKEN=${ADMIN_TOKEN:?ADMIN_TOKEN required}
+      - NEO4J_AUTH=${NEO4J_AUTH:?NEO4J_AUTH required}

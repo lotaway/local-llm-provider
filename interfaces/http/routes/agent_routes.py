@@ -49,6 +49,7 @@ class AgentRunManager:
         self.session_latest: Dict[str, str] = {}
         self.tasks: Dict[str, asyncio.Task] = {}
         self.locks: Dict[str, asyncio.Lock] = {}
+        self._shared_context_storage = None
         self.store_path = os.getenv("AGENT_RUN_STORE_PATH", "").strip()
         self.store_enabled = os.getenv("AGENT_RUN_STORE_ENABLED", "").lower() in {"1","true","yes"} or bool(self.store_path)
         if self.store_enabled:
@@ -62,17 +63,27 @@ class AgentRunManager:
         return runtime
 
     def _context_storage(self):
-        backend = os.getenv("AGENT_CONTEXT_STORAGE", "memory").lower()
-        if backend == "redis":
-            from clients.agents.context_storage import RedisContextStorage
-            redis_url = os.getenv("REDIS_URL", "redis://localhost:6379/0")
-            return RedisContextStorage(redis_url)
-        if backend == "postgres":
-            from clients.agents.context_storage import PostgresContextStorage
-            return PostgresContextStorage(os.getenv("DATABASE_URL", ""))
+        backend = (os.getenv("CONTEXT_STORAGE_BACKEND") or os.getenv("AGENT_CONTEXT_STORAGE") or "memory").strip().lower()
         if backend == "memory":
-            return MemoryContextStorage()
-        return ContextStorage()
+            if self._shared_context_storage is None:
+                self._shared_context_storage = MemoryContextStorage()
+            return self._shared_context_storage
+        if backend == "redis":
+            if self._shared_context_storage is None:
+                from clients.agents.context_storage import RedisContextStorage
+                redis_url = os.getenv("REDIS_URL", "redis://localhost:6379/0")
+                self._shared_context_storage = RedisContextStorage(redis_url)
+            return self._shared_context_storage
+        if backend in {"postgres", "postgresql"}:
+            if self._shared_context_storage is None:
+                from clients.agents.context_storage import PostgreSQLContextStorage
+                postgres_url = os.getenv("POSTGRES_URL") or os.getenv("DATABASE_URL") or ""
+                self._shared_context_storage = PostgreSQLContextStorage(postgres_url)
+            return self._shared_context_storage
+        logger.warning("Unknown context storage backend '%s', falling back to memory", backend)
+        if self._shared_context_storage is None:
+            self._shared_context_storage = MemoryContextStorage()
+        return self._shared_context_storage
 
     @staticmethod
     def _load_model():
