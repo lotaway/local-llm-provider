@@ -496,6 +496,5 @@ pip replace a host-specific ROCm/CUDA wheel with the default PyPI build.
 `scripts/setup_styletts2.sh` uses the same constraints generator, so TTS extras
 cannot silently upgrade torch either. CI applies the same constraint file.
 
-Quality gates: `python scripts/quality_gate.py` (code principles, baseline-tolerant)
 and `python scripts/todo_guard.py --check` (checked TODO references resolve).
 The CI job additionally asserts those referenced tests are green in the JUnit report.

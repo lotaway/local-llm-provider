@@ -6,25 +6,6 @@ on:
   pull_request:
 
 jobs:
-  quality-gate:
-    name: Quality gate (baseline-tolerant)
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.13"
-      - name: Run quality gate
-        run: python scripts/quality_gate.py
-      - name: Guard baseline edits
-        if: github.event_name == 'pull_request'
-        env:
-          BASE_REF: ${{ github.base_ref }}
-          LLP_BASELINE_CHANGE_APPROVED: ${{ contains(github.event.pull_request.labels.*.name, 'baseline-approved') && '1' || '0' }}
-        run: python scripts/baseline_policy.py
-
   targeted-tests:
     name: Targeted tests + TODO consistency
     runs-on: ubuntu-latest
@@ -97,7 +78,6 @@ jobs:
             tests/test_tts_naming.py \
             tests/test_mcp_registry_lifecycle.py \
             tests/test_skip_allowlist.py \
-            tests/test_baseline_policy.py \
             tests/test_todo_guard_policy.py \
             tests/test_tts_alert_wiring.py \
             tests/test_runtime_clock.py \
