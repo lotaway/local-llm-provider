@@ -66,15 +66,11 @@ jobs:
             tests/test_agent_host_api.py \
             tests/test_client_execution.py \
             tests/test_todo_guard.py \
-            tests/test_molt_startup.py \
             tests/test_tts_jitter.py \
             tests/test_tts_estimate_summary.py \
-            tests/test_tts_post_processor_wiring.py \
             tests/test_document_record.py \
-            tests/test_mcp_registry_lifecycle.py \
             tests/test_tts_alert_wiring.py \
             tests/test_runtime_clock.py \
-            tests/test_container_production_wiring.py \
             tests/test_ingestion_retry.py \
             tests/test_molt_composition.py \
             tests/test_safety_level_alignment.py

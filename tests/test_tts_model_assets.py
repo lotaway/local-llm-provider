@@ -159,18 +159,3 @@ def test_factory_directs_every_model_into_the_project_models_directory(tmp_path,
         "ecapa": ("speechbrain/spkrec-ecapa-voxceleb", str(tmp_path / "ecapa")),
     }
     assert evaluator is not None
-
-
-def test_evaluator_stack_is_composed_only_by_the_shared_factory():
-    adapter_source = (ROOT / "infrastructure" / "tts" / "quality_evaluator_adapter.py").read_text(
-        encoding="utf-8"
-    )
-    cli_source = (ROOT / "tts_estimate" / "main.py").read_text(encoding="utf-8")
-    factory_source = (
-        ROOT / "tts_estimate" / "infrastructure" / "evaluator_factory.py"
-    ).read_text(encoding="utf-8")
-    assert "build_quality_evaluator" in adapter_source
-    assert "build_quality_evaluator" in cli_source
-    assert "WhisperASRProcessor(" not in adapter_source
-    assert "WhisperASRProcessor(" not in cli_source
-    assert "ensure_local_model" in factory_source

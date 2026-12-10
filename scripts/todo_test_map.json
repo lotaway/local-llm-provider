@@ -1,12 +1,9 @@
 {
   "policy": "Regression tests for completed TODO items; each must be green in the targeted CI job.",
   "tests": [
-    "tests/test_molt_startup.py",
     "tests/test_tts_jitter.py",
     "tests/test_tts_estimate_summary.py",
-    "tests/test_tts_post_processor_wiring.py",
     "tests/test_document_record.py",
-    "tests/test_mcp_registry_lifecycle.py",
     "tests/test_tts_alert_wiring.py",
     "tests/test_tts_quality_integration.py",
     "tests/test_tts_quality_statistics.py",

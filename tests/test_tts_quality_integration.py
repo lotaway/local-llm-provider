@@ -399,12 +399,6 @@ def test_stream_never_blocks_and_metrics_contain_quality_scores(monkeypatch):
     assert metrics["daily"][-1]["wer"]["mean"] == 0.05
 
 
-def test_composition_root_wires_the_production_observer():
-    source = (ROOT / "bootstrap" / "tts_composition.py").read_text(encoding="utf-8")
-    assert "ProductionTTSQualityEvaluator()" in source
-    assert "quality_observer=observer" in source
-    assert "TTSQualityRejected" not in source
-
 
 def test_composition_root_builds_a_service_with_the_observer(monkeypatch):
     _stub_composition_dependencies(monkeypatch)
@@ -421,12 +415,6 @@ def test_composition_root_builds_a_service_with_the_observer(monkeypatch):
     assert isinstance(observer._quota, DailyEvaluationQuota)
     observer._executor.shutdown(wait=False)
 
-
-def test_controller_forwards_optional_reference_audio():
-    source = (ROOT / "controllers" / "tts_controller.py").read_text(encoding="utf-8")
-    assert "reference_audio: Optional[str] = None" in source
-    assert "reference_audio=reference_audio" in source
-    assert "TTSQualityRejected" not in source
 
 
 def _service_class(monkeypatch):

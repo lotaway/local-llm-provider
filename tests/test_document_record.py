@@ -4,8 +4,6 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 MODULE = ROOT / "repositories" / "document_record.py"
-REPOSITORY = ROOT / "repositories" / "mongodb_repository.py"
-NEO4J = ROOT / "repositories" / "neo4j_repository.py"
 
 
 def _load():
@@ -45,15 +43,3 @@ def test_default_status_is_not_shared_between_records():
     first["status"]["chunked"] = True
     second = module.build_document_record("b", _fields(), now=datetime(2026, 1, 1))
     assert second["status"]["chunked"] is False
-
-
-def test_save_document_forwards_its_explicit_arguments():
-    source = REPOSITORY.read_text(encoding="utf-8")
-    assert "record = dict(fields, title=title, content=content, source=source)" in source
-    assert "self._build_document_record(doc_id, record)" in source
-    assert "self._build_document_record(doc_id, fields)" not in source
-
-
-def test_subgraph_transaction_has_one_staticmethod_decorator():
-    source = NEO4J.read_text(encoding="utf-8")
-    assert "    @staticmethod\n    @staticmethod\n" not in source

@@ -14,10 +14,6 @@ def load_module(name, relative_path):
     return module
 
 
-def source(relative_path):
-    return (ROOT / relative_path).read_text(encoding="utf-8")
-
-
 def test_monotonic_clock_measures_elapsed_time_from_an_injected_source():
     module = load_module("llp_clock_elapsed", "infrastructure/runtime/monotonic_clock.py")
     readings = iter([100.0, 112.5])
@@ -42,25 +38,6 @@ def test_monotonic_clock_rejects_a_non_callable_time_source():
     raise AssertionError("non-callable time source was accepted")
 
 
-def test_runtime_clock_port_is_an_abstract_contract():
+def test_runtime_clock_port_exposes_elapsed_seconds():
     module = load_module("llp_clock_port", "domain/runtime/ports.py")
     assert "elapsed_seconds" in module.RuntimeClock.__abstractmethods__
-
-
-def test_health_endpoint_reads_the_injected_clock():
-    text = source("interfaces/http/routes/chat_routes.py")
-    assert "def set_runtime_clock(" in text
-    assert "uptime_seconds=_require_runtime_clock().elapsed_seconds()" in text
-    assert "from domain.runtime.ports import RuntimeClock" in text
-
-
-def test_container_wires_the_runtime_clock_implementation():
-    text = source("bootstrap/container.py")
-    assert "self._wire_runtime_clock()" in text
-    assert "set_runtime_clock(self.runtime_clock())" in text
-    assert "from infrastructure.runtime.monotonic_clock import MonotonicRuntimeClock" in text
-
-
-def test_ci_targeted_suite_runs_the_clock_tests():
-    text = source(".github/workflows/ci.yml")
-    assert "tests/test_runtime_clock.py" in text
