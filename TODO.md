@@ -15,4 +15,4 @@
 - [x] Client capability 基础绑定（identity 凭证能力校验；admin/* 兼容；未声明能力默认拒绝显式请求能力）
 - [x] 核心回归测试补齐（状态脱敏/非法决策/空ID/授权不丢pending/跨client隔离/并发session/冲突决策/取消/重启后 waiting_human+waiting_client 恢复）
 - [ ] （可选增强）独立 DB 存储模型与 running 任务恢复策略（当前为 JSON 快照 + waiting rehydrate）
-- [ ] （可选增强）能力声明改为凭证/握手注册唯一来源（当前为 identity 校验 + 请求体声明兼容）
+- [x] 能力声明改为凭证/握手注册唯一来源（identity=身份，authorized_capabilities=授权，registered capabilities=声明；注册/心跳/断开；离线不可委派；多客户端独立）

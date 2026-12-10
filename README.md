@@ -230,7 +230,7 @@ Rules:
 When a run returns `status=waiting_client`, inspect `pending_client_execution`:
 
 - Server returns a structured request with `run_id`, `session_id`, `execution_id/pending_id`, `tool`, `arguments`, and `execution_location=client`.
-- The client executes the action locally only if it is within declared `client_capabilities` and user policy allows it.
+- The client registers declared capabilities via `POST /v1/agents/clients/register` (bound to client identity/authorized capabilities), then executes the action locally only if it is within registered `client_capabilities` and user policy allows it.
 - Submit the result to `/v1/agents/runs/{run_id}/client-results` with the same `session_id` and `execution_id`.
 - Result submission is idempotent for the same `execution_id`; mismatched session/execution is rejected.
 - Local user-machine actions (local file/dir create/check, local process/app/desktop operations) are `client_only` and must not be executed by the server.

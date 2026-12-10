@@ -1,0 +1,127 @@
+import time
+from typing import Any, Dict, Optional
+
+from fastapi import HTTPException
+from pydantic import BaseModel, Field
+
+
+class ClientRegistrationRequest(BaseModel):
+    capabilities: list[str] = Field(default_factory=list)
+    client_name: str = ""
+    metadata: Dict[str, Any] = Field(default_factory=dict)
+
+
+class ClientRegistryMixin:
+    def register_client(self, client_id: str, identity: Dict[str, Any], req: ClientRegistrationRequest) -> Dict[str, Any]:
+        if not client_id or client_id == "admin":
+            raise HTTPException(status_code=400, detail="Client registration requires client identity")
+        allowed = self._authorized_client_capabilities(client_id, identity)
+        requested = [str(c) for c in (req.capabilities or [])]
+        self._assert_capabilities_authorized(allowed, requested)
+        entry = self._build_registration_entry(client_id, req, requested, allowed)
+        self.client_registry[client_id] = entry
+        return dict(entry)
+
+    @staticmethod
+    def _assert_capabilities_authorized(allowed: list[str], requested: list[str]) -> None:
+        if "*" in allowed:
+            return
+        denied = [c for c in requested if c not in set(allowed)]
+        if denied:
+            raise HTTPException(status_code=403, detail=f"capabilities not authorized: {denied}")
+
+    def _build_registration_entry(self, client_id: str, req: ClientRegistrationRequest, requested: list[str], allowed: list[str]) -> Dict[str, Any]:
+        now = time.time()
+        prev = self.client_registry.get(client_id, {})
+        return {
+            "client_id": client_id, "client_name": req.client_name, "capabilities": requested,
+            "authorized_capabilities": allowed, "status": "online",
+            "registered_at": prev.get("registered_at", now), "updated_at": now, "last_seen_at": now,
+            "metadata": dict(req.metadata or {}),
+        }
+
+    def heartbeat_client(self, client_id: str) -> Dict[str, Any]:
+        entry = self._require_registered_client(client_id)
+        entry["last_seen_at"] = time.time()
+        if entry.get("status") != "online":
+            raise HTTPException(status_code=409, detail="Client is offline; re-register required")
+        return dict(entry)
+
+    def disconnect_client(self, client_id: str) -> Dict[str, Any]:
+        entry = self._require_registered_client(client_id)
+        entry["status"] = "offline"
+        entry["updated_at"] = time.time()
+        entry["last_seen_at"] = entry["updated_at"]
+        return dict(entry)
+
+    def get_client_registration(self, client_id: str, identity: Dict[str, Any]) -> Dict[str, Any]:
+        if not client_id or client_id == "admin":
+            return {"client_id": client_id or "admin", "role": str(identity.get("role") or "admin"), "authorized_capabilities": ["*"]}
+        entry = self.client_registry.get(client_id)
+        return {
+            "client_id": client_id,
+            "role": str(identity.get("role") or "client"),
+            "authorized_capabilities": self._authorized_client_capabilities(client_id, identity),
+            "registration": dict(entry) if entry else None,
+        }
+
+    def _require_registered_client(self, client_id: str) -> Dict[str, Any]:
+        if not client_id or client_id == "admin":
+            raise HTTPException(status_code=400, detail="Client identity required")
+        entry = self.client_registry.get(client_id)
+        if not entry:
+            raise HTTPException(status_code=404, detail="Client not registered")
+        return entry
+
+    def _authorized_client_capabilities(self, client_id: str, client_identity: Optional[Dict[str, Any]] = None) -> list[str]:
+        identity = client_identity or {}
+        caps = identity.get("authorized_capabilities")
+        if isinstance(caps, list):
+            return [str(c) for c in caps]
+        if not client_id:
+            return []
+        try:
+            import auth
+            for item in auth.load_client_credentials():
+                if str(item.get("id") or item.get("client_id") or "") == client_id:
+                    return auth._authorized_capabilities(item)
+        except Exception:
+            return []
+        return []
+
+    def _allowed_client_capabilities(self, client_id: str, client_identity: Optional[Dict[str, Any]] = None):
+        if not client_id and not client_identity:
+            return None
+        identity = client_identity or {}
+        if str(identity.get("role") or "") == "admin" or client_id == "admin":
+            return ["*"]
+        entry = self.client_registry.get(client_id)
+        if not entry or entry.get("status") != "online":
+            return []
+        authorized = set(self._authorized_client_capabilities(client_id, identity))
+        if "*" in authorized:
+            return [str(c) for c in (entry.get("capabilities") or [])]
+        return [str(c) for c in (entry.get("capabilities") or []) if str(c) in authorized]
+
+    def _effective_client_capabilities(self, client_id: str, identity: Optional[Dict[str, Any]], requested: list[str]) -> list[str]:
+        allowed = self._allowed_client_capabilities(client_id, identity)
+        if allowed is None:
+            return requested
+        if allowed == ["*"]:
+            return requested
+        self._assert_client_online(client_id, identity)
+        if requested:
+            unknown = [c for c in requested if c not in set(allowed)]
+            if unknown:
+                raise HTTPException(status_code=403, detail=f"client capabilities not registered: {unknown}")
+        return list(allowed)
+
+    def _assert_client_online(self, client_id: str, identity: Optional[Dict[str, Any]]) -> None:
+        identity = identity or {}
+        if not client_id or str(identity.get("role") or "") == "admin" or client_id == "admin":
+            return
+        entry = self.client_registry.get(client_id)
+        if not entry:
+            raise HTTPException(status_code=409, detail="Client must register capabilities before starting runs")
+        if entry.get("status") != "online":
+            raise HTTPException(status_code=409, detail="Client is offline; re-register required")

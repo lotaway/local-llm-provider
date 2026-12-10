@@ -2,6 +2,7 @@ import asyncio
 import json
 import logging
 import os
+import time
 import uuid
 from typing import Any, Dict, Optional
 
@@ -12,6 +13,7 @@ from clients.agents.agent_runtime import AgentRuntime
 from clients.agents.context_storage import ContextStorage, MemoryContextStorage
 from clients.agents.runtime_factory import RuntimeFactory
 from clients.agents.runtime_state import RuntimeStatus
+from interfaces.http.routes.agent_client_registry import ClientRegistrationRequest, ClientRegistryMixin
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/v1/agents", tags=["agents"])
@@ -43,12 +45,13 @@ class ClientExecutionResultRequest(BaseModel):
     error: str = ""
 
 
-class AgentRunManager:
+class AgentRunManager(ClientRegistryMixin):
     def __init__(self) -> None:
         self.runs: Dict[str, Dict[str, Any]] = {}
         self.session_latest: Dict[str, str] = {}
         self.tasks: Dict[str, asyncio.Task] = {}
         self.locks: Dict[str, asyncio.Lock] = {}
+        self.client_registry: Dict[str, Dict[str, Any]] = {}
         self._shared_context_storage = None
         self.store_path = os.getenv("AGENT_RUN_STORE_PATH", "").strip()
         self.store_enabled = os.getenv("AGENT_RUN_STORE_ENABLED", "").lower() in {"1","true","yes"} or bool(self.store_path)
@@ -100,50 +103,50 @@ class AgentRunManager:
         return local_rag or LocalRAG(model, data_path=DATA_PATH)
 
     async def start_run(self, req: RunRequest, client_id: str = "", client_identity: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
-        if req.session_id is not None and not str(req.session_id).strip():
-            raise HTTPException(status_code=400, detail="session_id must be omitted or non-empty")
-        session_id = str(req.session_id).strip() if req.session_id else str(uuid.uuid4())
+        session_id = self._resolve_session_id(req.session_id, client_id)
         run_id = str(uuid.uuid4())
-        # Session concurrency guard: one active run per session.
-        latest = self.session_latest.get(session_id)
-        if latest and latest in self.runs:
-            prev = self.runs[latest]
-            prev_status = self._record_status(prev)
-            if prev_status in {"running", "waiting_human", "waiting_client"}:
-                if client_id and prev.get("client_id") not in ("", client_id):
-                    raise HTTPException(status_code=403, detail="Session belongs to another client")
-                raise HTTPException(status_code=409, detail="Session already has an active run")
-            if client_id and prev.get("client_id") not in ("", client_id):
-                raise HTTPException(status_code=403, detail="Session belongs to another client")
-        # Cheap fail-fast: validate declared client capabilities before creating runtime.
-        # Purpose: avoid unnecessary server-side runtime/server-MCP initialization on unauthorized requests.
-        # Boundary: client capabilities are delegation/authorization metadata only; client MCP lifecycle is client-owned.
         query = req.query if req.query is not None else (req.messages or "")
-        context = dict(req.context or {})
-        context.pop("client_capabilities", None)
-        requested_caps = [str(c) for c in (req.client_capabilities or [])]
-        allowed = self._allowed_client_capabilities(client_id, client_identity)
-        if requested_caps:
-            if allowed is not None and "*" not in allowed:
-                denied = [c for c in requested_caps if c not in set(allowed)]
-                if denied:
-                    raise HTTPException(status_code=403, detail=f"client capabilities not allowed: {denied}")
-            context["client_capabilities"] = requested_caps
-        else:
-            context["client_capabilities"] = []
+        context = self._prepared_context(req, client_id, client_identity)
         runtime = self.create_runtime(session_id)
         record = self._record(run_id, session_id, runtime, runtime.get_state(), client_id=client_id)
         self.runs[run_id] = record
         self.session_latest[session_id] = run_id
         if req.background:
-            task = asyncio.create_task(self._run_background(record, query, req.start_agent, context))
-            self.tasks[run_id] = task
-            task.add_done_callback(lambda _: self.tasks.pop(run_id, None))
-            self._save_store()
-            return self._response(record)
+            return self._start_background(record, query, req.start_agent, context)
         state = await runtime.execute(query, start_agent=req.start_agent, initial_context=context)
         record["state"] = state
         self._cleanup_runtime_mcp_if_terminal(record)
+        self._save_store()
+        return self._response(record)
+
+    def _resolve_session_id(self, session_id: Optional[str], client_id: str) -> str:
+        if session_id is not None and not str(session_id).strip():
+            raise HTTPException(status_code=400, detail="session_id must be omitted or non-empty")
+        sid = str(session_id).strip() if session_id else str(uuid.uuid4())
+        latest = self.session_latest.get(sid)
+        if latest and latest in self.runs:
+            prev = self.runs[latest]
+            self._assert_session_owner_for_start(prev, client_id)
+            if self._record_status(prev) in {"running", "waiting_human", "waiting_client"}:
+                raise HTTPException(status_code=409, detail="Session already has an active run")
+        return sid
+
+    def _assert_session_owner_for_start(self, prev: Dict[str, Any], client_id: str) -> None:
+        if client_id and prev.get("client_id") not in ("", client_id):
+            raise HTTPException(status_code=403, detail="Session belongs to another client")
+
+    def _prepared_context(self, req: RunRequest, client_id: str, client_identity: Optional[Dict[str, Any]]) -> Dict[str, Any]:
+        context = dict(req.context or {})
+        context.pop("client_capabilities", None)
+        requested_caps = [str(c) for c in (req.client_capabilities or [])]
+        context["client_capabilities"] = self._effective_client_capabilities(client_id, client_identity, requested_caps)
+        return context
+
+    def _start_background(self, record: Dict[str, Any], query: Any, start_agent: str, context: Dict[str, Any]) -> Dict[str, Any]:
+        run_id = record["run_id"]
+        task = asyncio.create_task(self._run_background(record, query, start_agent, context))
+        self.tasks[run_id] = task
+        task.add_done_callback(lambda _: self.tasks.pop(run_id, None))
         self._save_store()
         return self._response(record)
 
@@ -363,27 +366,6 @@ class AgentRunManager:
         if owner and owner != client_id:
             raise HTTPException(status_code=403, detail="Run does not belong to client")
 
-    def _allowed_client_capabilities(self, client_id: str, client_identity: Optional[Dict[str, Any]] = None):
-        # None means no identity-bound restriction (internal/direct call). Admin allows all.
-        if not client_id and not client_identity:
-            return None
-        identity = client_identity or {}
-        if str(identity.get("role") or "") == "admin" or client_id == "admin":
-            return ["*"]
-        if "client_capabilities" in identity:
-            caps = identity.get("client_capabilities")
-            return [str(c) for c in caps] if isinstance(caps, list) else []
-        # fallback for direct calls with client_id only
-        try:
-            import auth
-            for item in auth.load_client_credentials():
-                if str(item.get("id") or item.get("client_id") or "") == client_id:
-                    caps = item.get("client_capabilities")
-                    return [str(c) for c in caps] if isinstance(caps, list) else []
-        except Exception:
-            return []
-        return []
-
     def get_run(self, run_id: str, client_id: str = "") -> Dict[str, Any]:
         record = self.runs.get(run_id)
         if not record:
@@ -598,3 +580,25 @@ async def session_status(session_id: str, request: Request):
 @router.post("/runs/{run_id}/cancel")
 async def cancel_run(run_id: str, request: Request):
     return await get_manager().cancel_run(run_id, client_id=_client_id(request))
+
+
+@router.post("/clients/register")
+async def register_client(req: ClientRegistrationRequest, request: Request):
+    identity = _client_identity(request)
+    return get_manager().register_client(_client_id(request), identity, req)
+
+
+@router.post("/clients/heartbeat")
+async def heartbeat_client(request: Request):
+    return get_manager().heartbeat_client(_client_id(request))
+
+
+@router.post("/clients/disconnect")
+async def disconnect_client(request: Request):
+    return get_manager().disconnect_client(_client_id(request))
+
+
+@router.get("/clients/me")
+async def get_client_me(request: Request):
+    identity = _client_identity(request)
+    return get_manager().get_client_registration(_client_id(request), identity)

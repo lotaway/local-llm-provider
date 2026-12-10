@@ -46,7 +46,7 @@ def _client(monkeypatch, runtime_factory):
 
 def test_run_returns_structured_client_execution_pending(monkeypatch):
     client, _ = _client(monkeypatch, lambda session_id: _runtime(ClientWaitAgent()))
-    created = client.post("/v1/agents/runs", json={"query": "create file", "session_id": "s1", "start_agent": "task_mcp"}).json()
+    created = client.post("/v1/agents/runs", json={"query": "create file", "session_id": "s1", "start_agent": "task_mcp", "background": False, "client_capabilities": ["filesystem"]}).json()
     assert created["status"] == "waiting_client"
     pending = created["pending_client_execution"]
     assert pending["execution_id"] == pending["pending_id"]
@@ -57,7 +57,7 @@ def test_run_returns_structured_client_execution_pending(monkeypatch):
 
 def test_client_result_resumes_and_is_idempotent(monkeypatch):
     client, _ = _client(monkeypatch, lambda session_id: _runtime(ClientWaitAgent()))
-    created = client.post("/v1/agents/runs", json={"query": "create file", "session_id": "s1", "start_agent": "task_mcp"}).json()
+    created = client.post("/v1/agents/runs", json={"query": "create file", "session_id": "s1", "start_agent": "task_mcp", "background": False, "client_capabilities": ["filesystem"]}).json()
     execution_id = created["pending_client_execution"]["execution_id"]
     body = {"session_id": "s1", "execution_id": execution_id, "success": True, "data": {"created": True}}
     first = client.post(f"/v1/agents/runs/{created['run_id']}/client-results", json=body)
@@ -70,7 +70,7 @@ def test_client_result_resumes_and_is_idempotent(monkeypatch):
 
 def test_client_result_rejects_session_and_execution_mismatch(monkeypatch):
     client, _ = _client(monkeypatch, lambda session_id: _runtime(ClientWaitAgent()))
-    created = client.post("/v1/agents/runs", json={"query": "create file", "session_id": "s1", "start_agent": "task_mcp"}).json()
+    created = client.post("/v1/agents/runs", json={"query": "create file", "session_id": "s1", "start_agent": "task_mcp", "background": False, "client_capabilities": ["filesystem"]}).json()
     execution_id = created["pending_client_execution"]["execution_id"]
     bad_session = client.post(
         f"/v1/agents/runs/{created['run_id']}/client-results",
@@ -100,7 +100,7 @@ def test_client_error_result_resumes_with_failure_path(monkeypatch):
             )
 
     client, _ = _client(monkeypatch, lambda session_id: _runtime(ResumeAgent()))
-    created = client.post("/v1/agents/runs", json={"query": "create file", "session_id": "s1", "start_agent": "task_mcp"}).json()
+    created = client.post("/v1/agents/runs", json={"query": "create file", "session_id": "s1", "start_agent": "task_mcp", "background": False, "client_capabilities": ["filesystem"]}).json()
     execution_id = created["pending_client_execution"]["execution_id"]
     res = client.post(
         f"/v1/agents/runs/{created['run_id']}/client-results",
@@ -124,12 +124,12 @@ def test_router_returns_client_execution_for_local_action():
         agent = RouterAgent(None, "router")
         result = await agent.execute(
             {"task_id": "T1", "description": "检查本地目录 /tmp/demo 是否存在", "agent_type": "mcp", "tool_name": "check_directory"},
-            {"available_mcp_tools": []},
+            {"available_mcp_tools": [], "client_capabilities": ["filesystem"]},
             {},
         )
         return result
 
-    result = asyncio.get_event_loop().run_until_complete(run())
+    result = asyncio.run(run())
     assert result.status == AgentStatus.NEEDS_CLIENT_EXECUTION
     assert result.data["execution_location"] == "client"
 
@@ -142,12 +142,12 @@ def test_mcp_agent_does_not_execute_local_action_on_server():
         agent.register_tool("create_file", lambda **kwargs: "server-created")
         result = await agent.execute(
             {"tool_name": "create_file", "description": "create local file", "execution_location": "client"},
-            {"available_mcp_tools": ["create_file"]},
+            {"available_mcp_tools": ["create_file"], "client_capabilities": ["filesystem"]},
             {},
         )
         return result
 
-    result = asyncio.get_event_loop().run_until_complete(run())
+    result = asyncio.run(run())
     assert result.status == AgentStatus.NEEDS_CLIENT_EXECUTION
     assert result.data["execution_location"] == "client"
 
@@ -171,7 +171,7 @@ def test_mcp_agent_uses_structured_arguments_from_task():
         )
         return result, seen
 
-    result, seen = asyncio.get_event_loop().run_until_complete(run())
+    result, seen = asyncio.run(run())
     assert result.status == AgentStatus.SUCCESS
     assert seen["task"] == "human readable"
     assert seen["arguments"] == {"value": 1}
@@ -187,7 +187,7 @@ def test_local_action_rejected_when_required_capability_missing():
             {},
         )
 
-    result = asyncio.get_event_loop().run_until_complete(run())
+    result = asyncio.run(run())
     assert result.status == AgentStatus.FAILURE
     assert "filesystem" in (result.message or "")
 
@@ -201,7 +201,7 @@ def test_client_result_schema_validation(monkeypatch):
             )
 
     client, _ = _client(monkeypatch, lambda session_id: _runtime(FsWaitAgent()))
-    created = client.post("/v1/agents/runs", json={"query": "create file", "session_id": "s1", "start_agent": "task_mcp"}).json()
+    created = client.post("/v1/agents/runs", json={"query": "create file", "session_id": "s1", "start_agent": "task_mcp", "background": False, "client_capabilities": ["filesystem"]}).json()
     execution_id = created["pending_client_execution"]["execution_id"]
     bad = client.post(
         f"/v1/agents/runs/{created['run_id']}/client-results",
@@ -211,7 +211,7 @@ def test_client_result_schema_validation(monkeypatch):
 
 def test_pending_payload_includes_lifecycle_fields(monkeypatch):
     client, _ = _client(monkeypatch, lambda session_id: _runtime(ClientWaitAgent()))
-    created = client.post("/v1/agents/runs", json={"query": "create file", "session_id": "s1", "start_agent": "task_mcp"}).json()
+    created = client.post("/v1/agents/runs", json={"query": "create file", "session_id": "s1", "start_agent": "task_mcp", "background": False, "client_capabilities": ["filesystem"]}).json()
     pending = created["pending_client_execution"]
     assert pending["status"] == "pending"
     assert "expires_at" in pending
@@ -234,7 +234,7 @@ def test_agent_server_modules_do_not_read_user_local_files():
 
 def test_agent_host_m1_contract_shape(monkeypatch):
     client, _ = _client(monkeypatch, lambda session_id: _runtime(ClientWaitAgent()))
-    created = client.post("/v1/agents/runs", json={"query": "create file", "session_id": "s1", "start_agent": "task_mcp"}).json()
+    created = client.post("/v1/agents/runs", json={"query": "create file", "session_id": "s1", "start_agent": "task_mcp", "background": False, "client_capabilities": ["filesystem"]}).json()
     for key in ("run_id", "session_id", "status", "current_agent", "pending", "pending_human", "pending_client_execution", "state"):
         assert key in created
     pending = created["pending_client_execution"]

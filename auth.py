@@ -55,21 +55,32 @@ def load_client_credentials() -> List[Dict[str, Any]]:
     return []
 
 
+def _authorized_capabilities(item: Dict[str, Any]) -> List[str]:
+    caps = item.get("authorized_capabilities")
+    if caps is None:
+        caps = item.get("client_capabilities")
+    if not isinstance(caps, list):
+        return []
+    return [str(c) for c in caps]
+
+
 def resolve_token(token: str):
     if token and token == ADMIN_TOKEN:
-        return {"client_id": "admin", "role": "admin", "token_id": "admin", "client_capabilities": ["*"]}
+        return {
+            "client_id": "admin",
+            "role": "admin",
+            "token_id": "admin",
+            "authorized_capabilities": ["*"],
+        }
     for item in load_client_credentials():
         if item.get("revoked") is True:
             continue
         if token and token == str(item.get("token") or ""):
-            caps = item.get("client_capabilities")
-            if not isinstance(caps, list):
-                caps = []
             return {
                 "client_id": str(item.get("id") or item.get("client_id") or "client"),
                 "role": str(item.get("role") or "client"),
                 "token_id": str(item.get("id") or item.get("token_id") or ""),
-                "client_capabilities": [str(c) for c in caps],
+                "authorized_capabilities": _authorized_capabilities(item),
             }
     return None
 

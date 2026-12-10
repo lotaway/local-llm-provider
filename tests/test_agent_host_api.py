@@ -259,11 +259,13 @@ def test_cross_client_run_access_forbidden(monkeypatch):
     async def inject_identity(request, call_next):
         token = request.headers.get("Authorization", "")
         if token == "Bearer a":
-            request.state.client_identity = {"client_id": "client-a", "role": "client", "client_capabilities": []}
+            request.state.client_identity = {"client_id": "client-a", "role": "client", "authorized_capabilities": []}
         elif token == "Bearer b":
-            request.state.client_identity = {"client_id": "client-b", "role": "client", "client_capabilities": []}
+            request.state.client_identity = {"client_id": "client-b", "role": "client", "authorized_capabilities": []}
         return await call_next(request)
     c = TestClient(app)
+    reg = c.post("/v1/agents/clients/register", json={"capabilities": []}, headers={"Authorization": "Bearer a"})
+    assert reg.status_code == 200
     created = c.post("/v1/agents/runs", json={"query": "hello", "session_id": "s1", "background": False}, headers={"Authorization": "Bearer a"}).json()
     assert created["status"] == "completed"
     ok = c.get(f"/v1/agents/runs/{created['run_id']}", headers={"Authorization": "Bearer a"})
@@ -373,7 +375,6 @@ def test_waiting_client_run_rehydrated_after_restart(monkeypatch, tmp_path):
 
 
 def test_context_client_capabilities_cannot_bypass_validation(monkeypatch):
-    # identity has no allowed capabilities
     from fastapi import FastAPI
     manager = agent_routes.AgentRunManager()
     monkeypatch.setattr(manager, "create_runtime", lambda session_id: _runtime(CompleteAgent()))
@@ -382,16 +383,17 @@ def test_context_client_capabilities_cannot_bypass_validation(monkeypatch):
     app.include_router(agent_routes.router)
     @app.middleware("http")
     async def inject_identity(request, call_next):
-        request.state.client_identity = {"client_id": "client-a", "role": "client", "client_capabilities": []}
+        request.state.client_identity = {"client_id": "client-a", "role": "client", "authorized_capabilities": ["filesystem"]}
         return await call_next(request)
     c = TestClient(app)
+    reg = c.post("/v1/agents/clients/register", json={"capabilities": ["filesystem"]}, headers={"Authorization": "Bearer a"})
+    assert reg.status_code == 200
     res = c.post("/v1/agents/runs", json={"query": "hello", "session_id": "s1", "background": False, "context": {"client_capabilities": ["shell", "filesystem"]}})
     assert res.status_code == 200
-    # injected caps must not be stored in runtime context
     run_id = res.json()["run_id"]
     record = manager.runs[run_id]
     ctx = record["runtime"].state.context
-    assert ctx.get("client_capabilities") == []
+    assert ctx.get("client_capabilities") == ["filesystem"]
 
 
 def test_unauthorized_capability_rejected_before_runtime_creation(monkeypatch):
@@ -406,9 +408,11 @@ def test_unauthorized_capability_rejected_before_runtime_creation(monkeypatch):
     app = FastAPI(); app.include_router(agent_routes.router)
     @app.middleware("http")
     async def inject_identity(request, call_next):
-        request.state.client_identity = {"client_id": "client-a", "role": "client", "client_capabilities": ["filesystem"]}
+        request.state.client_identity = {"client_id": "client-a", "role": "client", "authorized_capabilities": ["filesystem"]}
         return await call_next(request)
     c = TestClient(app)
+    reg = c.post("/v1/agents/clients/register", json={"capabilities": ["filesystem"]}, headers={"Authorization": "Bearer a"})
+    assert reg.status_code == 200
     res = c.post("/v1/agents/runs", json={"query": "hello", "session_id": "s1", "background": False, "client_capabilities": ["shell"]})
     assert res.status_code == 403
     assert calls["count"] == 0
@@ -530,4 +534,45 @@ def test_background_cancel_does_not_raise(monkeypatch):
     res = c.post(f"/v1/agents/runs/{run_id}/cancel")
     assert res.status_code == 200
     assert res.json()["status"] == "failed"
+
+def test_client_capability_registration_lifecycle(monkeypatch):
+    from fastapi import FastAPI
+    manager = agent_routes.AgentRunManager()
+    monkeypatch.setattr(manager, "create_runtime", lambda session_id: _runtime(CompleteAgent()))
+    monkeypatch.setattr(agent_routes, "manager", manager)
+    app = FastAPI(); app.include_router(agent_routes.router)
+
+    @app.middleware("http")
+    async def inject_identity(request, call_next):
+        token = request.headers.get("Authorization", "")
+        if token == "Bearer a":
+            request.state.client_identity = {"client_id": "client-a", "role": "client", "authorized_capabilities": ["filesystem"]}
+        elif token == "Bearer b":
+            request.state.client_identity = {"client_id": "client-b", "role": "client", "authorized_capabilities": ["shell"]}
+        return await call_next(request)
+
+    c = TestClient(app)
+    denied = c.post("/v1/agents/clients/register", json={"capabilities": ["shell"]}, headers={"Authorization": "Bearer a"})
+    assert denied.status_code == 403
+
+    reg_a = c.post("/v1/agents/clients/register", json={"capabilities": ["filesystem"]}, headers={"Authorization": "Bearer a"})
+    reg_b = c.post("/v1/agents/clients/register", json={"capabilities": ["shell"]}, headers={"Authorization": "Bearer b"})
+    assert reg_a.status_code == 200
+    assert reg_b.status_code == 200
+
+    ok = c.post("/v1/agents/runs", json={"query": "hello", "session_id": "s1", "background": False}, headers={"Authorization": "Bearer a"})
+    assert ok.status_code == 200
+
+    off = c.post("/v1/agents/clients/disconnect", headers={"Authorization": "Bearer a"})
+    assert off.status_code == 200
+    blocked = c.post("/v1/agents/runs", json={"query": "hello", "session_id": "s2", "background": False}, headers={"Authorization": "Bearer a"})
+    assert blocked.status_code == 409
+
+    re = c.post("/v1/agents/clients/register", json={"capabilities": ["filesystem"]}, headers={"Authorization": "Bearer a"})
+    assert re.status_code == 200
+    ok2 = c.post("/v1/agents/runs", json={"query": "hello", "session_id": "s3", "background": False}, headers={"Authorization": "Bearer a"})
+    assert ok2.status_code == 200
+
+    b = c.post("/v1/agents/runs", json={"query": "hello", "session_id": "s4", "background": False}, headers={"Authorization": "Bearer b"})
+    assert b.status_code == 200
 
