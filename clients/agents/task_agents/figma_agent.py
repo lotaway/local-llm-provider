@@ -136,7 +136,7 @@ class FigmaRestAgent(CallableToolAgent):
         )
         self.tools[f"figma.{name}"]["description"] = description
         properties = {}
-        for key in allowed_fields:
+        for key in sorted(allowed_fields):
             if key == "branch_data" or key == "as_md":
                 field_type = "boolean"
             elif key in {"depth", "page_size", "after", "before"}:
