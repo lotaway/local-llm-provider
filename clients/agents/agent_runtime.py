@@ -298,6 +298,9 @@ class AgentRuntime:
         if self.state.status != RuntimeStatus.WAITING_HUMAN:
             raise Exception("Agent is not waiting for human decision")
         self._assert_pending(pending_id, pending)
+        expires_at = pending.get("expires_at")
+        if expires_at is not None and float(expires_at) <= time.time():
+            raise ValueError("pending has expired")
         self._validate_pending_decision(pending, action)
         if action == "authorization_completed":
             self._assert_authorized(pending)
