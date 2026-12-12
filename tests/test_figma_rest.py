@@ -187,3 +187,27 @@ def test_figma_rest_agent_returns_write_outcome_confirmation_pending():
     assert result.data["kind"] == "write_outcome_confirmation"
     assert result.data["request_correlation_id"] == "request-123"
     assert result.data["operation"]["path"] == "/v1/files/file-1/comments"
+
+
+
+def test_figma_rest_tools_are_visible_to_planning_and_router():
+    from clients.agents.planning_agent import PlanningAgent
+    from clients.agents.router_agent import RouterAgent
+
+    context = {
+        "capabilities": [
+            {
+                "kind": "REST",
+                "name": "figma.get_file",
+                "description": "Read a Figma file",
+                "input_schema": {"type": "object"},
+            }
+        ],
+        "available_mcp_tools": [],
+        "client_capabilities": [],
+    }
+
+    prompt = PlanningAgent(None)._get_env_info(context)
+
+    assert "figma.get_file" in prompt
+    assert RouterAgent._resolve_agent("rest") == "task_figma"
