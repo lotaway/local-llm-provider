@@ -60,6 +60,8 @@ Unknown decision strings are rejected by HTTP request validation with `422`. A d
 
 `authorization_completed` confirms identity only. It resumes a read operation through the normal execution path or creates a new `operation_approval` pending for a write operation. It never approves a business write.
 
+Figma REST authorization uses the existing `mcp_auth_required` pending kind for compatibility, with `action=provider_auth_required` and `provider=figma`. It uses the REST transport and REST audit events; it does not create an MCP server or emit MCP tool events.
+
 `operation_approval` and `tool_approval` require an `approve` decision for the current pending id. The Runtime creates an internal, expiring, single-use approval record bound to the run, session, pending, tool, and canonical arguments fingerprint. Request data cannot create or replace this record. The tool still passes the PermissionManager policy gate.
 
 `write_outcome_confirmation` uses `mark_completed` when the user confirms the write already succeeded, `confirm_retry` when the user has verified that the write did not occur and wants a new approval cycle, or `cancel` to stop. It does not accept `approve` or `reject`.
