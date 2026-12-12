@@ -171,3 +171,12 @@ def test_figma_revoke_removes_refresh_only_local_credential(monkeypatch, tmp_pat
 
     assert flows.revoke("figma") is True
     assert store.get("figma") == {}
+
+
+
+def test_figma_static_token_environment_variable_is_not_used(monkeypatch, tmp_path):
+    path = str(tmp_path / "credentials.json")
+    monkeypatch.setenv("LLP_AUTH_CREDENTIALS_FILE", path)
+    monkeypatch.setenv("FIGMA_TOKEN", "must-not-be-used")
+
+    assert CredentialStore(path).get("figma") == {}
