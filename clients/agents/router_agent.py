@@ -30,7 +30,7 @@ class RouterAgent(BaseAgent):
 
     @staticmethod
     def _resolve_agent(agent_type: str) -> str:
-        mapping = {"llm": "task_llm", "rag": "task_rag", "mcp": "task_mcp"}
+        mapping = {"llm": "task_llm", "rag": "task_rag", "mcp": "task_mcp", "rest": "task_figma"}
         return mapping.get(agent_type, "")
 
     def _client_execution(self, task: Dict[str, Any], context: Dict[str, Any]) -> AgentResult:
