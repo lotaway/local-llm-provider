@@ -165,7 +165,11 @@ class MCPTaskAgent(BaseAgent):
         builder = tool.get("operation_builder")
         if not callable(builder):
             if tool.get("transport") == "mcp":
-                return {"effect": tool.get("effect", "unknown")}
+                return {
+                    "effect": tool.get("effect", "unknown"),
+                    "tool_schema_version": tool.get("schema_version", "1"),
+                    "arguments_fingerprint": self._arguments_fingerprint(arguments),
+                }
             return None
         operation = builder(arguments)
         if not isinstance(operation, dict):
