@@ -166,6 +166,8 @@ class OAuthFlows:
         record = dict(previous)
         fresh = token.as_dict()
         for key, value in fresh.items():
+            if key == "expires_at" and not value:
+                continue
             if value not in (None, ""):
                 record[key] = value
             elif key not in record:
