@@ -227,6 +227,7 @@ class FigmaRestAgent(CallableToolAgent):
                 "arguments_fingerprint": self._arguments_fingerprint(arguments),
                 "tool_schema_version": self.tools[name]["schema_version"],
                 "scope": list(DEFAULT_SCOPES),
+                "expires_at": time.time() + 600,
                 **auth,
             },
             message="Figma authorization required",
