@@ -431,13 +431,19 @@ class AgentRuntime:
 
     def _create_operation_approval(self, pending: Dict[str, Any]) -> Dict[str, Any]:
         approval = dict(pending)
+        arguments = approval.get("arguments") or {}
+        fingerprint = self._canonical_fingerprint(arguments)
         approval["pending_id"] = str(uuid.uuid4())
         approval["kind"] = "operation_approval"
         approval["action"] = "operation_approval"
         approval["status"] = "pending"
         approval["created_at"] = time.time()
         approval["expires_at"] = time.time() + 600
-        approval["operation"] = dict(pending.get("operation") or {})
+        approval["arguments_fingerprint"] = fingerprint
+        approval["operation"] = dict(pending.get("operation") or {"effect": pending.get("effect", "")})
+        approval["operation"].setdefault("effect", pending.get("effect", ""))
+        approval["operation"].setdefault("arguments_fingerprint", fingerprint)
+        approval["operation"].setdefault("tool_schema_version", pending.get("tool_schema_version", "1"))
         self.state.context["pending_human_tool"] = approval
         self.state.status = RuntimeStatus.WAITING_HUMAN
         emit("operation_approval_required", tool=approval.get("tool", ""), provider=approval.get("provider", ""))
@@ -452,6 +458,20 @@ class AgentRuntime:
             emit("replay_failed", tool=tool, reason="missing_execution_handler")
             return self._fallback_input(data)
         arguments = pending.get("arguments") or {"description": pending.get("task", "")}
+        tool_registry = getattr(agent, "tools", {})
+        tool_info = tool_registry.get(tool)
+        if not isinstance(tool_info, dict):
+            raise ValueError("pending tool is no longer registered")
+        if str(tool_info.get("effect") or "unknown") != str(pending.get("effect") or "unknown"):
+            raise ValueError("registered tool effect changed while pending")
+        if str(tool_info.get("schema_version") or "1") != str(pending.get("tool_schema_version") or "1"):
+            raise ValueError("registered tool schema changed while pending")
+        builder = getattr(agent, "_build_operation", None)
+        saved_operation = pending.get("operation")
+        if saved_operation is not None and callable(builder):
+            rebuilt_operation = builder(tool, arguments)
+            if rebuilt_operation != saved_operation:
+                raise ValueError("pending operation does not match registered tool definition")
         if approval_required:
             approvals = self.state.context.setdefault("operation_approvals", {})
             approvals[pending["pending_id"]] = {
