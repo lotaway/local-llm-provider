@@ -1,31 +1,16 @@
 import asyncio
-import json
+
+import pytest
 
 from clients.agents.agent_base import AgentResult, AgentStatus
 from clients.agents.agent_runtime import AgentRuntime, RuntimeStatus
 from clients.agents.task_agents.mcp_agent import MCPTaskAgent
-
-
-class ReplayAgent:
-    name = "task_mcp"
-
-    def __init__(self):
-        self.calls = []
-
-    async def execute_approved(self, tool, task, context):
-        self.calls.append((tool, task, dict(context.get("tool_arguments") or {})))
-        return AgentResult(AgentStatus.SUCCESS, "done", next_agent="verification")
+from permission_manager import Permission, PermissionManager
+from schemas.permission import SafetyLevel
 
 
 class FinishAgent:
     name = "verification"
-
-    async def execute(self, *args, **kwargs):
-        return AgentResult(AgentStatus.COMPLETE, "finished")
-
-
-class CompleteAgent:
-    name = "qa"
 
     async def execute(self, *args, **kwargs):
         return AgentResult(AgentStatus.COMPLETE, "finished")
@@ -37,67 +22,200 @@ def _audit_path(tmp_path, monkeypatch):
     return path
 
 
-def test_execute_approved_invokes_tool_and_audits(tmp_path, monkeypatch):
-    path = _audit_path(tmp_path, monkeypatch)
+def _agent(effect="idempotent_write", safety=SafetyLevel.HIGH):
+    manager = PermissionManager(human_approval_threshold=SafetyLevel.HIGH)
+    permission = "mcp.push_files"
+    manager.register_permission(
+        Permission(
+            name=permission,
+            safety_level=safety,
+            description="push files",
+            requires_human=effect != "read",
+        )
+    )
+    calls = []
+
+    def invoke(query, task, context):
+        calls.append(dict(context.get("tool_arguments") or {}))
+        return {"arguments": context.get("tool_arguments") or {}}
+
     agent = MCPTaskAgent(None)
+    agent.permission_manager = manager
     agent.register_tool(
         "push_files",
-        lambda query, task, context: {"arguments": context["tool_arguments"]},
-        "mcp.push_files",
+        invoke,
+        permission,
+        safety_level=safety.name,
+        effect=effect,
     )
+    return agent, manager, calls
+
+
+def _runtime_with_pending(agent, kind, arguments, effect, operation=None):
+    runtime = AgentRuntime(None, max_iterations=5)
+    runtime.register_agent(agent.name, agent)
+    runtime.register_agent("verification", FinishAgent())
+    pending = {
+        "pending_id": "pending-1",
+        "agent": agent.name,
+        "tool": "push_files",
+        "task": "push commit",
+        "arguments": arguments,
+        "original_query": "ship it",
+        "kind": kind,
+        "effect": effect,
+        "arguments_fingerprint": agent._arguments_fingerprint(arguments),
+        "tool_schema_version": "1",
+        "expires_at": None,
+    }
+    if operation is not None:
+        pending["operation"] = operation
+    runtime.state.status = RuntimeStatus.WAITING_HUMAN
+    runtime.state.current_agent = "planning"
+    runtime.state.context["pending_human_tool"] = pending
+    return runtime, pending
+
+
+def test_execute_approved_does_not_bypass_permission_manager():
+    agent, manager, calls = _agent()
+    agent.permission_manager = None
 
     result = asyncio.run(
         agent.execute_approved(
-            "push_files", "push", {"tool_arguments": {"owner": "o", "repo": "r"}}
+            "push_files",
+            "push",
+            {"tool_arguments": {"owner": "o", "repo": "r"}},
         )
     )
 
-    assert result.status == AgentStatus.SUCCESS
-    assert result.data["arguments"] == {"owner": "o", "repo": "r"}
-    assert json.loads(path.read_text().splitlines()[-1])["event"] == "mcp_tool_approved"
+    assert result.status == AgentStatus.FAILURE
+    assert calls == []
 
 
-def test_handle_decision_replays_original_arguments():
-    runtime = AgentRuntime(None, max_iterations=5)
-    replay = ReplayAgent()
-    runtime.register_agent(replay.name, replay)
-    runtime.register_agent(FinishAgent.name, FinishAgent())
-    runtime.state.status = RuntimeStatus.WAITING_HUMAN
-    runtime.state.current_agent = "planning"
-    runtime.state.context["pending_human_tool"] = {
-        "agent": "task_mcp",
-        "tool": "push_files",
-        "task": "push commit",
-        "arguments": {"owner": "o", "repo": "r", "branch": "main"},
-        "original_query": "ship it",
-    }
+def test_operation_approval_replays_original_arguments_through_permission_gate():
+    agent, manager, calls = _agent()
+    arguments = {"owner": "o", "repo": "r", "branch": "main"}
+    operation = agent._build_operation("push_files", arguments)
+    runtime, pending = _runtime_with_pending(
+        agent, "operation_approval", arguments, "idempotent_write", operation
+    )
 
-    state = asyncio.run(runtime.handle_decision(True, ""))
+    state = asyncio.run(runtime.handle_decision(decision="approve", pending_id="pending-1"))
 
-    assert replay.calls == [
-        ("push_files", "push commit", {"owner": "o", "repo": "r", "branch": "main"})
-    ]
-    assert state.status.value == "completed"
+    assert calls == [arguments]
+    assert state.status == RuntimeStatus.COMPLETED
+    assert state.context["operation_approvals"]["pending-1"]["consumed_at"] is not None
     assert "pending_human_tool" not in state.context
     assert state.context["human_decision"]["approved"] is True
 
 
-def test_rejection_does_not_replay(tmp_path, monkeypatch):
-    _audit_path(tmp_path, monkeypatch)
-    runtime = AgentRuntime(None, max_iterations=5)
-    replay = ReplayAgent()
-    runtime.register_agent(replay.name, replay)
-    runtime.state.status = RuntimeStatus.WAITING_HUMAN
-    runtime.state.context["pending_human_tool"] = {"agent": "task_mcp", "tool": "push"}
+def test_auth_completion_for_read_resumes_without_business_approval(monkeypatch):
+    agent, manager, calls = _agent(effect="read", safety=SafetyLevel.LOW)
+    runtime, pending = _runtime_with_pending(agent, "mcp_auth_required", {"owner": "o"}, "read")
+    monkeypatch.setattr(runtime, "_assert_authorized", lambda pending: None)
 
-    asyncio.run(runtime.handle_decision(False, "rejected"))
+    state = asyncio.run(runtime.handle_decision(decision="authorization_completed", pending_id="pending-1"))
 
-    assert replay.calls == []
+    assert calls == [{"owner": "o"}]
+    assert state.status == RuntimeStatus.COMPLETED
+    assert "operation_approvals" not in state.context
+
+
+def test_auth_completion_for_write_creates_separate_approval_pending(monkeypatch):
+    agent, manager, calls = _agent()
+    arguments = {"owner": "o"}
+    operation = agent._build_operation("push_files", arguments)
+    runtime, pending = _runtime_with_pending(agent, "mcp_auth_required", arguments, "idempotent_write", operation)
+    monkeypatch.setattr(runtime, "_assert_authorized", lambda pending: None)
+
+    state = asyncio.run(runtime.handle_decision(decision="authorization_completed", pending_id="pending-1"))
+
+    approval = state.context["pending_human_tool"]
+    assert state.status == RuntimeStatus.WAITING_HUMAN
+    assert approval["kind"] == "operation_approval"
+    assert approval["pending_id"] != "pending-1"
+    assert calls == []
+
+
+def test_decision_kind_mismatch_preserves_pending():
+    agent, manager, calls = _agent()
+    runtime, pending = _runtime_with_pending(agent, "mcp_auth_required", {}, "read")
+
+    with pytest.raises(ValueError, match="not allowed"):
+        asyncio.run(runtime.handle_decision(decision="approve", pending_id="pending-1"))
+
+    assert runtime.state.context["pending_human_tool"] == pending
+    assert calls == []
+
+
+def test_write_outcome_confirmation_uses_specific_decisions():
+    agent, manager, calls = _agent(effect="non_idempotent_write")
+    arguments = {"owner": "o"}
+    operation = agent._build_operation("push_files", arguments)
+    runtime, pending = _runtime_with_pending(
+        agent, "write_outcome_confirmation", arguments, "non_idempotent_write", operation
+    )
+
+    state = asyncio.run(runtime.handle_decision(decision="confirm_retry", pending_id="pending-1"))
+
+    approval = state.context["pending_human_tool"]
+    assert state.status == RuntimeStatus.WAITING_HUMAN
+    assert approval["kind"] == "operation_approval"
+    assert calls == []
+
+
+def test_write_outcome_confirmation_rejects_approve():
+    agent, manager, calls = _agent(effect="non_idempotent_write")
+    arguments = {"owner": "o"}
+    operation = agent._build_operation("push_files", arguments)
+    runtime, pending = _runtime_with_pending(
+        agent, "write_outcome_confirmation", arguments, "non_idempotent_write", operation
+    )
+
+    with pytest.raises(ValueError, match="not allowed"):
+        asyncio.run(runtime.handle_decision(decision="approve", pending_id="pending-1"))
+
+    assert runtime.state.context["pending_human_tool"] == pending
+    assert calls == []
+
+
+def test_operation_pending_rejects_expired_approval():
+    agent, manager, calls = _agent()
+    arguments = {"owner": "o"}
+    operation = agent._build_operation("push_files", arguments)
+    runtime, pending = _runtime_with_pending(
+        agent, "operation_approval", arguments, "idempotent_write", operation
+    )
+    pending["expires_at"] = 1
+
+    with pytest.raises(ValueError, match="expired"):
+        asyncio.run(runtime.handle_decision(decision="approve", pending_id="pending-1"))
+
+    assert calls == []
+
+
+def test_operation_fingerprint_normalizes_integral_floats():
+    from clients.agents.operation_fingerprint import arguments_fingerprint
+
+    assert arguments_fingerprint({"value": 1}) == arguments_fingerprint({"value": 1.0})
+
+
+def test_operation_fingerprint_rejects_non_finite_numbers():
+    from clients.agents.operation_fingerprint import arguments_fingerprint
+
+    with pytest.raises(ValueError):
+        arguments_fingerprint({"value": float("nan")})
 
 
 def test_registry_survives_runtime_execute():
+    class CompleteAgent:
+        name = "qa"
+
+        async def execute(self, *args, **kwargs):
+            return AgentResult(AgentStatus.COMPLETE, "finished")
+
     runtime = AgentRuntime(None, max_iterations=5)
-    runtime.register_agent(CompleteAgent.name, CompleteAgent())
+    runtime.register_agent("qa", CompleteAgent())
     runtime.state.context["mcp_registry"] = "sentinel"
 
     state = asyncio.run(runtime.execute("hello"))
@@ -105,7 +223,7 @@ def test_registry_survives_runtime_execute():
     assert state.context["mcp_registry"] == "sentinel"
 
 
-def test_auth_required_returns_needs_human_and_replays(tmp_path, monkeypatch):
+def test_auth_required_returns_needs_human_and_replays_read_tool(monkeypatch, tmp_path):
     from utils.mcp_protocol import MCPAuthRequiredError
 
     _audit_path(tmp_path, monkeypatch)
@@ -117,64 +235,77 @@ def test_auth_required_returns_needs_human_and_replays(tmp_path, monkeypatch):
             raise MCPAuthRequiredError("mcp authorization required", provider="github")
         return {"ok": True}
 
-    agent = MCPTaskAgent(None)
-    agent.register_tool("list_repos", flaky_tool, "mcp.list_repos")
+    agent, manager, _ = _agent(effect="read", safety=SafetyLevel.LOW)
+    agent.register_tool("list_repos", flaky_tool, "mcp.list_repos", safety_level="LOW", effect="read")
+    manager.register_permission(Permission("mcp.list_repos", SafetyLevel.LOW, "list repos"))
     runtime = AgentRuntime(None, max_iterations=5)
     runtime.register_agent(agent.name, agent)
-    runtime.register_agent(FinishAgent.name, FinishAgent())
+    runtime.register_agent("verification", FinishAgent())
     runtime.state.status = RuntimeStatus.RUNNING
     runtime.state.current_agent = agent.name
     runtime.state.context["original_query"] = "list repos"
     runtime.state.context["tool_arguments"] = {"owner": "o"}
+    monkeypatch.setattr(runtime, "_assert_authorized", lambda pending: None)
 
-    state = asyncio.run(runtime._run_loop({"tool_name": "list_repos", "description": "list repos"}))
+    state = asyncio.run(runtime._run_loop({"tool_name": "list_repos", "description": "list repos", "arguments": {"owner": "o"}}))
 
     assert state.status == RuntimeStatus.WAITING_HUMAN
     pending = state.context["pending_human_tool"]
-    assert pending["action"] == "mcp_auth_required"
+    assert pending["kind"] == "mcp_auth_required"
     assert pending["provider"] == "github"
+    assert pending["effect"] == "read"
     assert pending["arguments"] == {"owner": "o"}
 
-    state = asyncio.run(runtime.handle_decision(True, ""))
+    state = asyncio.run(runtime.handle_decision(decision="authorization_completed", pending_id=pending["pending_id"]))
 
     assert calls["count"] == 2
-    assert state.status.value == "completed"
+    assert state.status == RuntimeStatus.COMPLETED
 
 
-def test_auth_required_opens_browser_with_authorize_url(tmp_path, monkeypatch):
+def test_auth_required_opens_browser_with_authorize_url(monkeypatch, tmp_path):
     import webbrowser
     from infrastructure.external_auth import oauth
     from utils.mcp_protocol import MCPAuthRequiredError
+
     _audit_path(tmp_path, monkeypatch)
     monkeypatch.setenv("LLP_AUTH_OPEN_BROWSER", "true")
     opened = []
+
     class Flow:
         def start_web(self, provider, redirect_uri, scopes, metadata=None):
             return {"state": "s1", "authorize_url": "https://github.com/authorize"}
+
     monkeypatch.setattr(oauth, "OAuthFlows", Flow)
     monkeypatch.setattr(webbrowser, "open", lambda url: opened.append(url))
     agent = MCPTaskAgent(None)
+    agent.register_tool("list_repos", lambda query, task, context: {}, effect="read")
     error = MCPAuthRequiredError("need auth", provider="github", scopes=["repo"], redirect_uri="http://localhost/cb")
     result = agent._auth_required("list_repos", "list", {}, error)
+
     assert opened == ["https://github.com/authorize"]
     assert result.data["authorize_url"] == "https://github.com/authorize"
     assert result.data["state"] == "s1"
 
 
-def test_auth_required_does_not_open_browser_by_default(tmp_path, monkeypatch):
+def test_auth_required_does_not_open_browser_by_default(monkeypatch, tmp_path):
     import webbrowser
     from infrastructure.external_auth import oauth
     from utils.mcp_protocol import MCPAuthRequiredError
+
     _audit_path(tmp_path, monkeypatch)
     monkeypatch.delenv("LLP_AUTH_OPEN_BROWSER", raising=False)
     opened = []
+
     class Flow:
         def start_web(self, provider, redirect_uri, scopes, metadata=None):
             return {"state": "s1", "authorize_url": "https://github.com/authorize"}
+
     monkeypatch.setattr(oauth, "OAuthFlows", Flow)
     monkeypatch.setattr(webbrowser, "open", lambda url: opened.append(url))
     agent = MCPTaskAgent(None)
+    agent.register_tool("list_repos", lambda query, task, context: {}, effect="read")
     error = MCPAuthRequiredError("need auth", provider="github", scopes=["repo"], redirect_uri="http://localhost/cb")
     result = agent._auth_required("list_repos", "list", {}, error)
+
     assert opened == []
     assert result.data["authorize_url"] == "https://github.com/authorize"
