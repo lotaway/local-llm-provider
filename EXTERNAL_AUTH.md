@@ -80,6 +80,9 @@ When authorization is required, the agent generates an authorize URL and opens t
 | --- | --- |
 | `GITHUB_CLIENT_ID` / `GITHUB_CLIENT_SECRET` | GitHub OAuth App / GitHub App credentials for standard OAuth |
 | `GITHUB_BASE_URL` | GitHub Enterprise Server base URL; defaults to `https://github.com` |
+| `FIGMA_CLIENT_ID` / `FIGMA_CLIENT_SECRET` | Figma private OAuth app credentials |
+| `FIGMA_REDIRECT_URI` | Figma callback URL; defaults to `http://localhost:8434/auth/figma/callback` |
+| `FIGMA_ALLOWED_SCOPES` | Space-separated allowlist mirroring the scopes enabled on the Figma OAuth app |
 | `LLP_AUTH_CREDENTIALS_FILE` | Token store, default `.auth/credentials.json` |
 | `LLP_AUTH_FLOWS_FILE` | Short-lived OAuth state store, default `.auth/oauth_flows.json` |
 | `LLP_AUTH_AUDIT_FILE` | JSONL audit log, default `.auth/audit.jsonl` |
@@ -93,6 +96,27 @@ admin-token middleware. Remote clients should not receive the server admin token
 shared secret; local single-user mode may store it in OS secure storage on the client host, while
 remote deployments should introduce a revocable, least-privilege client credential layer before
 exposing Agent APIs beyond a trusted network.
+
+## Figma OAuth and REST API
+
+Figma uses a private OAuth app and Authorization Code + PKCE. Personal access tokens and plan access tokens are not used. Configure the app callback and scopes to exactly match `FIGMA_REDIRECT_URI` and `FIGMA_ALLOWED_SCOPES`. If the redirect variable is omitted, the local callback `http://localhost:8434/auth/figma/callback` is used. Explicit redirect values must match the registered callback exactly.
+
+Required configuration:
+
+```env
+FIGMA_CLIENT_ID=<client-id>
+FIGMA_CLIENT_SECRET=<client-secret>
+FIGMA_REDIRECT_URI=http://localhost:8434/auth/figma/callback
+FIGMA_ALLOWED_SCOPES=current_user:read file_metadata:read file_content:read file_comments:read file_comments:write file_versions:read folders:read folder_metadata:read library_content:read library_assets:read selections:read
+```
+
+The app must be a private OAuth app owned by the user's Figma team. `FIGMA_ALLOWED_SCOPES` is an explicit mirror of the scopes enabled in the Figma app. The provider rejects missing configuration, unregistered redirect URIs, and scopes outside this allowlist. The client secret is sent with HTTP Basic authentication to the token and refresh endpoints; it is never placed in request bodies, status responses, pending payloads, or audit records.
+
+Figma shares the existing `/auth/{provider}/*` routes, credential store, status, revoke, and audit lifecycle. Device flow and installation tokens are unsupported and return HTTP 400 with `unsupported_auth_flow`. Figma has no remote revoke endpoint; revoke removes the local credential and records an audit event. To revoke the app grant at Figma, the user must disconnect it in Figma's authorized-app settings.
+
+The `task_figma` agent registers REST callables in the shared callable tool registry. It does not create an MCP server or use MCP transport/auth events. The API host is fixed to `https://api.figma.com`; each callable declares its method, endpoint id, path template, query/body schema, effect, and permission. LLM arguments cannot provide an arbitrary URL, host, method, or path.
+
+Available REST tool groups include current-user profile, file metadata/content/nodes, comments, file versions, folders/files, published components/styles, and component/style metadata. Comment creation is non-idempotent and requires independent approval. If a request may have reached Figma but its result cannot be confirmed, the run enters `write_outcome_confirmation`; it is never automatically retried.
 
 ## OAuth endpoints
 
@@ -126,15 +150,16 @@ WWW-Authenticate/RFC9728 metadata logging and one token refresh + retry.
 
 ## Write approval and audit
 
-Write-like tools (create, update, push, delete, merge, comment, and similar names) are promoted to
-`HIGH` safety unless a policy says otherwise. The permission check returns `NEEDS_HUMAN`; the
-runtime stores the exact tool name and arguments. Agent decisions are submitted through the Host
-Adapter decision API with `session_id`, `run_id`, `pending_id`, and `decision`
-(`approve`, `reject`, `authorization_completed`, `cancel`). `authorization_completed` verifies the
-provider credential status is `connected` before replaying the original tool call. Decision handling
-is idempotent for previously decided `pending_id` values. `mcp_tool_call`, `oauth_*`,
-`mcp_unauthorized`, and replay audit events are appended to the JSONL audit log. Access tokens are
-never written to audit records.
+Write-like tools require the PermissionManager gate and an independent approval. The runtime stores the exact tool name, arguments, operation snapshot, and canonical arguments fingerprint. Agent decisions are submitted with `session_id`, `run_id`, `pending_id`, and a decision compatible with the pending kind:
+
+| Pending kind | Allowed decisions |
+| --- | --- |
+| `mcp_auth_required` | `authorization_completed`, `reject`, `cancel` |
+| `operation_approval` | `approve`, `reject`, `cancel` |
+| `tool_approval` | `approve`, `reject`, `cancel` |
+| `write_outcome_confirmation` | `mark_completed`, `confirm_retry`, `cancel` |
+
+`authorization_completed` confirms identity only. Read operations resume through the normal execution path; write operations create a new `operation_approval` pending and do not execute until independently approved. Approval credentials are internal, expiring, single-use records bound to run/session/pending/tool/arguments. The tool still passes the PermissionManager policy gate. A non-idempotent write with an unknown outcome requires `mark_completed`, `confirm_retry`, or `cancel`; it is never blindly replayed. Globally unknown decisions return HTTP 422; a decision incompatible with the pending kind returns HTTP 409 without consuming the pending. Decision handling is idempotent for previously decided pending ids. REST and MCP tool events use separate audit semantics. Access tokens are never written to audit records.
 
 ## Agent HITL browser behavior
 
