@@ -4,7 +4,7 @@ from typing import Any, Dict, Optional
 from urllib.parse import quote
 
 from clients.agents.agent_base import AgentResult, AgentStatus
-from clients.agents.task_agents.mcp_agent import MCPTaskAgent
+from clients.agents.callable_tool_agent import CallableToolAgent
 from infrastructure.external_auth.audit import emit
 from infrastructure.external_auth.providers.figma import DEFAULT_REDIRECT_URI, DEFAULT_SCOPES
 from infrastructure.figma.rest_client import FigmaAPIError, FigmaAuthRequiredError, FigmaRestClient, FigmaWriteOutcomeUnknown
@@ -12,7 +12,7 @@ from schemas.evolution_trace import ToolCallTrace
 from schemas.permission import SafetyLevel
 
 
-class FigmaRestAgent(MCPTaskAgent):
+class FigmaRestAgent(CallableToolAgent):
     def __init__(self, llm_model=None, client: Optional[FigmaRestClient] = None):
         super().__init__(llm_model, name="task_figma")
         self.client = client or FigmaRestClient()
