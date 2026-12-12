@@ -1,10 +1,10 @@
 # TODO — 外部平台授权与按需认证
 
-Figma 用户账号 OAuth 与 REST API 调用尚未开始，具体任务见文末「Figma 授权与用户账号 API」。
+Figma OAuth Provider、REST client/agent 与基础 HITL 已实现；最近选区 REST endpoint 尚未找到官方定义，完整验收仍待补齐并通过 CI。
 
 ## 通用目标与约束
 
-让用户能够主动授予外部平台账号权限，并支持任务执行过程中遇到未授权时暂停任务、要求用户完成授权，然后恢复原来的工具调用。GitHub OAuth 协议与凭证流程已完成；共享 Agent Runtime 的授权恢复安全语义仍待修复。Figma OAuth 与 REST API 接入尚未开始。
+让用户能够主动授予外部平台账号权限，并支持任务执行过程中遇到未授权时暂停任务、要求用户完成授权，然后恢复原来的工具调用。GitHub OAuth 协议与凭证流程已完成；共享 Agent Runtime 的授权恢复安全语义和 Figma OAuth/REST 主链路已完成代码改造，仍需 CI 验证。最近选区 REST endpoint 尚未找到官方定义，不能用猜测路径代替。
 
 通用约束：
 
@@ -43,9 +43,9 @@ Figma 用户账号 OAuth 与 REST API 调用尚未开始，具体任务见文末
 - 单用户按 provider 的 credential 存储与环境变量 fallback
 - HTTP/SSE MCP 的 Bearer token 注入
 - 401 后尝试 refresh 并重试一次
-- 写工具可进入 `NEEDS_HUMAN` 并通过 decision 恢复；但当前 `authorization_completed` 与 `approve` 共用 replay 路径，存在跳过权限检查的缺陷，不能视为安全闭环
+- MCP 与 REST callable 共用工具注册和权限执行基类；`authorization_completed` 只恢复身份，写操作转为独立 `operation_approval`，并通过统一 PermissionManager gate
 - HTTP MCP 401 归一化为 `MCPAuthRequiredError`，agent 生成 authorize URL 并触发浏览器跳转
-- auth-required 返回 `NEEDS_HUMAN`，现有 `handle_decision()` 已有恢复原 MCP 调用的机制；授权恢复与写操作审批尚未隔离，必须按下文共享 Runtime/HITL 契约修复
+- auth-required 返回 `NEEDS_HUMAN`；Runtime 按 pending kind 校验 decision，读操作走普通执行入口恢复，写操作必须独立审批
 - `.env.example` / `README.md` / `EXTERNAL_AUTH.md` 已说明标准 OAuth 配置与注册方式
 - 相关测试已加入 CI 和 TODO test map
 - `/auth/{provider}/status` 返回 `connected`、`expired`、`missing` 三类状态
@@ -55,8 +55,8 @@ Figma 用户账号 OAuth 与 REST API 调用尚未开始，具体任务见文末
 
 当前缺口：
 
-- GitHub OAuth 协议、凭证和 Remote MCP OAuth 发现流程已具备；但共享 AgentRuntime 的授权恢复路径仍将 `authorization_completed` 与 `approve` 合并处理，可能绕过写操作权限检查。该缺陷必须在通用 Runtime/HITL 层修复，并同时覆盖 GitHub MCP 与 Figma REST，不能将 GitHub 授权标记为完整安全闭环。
-- Figma 尚未实现。免费档可以授权并代表用户调用核心 REST API，任务见文末。
+- GitHub OAuth 协议、凭证和 Remote MCP OAuth 发现流程已具备；共享 AgentRuntime 已改为按 Pending Kind 校验 Decision，并将授权恢复、业务写审批和非幂等结果确认分离。代码仍需 CI 验证。
+- Figma OAuth Provider、凭证刷新/撤销、REST client、共享 callable agent、基础 REST 工具和 HITL 已实现。最近选区没有找到官方 REST OpenAPI endpoint，因此该项未实现；不得调用猜测路径。
 
 ## 已完成任务
 
@@ -64,7 +64,7 @@ Figma 用户账号 OAuth 与 REST API 调用尚未开始，具体任务见文末
 - [x] Agent 层主动授权：在需要授权时生成 authorize URL，直接触发系统浏览器跳转；同时返回授权状态/链接给调用方。
 - [x] 在 MCP transport 层把 401、`WWW-Authenticate`、`unauthorized`、`no refresh token` 归一化为 auth-required 错误。
 - [x] 在 MCP agent 层将 auth-required 错误转换成 `NEEDS_HUMAN`，并携带 provider、scopes、授权 URL 或 device code。
-- [x] 增加 `handle_decision()` 的授权恢复骨架，可保留原 MCP 工具调用并在授权后继续；当前直接 replay 的实现存在权限检查绕过风险，安全语义尚未完成，修复任务见 Figma/共享 Agent Runtime-HITL 部分。
+- [x] 增加 `handle_decision()` 的授权恢复与审批状态机；授权恢复通过普通执行入口，写操作独立审批并经过统一权限 gate。
 - [x] 增加测试并复用已登记的 `scripts/todo_test_map.json` 与 `.github/workflows/ci.yml` 测试文件。
 - [x] 更新 `README.md`、`EXTERNAL_AUTH.md` 和 `.env.example`，说明标准 OAuth 配置、注册方式与 callback。
 
@@ -200,6 +200,12 @@ Figma 用户账号 OAuth 与 REST API 调用尚未开始，具体任务见文末
 - `files:read`：已废弃的过宽 scope，不使用。
 - `file_dev_resources:*` 和 `webhooks:*`：是否对免费 Starter 开放不稳定。本轮不放进默认授权；若后续确认免费可用，再单独加 scope，不改授权主流程。
 
+### 实现边界与待确认项
+
+- Figma scope 表列出了 `selections:read`，但当前官方 REST OpenAPI specification 未提供对应的最近选区 REST endpoint。当前实现不注册猜测路径；若后续 Figma 发布该 endpoint，再补充工具与测试。
+- 本任务要求使用 `POST /v1/oauth/refresh`。Figma 2025-05-16 changelog 已建议改用 `POST /v1/oauth/token` 执行 refresh，并说明旧 refresh endpoint 暂时继续支持。当前实现遵循本任务约定，升级前需确认旧 endpoint 的最终退役时间。
+- 本轮 Figma REST 工具已覆盖当前用户、文件元数据/内容/节点、评论读写、版本、文件夹、发布组件和样式；评论 reactions 未单独注册工具。
+
 ### 与现有 OAuth Provider 抽象的差异及改造要求
 
 现有 `AuthProvider` 的通用实现不能直接满足 Figma 协议。实现 Figma 前需要先补齐 Provider 与 Token 的通用扩展点，不能只在 `FigmaProvider` 内部做临时兼容。
@@ -261,36 +267,36 @@ Figma 用户账号 OAuth 与 REST API 调用尚未开始，具体任务见文末
 
 #### OAuth Provider 与凭证模型
 
-- [ ] 扩展 `infrastructure/external_auth/providers/base.py` 的 Provider 能力契约，明确 device flow、installation、remote revoke 等能力；由 `OAuthFlows` 暴露能力查询，通用路由统一返回稳定错误。
-- [ ] 扩展通用 `Token`：增加可选 `user_id_string`，更新 `Token.from_dict()` / `as_dict()` 和 credential store；缺失字段不得覆盖已有 `user_id_string`。
-- [ ] 新增 `infrastructure/external_auth/providers/figma.py` 的 `FigmaProvider`：授权 URL、PKCE、Basic token exchange、独立 refresh endpoint、响应解析。不实现 device flow 和 installation token。
-- [ ] 修复 `OAuthFlows.refresh()` / `_store_token()`：以旧 credential record 为基底合并 refresh 响应；只有响应明确返回非空的新值时才替换 `access_token`、`refresh_token`、`user_id_string`、`scope`。缺失字段或空值保留旧值；refresh 不得把原 `scopes` 覆盖为空列表。初次授权优先保存服务端实际返回的 scope，未返回时才保存请求 scope。
-- [ ] 修复 `OAuthFlows._provider()`：metadata 不能使已注册 Provider 子类退化成通用 `AuthProvider`。
-- [ ] 在 `infrastructure/external_auth/providers/__init__.py` 的 `PROVIDERS` / `build_provider()` 注册 `figma` 并导出 `FigmaProvider`。缺少 client id/secret 或 allowed scopes 配置时返回明确配置错误。
-- [ ] 增加 `FIGMA_ALLOWED_SCOPES` 配置，作为 Figma OAuth app 控制台已启用 scope 的显式镜像；`FigmaProvider` 将其声明为 `allowed_scopes`。`OAuthFlows.start_web()` 必须在保存 state 或生成 authorize URL 前校验请求 scope 是该集合的子集。默认 scope 从代码常量读取，且必须是 `allowed_scopes` 的子集。
-- [ ] 明确 `FIGMA_CLIENT_ID`、`FIGMA_CLIENT_SECRET`、`FIGMA_REDIRECT_URI` 是 OAuth app 配置，不是用户访问 Token。
-- [ ] 不将 `FIGMA_TOKEN` 或 PAT 作为 fallback。若未来增加仅用于本地调试的 PAT 模式，必须独立命名、显式开启，并且不得与 OAuth connected 状态混淆。
-- [ ] `OAuthFlows.revoke()` 根据 Provider 的 `supports_remote_revoke` 能力决定是否调用远端 endpoint；无论是否支持远端 revoke，成功撤销都必须删除本地凭证并写入审计。Figma 不支持远端 revoke 时应跳过远端请求后继续本地删除，不得将“不支持远端 revoke”视为失败，也不得调用空 endpoint 或误走 GitHub revoke URL。
+- [x] 扩展 `infrastructure/external_auth/providers/base.py` 的 Provider 能力契约，明确 device flow、installation、remote revoke 等能力；由 `OAuthFlows` 暴露能力查询，通用路由统一返回稳定错误。
+- [x] 扩展通用 `Token`：增加可选 `user_id_string`，更新 `Token.from_dict()` / `as_dict()` 和 credential store；缺失字段不得覆盖已有 `user_id_string`。
+- [x] 新增 `infrastructure/external_auth/providers/figma.py` 的 `FigmaProvider`：授权 URL、PKCE、Basic token exchange、独立 refresh endpoint、响应解析。不实现 device flow 和 installation token。
+- [x] 修复 `OAuthFlows.refresh()` / `_store_token()`：以旧 credential record 为基底合并 refresh 响应；只有响应明确返回非空的新值时才替换 `access_token`、`refresh_token`、`user_id_string`、`scope`。缺失字段或空值保留旧值；refresh 不得把原 `scopes` 覆盖为空列表。初次授权优先保存服务端实际返回的 scope，未返回时才保存请求 scope。
+- [x] 修复 `OAuthFlows._provider()`：metadata 不能使已注册 Provider 子类退化成通用 `AuthProvider`。
+- [x] 在 `infrastructure/external_auth/providers/__init__.py` 的 `PROVIDERS` / `build_provider()` 注册 `figma` 并导出 `FigmaProvider`。缺少 client id/secret 或 allowed scopes 配置时返回明确配置错误。
+- [x] 增加 `FIGMA_ALLOWED_SCOPES` 配置，作为 Figma OAuth app 控制台已启用 scope 的显式镜像；`FigmaProvider` 将其声明为 `allowed_scopes`。`OAuthFlows.start_web()` 必须在保存 state 或生成 authorize URL 前校验请求 scope 是该集合的子集。默认 scope 从代码常量读取，且必须是 `allowed_scopes` 的子集。
+- [x] 明确 `FIGMA_CLIENT_ID`、`FIGMA_CLIENT_SECRET`、`FIGMA_REDIRECT_URI` 是 OAuth app 配置，不是用户访问 Token。
+- [x] 不将 `FIGMA_TOKEN` 或 PAT 作为 fallback。若未来增加仅用于本地调试的 PAT 模式，必须独立命名、显式开启，并且不得与 OAuth connected 状态混淆。
+- [x] `OAuthFlows.revoke()` 根据 Provider 的 `supports_remote_revoke` 能力决定是否调用远端 endpoint；无论是否支持远端 revoke，成功撤销都必须删除本地凭证并写入审计。Figma 不支持远端 revoke 时应跳过远端请求后继续本地删除，不得将“不支持远端 revoke”视为失败，也不得调用空 endpoint 或误走 GitHub revoke URL。
 
 #### 授权路由契约
 
-- [ ] `/auth/{provider}/device` 与 `/auth/{provider}/installation` 根据 Provider 能力统一处理；Figma 对两者返回 HTTP 400，错误体固定为 `{"error":{"code":"unsupported_auth_flow","provider":"figma","flow":"device|installation"}}`。不得增加仅针对 Figma 的分散路由分支。
-- [ ] authorize 的 `redirect_uri` 使用 `FIGMA_REDIRECT_URI` 配置默认值；路由在请求未提供该参数时，依次使用环境变量和代码中声明的本地默认值 `http://localhost:8434/auth/figma/callback`，保留现有显式传入 `redirect_uri` 的调用兼容性。调用方显式传入时仍必须与 OAuth app 已登记 URI 完全匹配；环境变量和代码默认值均不可用时返回稳定配置错误，不得猜测地址。
-- [ ] callback 在同步请求中校验 state 后立即 exchange code；不排队、不延迟、不二次跳转后换码。Token Endpoint 返回 code expired / invalid grant 时映射为稳定错误码，不保存凭证。
-- [ ] `AuthHeaders.token_info()` 与 `/auth/{provider}/status` 使用同一字段白名单，只返回 provider、status、token_type、`scope`、expires_at、`user_id_string` 等非敏感字段；`scope` 是唯一规范字段名，`user_id_string` 必须从 Token/credential record 正确保留。禁止返回 `scopes` 别名、access_token、refresh_token、client_secret、oauth_metadata 和原始 credential record。
-- [ ] 将 Token Endpoint / Refresh Endpoint 的 HTTP 错误归一化为稳定的 OAuth 错误，避免未捕获的 HTTPStatusError 变成 500。
+- [x] `/auth/{provider}/device` 与 `/auth/{provider}/installation` 根据 Provider 能力统一处理；Figma 对两者返回 HTTP 400，错误体固定为 `{"error":{"code":"unsupported_auth_flow","provider":"figma","flow":"device|installation"}}`。不得增加仅针对 Figma 的分散路由分支。
+- [x] authorize 的 `redirect_uri` 使用 `FIGMA_REDIRECT_URI` 配置默认值；路由在请求未提供该参数时，依次使用环境变量和代码中声明的本地默认值 `http://localhost:8434/auth/figma/callback`，保留现有显式传入 `redirect_uri` 的调用兼容性。调用方显式传入时仍必须与 OAuth app 已登记 URI 完全匹配；环境变量和代码默认值均不可用时返回稳定配置错误，不得猜测地址。
+- [x] callback 在同步请求中校验 state 后立即 exchange code；不排队、不延迟、不二次跳转后换码。Token Endpoint 返回 code expired / invalid grant 时映射为稳定错误码，不保存凭证。
+- [x] `AuthHeaders.token_info()` 与 `/auth/{provider}/status` 使用同一字段白名单，只返回 provider、status、token_type、`scope`、expires_at、`user_id_string` 等非敏感字段；`scope` 是唯一规范字段名，`user_id_string` 必须从 Token/credential record 正确保留。禁止返回 `scopes` 别名、access_token、refresh_token、client_secret、oauth_metadata 和原始 credential record。
+- [x] 将 Token Endpoint / Refresh Endpoint 的 HTTP 错误归一化为稳定的 OAuth 错误，避免未捕获的 HTTPStatusError 变成 500。
 
 #### Figma REST Tool Adapter 与 Agent/HITL
 
-- [ ] 新增独立 `FigmaRestClient`，负责固定 API host、Bearer Token、refresh、HTTP 错误分类和有限重试。
-- [ ] 从 `MCPTaskAgent` 抽取共享 callable 工具注册/执行层，供 MCP 与 Figma REST 工具共用；`MCPTaskAgent` 保留 MCP transport/auth 语义，Figma REST 不得伪装成 MCP 工具或 MCP server。Figma 工具注册到共享注册表并由现有 Agent Runtime 编排，不创建 Figma 专用 Agent Runtime。
-- [ ] 每个 Figma 工具固定声明 HTTP method 和 endpoint/path。LLM 只能提供 schema 定义的参数，不能提供任意 URL、host、method 或 path。
-- [ ] 为可重放操作定义结构化 operation：method、固定 endpoint/path、query、body、resource_id。pending 同时保存原始 tool name 与完整 arguments；operation 只用于审计和一致性校验，不作为任意 HTTP 请求执行入口。
-- [ ] 修改 pending payload 序列化和恢复逻辑，确保 operation 不丢失；恢复时验证工具仍已注册且 operation 与工具定义一致，再调用原 callable 重建请求。
-- [ ] 401 且 refresh 失败时进入 auth-required → `NEEDS_HUMAN`。授权完成后读操作通过普通执行入口恢复；写操作创建新的 `operation_approval` pending，不执行原 callable，等待独立批准。整个过程不要求用户重新描述任务。
-- [ ] 将 OAuth 授权与业务写操作审批分开处理。授权恢复后，写操作创建新的审批 pending；只有该 pending 的独立 approve decision 才可继续，并且必须重新经过权限 gate；未批准不得执行 POST / PUT / PATCH / DELETE。
-- [ ] 将工具权限检查提升为共享执行层的统一 gate。读操作按既有策略执行；写操作在缺少 PermissionManager、无法解析权限名或无法确认审批凭证时一律 fail closed。移除 `execute_approved()` 这种跳过 `_check_permissions()` 的执行入口，或将其改为仍必须经过统一权限 gate 的受控入口。工具的读写分类只能读取注册元数据 `effect`；缺失或未知 effect 的工具不得执行。
-- [ ] 评论 POST 等非幂等操作在请求结果不确定时不得自动重放，避免重复创建评论；需要明确的重复提交确认或可靠的幂等保障。
+- [x] 新增独立 `FigmaRestClient`，负责固定 API host、Bearer Token、refresh、HTTP 错误分类和有限重试。
+- [x] 从 `MCPTaskAgent` 抽取共享 callable 工具注册/执行层，供 MCP 与 Figma REST 工具共用；`MCPTaskAgent` 保留 MCP transport/auth 语义，Figma REST 不得伪装成 MCP 工具或 MCP server。Figma 工具注册到共享注册表并由现有 Agent Runtime 编排，不创建 Figma 专用 Agent Runtime。
+- [x] 每个 Figma 工具固定声明 HTTP method 和 endpoint/path。LLM 只能提供 schema 定义的参数，不能提供任意 URL、host、method 或 path。
+- [x] 为可重放操作定义结构化 operation：method、固定 endpoint/path、query、body、resource_id。pending 同时保存原始 tool name 与完整 arguments；operation 只用于审计和一致性校验，不作为任意 HTTP 请求执行入口。
+- [x] 修改 pending payload 序列化和恢复逻辑，确保 operation 不丢失；恢复时验证工具仍已注册且 operation 与工具定义一致，再调用原 callable 重建请求。
+- [x] 401 且 refresh 失败时进入 auth-required → `NEEDS_HUMAN`。授权完成后读操作通过普通执行入口恢复；写操作创建新的 `operation_approval` pending，不执行原 callable，等待独立批准。整个过程不要求用户重新描述任务。
+- [x] 将 OAuth 授权与业务写操作审批分开处理。授权恢复后，写操作创建新的审批 pending；只有该 pending 的独立 approve decision 才可继续，并且必须重新经过权限 gate；未批准不得执行 POST / PUT / PATCH / DELETE。
+- [x] 将工具权限检查提升为共享执行层的统一 gate。读操作按既有策略执行；写操作在缺少 PermissionManager、无法解析权限名或无法确认审批凭证时一律 fail closed。移除 `execute_approved()` 这种跳过 `_check_permissions()` 的执行入口，或将其改为仍必须经过统一权限 gate 的受控入口。工具的读写分类只能读取注册元数据 `effect`；缺失或未知 effect 的工具不得执行。
+- [x] 评论 POST 等非幂等操作在请求结果不确定时不得自动重放，避免重复创建评论；需要明确的重复提交确认或可靠的幂等保障。
 - [ ] Figma REST 至少覆盖当前用户、文件元数据、文件内容、评论读写、版本、文件夹、已发布组件/样式、最近选区。
 
 #### Agent Runtime / HITL 状态机与 pending 契约
