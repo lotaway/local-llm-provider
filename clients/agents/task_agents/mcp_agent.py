@@ -116,6 +116,7 @@ class MCPTaskAgent(CallableToolAgent):
             "effect": self.tools.get(name, {}).get("effect", "unknown"),
             "arguments_fingerprint": self._arguments_fingerprint(arguments),
             "tool_schema_version": self.tools.get(name, {}).get("schema_version", "1"),
+            "expires_at": time.time() + 600,
         }
         if operation:
             payload["operation"] = operation
