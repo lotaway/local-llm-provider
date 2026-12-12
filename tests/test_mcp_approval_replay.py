@@ -164,6 +164,62 @@ def test_write_outcome_confirmation_uses_specific_decisions():
     assert calls == []
 
 
+def test_write_outcome_mark_completed_never_replays_tool():
+    agent, manager, calls = _agent(effect="non_idempotent_write")
+    arguments = {"owner": "o"}
+    operation = agent._build_operation("push_files", arguments)
+    runtime, pending = _runtime_with_pending(
+        agent, "write_outcome_confirmation", arguments, "non_idempotent_write", operation
+    )
+
+    state = asyncio.run(runtime.handle_decision(decision="mark_completed", pending_id="pending-1"))
+
+    assert state.status == RuntimeStatus.COMPLETED
+    assert calls == []
+    assert state.context["write_outcome_results"]["pending-1"]["status"] == "confirmed_success"
+
+
+def test_operation_snapshot_mismatch_preserves_pending():
+    agent, manager, calls = _agent()
+    arguments = {"owner": "o"}
+    operation = agent._build_operation("push_files", arguments)
+    runtime, pending = _runtime_with_pending(
+        agent, "operation_approval", arguments, "idempotent_write", operation
+    )
+    pending["operation"] = {**operation, "path": "/attacker"}
+
+    with pytest.raises(ValueError, match="does not match registered"):
+        asyncio.run(runtime.handle_decision(decision="approve", pending_id="pending-1"))
+
+    assert runtime.state.context["pending_human_tool"] == pending
+    assert calls == []
+
+
+def test_approval_is_bound_to_session_before_tool_execution(monkeypatch):
+    agent, manager, calls = _agent()
+    arguments = {"owner": "o"}
+    operation = agent._build_operation("push_files", arguments)
+    runtime, pending = _runtime_with_pending(
+        agent, "operation_approval", arguments, "idempotent_write", operation
+    )
+    runtime.session_id = "session-1"
+    runtime.state.context["run_id"] = "run-1"
+    runtime.state.context["session_id"] = "session-1"
+    replay_context = runtime._replay_context
+
+    def mismatched_context(pending):
+        context = replay_context(pending)
+        context["session_id"] = "session-2"
+        return context
+
+    monkeypatch.setattr(runtime, "_replay_context", mismatched_context)
+
+    state = asyncio.run(runtime.handle_decision(decision="approve", pending_id="pending-1"))
+
+    assert state.status == RuntimeStatus.FAILED
+    assert calls == []
+
+
 def test_write_outcome_confirmation_rejects_approve():
     agent, manager, calls = _agent(effect="non_idempotent_write")
     arguments = {"owner": "o"}
