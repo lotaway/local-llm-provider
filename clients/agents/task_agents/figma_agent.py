@@ -164,6 +164,8 @@ class FigmaRestAgent(CallableToolAgent):
             context["last_agent_type"] = "rest"
             context.setdefault("skills_used", []).append(f"rest:{name}")
             emit("rest_tool_call", provider="figma", tool=name, effect=tool_info["effect"])
+            if context.pop("_approved_tool_execution", False):
+                emit("rest_tool_approved", provider="figma", tool=name, status="success")
             return AgentResult(AgentStatus.SUCCESS, observation, f"Figma REST tool {name} executed", next_agent="verification", tool_calls=[trace])
         except FigmaAuthRequiredError as error:
             return self._auth_required(name, desc, context, error)
