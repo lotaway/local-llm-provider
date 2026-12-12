@@ -10,6 +10,10 @@ from infrastructure.external_auth.providers import AuthProvider, GitHubProvider,
 
 
 class FakeProvider:
+    supports_device_flow = True
+    supports_installation = False
+    supports_remote_revoke = True
+
     def __init__(self):
         self.codes = []
         self.revoked = []
