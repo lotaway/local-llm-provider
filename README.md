@@ -253,7 +253,7 @@ Server-owned local IO (RAG index storage under server `DATA_PATH`, skill registr
   - `write_outcome_confirmation`: `mark_completed|confirm_retry|cancel`
 - Unknown decision values return HTTP 422; a globally valid decision incompatible with the current pending kind returns HTTP 409.
 - `waiting_client`: only `pending_client_execution` is active. Resolve with `/client-results` (success/error). Failed/cancelled results resume the run with an error input.
-- Pending payloads include `status`, `expires_at`, and `resume_strategy`. Operation approvals and write-outcome confirmations have server-enforced expiry; clients should treat all pending actions as user-controlled and cancel explicitly when abandoned.
+- Pending payloads include `status`, `expires_at`, and `resume_strategy`. Human pending actions expire after ten minutes and are rejected server-side after expiry; clients should treat them as user-controlled and cancel explicitly when abandoned.
 
 ### OAuth Status
 
