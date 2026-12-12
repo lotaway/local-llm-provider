@@ -133,6 +133,7 @@ class FigmaRestAgent(CallableToolAgent):
             provider="figma",
             operation_builder=build_operation,
             schema_version="1",
+            approval_kind="operation_approval" if effect in {"idempotent_write", "non_idempotent_write"} else "tool_approval",
         )
         self.tools[f"figma.{name}"]["description"] = description
         properties = {}
