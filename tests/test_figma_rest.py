@@ -237,7 +237,6 @@ def test_figma_write_enters_operation_approval_before_request():
 
 def test_figma_write_requires_approval_and_rechecks_permission_gate():
     import asyncio
-    import copy
 
     from clients.agents.agent_base import AgentResult
     from clients.agents.agent_runtime import AgentRuntime, RuntimeStatus
@@ -378,6 +377,7 @@ def test_figma_auth_completion_resumes_read_through_rest_callable(monkeypatch, t
 
 def test_non_idempotent_rest_write_persists_recovery_checkpoint_before_call():
     import asyncio
+    import copy
 
     from clients.agents.agent_base import AgentResult
     from clients.agents.agent_runtime import AgentRuntime, RuntimeStatus
