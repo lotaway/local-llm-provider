@@ -118,13 +118,14 @@ class CallableToolAgent(BaseAgent):
             and approval.get("pending_id") == approval_id
             and approval.get("tool") == name
             and approval.get("arguments_fingerprint") == arguments_fingerprint(arguments)
-            and approval.get("consumed_at") is None
+            and approval.get("consumed_at") is not None
+            and approval.get("consumed_for_execution") is True
             and float(approval.get("issued_at") or 0) <= time.time()
             and float(approval.get("expires_at") or 0) > time.time()
         )
         if not valid:
             return AgentResult(AgentStatus.FAILURE, None, "Operation approval is invalid, expired, or already consumed")
-        approval["consumed_at"] = time.time()
+        approval.pop("consumed_for_execution", None)
         context.pop("_active_operation_approval", None)
         context["_approved_tool_execution"] = True
         return None
