@@ -16,6 +16,7 @@ class Token:
     refresh_token: str = ""
     expires_at: float = 0.0
     scope: str = ""
+    user_id_string: str = ""
 
     @classmethod
     def from_dict(cls, data: Dict[str, Any]) -> "Token":
@@ -26,6 +27,7 @@ class Token:
             refresh_token=str(data.get("refresh_token") or ""),
             expires_at=float(data.get("expires_at") or 0.0) or time.time() + expires_in,
             scope=str(data.get("scope") or ""),
+            user_id_string=str(data.get("user_id_string") or ""),
         )
 
     def as_dict(self) -> Dict[str, Any]:
@@ -55,8 +57,25 @@ class DeviceGrant:
 
 
 class AuthProvider:
+    supports_device_flow = True
+    supports_installation = False
+    supports_remote_revoke = True
+    allowed_scopes = None
+
     def __init__(self, config: Dict[str, Any]) -> None:
         self.config = config
+
+    def _client_auth(self, data: Dict[str, Any]) -> tuple[Dict[str, Any], Dict[str, str]]:
+        values = dict(data)
+        headers = {}
+        if self.config.get("client_auth_method") == "basic":
+            import base64
+
+            credentials = f"{self.config.get('client_id', '')}:{self.config.get('client_secret', '')}".encode("utf-8")
+            headers["Authorization"] = f"Basic {base64.b64encode(credentials).decode('ascii')}"
+            values.pop("client_id", None)
+            values.pop("client_secret", None)
+        return values, headers
 
     def authorize_url(
         self, state: str, challenge: str, redirect_uri: str, scopes: list
@@ -79,9 +98,14 @@ class AuthProvider:
     ) -> Dict[str, Any]:
         request_headers = {"Accept": "application/json"}
         request_headers.update(headers or {})
-        response = httpx.post(url, data=data, headers=request_headers, timeout=TIMEOUT_SECONDS)
-        response.raise_for_status()
-        return response.json()
+        try:
+            response = httpx.post(url, data=data, headers=request_headers, timeout=TIMEOUT_SECONDS)
+            response.raise_for_status()
+            return response.json()
+        except httpx.HTTPStatusError as error:
+            status = error.response.status_code
+            code = "oauth_invalid_grant" if status == 400 else "oauth_provider_error"
+            raise ValueError(f"{code}: HTTP {status}") from error
 
     def exchange_code(self, code: str, verifier: str, redirect_uri: str) -> Token:
         data = {
@@ -94,10 +118,13 @@ class AuthProvider:
         }
         if self.config.get("resource"):
             data["resource"] = self.config["resource"]
-        payload = self._post(self.config["token_url"], data)
+        data, headers = self._client_auth(data)
+        payload = self._post(self.config["token_url"], data, headers=headers)
         return Token.from_dict(payload)
 
     def exchange_device_code(self, scopes: list) -> DeviceGrant:
+        if not self.supports_device_flow:
+            raise ValueError("unsupported_auth_flow:device")
         payload = self._post(
             self.config["device_url"],
             {
@@ -108,6 +135,8 @@ class AuthProvider:
         return DeviceGrant.from_dict(payload)
 
     def poll_device_code(self, device_code: str) -> Optional[Token]:
+        if not self.supports_device_flow:
+            raise ValueError("unsupported_auth_flow:device")
         response = httpx.post(
             self.config["token_url"],
             data={
@@ -132,11 +161,20 @@ class AuthProvider:
         }
         if self.config.get("resource"):
             data["resource"] = self.config["resource"]
-        payload = self._post(self.config["token_url"], data)
+        data, headers = self._client_auth(data)
+        payload = self._post(self.config.get("refresh_url") or self.config["token_url"], data, headers=headers)
         return Token.from_dict(payload)
 
+    def installation_token(self, app_id: str, installation_id: str, private_key: str) -> Token:
+        raise ValueError("unsupported_auth_flow:installation")
+
     def revoke(self, token: Token) -> None:
+        if not self.supports_remote_revoke:
+            return
+        revoke_url = self.config.get("revoke_url")
+        if not revoke_url:
+            raise ValueError("oauth_revoke_endpoint_missing")
         self._post(
-            self.config["revoke_url"],
+            revoke_url,
             {"token": token.access_token, "token_type_hint": "access_token"},
         )
