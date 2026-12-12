@@ -26,7 +26,7 @@
 ## Pending Human
 
 Required fields: `pending_id`, `session_id`, `run_id`, `kind`, `action`, `tool`, `task`, `arguments`, `status`, `expires_at`, `resume_strategy`.
-Kinds: `tool_approval`, `mcp_auth_required`.
+Kinds: `tool_approval`, `mcp_auth_required`, `operation_approval`, `write_outcome_confirmation`.
 
 ## Pending Client Execution
 
@@ -39,11 +39,32 @@ Required fields: `pending_id`, `execution_id`, `session_id`, `run_id`, `kind`, `
 {
   "session_id": "string",
   "pending_id": "string",
-  "decision": "approve|reject|authorization_completed|cancel",
+  "decision": "approve|reject|authorization_completed|cancel|mark_completed|confirm_retry",
   "feedback": "string",
   "data": {}
 }
 ```
+
+## Pending Kind and Decision Mapping
+
+The Runtime validates the decision against the current pending kind. A globally valid decision is not valid for every pending.
+
+| Pending Kind | Allowed Decisions |
+| --- | --- |
+| `mcp_auth_required` | `authorization_completed`, `reject`, `cancel` |
+| `operation_approval` | `approve`, `reject`, `cancel` |
+| `tool_approval` | `approve`, `reject`, `cancel` |
+| `write_outcome_confirmation` | `mark_completed`, `confirm_retry`, `cancel` |
+
+Unknown decision strings are rejected by HTTP request validation with `422`. A decision that is globally valid but incompatible with the current pending kind is rejected with `409`. An incompatible decision must not consume or clear the pending.
+
+`authorization_completed` confirms identity only. It resumes a read operation through the normal execution path or creates a new `operation_approval` pending for a write operation. It never approves a business write.
+
+`operation_approval` and `tool_approval` require an `approve` decision for the current pending id. The Runtime creates an internal, expiring, single-use approval record bound to the run, session, pending, tool, and canonical arguments fingerprint. Request data cannot create or replace this record. The tool still passes the PermissionManager policy gate.
+
+`write_outcome_confirmation` uses `mark_completed` when the user confirms the write already succeeded, `confirm_retry` when the user has verified that the write did not occur and wants a new approval cycle, or `cancel` to stop. It does not accept `approve` or `reject`.
+
+Pending operation metadata is a validation snapshot, not an HTTP execution instruction. The registered callable reconstructs the request from its original arguments and the Runtime rejects mismatched tool definitions, schemas, or operation snapshots.
 
 ## Client Result Request
 
@@ -61,7 +82,8 @@ Required fields: `pending_id`, `execution_id`, `session_id`, `run_id`, `kind`, `
 
 - `404`: run/session not found
 - `400`: invalid state or invalid result payload
-- `409`: session/pending/execution mismatch or duplicate-conflict state
+- `409`: session/pending/execution mismatch, incompatible pending decision, or duplicate-conflict state
+- `422`: invalid decision value
 
 ## State Rules
 
