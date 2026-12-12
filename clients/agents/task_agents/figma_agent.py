@@ -121,6 +121,7 @@ class FigmaRestAgent(CallableToolAgent):
                 params=operation["query"],
                 body=operation["body"],
                 effect=effect,
+                correlation_id=(context or {}).get("request_correlation_id", ""),
             )
 
         self.register_tool(
@@ -164,7 +165,7 @@ class FigmaRestAgent(CallableToolAgent):
             trace = ToolCallTrace(tool_name=name, arguments=arguments, raw_observation=observation, latency_ms=latency)
             context["last_agent_type"] = "rest"
             context.setdefault("skills_used", []).append(f"rest:{name}")
-            emit("rest_tool_call", provider="figma", tool=name, effect=tool_info["effect"])
+            emit("rest_tool_call", provider="figma", tool=name, effect=tool_info["effect"], correlation_id=context.get("request_correlation_id", ""))
             if context.pop("_approved_tool_execution", False):
                 emit("rest_tool_approved", provider="figma", tool=name, status="success")
             return AgentResult(AgentStatus.SUCCESS, observation, f"Figma REST tool {name} executed", next_agent="verification", tool_calls=[trace])
