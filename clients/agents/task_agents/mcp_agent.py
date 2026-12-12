@@ -134,13 +134,8 @@ class MCPTaskAgent(BaseAgent):
             approvals = context.get("operation_approvals") or {}
             approval = approvals.get(approval_id) if approval_id else None
             if approval:
-                import hashlib
-                import json
-
                 arguments = context.get("tool_arguments") or {}
-                fingerprint = hashlib.sha256(
-                    json.dumps(arguments, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False).encode("utf-8")
-                ).hexdigest()
+                fingerprint = self._arguments_fingerprint(arguments)
                 valid = (
                     approval.get("tool") == name
                     and approval.get("arguments_fingerprint") == fingerprint
