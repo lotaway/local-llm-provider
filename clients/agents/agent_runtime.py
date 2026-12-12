@@ -530,7 +530,7 @@ class AgentRuntime:
         self.state.add_to_history(agent_name, result)
         event = "replay_succeeded" if result.status != AgentStatus.FAILURE else "replay_failed"
         emit(event, tool=tool, agent=agent_name, status=result.status.value)
-        return self._after_replay(result, data)
+        return self._after_replay(result, data, context)
 
     def _assert_authorized(self, pending: Dict[str, Any]) -> None:
         provider = str(pending.get("provider") or "")
