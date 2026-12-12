@@ -39,7 +39,7 @@ class FigmaRestAgent(MCPTaskAgent):
         self._register("get_file", "Read a Figma file document", "GET", "file.content", "/v1/files/{file_key}", "read", "figma.file.content.read", path_fields=("file_key",), query_fields=("version", "ids", "depth", "geometry"), resource_field="file_key")
         self._register("get_file_nodes", "Read selected nodes and their dependencies from a Figma file", "GET", "file.nodes", "/v1/files/{file_key}/nodes", "read", "figma.file.content.read", path_fields=("file_key",), query_fields=("ids", "version", "depth", "geometry"), resource_field="file_key")
         self._register("get_file_comments", "Read comments on a Figma file", "GET", "comments.list", "/v1/files/{file_key}/comments", "read", "figma.comments.read", path_fields=("file_key",), query_fields=("as_md",), resource_field="file_key")
-        self._register("post_file_comment", "Post a comment to a Figma file", "POST", "comments.create", "/v1/files/{file_key}/comments", "non_idempotent_write", "figma.comments.write", path_fields=("file_key",), body_fields=("message", "comment_id", "client_meta"), resource_field="file_key")
+        self._register("post_file_comment", "Post a comment to a Figma file", "POST", "comments.create", "/v1/files/{file_key}/comments", "non_idempotent_write", "figma.comments.write", path_fields=("file_key",), body_fields=("message", "comment_id", "client_meta"), resource_field="file_key", required_fields=("message",))
         self._register("delete_file_comment", "Delete a comment from a Figma file", "DELETE", "comments.delete", "/v1/files/{file_key}/comments/{comment_id}", "idempotent_write", "figma.comments.delete", path_fields=("file_key", "comment_id"), resource_field="file_key")
         self._register("get_file_versions", "Read a Figma file version history", "GET", "file.versions", "/v1/files/{file_key}/versions", "read", "figma.file.versions.read", path_fields=("file_key",), resource_field="file_key")
         self._register("get_team_folders", "List top-level folders in a Figma team", "GET", "folders.team.list", "/v2/teams/{team_id}/folders", "read", "figma.folders.read", path_fields=("team_id",), resource_field="team_id")
@@ -64,11 +64,20 @@ class FigmaRestAgent(MCPTaskAgent):
         query_fields: tuple = (),
         body_fields: tuple = (),
         resource_field: str = "",
+        required_fields: tuple = (),
     ) -> None:
+        allowed_fields = set(path_fields) | set(query_fields) | set(body_fields)
+        required = set(path_fields) | set(required_fields)
+
         def build_operation(arguments: Dict[str, Any]) -> Dict[str, Any]:
-            missing = [key for key in path_fields if not arguments.get(key)]
+            if not isinstance(arguments, dict):
+                raise ValueError("Figma tool arguments must be an object")
+            unexpected = set(arguments) - allowed_fields
+            if unexpected:
+                raise ValueError(f"unsupported Figma arguments: {', '.join(sorted(unexpected))}")
+            missing = [key for key in required if not arguments.get(key)]
             if missing:
-                raise ValueError(f"missing required Figma arguments: {', '.join(missing)}")
+                raise ValueError(f"missing required Figma arguments: {', '.join(sorted(missing))}")
             path = path_template.format(**{key: quote(str(arguments[key]), safe="") for key in path_fields})
             query = {key: arguments[key] for key in query_fields if key in arguments and arguments[key] is not None}
             body = {key: arguments[key] for key in body_fields if key in arguments and arguments[key] is not None}
@@ -109,8 +118,8 @@ class FigmaRestAgent(MCPTaskAgent):
         self.tools[f"figma.{name}"]["description"] = description
         self.tools[f"figma.{name}"]["input_schema"] = {
             "type": "object",
-            "properties": {key: {"type": "string"} for key in path_fields},
-            "required": list(path_fields),
+            "properties": {key: {"type": "string"} for key in allowed_fields},
+            "required": sorted(required),
             "additionalProperties": False,
         }
 
