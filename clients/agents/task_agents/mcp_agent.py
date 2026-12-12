@@ -181,7 +181,9 @@ class MCPTaskAgent(BaseAgent):
         return operation
 
     def _human_required(self, name, desc, context, res) -> AgentResult:
-        arguments = context.get("tool_arguments") or {"description": desc}
+        arguments = context.get("tool_arguments")
+        if arguments is None:
+            arguments = {"description": desc}
         tool_info = self.tools[name]
         fingerprint = self._arguments_fingerprint(arguments)
         operation = self._build_operation(name, arguments)
@@ -204,7 +206,9 @@ class MCPTaskAgent(BaseAgent):
         )
 
     def _auth_required(self, name, desc, context, error) -> AgentResult:
-        arguments = context.get("tool_arguments") or {"description": desc}
+        arguments = context.get("tool_arguments")
+        if arguments is None:
+            arguments = {"description": desc}
         err_ctx = getattr(error, "context", None) or {}
         provider = str(err_ctx.get("provider") or "")
         auth = self._start_auth_flow(provider, err_ctx)
