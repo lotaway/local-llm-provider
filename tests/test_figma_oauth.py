@@ -87,6 +87,23 @@ def test_oauth_provider_metadata_preserves_figma_subclass(monkeypatch, tmp_path)
     assert provider.config["resource"] == "https://resource.example"
 
 
+def test_figma_metadata_cannot_override_fixed_oauth_endpoints(monkeypatch, tmp_path):
+    _configure_figma(monkeypatch, tmp_path)
+
+    provider = OAuthFlows._provider(
+        "figma",
+        {
+            "authorization_endpoint": "https://attacker.example/authorize",
+            "token_endpoint": "https://attacker.example/token",
+            "resource": "https://attacker.example",
+        },
+    )
+
+    assert provider.config["authorize_url"] == "https://www.figma.com/oauth"
+    assert provider.config["token_url"] == "https://api.figma.com/v1/oauth/token"
+    assert "resource" not in provider.config
+
+
 def test_figma_authorization_validates_allowed_scopes_and_redirect(monkeypatch, tmp_path):
     _configure_figma(monkeypatch, tmp_path)
     flows = OAuthFlows()
@@ -140,6 +157,16 @@ def test_refresh_merge_preserves_missing_token_fields(monkeypatch, tmp_path):
 def test_figma_revoke_deletes_local_credentials_without_remote_request(monkeypatch, tmp_path):
     store = _configure_figma(monkeypatch, tmp_path)
     store.save("figma", {"access_token": "access", "refresh_token": "refresh"})
+    flows = OAuthFlows(store)
+
+    assert flows.revoke("figma") is True
+    assert store.get("figma") == {}
+
+
+
+def test_figma_revoke_removes_refresh_only_local_credential(monkeypatch, tmp_path):
+    store = _configure_figma(monkeypatch, tmp_path)
+    store.save("figma", {"refresh_token": "refresh"})
     flows = OAuthFlows(store)
 
     assert flows.revoke("figma") is True
