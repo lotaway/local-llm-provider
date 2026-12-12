@@ -43,9 +43,9 @@ Figma 用户账号 OAuth 与 REST API 调用尚未开始，具体任务见文末
 - 单用户按 provider 的 credential 存储与环境变量 fallback
 - HTTP/SSE MCP 的 Bearer token 注入
 - 401 后尝试 refresh 并重试一次
-- 写工具走 `NEEDS_HUMAN`，批准后重放原 MCP 工具调用
+- 写工具可进入 `NEEDS_HUMAN` 并通过 decision 恢复；但当前 `authorization_completed` 与 `approve` 共用 replay 路径，存在跳过权限检查的缺陷，不能视为安全闭环
 - HTTP MCP 401 归一化为 `MCPAuthRequiredError`，agent 生成 authorize URL 并触发浏览器跳转
-- auth-required 返回 `NEEDS_HUMAN`，`handle_decision(approved=True)` 可重放原 MCP 工具调用
+- auth-required 返回 `NEEDS_HUMAN`，现有 `handle_decision()` 已有恢复原 MCP 调用的机制；授权恢复与写操作审批尚未隔离，必须按下文共享 Runtime/HITL 契约修复
 - `.env.example` / `README.md` / `EXTERNAL_AUTH.md` 已说明标准 OAuth 配置与注册方式
 - 相关测试已加入 CI 和 TODO test map
 - `/auth/{provider}/status` 返回 `connected`、`expired`、`missing` 三类状态
@@ -55,7 +55,7 @@ Figma 用户账号 OAuth 与 REST API 调用尚未开始，具体任务见文末
 
 当前缺口：
 
-- GitHub 授权闭环无缺口。后续如需支持更多 MCP provider 的 OAuth 发现差异、自动 resume（callback 后自动重放，无需手动 decision）或更细粒度 scope 协商，可另开 TODO。
+- GitHub OAuth 协议、凭证和 Remote MCP OAuth 发现流程已具备；但共享 AgentRuntime 的授权恢复路径仍将 `authorization_completed` 与 `approve` 合并处理，可能绕过写操作权限检查。该缺陷必须在通用 Runtime/HITL 层修复，并同时覆盖 GitHub MCP 与 Figma REST，不能将 GitHub 授权标记为完整安全闭环。
 - Figma 尚未实现。免费档可以授权并代表用户调用核心 REST API，任务见文末。
 
 ## 已完成任务
@@ -64,7 +64,7 @@ Figma 用户账号 OAuth 与 REST API 调用尚未开始，具体任务见文末
 - [x] Agent 层主动授权：在需要授权时生成 authorize URL，直接触发系统浏览器跳转；同时返回授权状态/链接给调用方。
 - [x] 在 MCP transport 层把 401、`WWW-Authenticate`、`unauthorized`、`no refresh token` 归一化为 auth-required 错误。
 - [x] 在 MCP agent 层将 auth-required 错误转换成 `NEEDS_HUMAN`，并携带 provider、scopes、授权 URL 或 device code。
-- [x] 扩展 `handle_decision()`：支持“完成授权后恢复”，授权成功后重放原 MCP 工具调用。
+- [x] 增加 `handle_decision()` 的授权恢复骨架，可保留原 MCP 工具调用并在授权后继续；当前直接 replay 的实现存在权限检查绕过风险，安全语义尚未完成，修复任务见 Figma/共享 Agent Runtime-HITL 部分。
 - [x] 增加测试并复用已登记的 `scripts/todo_test_map.json` 与 `.github/workflows/ci.yml` 测试文件。
 - [x] 更新 `README.md`、`EXTERNAL_AUTH.md` 和 `.env.example`，说明标准 OAuth 配置、注册方式与 callback。
 
@@ -150,7 +150,7 @@ Figma 用户账号 OAuth 与 REST API 调用尚未开始，具体任务见文末
 
 ### 目标
 
-沿用已完成的 GitHub 授权模型：用户主动授予自己的 Figma 账号权限；任务执行中发现未授权时暂停，要求用户完成浏览器授权，授权成功后重放原来的调用。授权完成后，可以用该用户的 token 调用其账号有权访问的 Figma REST API。
+沿用现有 GitHub OAuth Provider 与凭证模型：用户主动授予自己的 Figma 账号权限；任务执行中发现未授权时暂停，要求用户完成浏览器授权。授权完成只恢复身份认证：读操作通过普通工具执行入口恢复原调用；写操作必须转为独立的 `operation_approval` pending，用户再次批准且通过权限 gate 后才能执行。授权完成后，可以用该用户的 token 调用其账号有权访问的 Figma REST API。
 
 本轮要打通的是 **OAuth 2 授权码 + PKCE，然后以用户身份调用 REST API**。不把官方 Figma MCP 当作依赖。
 
@@ -237,7 +237,7 @@ Figma 用户账号 OAuth 与 REST API 调用尚未开始，具体任务见文末
    - 保存 access token、refresh token、`expires_at`、实际 scope、`user_id_string`。响应不回传 access token、refresh token 或 client secret。
 
 4. **Figma REST Tool 接入 Agent**
-   - 实现独立 `FigmaRestClient` 负责 HTTP、Bearer Token、refresh 和 Figma 错误归一化；实现 `FigmaToolAdapter` 将受支持的 Figma REST 操作注册为现有 `MCPTaskAgent` 工具注册表中的普通 callable。
+   - 实现独立 `FigmaRestClient` 负责 HTTP、Bearer Token、refresh 和 Figma 错误归一化；实现 `FigmaToolAdapter` 将受支持的 Figma REST 操作注册到从现有 MCP 工具机制抽取的共享 callable 工具注册表。
    - Figma REST API 不实现成 MCP server，不新增独立 Agent Runtime，也不绕过现有 Agent 工具权限与 HITL 生命周期。
    - 每个工具固定绑定允许的 HTTP method 和 endpoint。LLM 只能提供工具定义允许的 arguments，不得自行提供任意 URL、host、HTTP method 或任意 path。
    - 对需要授权的调用，工具执行时由 FigmaRestClient 获取当前用户 Token；不得把 Token 放入 pending payload、审计内容或 Agent 可见参数。
@@ -287,8 +287,8 @@ Figma 用户账号 OAuth 与 REST API 调用尚未开始，具体任务见文末
 - [ ] 每个 Figma 工具固定声明 HTTP method 和 endpoint/path。LLM 只能提供 schema 定义的参数，不能提供任意 URL、host、method 或 path。
 - [ ] 为可重放操作定义结构化 operation：method、固定 endpoint/path、query、body、resource_id。pending 同时保存原始 tool name 与完整 arguments；operation 只用于审计和一致性校验，不作为任意 HTTP 请求执行入口。
 - [ ] 修改 pending payload 序列化和恢复逻辑，确保 operation 不丢失；恢复时验证工具仍已注册且 operation 与工具定义一致，再调用原 callable 重建请求。
-- [ ] 401 且 refresh 失败时进入 auth-required → `NEEDS_HUMAN`。授权完成后恢复原工具调用，不要求用户重新描述任务。
-- [ ] 将 OAuth 授权与业务写操作审批分开处理。授权恢复后，写操作必须重新经过权限检查；未批准不得执行 POST / PUT / PATCH / DELETE。
+- [ ] 401 且 refresh 失败时进入 auth-required → `NEEDS_HUMAN`。授权完成后读操作通过普通执行入口恢复；写操作创建新的 `operation_approval` pending，不执行原 callable，等待独立批准。整个过程不要求用户重新描述任务。
+- [ ] 将 OAuth 授权与业务写操作审批分开处理。授权恢复后，写操作创建新的审批 pending；只有该 pending 的独立 approve decision 才可继续，并且必须重新经过权限 gate；未批准不得执行 POST / PUT / PATCH / DELETE。
 - [ ] 将工具权限检查提升为共享执行层的统一 gate。读操作按既有策略执行；写操作在缺少 PermissionManager、无法解析权限名或无法确认审批凭证时一律 fail closed。移除 `execute_approved()` 这种跳过 `_check_permissions()` 的执行入口，或将其改为仍必须经过统一权限 gate 的受控入口。
 - [ ] 评论 POST 等非幂等操作在请求结果不确定时不得自动重放，避免重复创建评论；需要明确的重复提交确认或可靠的幂等保障。
 - [ ] Figma REST 至少覆盖当前用户、文件元数据、文件内容、评论读写、版本、文件夹、已发布组件/样式、最近选区。
@@ -365,10 +365,10 @@ Figma 用户账号 OAuth 与 REST API 调用尚未开始，具体任务见文末
 - 免费 Starter 账号可以完成浏览器 OAuth，`/auth/figma/status` 变为 `connected`，响应仅含白名单字段，不含 access token、refresh token 或 client secret。
 - Token Exchange 使用 Basic Auth；Refresh 使用独立 endpoint。Refresh 响应缺少 refresh_token 或 user_id_string 时，原值仍被保留。
 - 授权后可以用该用户身份读取当前用户、可读文件的元数据、评论、版本、文件夹和已发布库内容。
-- Figma REST 操作通过注册在现有 `MCPTaskAgent` 工具注册表中的 callable 执行，不创建独立 MCP server 或 Agent Runtime。
-- 未授权时任务进入等待人类状态，并返回可打开的 `authorize_url`。授权完成后不需要重新描述任务，原工具调用及 arguments 被恢复并重放。
+- Figma REST 操作通过共享 callable 工具注册表执行；MCP 与 REST 使用各自的 transport/auth 错误处理和审计语义，不创建 Figma MCP server 或独立 Agent Runtime。
+- 未授权时任务进入等待人类状态，并返回可打开的 `authorize_url`。授权完成后不需要重新描述任务：读操作经普通执行入口恢复；写操作转为新的 `operation_approval` pending，只有用户独立批准并通过权限 gate 后才执行。
 - pending 保存的 operation 与注册工具定义一致；恢复时不允许执行任意 URL 或绕过原工具 callable。
-- 授权完成不等于业务写操作获批。评论写入必须经过独立审批；缺少 PermissionManager 时写操作 fail closed；未批准时不发出写请求。
+- 授权完成不等于业务写操作获批。评论写入必须生成独立审批 pending；批准后仍需通过统一权限 gate；缺少 PermissionManager 时写操作 fail closed；未批准时不发出写请求。
 - 结果不确定的非幂等写请求不会被自动重试或重复提交。
 - 403 不触发重新授权；套餐限制只有在响应证据充分时才被分类。GET 429 可以按 Retry-After 有限退避，写请求默认不自动重试。
 - Figma authorization code 在 callback 同步流程中立即交换；不排队、不延迟。code 过期返回稳定错误，不保存凭证。
