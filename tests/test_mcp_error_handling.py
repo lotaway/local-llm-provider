@@ -37,7 +37,7 @@ def test_mcp_agent_no_tools():
 
     # Test execution with unavailable tool
     task = {"tool_name": "file_manager", "description": "List files in directory"}
-    context = {"original_query": "Show me the files in the current directory"}
+    context = {"original_query": "Show me the files in the current directory", "client_capabilities": ["filesystem"]}
 
     result = _run(mcp_agent.execute(task, context, {}))
 
@@ -90,7 +90,7 @@ def test_mcp_agent_with_registered_tool():
 
     # Test requesting unavailable tool
     task = {"tool_name": "file_manager", "description": "List files"}
-    context = {"original_query": "List files"}
+    context = {"original_query": "List files", "client_capabilities": ["filesystem"]}
 
     result = _run(mcp_agent.execute(task, context, {}))
 
