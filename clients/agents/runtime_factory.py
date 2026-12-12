@@ -117,6 +117,12 @@ class RuntimeFactory:
         mcp.permission_manager = perm
         runtime.register_agent("task_mcp", mcp)
 
+        from .task_agents.figma_agent import FigmaRestAgent
+
+        figma = FigmaRestAgent(llm)
+        figma.configure_permissions(perm)
+        runtime.register_agent("task_figma", figma)
+
         RuntimeFactory._load_mcp(mcp, runtime)
 
     @staticmethod
@@ -144,13 +150,14 @@ class RuntimeFactory:
         runtime.state.context["available_skills"] = [s.to_dict() for s in skills]
 
         caps = RuntimeFactory._build_capabilities(
-            skills, runtime.agents.get("task_mcp"), perm
+            skills, runtime.agents.get("task_mcp"), perm, runtime.agents.get("task_figma")
         )
+        runtime.state.context["available_figma_tools"] = runtime.agents.get("task_figma").get_available_tools()
         runtime.state.context["capabilities"] = caps
         runtime.state.context["planning_hints"] = {"capabilities": caps}
 
     @staticmethod
-    def _build_capabilities(skills, mcp_agent, perm) -> List[Dict]:
+    def _build_capabilities(skills, mcp_agent, perm, rest_agent=None) -> List[Dict]:
         caps = []
         for s in skills:
             caps.append(RuntimeFactory._skill_to_cap(s))
@@ -158,6 +165,18 @@ class RuntimeFactory:
         if mcp_agent:
             for t_name, t in mcp_agent.tools.items():
                 caps.append(RuntimeFactory._mcp_to_cap(t_name, t, perm))
+        if rest_agent:
+            for t_name, tool in rest_agent.tools.items():
+                caps.append(Capability(
+                    id=f"rest.{t_name}",
+                    kind=CapabilityKind.REST,
+                    name=t_name,
+                    description=tool.get("description", t_name),
+                    input_schema=tool.get("input_schema", {}),
+                    safety_level=normalize_safety_level(tool.get("safety_level") or "UNKNOWN"),
+                    permission=tool.get("permission"),
+                    requires_approval=tool.get("effect") != "read",
+                ).to_dict())
         return caps
 
     @staticmethod
