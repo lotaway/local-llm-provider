@@ -8,7 +8,6 @@ DEFAULT_FILE = ".auth/credentials.json"
 PROVIDER_ENV_TOKENS = {
     "github": ("GITHUB_TOKEN", "GITHUB_PAT"),
     "tencent_docs": ("TENCENT_DOCS_TOKEN",),
-    "figma": ("FIGMA_TOKEN",),
     "google_docs": ("GOOGLE_DOCS_TOKEN",),
 }
 
