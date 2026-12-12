@@ -303,7 +303,7 @@ Figma OAuth Provider、REST client/agent 与基础 HITL 已实现；最近选区
 
 #### Agent Runtime / HITL 状态机与 pending 契约
 
-当前代码中的 `AgentRuntime._resolve_decision()` 将 `approve` 与 `authorization_completed` 都交给 `_replay_approved()`；该路径调用 `MCPTaskAgent.execute_approved()`，而后者直接调用 `_invoke_tool()`，绕过 `execute()` 中的 `_check_permissions()`。这与“授权和业务写操作审批分离”的安全要求冲突。实现不得沿用这条无条件 approved replay 路径。
+原实现曾将 `approve` 与 `authorization_completed` 合并到无条件 replay 路径，导致写操作可能绕过 `_check_permissions()`。本轮已将共享执行逻辑抽取到 `CallableToolAgent`，Runtime 恢复时统一调用普通 `execute()`，并在执行前校验 pending/tool/schema/operation；一次性审批凭证在统一权限 gate 中绑定并消费。
 
 **Decision API 契约**
 
@@ -366,20 +366,20 @@ Runtime 必须同时校验当前 Pending Kind 与提交的 Decision。Decision �
 
 #### Figma API 错误处理
 
-- [ ] 401：先尝试 refresh；refresh 失败才进入 auth-required。不要把普通 403 当成 Token 失效。
-- [ ] 403：依据 Figma 错误响应类型/message、scope 和可用的套餐响应头分类。只有有证据时才标记为套餐限制；无法确定时返回通用 Forbidden。不得自动重新授权。
-- [ ] 429：解析 `Retry-After`，并将 `X-Figma-Upgrade-Link`、`X-Figma-Plan-Tier`、`X-Figma-Rate-Limit-Type` 作为诊断信息。
-- [ ] GET 可按 Retry-After 进行有限次数退避；POST / PUT / PATCH / DELETE 默认不自动重试。非幂等写请求结果不确定时不得盲目重放。
-- [ ] 5xx 只允许对明确幂等的读取请求进行有限重试；写请求不得因通用重试策略重复执行。
+- [x] 401：先尝试 refresh；refresh 失败才进入 auth-required。不要把普通 403 当成 Token 失效。
+- [x] 403：依据 Figma 错误响应类型/message、scope 和可用的套餐响应头分类。只有有证据时才标记为套餐限制；无法确定时返回通用 Forbidden。不得自动重新授权。
+- [x] 429：解析 `Retry-After`，并将 `X-Figma-Upgrade-Link`、`X-Figma-Plan-Tier`、`X-Figma-Rate-Limit-Type` 作为诊断信息。
+- [x] GET 可按 Retry-After 进行有限次数退避；POST / PUT / PATCH / DELETE 默认不自动重试。非幂等写请求结果不确定时不得盲目重放。
+- [x] 5xx 只允许对明确幂等的读取请求进行有限重试；写请求不得因通用重试策略重复执行。
 
 #### 测试、CI 与文档
 
-- [ ] 新增 Provider 测试：PKCE authorize URL、Basic token exchange、独立 refresh endpoint、Token 字段解析、refresh 缺失字段合并、metadata 保留子类、无远端 revoke。
-- [ ] 新增路由测试：redirect_uri 默认值和白名单校验、callback code 过期、state 错误、status 字段白名单、device/installation 稳定 400、revoke 本地删除。
-- [ ] 新增 REST 测试：Bearer 请求、401 refresh、403 分类、429 Retry-After、GET 退避、写请求不自动重试、敏感信息不进入日志。
-- [ ] 新增 Agent 集成测试：共享工具注册与 MCP/Figma 语义隔离、基于注册元数据 effect 的读写分流、缺失/未知 effect fail closed、pending operation 保存与恢复、授权后读操作恢复、授权后写操作转为独立审批、审批记录绑定 run/session/pending/tool/arguments fingerprint、审批记录一次性消费/过期/重启恢复、审批后重新经过权限 gate、operation 一致性校验、无 PermissionManager 时写操作 fail closed、评论未批准不执行、结果不确定时不重复 POST。
+- [x] 新增 Provider 测试：PKCE authorize URL、Basic token exchange、独立 refresh endpoint、Token 字段解析、refresh 缺失字段合并、metadata 保留子类、无远端 revoke。
+- [x] 新增路由测试：redirect_uri 默认值和白名单校验、callback code 过期、state 错误、status 字段白名单、device/installation 稳定 400、revoke 本地删除。
+- [x] 新增 REST 测试：Bearer 请求、401 refresh、403 分类、429 Retry-After、GET 退避、写请求不自动重试、敏感信息不进入日志。
+- [x] 新增 Agent 集成测试：共享工具注册与 MCP/Figma 语义隔离、基于注册元数据 effect 的读写分流、缺失/未知 effect fail closed、pending operation 保存与恢复、授权后读操作恢复、授权后写操作转为独立审批、审批记录绑定 run/session/pending/tool/arguments fingerprint、审批记录一次性消费/过期/重启恢复、审批后重新经过权限 gate、operation 一致性校验、无 PermissionManager 时写操作 fail closed、评论未批准不执行、结果不确定时不重复 POST。
 - [ ] 新增测试文件后，同时登记到 `scripts/todo_test_map.json` 和 `.github/workflows/ci.yml` 的 targeted-tests pytest 文件列表。CI 必须实际收集并执行这些测试；todo map 登记不能替代 CI pytest 列表。
-- [ ] 更新 `README.md`、`EXTERNAL_AUTH.md`、`.env.example`：private app 注册、callback 配置、默认 scope、凭证变量、免费额度、套餐门槛 scope、官方 MCP 不在本轮。
+- [x] 更新 `README.md`、`EXTERNAL_AUTH.md`、`.env.example`：private app 注册、callback 配置、默认 scope、凭证变量、免费额度、套餐门槛 scope、官方 MCP 不在本轮。
 
 ### 推荐落地顺序
 
