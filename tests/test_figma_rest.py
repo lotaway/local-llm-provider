@@ -389,8 +389,18 @@ def test_non_idempotent_rest_write_persists_recovery_checkpoint_before_call():
     runtime.state.status = RuntimeStatus.WAITING_HUMAN
     runtime.state.current_agent = "planning"
     runtime.state.context.update({"run_id": "run-1", "session_id": "session-1"})
+    from interfaces.http.routes.agent_routes import AgentRunManager
+
     checkpoints = []
     snapshots = []
+    manager = AgentRunManager()
+    manager.store_enabled = True
+    manager.runs["run-1"] = {
+        "run_id": "run-1",
+        "session_id": "session-1",
+        "runtime": runtime,
+        "state": runtime.state,
+    }
 
     def persist():
         pending = runtime.state.context["pending_human_tool"]
@@ -399,7 +409,8 @@ def test_non_idempotent_rest_write_persists_recovery_checkpoint_before_call():
         snapshots.append(runtime.state.to_dict())
         return True
 
-    runtime._persist_callback = persist
+    manager._save_store = persist
+    manager._bind_runtime_persistence(runtime)
     runtime.state.context["pending_human_tool"] = {
         "pending_id": "pending-1",
         "kind": "operation_approval",
@@ -426,14 +437,12 @@ def test_non_idempotent_rest_write_persists_recovery_checkpoint_before_call():
     assert client.correlation_ids == [checkpoint["request_correlation_id"]]
     assert "pending_human_tool" not in state.context
 
-    from interfaces.http.routes.agent_routes import AgentRunManager
-
     restored_runtime = AgentRuntime(None, max_iterations=5, session_id="session-1")
     restored_runtime.register_agent("task_figma", agent)
     restored_runtime.register_agent("verification", FinishAgent())
     restored_runtime.register_agent("planning", FinishAgent())
-    manager = AgentRunManager()
-    manager.create_runtime = lambda session_id: restored_runtime
+    manager2 = AgentRunManager()
+    manager2.create_runtime = lambda session_id: restored_runtime
     record = {
         "run_id": "run-1",
         "session_id": "session-1",
@@ -441,7 +450,7 @@ def test_non_idempotent_rest_write_persists_recovery_checkpoint_before_call():
         "runtime_state": snapshots[0],
         "stored_response": {"status": "waiting_human"},
     }
-    restored = manager._rehydrate_runtime(record)
+    restored = manager2._rehydrate_runtime(record)
 
     assert restored is restored_runtime
     assert restored.state.status == RuntimeStatus.WAITING_HUMAN
