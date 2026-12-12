@@ -55,6 +55,7 @@ def _runtime_with_pending(agent, kind, arguments, effect, operation=None):
     runtime = AgentRuntime(None, max_iterations=5)
     runtime.register_agent(agent.name, agent)
     runtime.register_agent("verification", FinishAgent())
+    runtime.register_agent("planning", FinishAgent())
     pending = {
         "pending_id": "pending-1",
         "agent": agent.name,
