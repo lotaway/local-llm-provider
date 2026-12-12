@@ -90,6 +90,35 @@ def test_figma_rest_client_refreshes_once_after_401():
     assert flows.calls == 1
 
 
+def test_figma_rest_client_requires_reauth_when_refresh_still_returns_401():
+    store = FakeStore()
+    flows = FakeFlows(store)
+    client = _client(lambda *args, **kwargs: FakeResponse(status_code=401), store=store, flows=flows)
+
+    from infrastructure.figma.rest_client import FigmaAuthRequiredError
+
+    with pytest.raises(FigmaAuthRequiredError):
+        client.request("GET", "/v1/me")
+
+    assert flows.calls == 1
+
+
+def test_figma_rest_client_retries_get_server_errors_with_a_bound():
+    calls = []
+    delays = []
+
+    def request(method, url, **kwargs):
+        calls.append(1)
+        if len(calls) < 3:
+            return FakeResponse(status_code=503)
+        return FakeResponse(payload={"ok": True})
+
+    client = _client(request, sleeper=delays.append)
+    assert client.request("GET", "/v1/me") == {"ok": True}
+    assert len(calls) == 3
+    assert delays == [2, 4]
+
+
 def test_figma_rest_client_classifies_forbidden_without_reauth():
     calls = []
     client = _client(lambda *args, **kwargs: calls.append(1) or FakeResponse(status_code=403))
