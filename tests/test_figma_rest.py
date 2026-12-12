@@ -190,6 +190,18 @@ def test_figma_rest_agent_returns_write_outcome_confirmation_pending():
 
 
 
+def test_figma_rest_agent_uses_shared_callable_base_not_mcp_agent():
+    from clients.agents.callable_tool_agent import CallableToolAgent
+    from clients.agents.task_agents.mcp_agent import MCPTaskAgent
+
+    agent = FigmaRestAgent(client=SimpleNamespace())
+
+    assert isinstance(agent, CallableToolAgent)
+    assert not isinstance(agent, MCPTaskAgent)
+    assert agent.tools["figma.get_file"]["transport"] == "rest"
+    assert agent.tools["figma.get_file"]["provider"] == "figma"
+
+
 def test_figma_rest_tools_are_visible_to_planning_and_router():
     from clients.agents.planning_agent import PlanningAgent
     from clients.agents.router_agent import RouterAgent
