@@ -150,6 +150,12 @@ GITHUB_BASE_URL=https://github.com
 
 See [EXTERNAL_AUTH.md](EXTERNAL_AUTH.md) for endpoint details, device flow, GitHub App installation tokens, and provider extension.
 
+## Figma OAuth and REST API
+
+Figma account access uses a private OAuth app with Authorization Code + PKCE. Configure `FIGMA_CLIENT_ID`, `FIGMA_CLIENT_SECRET`, `FIGMA_REDIRECT_URI`, and the exact space-separated `FIGMA_ALLOWED_SCOPES` allowlist. No PAT or plan access token is used. The shared `/auth/figma/*` routes handle authorization, refresh, status, and local revoke. Device flow and installation tokens are unsupported.
+
+The `task_figma` agent calls fixed Figma REST endpoints through the shared callable tool registry; it does not create an MCP server or a separate Agent Runtime. See [EXTERNAL_AUTH.md](EXTERNAL_AUTH.md) for configuration, available REST tools, and HITL decision semantics.
+
 ## Agent / Client Integration
 
 `local-llm-provider` exposes an Agent Host Adapter for desktop/web clients (for example `meta-note`). The server runs the agent; the client owns HITL UI, browser-open confirmation, and decision submission.
@@ -193,7 +199,7 @@ Decision request:
 {
   "session_id": "session-id",
   "pending_id": "pending-id",
-  "decision": "approve|reject|authorization_completed|cancel",
+  "decision": "approve|reject|authorization_completed|cancel|mark_completed|confirm_retry",
   "feedback": "optional",
   "data": {}
 }
@@ -239,7 +245,11 @@ Server-owned local IO (RAG index storage under server `DATA_PATH`, skill registr
 
 ### Pending State Machine
 
-- `waiting_human`: only `pending_human` is active. Resolve with `/decisions` (`approve|reject|authorization_completed|cancel`).
+- `waiting_human`: only `pending_human` is active. Resolve with `/decisions`; the decision must match the pending kind:
+  - `mcp_auth_required`: `authorization_completed|reject|cancel`
+  - `operation_approval` / `tool_approval`: `approve|reject|cancel`
+  - `write_outcome_confirmation`: `mark_completed|confirm_retry|cancel`
+- Unknown decision values return HTTP 422; a globally valid decision incompatible with the current pending kind returns HTTP 409.
 - `waiting_client`: only `pending_client_execution` is active. Resolve with `/client-results` (success/error). Failed/cancelled results resume the run with an error input.
 - Pending payloads include `status`, `expires_at`, and `resume_strategy`. `expires_at` is currently `null` (no server-side timeout enforcement yet); clients should still treat pending actions as user-controlled and cancel explicitly when abandoned.
 
