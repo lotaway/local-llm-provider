@@ -1,0 +1,143 @@
+import time
+import uuid
+from typing import Any, Dict, Optional
+from urllib.parse import urlsplit
+
+import httpx
+
+from infrastructure.external_auth.credentials import CredentialStore
+from infrastructure.external_auth.oauth import OAuthFlows
+from infrastructure.external_auth.providers import Token
+from infrastructure.external_auth.providers.figma import DEFAULT_REDIRECT_URI, DEFAULT_SCOPES
+
+
+class FigmaAPIError(Exception):
+    def __init__(self, status_code: int, code: str, message: str, headers: Optional[Dict[str, str]] = None):
+        super().__init__(message)
+        self.status_code = status_code
+        self.code = code
+        self.headers = dict(headers or {})
+
+
+class FigmaAuthRequiredError(Exception):
+    def __init__(self):
+        super().__init__("Figma authorization required")
+        self.context = {
+            "provider": "figma",
+            "redirect_uri": DEFAULT_REDIRECT_URI,
+            "scopes": list(DEFAULT_SCOPES),
+        }
+
+
+class FigmaWriteOutcomeUnknown(Exception):
+    def __init__(self, correlation_id: str):
+        super().__init__("Figma write outcome is unknown")
+        self.correlation_id = correlation_id
+
+
+class FigmaRestClient:
+    base_url = "https://api.figma.com"
+    retryable_get_statuses = {429, 500, 502, 503, 504}
+
+    def __init__(
+        self,
+        store: Optional[CredentialStore] = None,
+        flows: Optional[OAuthFlows] = None,
+        requester=None,
+        sleeper=None,
+        max_get_retries: int = 2,
+    ):
+        self.store = store or CredentialStore()
+        self.flows = flows or OAuthFlows(store=self.store)
+        self.requester = requester or httpx.request
+        self.sleeper = sleeper or time.sleep
+        self.max_get_retries = max_get_retries
+
+    def _token(self) -> str:
+        record = self.store.get("figma")
+        token = Token.from_dict(record)
+        if token.expired() and token.refresh_token:
+            try:
+                self.flows.refresh("figma")
+            except Exception as error:
+                raise FigmaAuthRequiredError() from error
+            record = self.store.get("figma")
+        access_token = str(record.get("access_token") or "")
+        if not access_token:
+            raise FigmaAuthRequiredError()
+        return access_token
+
+    @staticmethod
+    def _validate_path(path: str) -> None:
+        parsed = urlsplit(path)
+        if parsed.scheme or parsed.netloc or not path.startswith(("/v1/", "/v2/")) or ".." in path.split("/"):
+            raise ValueError("Figma requests require a fixed relative API path")
+
+    def request(
+        self,
+        method: str,
+        path: str,
+        params: Optional[Dict[str, Any]] = None,
+        body: Optional[Dict[str, Any]] = None,
+        effect: str = "read",
+    ) -> Any:
+        method = method.upper()
+        if method not in {"GET", "POST", "PUT", "PATCH", "DELETE"}:
+            raise ValueError("unsupported Figma HTTP method")
+        self._validate_path(path)
+        if effect not in {"read", "idempotent_write", "non_idempotent_write"}:
+            raise ValueError("unsupported Figma operation effect")
+        correlation_id = str(uuid.uuid4())
+        attempts = 0
+        refreshed = False
+        while True:
+            token = self._token()
+            try:
+                response = self.requester(
+                    method,
+                    f"{self.base_url}{path}",
+                    params=params or None,
+                    json=body if body is not None else None,
+                    headers={
+                        "Authorization": f"Bearer {token}",
+                        "Accept": "application/json",
+                        "Content-Type": "application/json",
+                        "X-Request-ID": correlation_id,
+                    },
+                    timeout=30.0,
+                )
+            except (httpx.TimeoutException, httpx.TransportError) as error:
+                if effect == "non_idempotent_write":
+                    raise FigmaWriteOutcomeUnknown(correlation_id) from error
+                raise FigmaAPIError(0, "transport_error", "Figma request failed before a response was received") from error
+
+            if response.status_code == 401 and not refreshed:
+                refreshed = True
+                try:
+                    self.flows.refresh("figma")
+                except Exception as error:
+                    raise FigmaAuthRequiredError() from error
+                continue
+
+            if response.status_code in self.retryable_get_statuses and method == "GET" and attempts < self.max_get_retries:
+                attempts += 1
+                retry_after = response.headers.get("Retry-After")
+                try:
+                    delay = max(0.0, min(float(retry_after), 30.0)) if retry_after else min(2 ** attempts, 8)
+                except ValueError:
+                    delay = min(2 ** attempts, 8)
+                self.sleeper(delay)
+                continue
+
+            headers = {str(key): str(value) for key, value in response.headers.items()}
+            if response.status_code == 403:
+                plan_restricted = bool(headers.get("X-Figma-Plan-Tier") and headers.get("X-Figma-Upgrade-Link"))
+                code = "plan_restricted" if plan_restricted else "forbidden"
+                raise FigmaAPIError(403, code, "Figma access forbidden", headers)
+            if response.status_code >= 500 and effect == "non_idempotent_write":
+                raise FigmaWriteOutcomeUnknown(correlation_id)
+            if response.status_code >= 400:
+                raise FigmaAPIError(response.status_code, "figma_api_error", "Figma API request failed", headers)
+            if response.status_code == 204 or not response.content:
+                return {}
+            return response.json()
