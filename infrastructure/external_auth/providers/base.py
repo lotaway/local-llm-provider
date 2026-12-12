@@ -114,6 +114,8 @@ class AuthProvider:
                 provider_error = ""
             code = "oauth_invalid_grant" if provider_error == "invalid_grant" else "oauth_provider_error"
             raise ValueError(f"{code}: HTTP {status}") from error
+        except httpx.RequestError as error:
+            raise ValueError("oauth_network_error") from error
 
     def exchange_code(self, code: str, verifier: str, redirect_uri: str) -> Token:
         data = {
