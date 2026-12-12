@@ -19,7 +19,7 @@ class CredentialStore:
     def get(self, provider: str) -> Dict[str, Any]:
         providers = read_json(self._path).get("providers", {})
         record = dict(providers.get(provider, {}))
-        if record.get("access_token"):
+        if record.get("access_token") or record.get("refresh_token"):
             return record
         return self._from_env(provider)
 
