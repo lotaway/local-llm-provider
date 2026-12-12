@@ -53,19 +53,9 @@ class FigmaRestClient:
         self.sleeper = sleeper or time.sleep
         self.max_get_retries = max_get_retries
 
-    def _token(self) -> str:
+    def _token(self):
         record = self.store.get("figma")
-        token = Token.from_dict(record)
-        if token.expired() and token.refresh_token:
-            try:
-                self.flows.refresh("figma")
-            except Exception as error:
-                raise FigmaAuthRequiredError() from error
-            record = self.store.get("figma")
-        access_token = str(record.get("access_token") or "")
-        if not access_token:
-            raise FigmaAuthRequiredError()
-        return access_token
+        return record, Token.from_dict(record)
 
     @staticmethod
     def _validate_path(path: str) -> None:
@@ -91,7 +81,21 @@ class FigmaRestClient:
         attempts = 0
         refreshed = False
         while True:
-            token = self._token()
+            record, token_data = self._token()
+            if token_data.expired():
+                if refreshed or not token_data.refresh_token:
+                    raise FigmaAuthRequiredError()
+                refreshed = True
+                try:
+                    self.flows.refresh("figma")
+                except Exception as error:
+                    raise FigmaAuthRequiredError() from error
+                record, token_data = self._token()
+                if token_data.expired():
+                    raise FigmaAuthRequiredError()
+            token = str(record.get("access_token") or "")
+            if not token:
+                raise FigmaAuthRequiredError()
             try:
                 response = self.requester(
                     method,
