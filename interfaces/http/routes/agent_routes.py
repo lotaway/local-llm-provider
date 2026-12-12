@@ -72,6 +72,10 @@ class AgentRunManager(ClientRegistryMixin):
         runtime = RuntimeFactory.create_with_all_agents(model, rag_instance=rag, session_id=session_id, context_storage=storage)
         return runtime
 
+    def _bind_runtime_persistence(self, runtime: AgentRuntime) -> None:
+        if self.store_enabled:
+            runtime._persist_callback = self._save_store
+
     def _context_storage(self):
         backend = (os.getenv("CONTEXT_STORAGE_BACKEND") or os.getenv("AGENT_CONTEXT_STORAGE") or "memory").strip().lower()
         if backend == "memory":
@@ -120,6 +124,7 @@ class AgentRunManager(ClientRegistryMixin):
         record = self._record(run_id, session_id, runtime, runtime.get_state(), client_id=client_id)
         self.runs[run_id] = record
         self.session_latest[session_id] = run_id
+        self._bind_runtime_persistence(runtime)
         if req.background:
             return self._start_background(record, query, req.start_agent, context)
         state = await runtime.execute(query, start_agent=req.start_agent, initial_context=context)
@@ -205,9 +210,9 @@ class AgentRunManager(ClientRegistryMixin):
         base = os.getenv("DATA_PATH", ".")
         return os.path.join(base, "agent_runs.json")
 
-    def _save_store(self) -> None:
+    def _save_store(self) -> bool:
         if not self.store_enabled:
-            return
+            return False
         path = self._store_file()
         try:
             os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
@@ -220,8 +225,10 @@ class AgentRunManager(ClientRegistryMixin):
             with open(tmp, "w", encoding="utf-8") as f:
                 json.dump(payload, f, ensure_ascii=False)
             os.replace(tmp, path)
+            return True
         except Exception:
             logger.exception("Failed to persist agent runs")
+            return False
 
     def _json_safe(self, value: Any, depth: int = 0) -> Any:
         if depth > 6:
@@ -417,6 +424,7 @@ class AgentRunManager(ClientRegistryMixin):
                 restored.context[k] = v
         runtime.state = restored
         record["runtime"] = runtime
+        self._bind_runtime_persistence(runtime)
         return runtime
 
     async def decide(self, run_id: str, req: DecisionRequest, client_id: str = "") -> Dict[str, Any]:
