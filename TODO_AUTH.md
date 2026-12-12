@@ -1,10 +1,10 @@
 # TODO — 外部平台授权与按需认证
 
-Figma OAuth Provider、REST client/agent、基础 HITL 和共享 Runtime 安全语义已实现；CI targeted regression 为 331 passed。最近选区 REST endpoint 尚未找到官方定义，因此该项保留为未实现项。
+Figma OAuth Provider、REST client/agent、基础 HITL 和共享 Runtime 安全语义已实现；CI targeted regression 为 331 passed。已核查 Figma 官方 REST Scope 文档、REST OpenAPI、Plugin API 与 MCP 文档：`selections:read` 虽有 scope 定义，但官方没有公布可供 REST OAuth 客户端调用的最近选区 endpoint，因此该项保留为未实现项。
 
 ## 通用目标与约束
 
-让用户能够主动授予外部平台账号权限，并支持任务执行过程中遇到未授权时暂停任务、要求用户完成授权，然后恢复原来的工具调用。GitHub OAuth 协议与凭证流程已完成；共享 Agent Runtime 的授权恢复安全语义和 Figma OAuth/REST 主链路已完成，并通过 CI targeted regression。最近选区 REST endpoint 尚未找到官方定义，不能用猜测路径代替。
+让用户能够主动授予外部平台账号权限，并支持任务执行过程中遇到未授权时暂停任务、要求用户完成授权，然后恢复原来的工具调用。GitHub OAuth 协议与凭证流程已完成；共享 Agent Runtime 的授权恢复安全语义和 Figma OAuth/REST 主链路已完成，并通过 CI targeted regression。Figma 的 `selections:read` scope 有官方说明，但 REST OpenAPI 未定义对应 endpoint；Plugin API 的 `PageNode.selection` 和 MCP 的 `get_design_context` 属于不同运行/接入方式，不能当作本项目 REST endpoint 使用。
 
 通用约束：
 
@@ -56,7 +56,7 @@ Figma OAuth Provider、REST client/agent、基础 HITL 和共享 Runtime 安全�
 当前缺口：
 
 - GitHub OAuth 协议、凭证和 Remote MCP OAuth 发现流程已具备；共享 AgentRuntime 已改为按 Pending Kind 校验 Decision，并将授权恢复、业务写审批和非幂等结果确认分离。CI targeted regression 已通过。
-- Figma OAuth Provider、凭证刷新/撤销、REST client、共享 callable agent、基础 REST 工具和 HITL 已实现。最近选区没有找到官方 REST OpenAPI endpoint，因此该项未实现；不得调用猜测路径。
+- Figma OAuth Provider、凭证刷新/撤销、REST client、共享 callable agent、基础 REST 工具和 HITL 已实现。最近选区已按官方资料核查：REST Scope 文档只定义 `selections:read` 的权限含义，没有给出可调用的 REST endpoint；官方 REST OpenAPI 也没有对应 path/operation。Plugin API 的 `PageNode.selection` 只能在插件运行上下文读取当前页面选区；官方 MCP 的 `get_design_context` 可处理选区，但桌面 MCP 使用当前选区，Remote MCP 需要用户提供文件/图层链接。两者都不是本项目 Figma REST Agent 可调用的 REST endpoint。该能力暂不实现，禁止猜测 URL 或将 Plugin/MCP API 伪装为 REST。
 
 ## 已完成任务
 
@@ -144,6 +144,10 @@ Figma OAuth Provider、REST client/agent、基础 HITL 和共享 Runtime 安全�
 - <https://developers.figma.com/docs/rest-api/oauth-apps/>
 - <https://developers.figma.com/docs/rest-api/scopes/>
 - <https://developers.figma.com/docs/rest-api/rate-limits/>
+- <https://github.com/figma/rest-api-spec/blob/main/openapi/openapi.yaml>
+- <https://developers.figma.com/docs/plugins/api/properties/PageNode-selection/>
+- <https://developers.figma.com/docs/figma-mcp-server/tools-and-prompts/>
+- <https://developers.figma.com/docs/figma-mcp-server/remote-server-installation/>
 - <https://developers.figma.com/docs/figma-mcp-server/>
 - <https://developers.figma.com/docs/figma-mcp-server/rate-limits-access/>
 - <https://www.figma.com/pricing/>
@@ -202,7 +206,9 @@ Figma OAuth Provider、REST client/agent、基础 HITL 和共享 Runtime 安全�
 
 ### 实现边界与待确认项
 
-- Figma scope 表列出了 `selections:read`，但当前官方 REST OpenAPI specification 未提供对应的最近选区 REST endpoint。当前实现不注册猜测路径；若后续 Figma 发布该 endpoint，再补充工具与测试。
+- Figma 官方 [Scopes 文档](https://developers.figma.com/docs/rest-api/scopes/) 将 `selections:read` 描述为“Read most recent selection in files you can access”，但 scope 说明本身没有定义请求方法、路径、参数或响应结构。已核查官方 [REST OpenAPI specification](https://github.com/figma/rest-api-spec/blob/main/openapi/openapi.yaml)，当前版本没有任何 selection path/operation，也没有 operation 声明使用 `selections:read`；官方 [REST API 总览](https://developers.figma.com/docs/rest-api/) 指向该 OpenAPI 作为 REST 接口规范。因此目前只能确认 scope 被公开列出，不能据此构造 API 请求。
+- 容易混淆的官方接口不属于 REST 最近选区 API：① [Plugin API `PageNode.selection`](https://developers.figma.com/docs/plugins/api/properties/PageNode-selection/) 是插件运行时对象属性，读取插件当前页面的选中节点，不是 OAuth REST endpoint；② 官方 [MCP `get_design_context`](https://developers.figma.com/docs/figma-mcp-server/tools-and-prompts/) 是 MCP 工具，官方文档说明桌面 MCP 可使用 Figma 桌面端当前选区，Remote MCP 则要求在 prompt 中提供文件或图层链接（[Remote MCP 说明](https://developers.figma.com/docs/figma-mcp-server/remote-server-installation/)）。它们均不能作为当前 `FigmaRestClient` 的固定 REST path。
+- 处理结论：保留 `selections:read` scope 的官方含义记录，但不注册工具、不猜测 URL、不通过 Plugin API 或 MCP API 伪装实现。后续只有在 Figma 官方 REST 文档或 OpenAPI 明确公布 endpoint、参数和响应契约后，才补充 REST 工具及测试。
 - Figma OAuth app 必须完成新版发布流程；现有 app 需要按 Figma 2025-11-17 生效的要求重新发布。Private app 仅限关联组织，不需要 Figma 审核。
 - 本任务要求使用 `POST /v1/oauth/refresh`。Figma 2025-05-16 changelog 已建议改用 `POST /v1/oauth/token` 执行 refresh，并说明旧 refresh endpoint 暂时继续支持。当前实现遵循本任务约定，升级前需确认旧 endpoint 的最终退役时间。
 - 本轮 Figma REST 工具已覆盖当前用户、文件元数据/内容/节点、评论读写、版本、文件夹、发布组件和样式；评论 reactions 未单独注册工具。
