@@ -452,7 +452,9 @@ class AgentRuntime:
         if not tool or not callable(execute):
             emit("replay_failed", tool=tool, reason="missing_execution_handler")
             return self._fallback_input(data)
-        arguments = pending.get("arguments") or {"description": pending.get("task", "")}
+        arguments = pending.get("arguments")
+        if arguments is None:
+            arguments = {"description": pending.get("task", "")}
         tool_registry = getattr(agent, "tools", {})
         tool_info = tool_registry.get(tool)
         if not isinstance(tool_info, dict):
@@ -506,7 +508,8 @@ class AgentRuntime:
 
     def _replay_context(self, pending: Dict[str, Any]) -> Dict[str, Any]:
         context = dict(self.state.context)
-        context["tool_arguments"] = pending.get("arguments") or {"description": pending.get("task", "")}
+        arguments = pending.get("arguments")
+        context["tool_arguments"] = arguments if arguments is not None else {"description": pending.get("task", "")}
         context["original_query"] = pending.get("original_query", "")
         return context
 
