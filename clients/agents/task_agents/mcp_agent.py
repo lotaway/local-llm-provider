@@ -129,23 +129,28 @@ class MCPTaskAgent(BaseAgent):
         if not res["allowed"]:
             return AgentResult(AgentStatus.FAILURE, None, f"Denied: {res['reason']}")
 
-        if res["needs_human"]:
-            approval_id = str(context.get("_active_operation_approval") or "")
+        approval_id = str(context.get("_active_operation_approval") or "")
+        if approval_id:
             approvals = context.get("operation_approvals") or {}
-            approval = approvals.get(approval_id) if approval_id else None
-            if approval:
-                arguments = context.get("tool_arguments") or {}
-                fingerprint = self._arguments_fingerprint(arguments)
-                valid = (
-                    approval.get("tool") == name
-                    and approval.get("arguments_fingerprint") == fingerprint
-                    and approval.get("consumed_at") is None
-                    and float(approval.get("expires_at") or 0) > time.time()
-                )
-                if valid:
-                    approval["consumed_at"] = time.time()
-                    context.pop("_active_operation_approval", None)
-                    return None
+            approval = approvals.get(approval_id)
+            arguments = context.get("tool_arguments") or {}
+            valid = bool(
+                approval
+                and approval.get("run_id") == context.get("run_id", "")
+                and approval.get("session_id") == context.get("session_id", "")
+                and approval.get("pending_id") == approval_id
+                and approval.get("tool") == name
+                and approval.get("arguments_fingerprint") == self._arguments_fingerprint(arguments)
+                and approval.get("consumed_at") is None
+                and float(approval.get("issued_at") or 0) <= time.time()
+                and float(approval.get("expires_at") or 0) > time.time()
+            )
+            if not valid:
+                return AgentResult(AgentStatus.FAILURE, None, "Operation approval is invalid, expired, or already consumed")
+            approval["consumed_at"] = time.time()
+            context.pop("_active_operation_approval", None)
+            return None
+        if res["needs_human"]:
             return self._human_required(name, desc, context, res)
         return None
 
