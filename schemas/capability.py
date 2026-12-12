@@ -8,6 +8,7 @@ from schemas.permission import SafetyLevel
 class CapabilityKind(Enum):
     SKILL = "SKILL"
     MCP = "MCP"
+    REST = "REST"
 
 
 class ExecutionLocation(Enum):
