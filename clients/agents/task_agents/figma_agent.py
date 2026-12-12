@@ -36,7 +36,12 @@ class FigmaRestAgent(CallableToolAgent):
     @staticmethod
     def _apply_tool_arguments(task: Dict[str, Any], context: Dict[str, Any], desc: str) -> None:
         arguments = task.get("arguments")
-        context["tool_arguments"] = arguments if isinstance(arguments, dict) else {}
+        if arguments is None:
+            context["tool_arguments"] = {}
+        elif isinstance(arguments, dict):
+            context["tool_arguments"] = arguments
+        else:
+            raise ValueError("Figma tool arguments must be an object")
 
     def _register_figma_tools(self) -> None:
         self._register("get_current_user", "Read the authenticated Figma user profile", "GET", "user.current", "/v1/me", "read", "figma.current_user.read")
