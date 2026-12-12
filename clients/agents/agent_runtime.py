@@ -133,9 +133,13 @@ class AgentRuntime:
             "expires_at": None,
             "resume_strategy": "resume_after_decision",
         }
-        for key in ("action", "provider", "resource_metadata", "safety", "scopes", "authorize_url", "state", "redirect_uri"):
+        for key in ("action", "provider", "resource_metadata", "safety", "scope", "scopes", "authorize_url", "state", "redirect_uri", "effect", "operation", "arguments_fingerprint", "tool_schema_version", "expires_at", "request_correlation_id"):
             if key in data and data.get(key) not in (None, ""):
                 payload[key] = data[key]
+        if "scope" not in payload and "scopes" in payload:
+            payload["scope"] = payload.pop("scopes")
+        else:
+            payload.pop("scopes", None)
         return payload
 
     def _client_pending_payload(self, name, result) -> Dict[str, Any]:
@@ -271,7 +275,13 @@ class AgentRuntime:
         except Exception:
             return str(value)
 
-    ALLOWED_DECISIONS = {"approve", "reject", "authorization_completed", "cancel"}
+    ALLOWED_DECISIONS = {"approve", "reject", "authorization_completed", "cancel", "mark_completed", "confirm_retry"}
+    PENDING_DECISIONS = {
+        "mcp_auth_required": {"authorization_completed", "reject", "cancel"},
+        "operation_approval": {"approve", "reject", "cancel"},
+        "tool_approval": {"approve", "reject", "cancel"},
+        "write_outcome_confirmation": {"mark_completed", "confirm_retry", "cancel"},
+    }
 
     async def handle_decision(
         self, approved: bool = False, feedback: str = "", data: Any = None,
@@ -287,17 +297,21 @@ class AgentRuntime:
         if self.state.status != RuntimeStatus.WAITING_HUMAN:
             raise Exception("Agent is not waiting for human decision")
         self._assert_pending(pending_id, pending)
-        if action not in self.ALLOWED_DECISIONS:
-            raise ValueError(f"invalid decision: {action}")
-        # Validate authorization BEFORE consuming pending to avoid losing pending on auth failure.
+        self._validate_pending_decision(pending, action)
         if action == "authorization_completed":
             self._assert_authorized(pending)
+            self._validate_auth_resume_effect(pending)
+        if action == "approve" and pending.get("kind") == "operation_approval":
+            self._validate_operation_pending(pending)
         self._record_decision(pending, action, feedback, data)
         self.state.context.pop("pending_human_tool", None)
         current_input = await self._resolve_decision(action, pending, feedback, data)
-        if self.state.status != RuntimeStatus.FAILED:
+        if self.state.status not in {RuntimeStatus.FAILED, RuntimeStatus.WAITING_HUMAN}:
             self.state.status = RuntimeStatus.RUNNING
-        result = await self._run_loop(current_input)
+        if self.state.status == RuntimeStatus.RUNNING:
+            result = await self._run_loop(current_input)
+        else:
+            result = self.state
         self._save_current_state()
         return result
 
@@ -341,15 +355,127 @@ class AgentRuntime:
             "decision": action, "feedback": feedback, "data": data,
         }
 
+    def _validate_pending_decision(self, pending: Dict[str, Any], action: str) -> None:
+        kind = str(pending.get("kind") or "")
+        allowed = self.PENDING_DECISIONS.get(kind)
+        if not allowed or action not in allowed:
+            raise ValueError(f"decision {action} is not allowed for pending kind {kind or 'unknown'}")
+
+    @staticmethod
+    def _canonical_fingerprint(value: Any) -> str:
+        import hashlib
+        import json
+
+        payload = json.dumps(
+            value,
+            ensure_ascii=False,
+            sort_keys=True,
+            separators=(",", ":"),
+            allow_nan=False,
+        )
+        return hashlib.sha256(payload.encode("utf-8")).hexdigest()
+
+    def _validate_operation_pending(self, pending: Dict[str, Any]) -> None:
+        arguments = pending.get("arguments")
+        if not isinstance(arguments, (dict, list, str, int, float, bool)) and arguments is not None:
+            raise ValueError("operation arguments must contain JSON values")
+        fingerprint = self._canonical_fingerprint(arguments)
+        expected = str(pending.get("arguments_fingerprint") or "")
+        if not expected or fingerprint != expected:
+            raise ValueError("operation arguments fingerprint mismatch")
+        expires_at = pending.get("expires_at")
+        if expires_at is not None and float(expires_at) <= time.time():
+            raise ValueError("operation approval has expired")
+        operation = pending.get("operation")
+        if not isinstance(operation, dict) or not operation.get("effect"):
+            raise ValueError("operation metadata is required")
+        if operation.get("effect") not in {"idempotent_write", "non_idempotent_write"}:
+            raise ValueError("operation approval requires a write effect")
+
+    def _validate_auth_resume_effect(self, pending: Dict[str, Any]) -> None:
+        effect = str(pending.get("effect") or "")
+        if effect not in {"read", "idempotent_write", "non_idempotent_write"}:
+            raise ValueError("tool effect is missing or unsupported; authorization resume is blocked")
+
     async def _resolve_decision(self, action, pending, feedback, data) -> Any:
         if action in {"reject", "cancel"}:
             return feedback or f"User {action}ed the previous step."
         if action == "authorization_completed":
-            # already validated before consuming pending
-            return await self._replay_approved(pending, data)
+            effect = str(pending.get("effect") or "")
+            if effect == "read":
+                return await self._execute_pending(pending, data)
+            return self._create_operation_approval(pending)
         if action == "approve":
-            return await self._replay_approved(pending, data)
+            if pending.get("kind") == "operation_approval":
+                return await self._execute_pending(pending, data, approval_required=True)
+            return await self._execute_pending(pending, data, approval_required=True)
+        if action == "mark_completed":
+            self.state.context.setdefault("write_outcome_results", {})[pending["pending_id"]] = {
+                "status": "confirmed_success",
+                "at": time.time(),
+            }
+            return feedback or "The write operation was marked completed by the user."
+        if action == "confirm_retry":
+            retry_pending = dict(pending)
+            retry_pending["pending_id"] = str(uuid.uuid4())
+            retry_pending["kind"] = "operation_approval"
+            retry_pending["action"] = "operation_approval"
+            retry_pending["status"] = "pending"
+            retry_pending["created_at"] = time.time()
+            retry_pending["expires_at"] = time.time() + 600
+            self.state.context["pending_human_tool"] = retry_pending
+            self.state.status = RuntimeStatus.WAITING_HUMAN
+            return retry_pending
         raise ValueError(f"invalid decision: {action}")
+
+    def _create_operation_approval(self, pending: Dict[str, Any]) -> Dict[str, Any]:
+        approval = dict(pending)
+        approval["pending_id"] = str(uuid.uuid4())
+        approval["kind"] = "operation_approval"
+        approval["action"] = "operation_approval"
+        approval["status"] = "pending"
+        approval["created_at"] = time.time()
+        approval["expires_at"] = time.time() + 600
+        approval["operation"] = dict(pending.get("operation") or {})
+        self.state.context["pending_human_tool"] = approval
+        self.state.status = RuntimeStatus.WAITING_HUMAN
+        emit("operation_approval_required", tool=approval.get("tool", ""), provider=approval.get("provider", ""))
+        return approval
+
+    async def _execute_pending(self, pending: Dict[str, Any], data: Any, approval_required: bool = False) -> Any:
+        tool = str(pending.get("tool") or "")
+        agent_name = str(pending.get("agent") or "")
+        agent = self.agents.get(agent_name)
+        execute = getattr(agent, "execute", None)
+        if not tool or not callable(execute):
+            emit("replay_failed", tool=tool, reason="missing_execution_handler")
+            return self._fallback_input(data)
+        arguments = pending.get("arguments") or {"description": pending.get("task", "")}
+        if approval_required:
+            approvals = self.state.context.setdefault("operation_approvals", {})
+            approvals[pending["pending_id"]] = {
+                "run_id": self.state.context.get("run_id", ""),
+                "session_id": self.session_id or "",
+                "pending_id": pending["pending_id"],
+                "tool": tool,
+                "arguments_fingerprint": self._canonical_fingerprint(arguments),
+                "issued_at": time.time(),
+                "expires_at": time.time() + 600,
+                "consumed_at": None,
+            }
+            self.state.context["_active_operation_approval"] = pending["pending_id"]
+        context = self._replay_context(pending)
+        task = {"tool_name": tool, "description": pending.get("task", ""), "arguments": arguments}
+        result = await execute(task, context, self.state.private_contexts.get(agent_name, {}), None)
+        if result.private_data:
+            self.state.private_contexts.setdefault(agent_name, {}).update(result.private_data)
+        if result.status == AgentStatus.NEEDS_HUMAN:
+            self.state.context["pending_human_tool"] = self._pending_payload(agent_name, result)
+            self.state.status = RuntimeStatus.WAITING_HUMAN
+        self.state.add_to_history(agent_name, result)
+        event = "replay_succeeded" if result.status != AgentStatus.FAILURE else "replay_failed"
+        emit(event, tool=tool, agent=agent_name, status=result.status.value)
+        return self._after_replay(result, data)
 
     def _assert_authorized(self, pending: Dict[str, Any]) -> None:
         provider = str(pending.get("provider") or "")
@@ -360,19 +486,6 @@ class AgentRuntime:
         status = str(AuthHeaders(provider).token_info().get("status") or "missing")
         if status != "connected":
             raise ValueError(f"provider {provider} is not authorized: {status}")
-
-    async def _replay_approved(self, pending: Dict[str, Any], data: Any) -> Any:
-        tool = pending.get("tool", "")
-        agent = self.agents.get(pending.get("agent", ""))
-        replay = getattr(agent, "execute_approved", None)
-        if not tool or not callable(replay):
-            emit("replay_failed", tool=tool, reason="missing_replay_handler")
-            return self._fallback_input(data)
-        result = await replay(tool, pending.get("task", ""), self._replay_context(pending))
-        self.state.add_to_history(pending.get("agent", "task_mcp"), result)
-        event = "replay_succeeded" if result.status != AgentStatus.FAILURE else "replay_failed"
-        emit(event, tool=tool, agent=pending.get("agent", ""), status=result.status.value)
-        return self._after_replay(result, data)
 
     def _replay_context(self, pending: Dict[str, Any]) -> Dict[str, Any]:
         context = dict(self.state.context)
