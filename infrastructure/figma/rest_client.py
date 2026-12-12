@@ -70,7 +70,7 @@ class FigmaRestClient:
     @staticmethod
     def _validate_path(path: str) -> None:
         parsed = urlsplit(path)
-        if parsed.scheme or parsed.netloc or not path.startswith(("/v1/", "/v2/")) or ".." in path.split("/"):
+        if parsed.scheme or parsed.netloc or parsed.query or parsed.fragment or parsed.path != path or not path.startswith(("/v1/", "/v2/")) or ".." in path.split("/"):
             raise ValueError("Figma requests require a fixed relative API path")
 
     def request(
@@ -102,7 +102,6 @@ class FigmaRestClient:
                         "Authorization": f"Bearer {token}",
                         "Accept": "application/json",
                         "Content-Type": "application/json",
-                        "X-Request-ID": correlation_id,
                     },
                     timeout=30.0,
                 )
@@ -124,10 +123,19 @@ class FigmaRestClient:
             if response.status_code in self.retryable_get_statuses and method == "GET" and attempts < self.max_get_retries:
                 attempts += 1
                 retry_after = response.headers.get("Retry-After")
-                try:
-                    delay = max(0.0, min(float(retry_after), 30.0)) if retry_after else min(2 ** attempts, 8)
-                except ValueError:
-                    delay = min(2 ** attempts, 8)
+                delay = min(2 ** attempts, 8)
+                if retry_after:
+                    try:
+                        delay = max(0.0, min(float(retry_after), 30.0))
+                    except ValueError:
+                        from email.utils import parsedate_to_datetime
+                        from datetime import datetime, timezone
+
+                        try:
+                            retry_at = parsedate_to_datetime(retry_after)
+                            delay = max(0.0, min((retry_at - datetime.now(timezone.utc)).total_seconds(), 30.0))
+                        except (TypeError, ValueError, OverflowError):
+                            delay = min(2 ** attempts, 8)
                 self.sleeper(delay)
                 continue
 
