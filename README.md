@@ -221,8 +221,10 @@ Client execution result request:
 
 When a run returns `status=waiting_human`, inspect `pending`:
 
-- `tool_approval`: show tool/task/arguments/safety. Submit `approve` or `reject` with the same `session_id` and `pending_id`.
-- `mcp_auth_required`: show provider/scopes and `authorize_url`. Open the URL only after user confirmation and URL validation. After the user completes browser authorization, submit `authorization_completed`. The server verifies provider credentials are connected before replaying the original tool call.
+- `tool_approval` and `operation_approval`: show tool/task/arguments/safety and operation details. Submit `approve` or `reject` with the same `session_id` and `pending_id`.
+- `mcp_auth_required`: show provider/scopes and `authorize_url`. Open the URL only after user confirmation and URL validation. After browser authorization, submit `authorization_completed`. This confirms identity only: reads resume through normal execution; writes create a separate `operation_approval` pending.
+- Figma REST authorization uses `kind=mcp_auth_required`, `action=provider_auth_required`, and `provider=figma`; it uses REST transport and audit events, not MCP tool execution.
+- `write_outcome_confirmation`: use `mark_completed` only after verifying the write succeeded, `confirm_retry` only after verifying it did not occur, or `cancel` to stop. A retry creates a new operation approval and never executes immediately.
 
 Rules:
 
@@ -251,7 +253,7 @@ Server-owned local IO (RAG index storage under server `DATA_PATH`, skill registr
   - `write_outcome_confirmation`: `mark_completed|confirm_retry|cancel`
 - Unknown decision values return HTTP 422; a globally valid decision incompatible with the current pending kind returns HTTP 409.
 - `waiting_client`: only `pending_client_execution` is active. Resolve with `/client-results` (success/error). Failed/cancelled results resume the run with an error input.
-- Pending payloads include `status`, `expires_at`, and `resume_strategy`. `expires_at` is currently `null` (no server-side timeout enforcement yet); clients should still treat pending actions as user-controlled and cancel explicitly when abandoned.
+- Pending payloads include `status`, `expires_at`, and `resume_strategy`. Operation approvals and write-outcome confirmations have server-enforced expiry; clients should treat all pending actions as user-controlled and cancel explicitly when abandoned.
 
 ### OAuth Status
 
