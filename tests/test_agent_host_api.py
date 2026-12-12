@@ -22,7 +22,7 @@ class WaitAgent:
     async def execute(self, *args, **kwargs):
         return AgentResult(
             AgentStatus.NEEDS_HUMAN,
-            {"kind": "tool_approval", "action": "tool_approval", "tool": "t", "task": "d", "arguments": {"x": 1}},
+            {"kind": "tool_approval", "action": "tool_approval", "tool": "t", "task": "d", "arguments": {"x": 1}, "effect": "read", "tool_schema_version": "1"},
             next_agent="qa",
         )
 
@@ -32,8 +32,9 @@ class ReplayAgent:
 
     def __init__(self):
         self.calls = 0
+        self.tools = {"t": {"effect": "read", "schema_version": "1"}}
 
-    async def execute_approved(self, tool, task, context):
+    async def execute(self, input_data, context, *args, **kwargs):
         self.calls += 1
         return AgentResult(AgentStatus.SUCCESS, "done", next_agent="qa")
 
@@ -98,11 +99,14 @@ def test_decision_requires_matching_session_and_pending(monkeypatch):
 def test_decision_is_idempotent(monkeypatch):
     class WaitMcp(ReplayAgent):
         async def execute(self, *args, **kwargs):
-            return AgentResult(
-                AgentStatus.NEEDS_HUMAN,
-                {"kind": "tool_approval", "action": "tool_approval", "tool": "t", "task": "d", "arguments": {"x": 1}},
-                next_agent="qa",
-            )
+            self.calls += 1
+            if self.calls == 1:
+                return AgentResult(
+                    AgentStatus.NEEDS_HUMAN,
+                    {"kind": "tool_approval", "action": "tool_approval", "tool": "t", "task": "d", "arguments": {"x": 1}, "effect": "read", "tool_schema_version": "1"},
+                    next_agent="qa",
+                )
+            return AgentResult(AgentStatus.SUCCESS, "done", next_agent="qa")
 
     agent = WaitMcp()
     runtime = AgentRuntime(None, max_iterations=5)
@@ -119,7 +123,7 @@ def test_decision_is_idempotent(monkeypatch):
     second = client.post(f"/v1/agents/runs/{created['run_id']}/decisions", json=body)
     assert first.status_code == 200
     assert second.status_code == 200
-    assert agent.calls == 1
+    assert agent.calls == 2
 
 
 def test_sessions_are_isolated(monkeypatch):
@@ -170,7 +174,7 @@ def test_invalid_decision_is_rejected(monkeypatch):
         f"/v1/agents/runs/{created['run_id']}/decisions",
         json={"session_id": "s1", "pending_id": pending_id, "decision": "drop_table"},
     )
-    assert res.status_code == 409
+    assert res.status_code == 422
     # pending should still exist
     run = client.get(f"/v1/agents/runs/{created['run_id']}").json()
     assert run["pending"]["pending_id"] == pending_id
@@ -224,7 +228,7 @@ def test_decision_conflict_on_different_action(monkeypatch):
         async def execute(self, *args, **kwargs):
             return AgentResult(
                 AgentStatus.NEEDS_HUMAN,
-                {"kind": "tool_approval", "action": "tool_approval", "tool": "t", "task": "d", "arguments": {"x": 1}},
+                {"kind": "tool_approval", "action": "tool_approval", "tool": "t", "task": "d", "arguments": {"x": 1}, "effect": "read", "tool_schema_version": "1"},
                 next_agent="qa",
             )
 
@@ -292,7 +296,7 @@ def test_waiting_run_can_be_rehydrated_after_restart(monkeypatch, tmp_path):
         async def execute(self, *args, **kwargs):
             return AgentResult(
                 AgentStatus.NEEDS_HUMAN,
-                {"kind": "tool_approval", "action": "tool_approval", "tool": "t", "task": "d", "arguments": {"x": 1}},
+                {"kind": "tool_approval", "action": "tool_approval", "tool": "t", "task": "d", "arguments": {"x": 1}, "effect": "read", "tool_schema_version": "1"},
                 next_agent="qa",
             )
 
@@ -490,7 +494,10 @@ def test_restarted_waiting_session_does_not_crash_new_run(monkeypatch, tmp_path)
     monkeypatch.setenv("AGENT_RUN_STORE_PATH", str(store))
     class WaitMcp(ReplayAgent):
         async def execute(self, *args, **kwargs):
-            return AgentResult(AgentStatus.NEEDS_HUMAN, {"kind": "tool_approval", "action": "tool_approval", "tool": "t", "task": "d", "arguments": {"x": 1}}, next_agent="qa")
+            self.calls += 1
+            if self.calls == 1:
+                return AgentResult(AgentStatus.NEEDS_HUMAN, {"kind": "tool_approval", "action": "tool_approval", "tool": "t", "task": "d", "arguments": {"x": 1}, "effect": "read", "tool_schema_version": "1"}, next_agent="qa")
+            return AgentResult(AgentStatus.SUCCESS, "done", next_agent="qa")
     def factory(session_id):
         runtime = AgentRuntime(None, max_iterations=5)
         runtime.register_agent("task_mcp", WaitMcp())
