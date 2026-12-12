@@ -365,17 +365,9 @@ class AgentRuntime:
 
     @staticmethod
     def _canonical_fingerprint(value: Any) -> str:
-        import hashlib
-        import json
+        from .operation_fingerprint import arguments_fingerprint
 
-        payload = json.dumps(
-            value,
-            ensure_ascii=False,
-            sort_keys=True,
-            separators=(",", ":"),
-            allow_nan=False,
-        )
-        return hashlib.sha256(payload.encode("utf-8")).hexdigest()
+        return arguments_fingerprint(value)
 
     def _validate_operation_pending(self, pending: Dict[str, Any]) -> None:
         arguments = pending.get("arguments")
