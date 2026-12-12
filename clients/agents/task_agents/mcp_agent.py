@@ -157,6 +157,8 @@ class MCPTaskAgent(CallableToolAgent):
             trace = ToolCallTrace(tool_name=name, arguments=arguments, raw_observation=observation, latency_ms=latency)
             context["last_agent_type"] = "mcp"
             context.setdefault("skills_used", []).append(f"mcp:{name}")
+            if context.pop("_approved_tool_execution", False):
+                emit("mcp_tool_approved", tool=name, status="success")
             return AgentResult(
                 AgentStatus.SUCCESS,
                 observation,
