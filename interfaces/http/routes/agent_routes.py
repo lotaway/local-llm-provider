@@ -114,6 +114,8 @@ class AgentRunManager(ClientRegistryMixin):
         run_id = str(uuid.uuid4())
         query = req.query if req.query is not None else (req.messages or "")
         context = self._prepared_context(req, client_id, client_identity)
+        context["run_id"] = run_id
+        context["session_id"] = session_id
         runtime = self.create_runtime(session_id)
         record = self._record(run_id, session_id, runtime, runtime.get_state(), client_id=client_id)
         self.runs[run_id] = record
