@@ -211,7 +211,7 @@ class FigmaRestAgent(CallableToolAgent):
             flow = OAuthFlows().start_web("figma", redirect_uri, list(DEFAULT_SCOPES))
             auth = self._open_auth_flow(flow, list(DEFAULT_SCOPES))
         except Exception as auth_error:
-            return AgentResult(AgentStatus.FAILURE, None, f"Figma OAuth is not configured: {auth_error}")
+            return AgentResult(AgentStatus.FAILURE, None, f"Figma OAuth configuration error: {auth_error}")
         arguments = context.get("tool_arguments") or {}
         operation = self._build_operation(name, arguments)
         emit("provider_auth_required", provider="figma", tool=name)
