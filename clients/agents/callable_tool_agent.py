@@ -165,6 +165,7 @@ class CallableToolAgent(BaseAgent):
             "effect": tool.get("effect", "unknown"),
             "arguments_fingerprint": arguments_fingerprint(arguments),
             "tool_schema_version": tool.get("schema_version", "1"),
+            "expires_at": time.time() + 600,
         }
         if operation:
             payload["operation"] = operation
