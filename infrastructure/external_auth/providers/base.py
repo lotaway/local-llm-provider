@@ -21,11 +21,14 @@ class Token:
     @classmethod
     def from_dict(cls, data: Dict[str, Any]) -> "Token":
         expires_in = float(data.get("expires_in") or 0.0)
+        expires_at = float(data.get("expires_at") or 0.0)
+        if not expires_at and expires_in:
+            expires_at = time.time() + expires_in
         return cls(
             access_token=str(data.get("access_token") or data.get("token") or ""),
             token_type=str(data.get("token_type") or "Bearer"),
             refresh_token=str(data.get("refresh_token") or ""),
-            expires_at=float(data.get("expires_at") or 0.0) or time.time() + expires_in,
+            expires_at=expires_at,
             scope=str(data.get("scope") or ""),
             user_id_string=str(data.get("user_id_string") or ""),
         )
