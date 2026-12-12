@@ -82,7 +82,7 @@ class FigmaRestClient:
         refreshed = False
         while True:
             record, token_data = self._token()
-            if token_data.expired():
+            if token_data.expired() or not record.get("access_token"):
                 if refreshed or not token_data.refresh_token:
                     raise FigmaAuthRequiredError()
                 refreshed = True
