@@ -90,6 +90,8 @@ class CallableToolAgent(BaseAgent):
     def _check_permissions(self, name, desc, context) -> Optional[AgentResult]:
         tool = self.tools[name]
         effect = str(tool.get("effect") or "unknown")
+        if effect not in {"read", "idempotent_write", "non_idempotent_write"}:
+            return AgentResult(AgentStatus.FAILURE, None, "Tool effect is missing or unknown")
         is_write = effect in {"idempotent_write", "non_idempotent_write"}
         approval_id = str(context.get("_active_operation_approval") or "")
         if not self.permission_manager:
