@@ -172,6 +172,66 @@ def test_figma_rest_agent_builds_fixed_comment_operation_and_rejects_extra_field
         tool["operation_builder"]({"file_key": "file-1", "message": "hello", "url": "https://attacker.example"})
 
 
+def test_figma_write_requires_approval_and_rechecks_permission_gate():
+    import asyncio
+
+    from clients.agents.agent_base import AgentResult
+    from clients.agents.agent_runtime import AgentRuntime, RuntimeStatus
+    from permission_manager import PermissionManager
+
+    class Client:
+        def __init__(self):
+            self.calls = []
+
+        def request(self, method, path, params=None, body=None, effect="read"):
+            self.calls.append((method, path, body, effect))
+            return {"id": "comment-1"}
+
+    class FinishAgent:
+        name = "verification"
+
+        async def execute(self, *args, **kwargs):
+            return AgentResult(AgentStatus.COMPLETE, "finished")
+
+    client = Client()
+    agent = FigmaRestAgent(client=client)
+    permissions = PermissionManager()
+    agent.configure_permissions(permissions)
+    arguments = {"file_key": "file-1", "message": "hello"}
+    operation = agent._build_operation("figma.post_file_comment", arguments)
+    runtime = AgentRuntime(None, max_iterations=5, session_id="session-1")
+    runtime.register_agent("task_figma", agent)
+    runtime.register_agent("verification", FinishAgent())
+    runtime.register_agent("planning", FinishAgent())
+    runtime.state.status = RuntimeStatus.WAITING_HUMAN
+    runtime.state.current_agent = "planning"
+    runtime.state.context.update(
+        {
+            "run_id": "run-1",
+            "session_id": "session-1",
+            "pending_human_tool": {
+                "pending_id": "pending-1",
+                "kind": "operation_approval",
+                "agent": "task_figma",
+                "tool": "figma.post_file_comment",
+                "task": "post comment",
+                "arguments": arguments,
+                "effect": "non_idempotent_write",
+                "arguments_fingerprint": agent._arguments_fingerprint(arguments),
+                "tool_schema_version": "1",
+                "operation": operation,
+                "expires_at": 4102444800,
+            },
+        }
+    )
+
+    state = asyncio.run(runtime.handle_decision(decision="approve", pending_id="pending-1"))
+
+    assert client.calls == [("POST", "/v1/files/file-1/comments", {"message": "hello"}, "non_idempotent_write")]
+    assert state.status == RuntimeStatus.COMPLETED
+    assert state.context["operation_approvals"]["pending-1"]["consumed_at"] is not None
+
+
 def test_figma_rest_agent_returns_write_outcome_confirmation_pending():
     class Client:
         def request(self, *args, **kwargs):
