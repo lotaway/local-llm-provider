@@ -275,6 +275,7 @@ def test_figma_auth_completion_resumes_read_through_rest_callable(monkeypatch, t
     monkeypatch.setenv("FIGMA_ALLOWED_SCOPES", " ".join(DEFAULT_SCOPES))
     monkeypatch.setenv("FIGMA_REDIRECT_URI", "http://localhost:8434/auth/figma/callback")
     monkeypatch.setenv("LLP_AUTH_FLOWS_FILE", str(tmp_path / "flows.json"))
+    monkeypatch.delenv("LLP_AUTH_OPEN_BROWSER", raising=False)
 
     class Client:
         def __init__(self):
