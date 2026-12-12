@@ -191,7 +191,7 @@ def test_oauth_invalid_grant_is_normalized(monkeypatch):
 
         def raise_for_status(self):
             request = httpx.Request("POST", "https://api.figma.com/v1/oauth/token")
-            response = httpx.Response(400, request=request)
+            response = httpx.Response(400, request=request, json={"error": "invalid_grant"})
             raise httpx.HTTPStatusError("invalid grant", request=request, response=response)
 
         def json(self):
