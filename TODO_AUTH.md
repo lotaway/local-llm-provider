@@ -4,7 +4,7 @@ Figma OAuth Provider、REST client/agent 与基础 HITL 已实现；最近选区
 
 ## 通用目标与约束
 
-让用户能够主动授予外部平台账号权限，并支持任务执行过程中遇到未授权时暂停任务、要求用户完成授权，然后恢复原来的工具调用。GitHub OAuth 协议与凭证流程已完成；共享 Agent Runtime 的授权恢复安全语义和 Figma OAuth/REST 主链路已完成代码改造，仍需 CI 验证。最近选区 REST endpoint 尚未找到官方定义，不能用猜测路径代替。
+让用户能够主动授予外部平台账号权限，并支持任务执行过程中遇到未授权时暂停任务、要求用户完成授权，然后恢复原来的工具调用。GitHub OAuth 协议与凭证流程已完成；共享 Agent Runtime 的授权恢复安全语义和 Figma OAuth/REST 主链路已完成，并通过 CI targeted regression。最近选区 REST endpoint 尚未找到官方定义，不能用猜测路径代替。
 
 通用约束：
 
@@ -14,7 +14,7 @@ Figma OAuth Provider、REST client/agent 与基础 HITL 已实现；最近选区
 - OAuth provider 负责平台协议差异；OAuthFlows 负责通用授权生命周期、凭证保存、状态和审计。
 - 凭证按 provider 保存在现有 credential store；环境变量 fallback 必须明确区分 OAuth client 配置与用户访问凭证。
 - 授权动作与业务写操作审批是两个独立的安全决策。完成 OAuth 授权不等于批准评论、删除等业务写操作。
-- GitHub OAuth 协议与凭证流程已完成；共享 Agent Runtime 的授权恢复安全语义仍待修复，不能称为完整授权闭环。Figma 同样以用户 OAuth 为目标方案，不使用 PAT。
+- GitHub OAuth 协议与凭证流程已完成；共享 Agent Runtime 的授权恢复安全语义已实现并通过 CI 验证。Figma 同样以用户 OAuth 为目标方案，不使用 PAT。
 
 ## 调研结论
 
@@ -55,7 +55,7 @@ Figma OAuth Provider、REST client/agent 与基础 HITL 已实现；最近选区
 
 当前缺口：
 
-- GitHub OAuth 协议、凭证和 Remote MCP OAuth 发现流程已具备；共享 AgentRuntime 已改为按 Pending Kind 校验 Decision，并将授权恢复、业务写审批和非幂等结果确认分离。代码仍需 CI 验证。
+- GitHub OAuth 协议、凭证和 Remote MCP OAuth 发现流程已具备；共享 AgentRuntime 已改为按 Pending Kind 校验 Decision，并将授权恢复、业务写审批和非幂等结果确认分离。CI targeted regression 已通过。
 - Figma OAuth Provider、凭证刷新/撤销、REST client、共享 callable agent、基础 REST 工具和 HITL 已实现。最近选区没有找到官方 REST OpenAPI endpoint，因此该项未实现；不得调用猜测路径。
 
 ## 已完成任务
@@ -378,7 +378,7 @@ Runtime 必须同时校验当前 Pending Kind 与提交的 Decision。Decision �
 - [x] 新增路由测试：redirect_uri 默认值和白名单校验、callback code 过期、state 错误、status 字段白名单、device/installation 稳定 400、revoke 本地删除。
 - [x] 新增 REST 测试：Bearer 请求、401 refresh、403 分类、429 Retry-After、GET 退避、写请求不自动重试、敏感信息不进入日志。
 - [x] 新增 Agent 集成测试：共享工具注册与 MCP/Figma 语义隔离、基于注册元数据 effect 的读写分流、缺失/未知 effect fail closed、pending operation 保存与恢复、授权后读操作恢复、授权后写操作转为独立审批、审批记录绑定 run/session/pending/tool/arguments fingerprint、审批记录一次性消费/过期/重启恢复、审批后重新经过权限 gate、operation 一致性校验、无 PermissionManager 时写操作 fail closed、评论未批准不执行、结果不确定时不重复 POST。
-- [ ] 新增测试文件后，同时登记到 `scripts/todo_test_map.json` 和 `.github/workflows/ci.yml` 的 targeted-tests pytest 文件列表。CI 必须实际收集并执行这些测试；todo map 登记不能替代 CI pytest 列表。
+- [x] 新增测试文件后，同时登记到 `scripts/todo_test_map.json` 和 `.github/workflows/ci.yml` 的 targeted-tests pytest 文件列表。CI 已实际收集并执行这些测试；todo map 登记不能替代 CI pytest 列表。
 - [x] 更新 `README.md`、`EXTERNAL_AUTH.md`、`.env.example`：private app 注册、callback 配置、默认 scope、凭证变量、免费额度、套餐门槛 scope、官方 MCP 不在本轮。
 
 ### 推荐落地顺序
