@@ -1,0 +1,189 @@
+from types import SimpleNamespace
+
+import pytest
+
+from clients.agents.agent_base import AgentStatus
+from clients.agents.task_agents.figma_agent import FigmaRestAgent
+from infrastructure.figma.rest_client import (
+    FigmaAPIError,
+    FigmaRestClient,
+    FigmaWriteOutcomeUnknown,
+)
+
+
+class FakeStore:
+    def __init__(self, record=None):
+        self.record = dict(record or {"access_token": "access", "expires_at": 4102444800})
+
+    def get(self, provider):
+        return dict(self.record)
+
+    def save(self, provider, record):
+        self.record = dict(record)
+
+
+class FakeFlows:
+    def __init__(self, store=None):
+        self.store = store
+        self.calls = 0
+
+    def refresh(self, provider):
+        self.calls += 1
+        self.store.record["access_token"] = "refreshed"
+        self.store.record["expires_at"] = 4102444800
+        return dict(self.store.record)
+
+
+class FakeResponse:
+    def __init__(self, status_code=200, payload=None, headers=None):
+        self.status_code = status_code
+        self.payload = payload or {"ok": True}
+        self.headers = headers or {}
+        self.content = b"{}" if status_code != 204 else b""
+
+    def json(self):
+        return self.payload
+
+
+def _client(requester, store=None, flows=None, sleeper=None):
+    store = store or FakeStore()
+    flows = flows or FakeFlows(store)
+    return FigmaRestClient(store=store, flows=flows, requester=requester, sleeper=sleeper or (lambda delay: None))
+
+
+def test_figma_rest_client_uses_fixed_host_and_bearer_token():
+    captured = {}
+
+    def request(method, url, **kwargs):
+        captured.update(method=method, url=url, kwargs=kwargs)
+        return FakeResponse(payload={"name": "user"})
+
+    client = _client(request)
+    result = client.request("GET", "/v1/me")
+
+    assert result == {"name": "user"}
+    assert captured["url"] == "https://api.figma.com/v1/me"
+    assert captured["kwargs"]["headers"]["Authorization"] == "Bearer access"
+
+
+def test_figma_rest_client_rejects_arbitrary_urls():
+    client = _client(lambda *args, **kwargs: FakeResponse())
+
+    with pytest.raises(ValueError, match="fixed relative API path"):
+        client.request("GET", "https://attacker.example/v1/me")
+
+
+def test_figma_rest_client_refreshes_once_after_401():
+    store = FakeStore()
+    flows = FakeFlows(store)
+    calls = []
+
+    def request(method, url, **kwargs):
+        calls.append(kwargs["headers"]["Authorization"])
+        if len(calls) == 1:
+            return FakeResponse(status_code=401)
+        return FakeResponse(payload={"ok": True})
+
+    client = _client(request, store=store, flows=flows)
+    assert client.request("GET", "/v1/me") == {"ok": True}
+    assert calls == ["Bearer access", "Bearer refreshed"]
+    assert flows.calls == 1
+
+
+def test_figma_rest_client_classifies_forbidden_without_reauth():
+    calls = []
+    client = _client(lambda *args, **kwargs: calls.append(1) or FakeResponse(status_code=403))
+
+    with pytest.raises(FigmaAPIError) as error:
+        client.request("GET", "/v1/me")
+
+    assert error.value.code == "forbidden"
+    assert len(calls) == 1
+
+
+def test_figma_rest_client_classifies_plan_restriction_only_with_headers():
+    response = FakeResponse(
+        status_code=403,
+        headers={
+            "X-Figma-Plan-Tier": "starter",
+            "X-Figma-Upgrade-Link": "https://www.figma.com/pricing",
+        },
+    )
+    client = _client(lambda *args, **kwargs: response)
+
+    with pytest.raises(FigmaAPIError) as error:
+        client.request("GET", "/v1/me")
+
+    assert error.value.code == "plan_restricted"
+
+
+def test_figma_rest_client_retries_get_429_with_retry_after():
+    calls = []
+    delays = []
+
+    def request(method, url, **kwargs):
+        calls.append(1)
+        if len(calls) == 1:
+            return FakeResponse(status_code=429, headers={"Retry-After": "3"})
+        return FakeResponse(payload={"ok": True})
+
+    client = _client(request, sleeper=delays.append)
+    assert client.request("GET", "/v1/me") == {"ok": True}
+    assert len(calls) == 2
+    assert delays == [3.0]
+
+
+def test_figma_rest_client_does_not_retry_write_requests():
+    calls = []
+    client = _client(lambda *args, **kwargs: calls.append(1) or FakeResponse(status_code=429))
+
+    with pytest.raises(FigmaAPIError):
+        client.request("POST", "/v1/files/file/comments", body={"message": "hello"}, effect="non_idempotent_write")
+
+    assert len(calls) == 1
+
+
+def test_figma_rest_client_reports_unknown_non_idempotent_write_outcome():
+    calls = []
+
+    def request(method, url, **kwargs):
+        calls.append(1)
+        return FakeResponse(status_code=500)
+
+    client = _client(request)
+
+    with pytest.raises(FigmaWriteOutcomeUnknown):
+        client.request("POST", "/v1/files/file/comments", body={"message": "hello"}, effect="non_idempotent_write")
+
+    assert len(calls) == 1
+
+
+def test_figma_rest_agent_builds_fixed_comment_operation_and_rejects_extra_fields():
+    agent = FigmaRestAgent(client=SimpleNamespace())
+    tool = agent.tools["figma.post_file_comment"]
+    operation = tool["operation_builder"]({"file_key": "file-1", "message": "hello"})
+
+    assert operation["method"] == "POST"
+    assert operation["path"] == "/v1/files/file-1/comments"
+    assert operation["body"] == {"message": "hello"}
+    assert operation["effect"] == "non_idempotent_write"
+
+    with pytest.raises(ValueError, match="unsupported Figma arguments"):
+        tool["operation_builder"]({"file_key": "file-1", "message": "hello", "url": "https://attacker.example"})
+
+
+def test_figma_rest_agent_returns_write_outcome_confirmation_pending():
+    class Client:
+        def request(self, *args, **kwargs):
+            raise FigmaWriteOutcomeUnknown("request-123")
+
+    agent = FigmaRestAgent(client=Client())
+    context = {"tool_arguments": {"file_key": "file-1", "message": "hello"}}
+    result = __import__("asyncio").run(
+        agent._invoke_tool("figma.post_file_comment", "post comment", context)
+    )
+
+    assert result.status == AgentStatus.NEEDS_HUMAN
+    assert result.data["kind"] == "write_outcome_confirmation"
+    assert result.data["request_correlation_id"] == "request-123"
+    assert result.data["operation"]["path"] == "/v1/files/file-1/comments"
