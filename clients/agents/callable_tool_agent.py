@@ -121,6 +121,10 @@ class CallableToolAgent(BaseAgent):
             return self._human_required(name, desc, context, result)
         return None
 
+    @staticmethod
+    def _arguments_fingerprint(arguments: Any) -> str:
+        return arguments_fingerprint(arguments)
+
     def _build_operation(self, name: str, arguments: Dict[str, Any]) -> Optional[Dict[str, Any]]:
         tool = self.tools[name]
         builder = tool.get("operation_builder")
