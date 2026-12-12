@@ -7,8 +7,9 @@ from infrastructure.external_auth.providers.base import (
     Token,
 )
 from infrastructure.external_auth.providers.github import GitHubProvider
+from infrastructure.external_auth.providers.figma import FigmaProvider
 
-PROVIDERS = {"github": GitHubProvider}
+PROVIDERS = {"github": GitHubProvider, "figma": FigmaProvider}
 
 
 def build_provider(name: str, **kwargs: Any) -> AuthProvider:
@@ -23,6 +24,7 @@ __all__ = [
     "AuthProvider",
     "DeviceGrant",
     "GitHubProvider",
+    "FigmaProvider",
     "PROVIDERS",
     "Token",
     "build_provider",
