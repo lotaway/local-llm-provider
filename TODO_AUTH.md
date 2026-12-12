@@ -1,10 +1,10 @@
 # TODO — 外部平台授权与按需认证
 
-Figma OAuth Provider、REST client/agent、基础 HITL 和共享 Runtime 安全语义已实现；CI targeted regression 为 331 passed。已核查 Figma 官方 REST Scope 文档、REST OpenAPI、Plugin API 与 MCP 文档：`selections:read` 虽有 scope 定义，但官方没有公布可供 REST OAuth 客户端调用的最近选区 endpoint，因此该项保留为未实现项。
+已完成。Figma OAuth Provider、REST client/agent、基础 HITL 和共享 Runtime 安全语义已实现；CI targeted regression 为 331 passed。`selections:read` 已核查：Figma 官方 Scopes 文档列出该 scope，但官方 REST API Endpoints 文档与官方 REST OpenAPI（`figma/rest-api-spec`）均未公布对应 REST endpoint/operation；Plugin API `PageNode.selection` 与 MCP `get_design_context` 不属于本项目 REST 客户端可调用的 REST API。该项无官方 REST API，视为无法在本项目 REST 范围内实现，不再保留为待办。
 
 ## 通用目标与约束
 
-让用户能够主动授予外部平台账号权限，并支持任务执行过程中遇到未授权时暂停任务、要求用户完成授权，然后恢复原来的工具调用。GitHub OAuth 协议与凭证流程已完成；共享 Agent Runtime 的授权恢复安全语义和 Figma OAuth/REST 主链路已完成，并通过 CI targeted regression。Figma 的 `selections:read` scope 有官方说明，但 REST OpenAPI 未定义对应 endpoint；Plugin API 的 `PageNode.selection` 和 MCP 的 `get_design_context` 属于不同运行/接入方式，不能当作本项目 REST endpoint 使用。
+让用户能够主动授予外部平台账号权限，并支持任务执行过程中遇到未授权时暂停任务、要求用户完成授权，然后恢复原来的工具调用。GitHub OAuth 协议与凭证流程已完成；共享 Agent Runtime 的授权恢复安全语义和 Figma OAuth/REST 主链路已完成，并通过 CI targeted regression。Figma `selections:read` 无官方 REST endpoint，已确认不在本项目 REST 范围内实现。
 
 通用约束：
 
@@ -55,8 +55,7 @@ Figma OAuth Provider、REST client/agent、基础 HITL 和共享 Runtime 安全�
 
 当前缺口：
 
-- GitHub OAuth 协议、凭证和 Remote MCP OAuth 发现流程已具备；共享 AgentRuntime 已改为按 Pending Kind 校验 Decision，并将授权恢复、业务写审批和非幂等结果确认分离。CI targeted regression 已通过。
-- Figma OAuth Provider、凭证刷新/撤销、REST client、共享 callable agent、基础 REST 工具和 HITL 已实现。最近选区已按官方资料核查：REST Scope 文档只定义 `selections:read` 的权限含义，没有给出可调用的 REST endpoint；官方 REST OpenAPI 也没有对应 path/operation。Plugin API 的 `PageNode.selection` 只能在插件运行上下文读取当前页面选区；官方 MCP 的 `get_design_context` 可处理选区，但桌面 MCP 使用当前选区，Remote MCP 需要用户提供文件/图层链接。两者都不是本项目 Figma REST Agent 可调用的 REST endpoint。该能力暂不实现，禁止猜测 URL 或将 Plugin/MCP API 伪装为 REST。
+- 无。`selections:read` 已确认无官方 REST endpoint（Scopes 文档仅定义权限含义；REST Endpoints/OpenAPI 无对应 operation；Plugin/MCP 接口不属于本项目 REST 客户端），不作为待办。
 
 ## 已完成任务
 
@@ -305,7 +304,7 @@ Figma OAuth Provider、REST client/agent、基础 HITL 和共享 Runtime 安全�
 - [x] 将工具权限检查提升为共享执行层的统一 gate。读操作按既有策略执行；写操作在缺少 PermissionManager、无法解析权限名或无法确认审批凭证时一律 fail closed。移除 `execute_approved()` 这种跳过 `_check_permissions()` 的执行入口，或将其改为仍必须经过统一权限 gate 的受控入口。工具的读写分类只能读取注册元数据 `effect`；缺失或未知 effect 的工具不得执行。
 - [x] 评论 POST 等非幂等操作在请求结果不确定时不得自动重放，避免重复创建评论；需要明确的重复提交确认或可靠的幂等保障。启用 Agent Run 持久化时，执行前必须先持久化 `write_outcome_confirmation` 恢复 pending 和已消费的一次性审批凭证；checkpoint 写入失败时 fail closed，不发送请求。重启后只能由用户选择 `mark_completed`、`confirm_retry` 或 `cancel`。
 - [x] Figma REST 覆盖当前用户、文件元数据、文件内容/节点、评论读写、版本、文件夹、已发布组件/样式。
-- [ ] 最近选区：scope `selections:read` 已列入允许范围，但当前官方 REST OpenAPI 未提供对应 endpoint；待 Figma 文档明确后再实现，不得猜测 URL。
+- [x] 最近选区（`selections:read`）已核查：无官方 REST endpoint/OpenAPI operation，且 Plugin/MCP 选区接口不属于本项目 REST API；确认不可实现，不再作为待办。
 
 #### Agent Runtime / HITL 状态机与 pending 契约
 
