@@ -91,40 +91,42 @@ class CallableToolAgent(BaseAgent):
         tool = self.tools[name]
         effect = str(tool.get("effect") or "unknown")
         is_write = effect in {"idempotent_write", "non_idempotent_write"}
+        approval_id = str(context.get("_active_operation_approval") or "")
         if not self.permission_manager:
             if is_write or effect == "unknown":
                 return AgentResult(AgentStatus.FAILURE, None, "PermissionManager is required for write or unclassified tools")
-            return None
+            return self._consume_approval(name, context, approval_id) if approval_id else None
 
         permission_name = tool["permission"]
         result = self.permission_manager.check_permission(permission_name, {"tool": name, "task": desc})
         if not result["allowed"]:
             return AgentResult(AgentStatus.FAILURE, None, f"Denied: {result['reason']}")
-
-        approval_id = str(context.get("_active_operation_approval") or "")
         if approval_id:
-            approvals = context.get("operation_approvals") or {}
-            approval = approvals.get(approval_id)
-            arguments = context.get("tool_arguments") or {}
-            valid = bool(
-                approval
-                and approval.get("run_id") == context.get("run_id", "")
-                and approval.get("session_id") == context.get("session_id", "")
-                and approval.get("pending_id") == approval_id
-                and approval.get("tool") == name
-                and approval.get("arguments_fingerprint") == arguments_fingerprint(arguments)
-                and approval.get("consumed_at") is None
-                and float(approval.get("issued_at") or 0) <= time.time()
-                and float(approval.get("expires_at") or 0) > time.time()
-            )
-            if not valid:
-                return AgentResult(AgentStatus.FAILURE, None, "Operation approval is invalid, expired, or already consumed")
-            approval["consumed_at"] = time.time()
-            context.pop("_active_operation_approval", None)
-            context["_approved_tool_execution"] = True
-            return None
+            return self._consume_approval(name, context, approval_id)
         if result["needs_human"]:
             return self._human_required(name, desc, context, result)
+        return None
+
+    def _consume_approval(self, name, context, approval_id) -> Optional[AgentResult]:
+        approvals = context.get("operation_approvals") or {}
+        approval = approvals.get(approval_id)
+        arguments = context.get("tool_arguments") or {}
+        valid = bool(
+            approval
+            and approval.get("run_id") == context.get("run_id", "")
+            and approval.get("session_id") == context.get("session_id", "")
+            and approval.get("pending_id") == approval_id
+            and approval.get("tool") == name
+            and approval.get("arguments_fingerprint") == arguments_fingerprint(arguments)
+            and approval.get("consumed_at") is None
+            and float(approval.get("issued_at") or 0) <= time.time()
+            and float(approval.get("expires_at") or 0) > time.time()
+        )
+        if not valid:
+            return AgentResult(AgentStatus.FAILURE, None, "Operation approval is invalid, expired, or already consumed")
+        approval["consumed_at"] = time.time()
+        context.pop("_active_operation_approval", None)
+        context["_approved_tool_execution"] = True
         return None
 
     @staticmethod
