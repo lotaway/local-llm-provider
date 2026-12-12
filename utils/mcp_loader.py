@@ -363,10 +363,27 @@ def _register_tool(mcp_agent, conn: MCPConnection, spec: MCPToolSpec) -> None:
     permission, safety, human = permission_for(spec, conn.policies, conn.safety)
     _register_permission(mcp_agent, spec.name, permission, safety, human)
     callable_tool = _build_tool_callable(conn, spec)
+    annotations = spec.annotations or {}
+    if annotations.get("readOnlyHint") is True:
+        effect = "read"
+    elif annotations.get("idempotentHint") is True:
+        effect = "idempotent_write"
+    elif annotations.get("destructiveHint") is True:
+        effect = "non_idempotent_write"
+    else:
+        effect = "unknown"
     try:
-        mcp_agent.register_tool(spec.name, callable_tool, permission, safety_level=safety)
+        mcp_agent.register_tool(
+            spec.name,
+            callable_tool,
+            permission,
+            safety_level=safety,
+            effect=effect,
+            transport="mcp",
+            provider=conn.auth_provider,
+        )
     except TypeError:
-        mcp_agent.register_tool(spec.name, callable_tool, permission)
+        mcp_agent.register_tool(spec.name, callable_tool, permission, safety_level=safety)
 
 
 def _register_permission(mcp_agent, name: str, permission: str, safety: str, human: bool) -> None:
