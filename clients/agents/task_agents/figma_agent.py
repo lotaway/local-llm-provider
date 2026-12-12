@@ -170,6 +170,7 @@ class FigmaRestAgent(CallableToolAgent):
         except FigmaAuthRequiredError as error:
             return self._auth_required(name, desc, context, error)
         except FigmaWriteOutcomeUnknown as error:
+            emit("rest_tool_outcome_unknown", provider="figma", tool=name, correlation_id=error.correlation_id)
             operation = self._build_operation(name, arguments)
             return AgentResult(
                 AgentStatus.NEEDS_HUMAN,
@@ -191,6 +192,7 @@ class FigmaRestAgent(CallableToolAgent):
                 next_agent="planning",
             )
         except FigmaAPIError as error:
+            emit("rest_tool_failed", provider="figma", tool=name, code=error.code, status_code=error.status_code)
             return AgentResult(
                 AgentStatus.FAILURE,
                 {"provider": "figma", "code": error.code, "status_code": error.status_code, "headers": error.headers},
