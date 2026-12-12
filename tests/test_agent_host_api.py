@@ -180,6 +180,25 @@ def test_invalid_decision_is_rejected(monkeypatch):
     assert run["pending"]["pending_id"] == pending_id
 
 
+def test_decision_rejects_globally_valid_but_incompatible_pending_kind(monkeypatch):
+    runtime = _runtime(AuthWaitAgent())
+    client, _ = _client(monkeypatch, lambda session_id: runtime)
+    created = client.post(
+        "/v1/agents/runs",
+        json={"query": "hello", "session_id": "s1", "start_agent": "task_mcp", "background": False},
+    ).json()
+    pending_id = created["pending"]["pending_id"]
+
+    response = client.post(
+        f"/v1/agents/runs/{created['run_id']}/decisions",
+        json={"session_id": "s1", "pending_id": pending_id, "decision": "approve"},
+    )
+
+    assert response.status_code == 409
+    current = client.get(f"/v1/agents/runs/{created['run_id']}").json()
+    assert current["pending"]["pending_id"] == pending_id
+
+
 def test_missing_ids_are_rejected(monkeypatch):
     runtime = _runtime(WaitAgent())
     client, _ = _client(monkeypatch, lambda session_id: runtime)
