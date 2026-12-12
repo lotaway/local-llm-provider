@@ -297,7 +297,7 @@ Figma OAuth Provider、REST client/agent 与基础 HITL 已实现；最近选区
 - [x] 401 且 refresh 失败时进入 auth-required → `NEEDS_HUMAN`。授权完成后读操作通过普通执行入口恢复；写操作创建新的 `operation_approval` pending，不执行原 callable，等待独立批准。整个过程不要求用户重新描述任务。
 - [x] 将 OAuth 授权与业务写操作审批分开处理。授权恢复后，写操作创建新的审批 pending；只有该 pending 的独立 approve decision 才可继续，并且必须重新经过权限 gate；未批准不得执行 POST / PUT / PATCH / DELETE。
 - [x] 将工具权限检查提升为共享执行层的统一 gate。读操作按既有策略执行；写操作在缺少 PermissionManager、无法解析权限名或无法确认审批凭证时一律 fail closed。移除 `execute_approved()` 这种跳过 `_check_permissions()` 的执行入口，或将其改为仍必须经过统一权限 gate 的受控入口。工具的读写分类只能读取注册元数据 `effect`；缺失或未知 effect 的工具不得执行。
-- [x] 评论 POST 等非幂等操作在请求结果不确定时不得自动重放，避免重复创建评论；需要明确的重复提交确认或可靠的幂等保障。
+- [x] 评论 POST 等非幂等操作在请求结果不确定时不得自动重放，避免重复创建评论；需要明确的重复提交确认或可靠的幂等保障。启用 Agent Run 持久化时，执行前必须先持久化 `write_outcome_confirmation` 恢复 pending 和已消费的一次性审批凭证；checkpoint 写入失败时 fail closed，不发送请求。重启后只能由用户选择 `mark_completed`、`confirm_retry` 或 `cancel`。
 - [x] Figma REST 覆盖当前用户、文件元数据、文件内容/节点、评论读写、版本、文件夹、已发布组件/样式。
 - [ ] 最近选区：scope `selections:read` 已列入允许范围，但当前官方 REST OpenAPI 未提供对应 endpoint；待 Figma 文档明确后再实现，不得猜测 URL。
 
