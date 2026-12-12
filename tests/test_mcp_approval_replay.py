@@ -236,6 +236,18 @@ def test_write_outcome_confirmation_rejects_approve():
     assert calls == []
 
 
+def test_tool_approval_pending_expires_without_consuming_it():
+    agent, manager, calls = _agent()
+    runtime, pending = _runtime_with_pending(agent, "tool_approval", {"owner": "o"}, "idempotent_write")
+    pending["expires_at"] = 1
+
+    with pytest.raises(ValueError, match="pending has expired"):
+        asyncio.run(runtime.handle_decision(decision="approve", pending_id="pending-1"))
+
+    assert runtime.state.context["pending_human_tool"] == pending
+    assert calls == []
+
+
 def test_operation_pending_rejects_expired_approval():
     agent, manager, calls = _agent()
     arguments = {"owner": "o"}
