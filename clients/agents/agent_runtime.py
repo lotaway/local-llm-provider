@@ -12,6 +12,7 @@ from .runtime_state import RuntimeState, RuntimeStatus
 PRESERVED_CONTEXT_KEYS = (
     "mcp_registry",
     "available_mcp_tools",
+    "available_figma_tools",
     "available_skills",
     "capabilities",
     "planning_hints",
@@ -488,6 +489,7 @@ class AgentRuntime:
         context = self._replay_context(pending)
         task = {"tool_name": tool, "description": pending.get("task", ""), "arguments": arguments}
         result = await execute(task, context, self.state.private_contexts.get(agent_name, {}), None)
+        self.state.context.pop("_active_operation_approval", None)
         if result.private_data:
             self.state.private_contexts.setdefault(agent_name, {}).update(result.private_data)
         if result.status == AgentStatus.NEEDS_HUMAN:
