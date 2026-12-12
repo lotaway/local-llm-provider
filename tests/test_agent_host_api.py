@@ -316,11 +316,14 @@ def test_waiting_run_can_be_rehydrated_after_restart(monkeypatch, tmp_path):
 
     class WaitMcp(ReplayAgent):
         async def execute(self, *args, **kwargs):
-            return AgentResult(
-                AgentStatus.NEEDS_HUMAN,
-                {"kind": "tool_approval", "action": "tool_approval", "tool": "t", "task": "d", "arguments": {"x": 1}, "effect": "read", "tool_schema_version": "1"},
-                next_agent="qa",
-            )
+            self.calls += 1
+            if self.calls == 1:
+                return AgentResult(
+                    AgentStatus.NEEDS_HUMAN,
+                    {"kind": "tool_approval", "action": "tool_approval", "tool": "t", "task": "d", "arguments": {"x": 1}, "effect": "read", "tool_schema_version": "1"},
+                    next_agent="qa",
+                )
+            return AgentResult(AgentStatus.SUCCESS, "done", next_agent="qa")
 
     agent = WaitMcp()
     def factory(session_id):
