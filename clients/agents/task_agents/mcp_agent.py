@@ -103,7 +103,8 @@ class MCPTaskAgent(CallableToolAgent):
         error_context = getattr(error, "context", None) or {}
         provider = str(error_context.get("provider") or "")
         auth = self._start_auth_flow(provider, error_context)
-        operation = self._build_operation(name, arguments)
+        tool_info = self.tools.get(name, {})
+        operation = self._build_operation(name, arguments) if name in self.tools else None
         payload = {
             "kind": "mcp_auth_required",
             "action": "mcp_auth_required",
@@ -113,9 +114,9 @@ class MCPTaskAgent(CallableToolAgent):
             "task": desc,
             "arguments": arguments,
             "safety": "HIGH",
-            "effect": self.tools.get(name, {}).get("effect", "unknown"),
+            "effect": tool_info.get("effect", "unknown"),
             "arguments_fingerprint": self._arguments_fingerprint(arguments),
-            "tool_schema_version": self.tools.get(name, {}).get("schema_version", "1"),
+            "tool_schema_version": tool_info.get("schema_version", "1"),
             "expires_at": time.time() + 600,
         }
         if operation:
