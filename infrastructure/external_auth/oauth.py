@@ -179,8 +179,6 @@ class OAuthFlows:
         record["scopes"] = [item for item in effective_scope.split() if item] or list(scopes)
         if metadata:
             record["oauth_metadata"] = metadata
-        elif name == "figma":
-            record.pop("oauth_metadata", None)
         self._store.save(name, record)
         emit("oauth_token_saved", provider=name, scope=effective_scope)
         return record
