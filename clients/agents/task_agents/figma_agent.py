@@ -121,9 +121,20 @@ class FigmaRestAgent(MCPTaskAgent):
             schema_version="1",
         )
         self.tools[f"figma.{name}"]["description"] = description
+        properties = {}
+        for key in allowed_fields:
+            if key == "branch_data" or key == "as_md":
+                field_type = "boolean"
+            elif key in {"depth", "page_size", "after", "before"}:
+                field_type = "integer"
+            elif key == "client_meta":
+                field_type = "object"
+            else:
+                field_type = "string"
+            properties[key] = {"type": field_type}
         self.tools[f"figma.{name}"]["input_schema"] = {
             "type": "object",
-            "properties": {key: {"type": "string"} for key in allowed_fields},
+            "properties": properties,
             "required": sorted(required),
             "additionalProperties": False,
         }
