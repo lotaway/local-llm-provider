@@ -221,6 +221,8 @@ class AgentRunManager(ClientRegistryMixin):
                 snap = self._snapshot_record(r)
                 if snap:
                     payload["runs"].append(snap)
+                elif r.get("runtime") is not None or isinstance(r.get("runtime_state"), dict):
+                    return False
             tmp = path + ".tmp"
             with open(tmp, "w", encoding="utf-8") as f:
                 json.dump(payload, f, ensure_ascii=False)
