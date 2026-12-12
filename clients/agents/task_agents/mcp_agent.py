@@ -89,6 +89,7 @@ class MCPTaskAgent(CallableToolAgent):
             required = required_client_capability(task)
             return AgentResult(AgentStatus.FAILURE, None, f"Client capability not declared: {required}")
         payload = build_client_execution_payload(task, context)
+        payload["backend_available"] = self.get_available_tools()
         return AgentResult(
             status=AgentStatus.NEEDS_CLIENT_EXECUTION,
             data=payload,
