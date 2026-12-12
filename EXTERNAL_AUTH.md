@@ -110,7 +110,7 @@ FIGMA_REDIRECT_URI=http://localhost:8434/auth/figma/callback
 FIGMA_ALLOWED_SCOPES=current_user:read file_metadata:read file_content:read file_comments:read file_comments:write file_versions:read folders:read folder_metadata:read library_content:read library_assets:read selections:read
 ```
 
-The app must be a private OAuth app owned by the user's Figma team. `FIGMA_ALLOWED_SCOPES` is an explicit mirror of the scopes enabled in the Figma app. The provider rejects missing configuration, unregistered redirect URIs, and scopes outside this allowlist. The client secret is sent with HTTP Basic authentication to the token and refresh endpoints; it is never placed in request bodies, status responses, pending payloads, or audit records. The configured refresh endpoint follows the current implementation task contract; Figma’s changelog now recommends the shared `/v1/oauth/token` endpoint for refresh and says the legacy `/v1/oauth/refresh` endpoint remains supported, so this endpoint should be revisited before the legacy route is retired.
+The app must be a private OAuth app owned by the user's Figma team. Existing OAuth apps must be republished using Figma's updated publishing flow introduced in November 2025; private apps are limited to the associated organization and do not require Figma review. `FIGMA_ALLOWED_SCOPES` is an explicit mirror of the scopes enabled in the Figma app. The provider rejects missing configuration, unregistered redirect URIs, and scopes outside this allowlist. The client secret is sent with HTTP Basic authentication to the token and refresh endpoints; it is never placed in request bodies, status responses, pending payloads, or audit records. The configured refresh endpoint follows the current implementation task contract. Figma's changelog recommends the shared `/v1/oauth/token` endpoint for refresh, while its current OAuth documentation still describes `/v1/oauth/refresh`; the changelog says the legacy endpoint remains supported for now. Revisit this before Figma retires the legacy route.
 
 Figma shares the existing `/auth/{provider}/*` routes, credential store, status, revoke, and audit lifecycle. Device flow and installation tokens are unsupported and return HTTP 400 with `unsupported_auth_flow`. Figma has no remote revoke endpoint; revoke removes the local credential and records an audit event. To revoke the app grant at Figma, the user must disconnect it in Figma's authorized-app settings.
 
@@ -196,3 +196,11 @@ To add a new platform:
 
 The routes, token store, transport injection, policy filtering, and audit log are shared; no
 per-user identity or multi-user changes are needed for Tencent Docs, Figma, or Google Docs.
+
+Figma implementation references:
+
+- <https://developers.figma.com/docs/rest-api/oauth-apps/>
+- <https://developers.figma.com/docs/rest-api/authentication/>
+- <https://developers.figma.com/docs/rest-api/changelog/>
+- <https://developers.figma.com/docs/rest-api/republish-oauth-apps/>
+
