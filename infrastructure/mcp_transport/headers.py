@@ -33,11 +33,14 @@ class AuthHeaders:
 
     def token_info(self) -> Dict[str, Any]:
         record = dict(self._store.get(self._provider))
-        status = self._status(record)
-        record.pop("access_token", None)
-        record.pop("refresh_token", None)
-        record["status"] = status
-        return record
+        scope = str(record.get("scope") or " ".join(record.get("scopes") or []))
+        return {
+            "status": self._status(record),
+            "token_type": str(record.get("token_type") or "Bearer"),
+            "scope": scope,
+            "expires_at": record.get("expires_at", 0),
+            "user_id_string": str(record.get("user_id_string") or ""),
+        }
 
     @staticmethod
     def _status(record: Dict[str, Any]) -> str:
