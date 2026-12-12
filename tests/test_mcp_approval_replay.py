@@ -77,6 +77,26 @@ def _runtime_with_pending(agent, kind, arguments, effect, operation=None):
     return runtime, pending
 
 
+def test_unknown_tool_effect_fails_closed_even_with_permission_manager():
+    import asyncio
+
+    from clients.agents.callable_tool_agent import CallableToolAgent
+    from permission_manager import PermissionManager
+
+    calls = []
+    agent = CallableToolAgent(None)
+    agent.permission_manager = PermissionManager()
+    agent.register_tool("opaque", lambda **kwargs: calls.append(kwargs), effect="unknown")
+
+    result = asyncio.run(
+        agent.execute({"tool_name": "opaque", "description": "run", "arguments": {}}, {})
+    )
+
+    assert result.status == AgentStatus.FAILURE
+    assert "effect" in result.message
+    assert calls == []
+
+
 def test_execute_approved_does_not_bypass_permission_manager():
     agent, manager, calls = _agent()
     agent.permission_manager = None
