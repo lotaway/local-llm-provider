@@ -156,11 +156,9 @@ class MCPTaskAgent(BaseAgent):
 
     @staticmethod
     def _arguments_fingerprint(arguments: Any) -> str:
-        import hashlib
-        import json
+        from ..operation_fingerprint import arguments_fingerprint
 
-        payload = json.dumps(arguments, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False)
-        return hashlib.sha256(payload.encode("utf-8")).hexdigest()
+        return arguments_fingerprint(arguments)
 
     def _build_operation(self, name: str, arguments: Dict[str, Any]) -> Optional[Dict[str, Any]]:
         tool = self.tools[name]
