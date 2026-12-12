@@ -161,7 +161,7 @@ class OAuthFlows:
 
     def _store_token(
         self, name: str, token: Token, scopes: List[str], metadata: Optional[Dict[str, Any]] = None
-    ) -> None:
+    ) -> Dict[str, Any]:
         previous = self._store.get(name)
         record = dict(previous)
         fresh = token.as_dict()
