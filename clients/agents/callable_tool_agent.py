@@ -65,7 +65,10 @@ class CallableToolAgent(BaseAgent):
             return AgentResult(AgentStatus.FAILURE, None, "No tool name specified")
         if name not in self.tools:
             return self._handle_missing_tool(name, desc, context, task)
-        self._apply_tool_arguments(task, context, desc)
+        try:
+            self._apply_tool_arguments(task, context, desc)
+        except (TypeError, ValueError) as error:
+            return AgentResult(AgentStatus.FAILURE, None, f"Invalid tool arguments: {error}")
         permission_error = self._check_permissions(name, desc, context)
         if permission_error:
             return permission_error
