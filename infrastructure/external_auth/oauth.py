@@ -89,9 +89,9 @@ class OAuthFlows:
         token = self._provider(flow["provider"], metadata).exchange_code(
             code, flow["verifier"], flow["redirect_uri"]
         )
-        self._store_token(flow["provider"], token, flow["scopes"], metadata)
+        record = self._store_token(flow["provider"], token, flow["scopes"], metadata)
         emit("authorization_completed", provider=flow["provider"], kind="web")
-        return token.as_dict()
+        return record
 
     def start_device(self, name: str, scopes: List[str]) -> Dict[str, Any]:
         provider = self._provider(name)
@@ -124,10 +124,10 @@ class OAuthFlows:
         token = provider.poll_device_code(device_code)
         if token is None:
             return None
-        self._store_token(flow["provider"], token, flow["scopes"])
+        record = self._store_token(flow["provider"], token, flow["scopes"])
         self._delete_state(device_code)
         emit("authorization_completed", provider=flow["provider"], kind="device")
-        return token.as_dict()
+        return record
 
     def refresh(self, name: str) -> Dict[str, Any]:
         record = self._store.get(name)
@@ -135,8 +135,7 @@ class OAuthFlows:
             raise ValueError(f"no refresh token for {name}")
         metadata = record.get("oauth_metadata")
         token = self._provider(name, metadata).refresh(Token.from_dict(record))
-        self._store_token(name, token, record.get("scopes") or [s for s in str(record.get("scope") or "").split() if s], metadata)
-        return token.as_dict()
+        return self._store_token(name, token, record.get("scopes") or [s for s in str(record.get("scope") or "").split() if s], metadata)
 
     def revoke(self, name: str) -> bool:
         record = self._store.get(name)
@@ -156,9 +155,9 @@ class OAuthFlows:
         if not provider.supports_installation:
             raise ValueError("unsupported_auth_flow:installation")
         token = provider.installation_token(app_id, installation_id, private_key)
-        self._store_token(name, token, ["installation"])
+        record = self._store_token(name, token, ["installation"])
         emit("authorization_completed", provider=name, kind="installation")
-        return token.as_dict()
+        return record
 
     def _store_token(
         self, name: str, token: Token, scopes: List[str], metadata: Optional[Dict[str, Any]] = None
@@ -178,6 +177,7 @@ class OAuthFlows:
             record["oauth_metadata"] = metadata
         self._store.save(name, record)
         emit("oauth_token_saved", provider=name, scope=effective_scope)
+        return record
 
     def _save_state(self, key: str, flow: Dict[str, Any]) -> None:
         data = read_json(self._path)
