@@ -37,6 +37,7 @@ class MCPToolSpec:
     input_schema: Dict[str, Any] = field(default_factory=dict)
     source: str = "config"
     annotations: Dict[str, Any] = field(default_factory=dict)
+    effect: str = "unknown"
 
     def as_payload(self) -> Dict[str, Any]:
         return {
@@ -45,6 +46,7 @@ class MCPToolSpec:
             "inputSchema": self.input_schema,
             "source": self.source,
             "annotations": self.annotations,
+            "effect": self.effect,
         }
 
 
@@ -176,6 +178,7 @@ def _parse_tool_spec(item: Any, source: str) -> Optional[MCPToolSpec]:
         input_schema=schema if isinstance(schema, dict) else {},
         source=source,
         annotations=annotations if isinstance(annotations, dict) else {},
+        effect=str(item.get("effect") or (annotations.get("effect") if isinstance(annotations, dict) else "") or "unknown"),
     )
 
 
@@ -364,14 +367,16 @@ def _register_tool(mcp_agent, conn: MCPConnection, spec: MCPToolSpec) -> None:
     _register_permission(mcp_agent, spec.name, permission, safety, human)
     callable_tool = _build_tool_callable(conn, spec)
     annotations = spec.annotations or {}
-    if annotations.get("readOnlyHint") is True:
-        effect = "read"
-    elif annotations.get("idempotentHint") is True:
-        effect = "idempotent_write"
-    elif annotations.get("destructiveHint") is True:
-        effect = "non_idempotent_write"
-    else:
-        effect = "unknown"
+    effect = spec.effect
+    if effect not in {"read", "idempotent_write", "non_idempotent_write"}:
+        if annotations.get("readOnlyHint") is True:
+            effect = "read"
+        elif annotations.get("idempotentHint") is True:
+            effect = "idempotent_write"
+        elif annotations.get("destructiveHint") is True:
+            effect = "non_idempotent_write"
+        else:
+            effect = "unknown"
     try:
         mcp_agent.register_tool(
             spec.name,
