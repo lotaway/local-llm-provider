@@ -295,6 +295,25 @@ def test_figma_write_requires_approval_and_rechecks_permission_gate():
     assert state.context["operation_approvals"]["pending-1"]["consumed_at"] is not None
 
 
+def test_figma_auth_required_surfaces_missing_oauth_configuration(monkeypatch):
+    from infrastructure.figma.rest_client import FigmaAuthRequiredError
+
+    monkeypatch.delenv("FIGMA_CLIENT_ID", raising=False)
+    monkeypatch.delenv("FIGMA_CLIENT_SECRET", raising=False)
+    monkeypatch.delenv("FIGMA_ALLOWED_SCOPES", raising=False)
+
+    agent = FigmaRestAgent(client=SimpleNamespace())
+    result = agent._auth_required(
+        "figma.get_current_user",
+        "get current user",
+        {"tool_arguments": {}},
+        FigmaAuthRequiredError(),
+    )
+
+    assert result.status == AgentStatus.FAILURE
+    assert "Figma OAuth configuration error" in result.message
+
+
 def test_figma_auth_completion_resumes_read_through_rest_callable(monkeypatch, tmp_path):
     import asyncio
 
