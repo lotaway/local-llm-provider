@@ -84,7 +84,8 @@ def test_oauth_provider_metadata_preserves_figma_subclass(monkeypatch, tmp_path)
     provider = OAuthFlows._provider("figma", {"resource": "https://resource.example"})
 
     assert isinstance(provider, FigmaProvider)
-    assert provider.config["resource"] == "https://resource.example"
+    assert provider.config["token_url"] == "https://api.figma.com/v1/oauth/token"
+    assert "resource" not in provider.config
 
 
 def test_figma_metadata_cannot_override_fixed_oauth_endpoints(monkeypatch, tmp_path):
