@@ -1,7 +1,7 @@
 from typing import Any, Dict, List
 
 from fastapi import APIRouter, HTTPException, Request
-from fastapi.responses import HTMLResponse
+from fastapi.responses import HTMLResponse, JSONResponse
 from pydantic import BaseModel
 
 from infrastructure.external_auth.oauth import OAuthFlows
@@ -35,6 +35,7 @@ def _token_meta(token: Any) -> Dict[str, Any]:
         "token_type": token.get("token_type", "Bearer"),
         "scope": token.get("scope", ""),
         "expires_at": token.get("expires_at", 0),
+        "user_id_string": token.get("user_id_string", ""),
     }
 
 
@@ -55,7 +56,12 @@ def _callback_html(provider: str, ok: bool, message: str) -> str:
 
 
 @router.get("/{provider}/authorize")
-def authorize(provider: str, redirect_uri: str, scopes: str = "") -> Any:
+def authorize(provider: str, redirect_uri: str = "", scopes: str = "") -> Any:
+    if provider == "figma" and not redirect_uri:
+        import os
+        from infrastructure.external_auth.providers.figma import DEFAULT_REDIRECT_URI
+
+        redirect_uri = os.getenv("FIGMA_REDIRECT_URI", "").strip() or DEFAULT_REDIRECT_URI
     try:
         return _flows().start_web(provider, redirect_uri, _scopes(scopes))
     except ValueError as error:
@@ -81,6 +87,11 @@ def device(provider: str, scopes: str = "") -> Any:
     try:
         return _flows().start_device(provider, _scopes(scopes))
     except ValueError as error:
+        if str(error).startswith("unsupported_auth_flow:"):
+            return JSONResponse(
+                status_code=400,
+                content={"error": {"code": "unsupported_auth_flow", "provider": provider, "flow": "device"}},
+            )
         raise HTTPException(status_code=400, detail=str(error))
 
 
@@ -120,6 +131,11 @@ def installation(provider: str, request: InstallationRequest) -> Any:
             provider, request.app_id, request.installation_id, request.private_key
         )
     except ValueError as error:
+        if str(error).startswith("unsupported_auth_flow:"):
+            return JSONResponse(
+                status_code=400,
+                content={"error": {"code": "unsupported_auth_flow", "provider": provider, "flow": "installation"}},
+            )
         raise HTTPException(status_code=400, detail=str(error))
     return {"provider": provider, **_token_meta(token)}
 
