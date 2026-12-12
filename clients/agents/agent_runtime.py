@@ -305,6 +305,7 @@ class AgentRuntime:
             self._validate_operation_pending(pending)
         self._record_decision(pending, action, feedback, data)
         self.state.context.pop("pending_human_tool", None)
+        self.state.status = RuntimeStatus.RUNNING
         current_input = await self._resolve_decision(action, pending, feedback, data)
         if self.state.status not in {RuntimeStatus.FAILED, RuntimeStatus.WAITING_HUMAN}:
             self.state.status = RuntimeStatus.RUNNING
