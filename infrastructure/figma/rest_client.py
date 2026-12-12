@@ -111,7 +111,9 @@ class FigmaRestClient:
                     raise FigmaWriteOutcomeUnknown(correlation_id) from error
                 raise FigmaAPIError(0, "transport_error", "Figma request failed before a response was received") from error
 
-            if response.status_code == 401 and not refreshed:
+            if response.status_code == 401:
+                if refreshed:
+                    raise FigmaAuthRequiredError()
                 refreshed = True
                 try:
                     self.flows.refresh("figma")
@@ -129,7 +131,11 @@ class FigmaRestClient:
                 self.sleeper(delay)
                 continue
 
-            headers = {str(key): str(value) for key, value in response.headers.items()}
+            headers = {
+                key: str(response.headers[key])
+                for key in ("Retry-After", "X-Figma-Upgrade-Link", "X-Figma-Plan-Tier", "X-Figma-Rate-Limit-Type")
+                if key in response.headers
+            }
             if response.status_code == 403:
                 plan_restricted = bool(headers.get("X-Figma-Plan-Tier") and headers.get("X-Figma-Upgrade-Link"))
                 code = "plan_restricted" if plan_restricted else "forbidden"
