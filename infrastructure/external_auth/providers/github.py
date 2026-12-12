@@ -12,6 +12,7 @@ from infrastructure.external_auth.providers.base import (
 
 
 class GitHubProvider(AuthProvider):
+    supports_installation = True
     def __init__(self, base_url: Optional[str] = None) -> None:
         base = (base_url or os.getenv("GITHUB_BASE_URL", "https://github.com")).rstrip("/")
         api = "https://api.github.com" if base == "https://github.com" else f"{base}/api/v3"
