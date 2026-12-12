@@ -175,6 +175,7 @@ class MCPTaskAgent(BaseAgent):
         operation = dict(operation)
         operation["effect"] = tool.get("effect", "unknown")
         operation["tool_schema_version"] = tool.get("schema_version", "1")
+        operation["arguments_fingerprint"] = self._arguments_fingerprint(arguments)
         return operation
 
     def _human_required(self, name, desc, context, res) -> AgentResult:
