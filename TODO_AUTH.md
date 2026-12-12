@@ -299,6 +299,19 @@ Figma 用户账号 OAuth 与 REST API 调用尚未开始，具体任务见文末
 
 **Decision API 契约**
 
+**Pending Kind 与 Decision 合法映射**
+
+Runtime 必须同时校验当前 Pending Kind 与提交的 Decision。Decision 即使属于 `AgentRuntime.ALLOWED_DECISIONS`，也不代表它可以用于所有 Pending。以下映射是 Runtime、HTTP API、AgentRunManager 和测试共同遵循的唯一合法组合：
+
+| Pending Kind | Allowed Decisions |
+| --- | --- |
+| `mcp_auth_required` | `authorization_completed`、`reject`、`cancel` |
+| `operation_approval` | `approve`、`reject`、`cancel` |
+| `tool_approval` | `approve`、`reject`、`cancel` |
+| `write_outcome_confirmation` | `mark_completed`、`confirm_retry`、`cancel` |
+
+不在对应映射中的 Decision 必须拒绝，不得执行状态转换、工具调用或清理当前 Pending。特别是，`write_outcome_confirmation` 不接受 `approve` 或 `reject`：用户确认操作已完成时使用 `mark_completed`；确认目标操作尚未发生并要求再次提交时使用 `confirm_retry`；不再继续时使用 `cancel`。该 Pending 不使用普通 `reject`，避免与“拒绝执行写操作审批”的语义混淆。
+
 - `AgentRuntime.ALLOWED_DECISIONS` 必须扩展为包含 `approve`、`reject`、`authorization_completed`、`cancel`、`mark_completed`、`confirm_retry`。`operation_approval` 是 pending kind，不是 decision 字符串；它通过当前 pending 的 `approve` 决策完成审批。
 - `DecisionRequest.decision` 的 HTTP 请求校验必须与 Runtime 决策集合保持一致；非法值在路由请求校验阶段返回 422，不得等到 Runtime 恢复后才发现。`AgentRunManager.decide()` 只将 `approve` 和 `authorization_completed` 映射为现有 approved 布尔兼容字段；`mark_completed` / `confirm_retry` 必须按原始 decision 传入 Runtime，不能折叠成 approve。
 - 更新 Agent API 文档、OpenAPI 描述、decision 请求示例、错误码说明，以及 `AgentRuntime.handle_decision()`、HTTP route 和 AgentRunManager 的单元/集成测试。测试必须覆盖每个 decision 在正确 pending kind 下可用、错误 pending kind 被拒绝、未知 decision 在 HTTP 层被拒绝、重复提交幂等、重启 rehydrate 后决策仍有效。
