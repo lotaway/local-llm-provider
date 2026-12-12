@@ -231,7 +231,7 @@ class AgentRunManager(ClientRegistryMixin):
             return False
 
     def _json_safe(self, value: Any, depth: int = 0) -> Any:
-        if depth > 6:
+        if depth > 32:
             return str(value)
         if value is None or isinstance(value, (str, int, float, bool)):
             return value
