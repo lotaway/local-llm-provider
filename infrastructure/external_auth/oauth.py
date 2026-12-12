@@ -35,25 +35,35 @@ class OAuthFlows:
     @staticmethod
     def _provider(name: str, metadata: Optional[Dict[str, Any]] = None):
         provider = build_provider(name)
-        if not metadata:
-            return provider
-        config = dict(provider.config)
-        mapping = {
-            "authorization_endpoint": "authorize_url",
-            "token_endpoint": "token_url",
-            "revocation_endpoint": "revoke_url",
-            "device_authorization_endpoint": "device_url",
-        }
-        for src, dst in mapping.items():
-            if metadata.get(src):
-                config[dst] = metadata[src]
-        if metadata.get("resource"):
-            config["resource"] = metadata["resource"]
-        return AuthProvider(config)
+        if metadata:
+            mapping = {
+                "authorization_endpoint": "authorize_url",
+                "token_endpoint": "token_url",
+                "revocation_endpoint": "revoke_url",
+                "device_authorization_endpoint": "device_url",
+            }
+            for src, dst in mapping.items():
+                if metadata.get(src):
+                    provider.config[dst] = metadata[src]
+            if metadata.get("resource"):
+                provider.config["resource"] = metadata["resource"]
+        return provider
 
     def start_web(
         self, name: str, redirect_uri: str, scopes: List[str], metadata: Optional[Dict[str, Any]] = None
     ) -> Dict[str, str]:
+        provider = self._provider(name, metadata)
+        validate_configuration = getattr(provider, "validate_configuration", None)
+        if callable(validate_configuration):
+            validate_configuration()
+        validate_redirect_uri = getattr(provider, "validate_redirect_uri", None)
+        if callable(validate_redirect_uri):
+            validate_redirect_uri(redirect_uri)
+        if not scopes and getattr(provider, "default_scopes", None):
+            scopes = list(provider.default_scopes)
+        allowed_scopes = getattr(provider, "allowed_scopes", None)
+        if allowed_scopes is not None and not set(scopes).issubset(set(allowed_scopes)):
+            raise ValueError("oauth_scope_not_allowed")
         state = generate_state()
         verifier = generate_verifier()
         flow = {
@@ -66,7 +76,7 @@ class OAuthFlows:
         if metadata:
             flow["metadata"] = metadata
         self._save_state(state, flow)
-        url = self._provider(name, metadata).authorize_url(state, challenge(verifier), redirect_uri, scopes)
+        url = provider.authorize_url(state, challenge(verifier), redirect_uri, scopes)
         emit("oauth_web_started", provider=name, state=state)
         emit("authorization_started", provider=name, kind="web", state=state)
         return {"state": state, "authorize_url": url}
@@ -84,7 +94,10 @@ class OAuthFlows:
         return token.as_dict()
 
     def start_device(self, name: str, scopes: List[str]) -> Dict[str, Any]:
-        grant = self._provider(name).exchange_device_code(scopes)
+        provider = self._provider(name)
+        if not provider.supports_device_flow:
+            raise ValueError("unsupported_auth_flow:device")
+        grant = provider.exchange_device_code(scopes)
         flow = {
             "provider": name,
             "scopes": list(scopes),
@@ -105,7 +118,10 @@ class OAuthFlows:
         flow = self._read_state(device_code)
         if flow is None:
             raise ValueError("invalid or expired device code")
-        token = self._provider(flow["provider"]).poll_device_code(device_code)
+        provider = self._provider(flow["provider"])
+        if not provider.supports_device_flow:
+            raise ValueError("unsupported_auth_flow:device")
+        token = provider.poll_device_code(device_code)
         if token is None:
             return None
         self._store_token(flow["provider"], token, flow["scopes"])
@@ -119,22 +135,27 @@ class OAuthFlows:
             raise ValueError(f"no refresh token for {name}")
         metadata = record.get("oauth_metadata")
         token = self._provider(name, metadata).refresh(Token.from_dict(record))
-        self._store_token(name, token, record.get("scopes", []), metadata)
+        self._store_token(name, token, record.get("scopes") or [s for s in str(record.get("scope") or "").split() if s], metadata)
         return token.as_dict()
 
     def revoke(self, name: str) -> bool:
         record = self._store.get(name)
         if not record.get("access_token"):
             return False
-        self._provider(name, record.get("oauth_metadata")).revoke(Token.from_dict(record))
+        provider = self._provider(name, record.get("oauth_metadata"))
+        if provider.supports_remote_revoke:
+            provider.revoke(Token.from_dict(record))
         self._store.delete(name)
-        emit("oauth_revoked", provider=name)
+        emit("oauth_revoked", provider=name, remote=bool(provider.supports_remote_revoke))
         return True
 
     def installation(
         self, name: str, app_id: str, installation_id: str, private_key: str
     ) -> Dict[str, Any]:
-        token = self._provider(name).installation_token(app_id, installation_id, private_key)
+        provider = self._provider(name)
+        if not provider.supports_installation:
+            raise ValueError("unsupported_auth_flow:installation")
+        token = provider.installation_token(app_id, installation_id, private_key)
         self._store_token(name, token, ["installation"])
         emit("authorization_completed", provider=name, kind="installation")
         return token.as_dict()
@@ -142,12 +163,21 @@ class OAuthFlows:
     def _store_token(
         self, name: str, token: Token, scopes: List[str], metadata: Optional[Dict[str, Any]] = None
     ) -> None:
-        record = token.as_dict()
-        record["scopes"] = list(scopes)
+        previous = self._store.get(name)
+        record = dict(previous)
+        fresh = token.as_dict()
+        for key, value in fresh.items():
+            if value not in (None, ""):
+                record[key] = value
+            elif key not in record:
+                record[key] = value
+        effective_scope = str(fresh.get("scope") or previous.get("scope") or " ".join(scopes))
+        record["scope"] = effective_scope
+        record["scopes"] = [item for item in effective_scope.split() if item] or list(scopes)
         if metadata:
             record["oauth_metadata"] = metadata
         self._store.save(name, record)
-        emit("oauth_token_saved", provider=name, scopes=list(scopes))
+        emit("oauth_token_saved", provider=name, scope=effective_scope)
 
     def _save_state(self, key: str, flow: Dict[str, Any]) -> None:
         data = read_json(self._path)
