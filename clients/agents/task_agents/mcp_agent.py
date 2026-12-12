@@ -2,6 +2,7 @@ from typing import Any, Dict, List, Optional
 import asyncio
 import time
 from ..agent_base import BaseAgent, AgentResult, AgentStatus
+from ..tool_registry import CallableToolRegistry
 from infrastructure.external_auth.audit import emit
 from utils.mcp_protocol import MCPAuthRequiredError
 from schemas.evolution_trace import ToolCallTrace
@@ -16,7 +17,7 @@ from ..execution_policy import (
 class MCPTaskAgent(BaseAgent):
     def __init__(self, llm_model, name: str = None):
         super().__init__(llm_model, name)
-        self.tools = {}
+        self.tools = CallableToolRegistry()
         self.permission_manager = None
 
     def register_tool(
@@ -31,7 +32,7 @@ class MCPTaskAgent(BaseAgent):
         operation_builder=None,
         schema_version: str = "1",
     ):
-        self.tools[tool_name] = {
+        self.tools.register(tool_name, {
             "callable": tool_callable,
             "permission": permission_name or PermissionNames.from_tool_name(tool_name),
             "safety_level": (str(safety_level).upper() if safety_level else None),
@@ -40,7 +41,7 @@ class MCPTaskAgent(BaseAgent):
             "provider": provider,
             "operation_builder": operation_builder,
             "schema_version": schema_version,
-        }
+        })
 
     def get_available_tools(self) -> list:
         return list(self.tools.keys())
