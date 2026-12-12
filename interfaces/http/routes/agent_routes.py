@@ -4,7 +4,7 @@ import logging
 import os
 import time
 import uuid
-from typing import Any, Dict, Optional
+from typing import Any, Dict, Literal, Optional
 
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, Field
@@ -32,7 +32,14 @@ class RunRequest(BaseModel):
 class DecisionRequest(BaseModel):
     session_id: str = Field(min_length=1)
     pending_id: str = Field(min_length=1)
-    decision: str = Field(min_length=1)
+    decision: Literal[
+        "approve",
+        "reject",
+        "authorization_completed",
+        "cancel",
+        "mark_completed",
+        "confirm_retry",
+    ] = Field(description="Decision allowed by the current pending kind")
     feedback: str = ""
     data: Any = None
 
