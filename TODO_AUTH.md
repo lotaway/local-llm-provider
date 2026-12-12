@@ -203,6 +203,7 @@ Figma OAuth Provider、REST client/agent 与基础 HITL 已实现；最近选区
 ### 实现边界与待确认项
 
 - Figma scope 表列出了 `selections:read`，但当前官方 REST OpenAPI specification 未提供对应的最近选区 REST endpoint。当前实现不注册猜测路径；若后续 Figma 发布该 endpoint，再补充工具与测试。
+- Figma OAuth app 必须完成新版发布流程；现有 app 需要按 Figma 2025-11-17 生效的要求重新发布。Private app 仅限关联组织，不需要 Figma 审核。
 - 本任务要求使用 `POST /v1/oauth/refresh`。Figma 2025-05-16 changelog 已建议改用 `POST /v1/oauth/token` 执行 refresh，并说明旧 refresh endpoint 暂时继续支持。当前实现遵循本任务约定，升级前需确认旧 endpoint 的最终退役时间。
 - 本轮 Figma REST 工具已覆盖当前用户、文件元数据/内容/节点、评论读写、版本、文件夹、发布组件和样式；评论 reactions 未单独注册工具。
 
