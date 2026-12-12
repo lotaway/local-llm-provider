@@ -33,6 +33,11 @@ class FigmaRestAgent(MCPTaskAgent):
                 )
             )
 
+    @staticmethod
+    def _apply_tool_arguments(task: Dict[str, Any], context: Dict[str, Any], desc: str) -> None:
+        arguments = task.get("arguments")
+        context["tool_arguments"] = arguments if isinstance(arguments, dict) else {}
+
     def _register_figma_tools(self) -> None:
         self._register("get_current_user", "Read the authenticated Figma user profile", "GET", "user.current", "/v1/me", "read", "figma.current_user.read")
         self._register("get_file_metadata", "Read file metadata without file contents", "GET", "file.metadata", "/v1/files/{file_key}/meta", "read", "figma.file.metadata.read", path_fields=("file_key",), resource_field="file_key")
