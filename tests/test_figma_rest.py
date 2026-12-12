@@ -201,6 +201,40 @@ def test_figma_rest_agent_builds_fixed_comment_operation_and_rejects_extra_field
         tool["operation_builder"]({"file_key": "file-1", "message": "hello", "url": "https://attacker.example"})
 
 
+def test_figma_write_enters_operation_approval_before_request():
+    import asyncio
+
+    from permission_manager import PermissionManager
+
+    class Client:
+        def __init__(self):
+            self.calls = []
+
+        def request(self, *args, **kwargs):
+            self.calls.append((args, kwargs))
+            return {"id": "comment-1"}
+
+    client = Client()
+    agent = FigmaRestAgent(client=client)
+    agent.configure_permissions(PermissionManager())
+    result = asyncio.run(
+        agent.execute(
+            {
+                "tool_name": "figma.post_file_comment",
+                "description": "post a comment",
+                "arguments": {"file_key": "file-1", "message": "hello"},
+            },
+            {},
+        )
+    )
+
+    assert result.status == AgentStatus.NEEDS_HUMAN
+    assert result.data["kind"] == "operation_approval"
+    assert result.data["effect"] == "non_idempotent_write"
+    assert result.data["expires_at"] > 0
+    assert client.calls == []
+
+
 def test_figma_write_requires_approval_and_rechecks_permission_gate():
     import asyncio
 
