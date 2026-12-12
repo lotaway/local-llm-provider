@@ -119,6 +119,7 @@ class CallableToolAgent(BaseAgent):
                 return AgentResult(AgentStatus.FAILURE, None, "Operation approval is invalid, expired, or already consumed")
             approval["consumed_at"] = time.time()
             context.pop("_active_operation_approval", None)
+            context["_approved_tool_execution"] = True
             return None
         if result["needs_human"]:
             return self._human_required(name, desc, context, result)
