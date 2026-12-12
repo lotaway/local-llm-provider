@@ -302,7 +302,7 @@ class AgentRuntime:
         if action == "authorization_completed":
             self._assert_authorized(pending)
             self._validate_auth_resume_effect(pending)
-        if action == "approve" and pending.get("kind") == "operation_approval":
+        if action in {"approve", "mark_completed", "confirm_retry"} and pending.get("kind") in {"operation_approval", "write_outcome_confirmation"}:
             self._validate_operation_pending(pending)
         self._record_decision(pending, action, feedback, data)
         self.state.context.pop("pending_human_tool", None)
@@ -385,6 +385,8 @@ class AgentRuntime:
             raise ValueError("operation metadata is required")
         if operation.get("effect") not in {"idempotent_write", "non_idempotent_write"}:
             raise ValueError("operation approval requires a write effect")
+        if pending.get("kind") == "write_outcome_confirmation" and operation.get("effect") != "non_idempotent_write":
+            raise ValueError("write outcome confirmation requires a non-idempotent write")
 
     def _validate_auth_resume_effect(self, pending: Dict[str, Any]) -> None:
         effect = str(pending.get("effect") or "")
