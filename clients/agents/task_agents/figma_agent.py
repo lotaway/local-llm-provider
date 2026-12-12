@@ -83,6 +83,15 @@ class FigmaRestAgent(CallableToolAgent):
             missing = [key for key in required if not arguments.get(key)]
             if missing:
                 raise ValueError(f"missing required Figma arguments: {', '.join(sorted(missing))}")
+            for key, value in arguments.items():
+                if key in {"branch_data", "as_md"} and not isinstance(value, bool):
+                    raise ValueError(f"Figma argument {key} must be boolean")
+                if key in {"depth", "page_size", "after", "before"} and (not isinstance(value, int) or isinstance(value, bool)):
+                    raise ValueError(f"Figma argument {key} must be an integer")
+                if key == "client_meta" and not isinstance(value, dict):
+                    raise ValueError("Figma argument client_meta must be an object")
+                if key not in {"branch_data", "as_md", "depth", "page_size", "after", "before", "client_meta"} and not isinstance(value, str):
+                    raise ValueError(f"Figma argument {key} must be a string")
             path = path_template.format(**{key: quote(str(arguments[key]), safe="") for key in path_fields})
             query = {key: arguments[key] for key in query_fields if key in arguments and arguments[key] is not None}
             body = {key: arguments[key] for key in body_fields if key in arguments and arguments[key] is not None}
@@ -92,7 +101,7 @@ class FigmaRestAgent(CallableToolAgent):
                 "path_template": path_template,
                 "path": path,
                 "query": query,
-                "body": body,
+                "body": body or None,
                 "resource_id": str(arguments.get(resource_field) or "") if resource_field else "",
                 "effect": effect,
                 "tool_schema_version": "1",
