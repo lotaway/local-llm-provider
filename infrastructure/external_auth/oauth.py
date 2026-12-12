@@ -52,6 +52,8 @@ class OAuthFlows:
     def start_web(
         self, name: str, redirect_uri: str, scopes: List[str], metadata: Optional[Dict[str, Any]] = None
     ) -> Dict[str, str]:
+        if name == "figma":
+            metadata = None
         provider = self._provider(name, metadata)
         validate_configuration = getattr(provider, "validate_configuration", None)
         if callable(validate_configuration):
@@ -177,6 +179,8 @@ class OAuthFlows:
         record["scopes"] = [item for item in effective_scope.split() if item] or list(scopes)
         if metadata:
             record["oauth_metadata"] = metadata
+        elif name == "figma":
+            record.pop("oauth_metadata", None)
         self._store.save(name, record)
         emit("oauth_token_saved", provider=name, scope=effective_scope)
         return record
