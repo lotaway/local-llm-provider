@@ -35,7 +35,7 @@ class OAuthFlows:
     @staticmethod
     def _provider(name: str, metadata: Optional[Dict[str, Any]] = None):
         provider = build_provider(name)
-        if metadata:
+        if metadata and name != "figma":
             mapping = {
                 "authorization_endpoint": "authorize_url",
                 "token_endpoint": "token_url",
@@ -139,10 +139,10 @@ class OAuthFlows:
 
     def revoke(self, name: str) -> bool:
         record = self._store.get(name)
-        if not record.get("access_token"):
+        if not record:
             return False
         provider = self._provider(name, record.get("oauth_metadata"))
-        if provider.supports_remote_revoke:
+        if provider.supports_remote_revoke and record.get("access_token"):
             provider.revoke(Token.from_dict(record))
         self._store.delete(name)
         emit("oauth_revoked", provider=name, remote=bool(provider.supports_remote_revoke))
