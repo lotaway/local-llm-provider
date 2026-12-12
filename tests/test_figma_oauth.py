@@ -180,3 +180,24 @@ def test_figma_static_token_environment_variable_is_not_used(monkeypatch, tmp_pa
     monkeypatch.setenv("FIGMA_TOKEN", "must-not-be-used")
 
     assert CredentialStore(path).get("figma") == {}
+
+
+
+def test_oauth_invalid_grant_is_normalized(monkeypatch):
+    import httpx
+
+    class Response:
+        status_code = 400
+
+        def raise_for_status(self):
+            request = httpx.Request("POST", "https://api.figma.com/v1/oauth/token")
+            response = httpx.Response(400, request=request)
+            raise httpx.HTTPStatusError("invalid grant", request=request, response=response)
+
+        def json(self):
+            return {"error": "invalid_grant"}
+
+    monkeypatch.setattr(httpx, "post", lambda *args, **kwargs: Response())
+
+    with pytest.raises(ValueError, match="oauth_invalid_grant"):
+        AuthProvider._post("https://api.figma.com/v1/oauth/token", {})
