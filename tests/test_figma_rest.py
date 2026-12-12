@@ -237,6 +237,7 @@ def test_figma_write_enters_operation_approval_before_request():
 
 def test_figma_write_requires_approval_and_rechecks_permission_gate():
     import asyncio
+    import copy
 
     from clients.agents.agent_base import AgentResult
     from clients.agents.agent_runtime import AgentRuntime, RuntimeStatus
@@ -425,7 +426,7 @@ def test_non_idempotent_rest_write_persists_recovery_checkpoint_before_call():
         pending = runtime.state.context["pending_human_tool"]
         approval = runtime.state.context["operation_approvals"]["pending-1"]
         checkpoints.append((dict(pending), dict(approval)))
-        snapshots.append(runtime.state.to_dict())
+        snapshots.append(copy.deepcopy(runtime.state.to_dict()))
         return True
 
     manager._save_store = persist
