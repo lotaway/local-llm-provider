@@ -390,11 +390,13 @@ def test_non_idempotent_rest_write_persists_recovery_checkpoint_before_call():
     runtime.state.current_agent = "planning"
     runtime.state.context.update({"run_id": "run-1", "session_id": "session-1"})
     checkpoints = []
+    snapshots = []
 
     def persist():
         pending = runtime.state.context["pending_human_tool"]
         approval = runtime.state.context["operation_approvals"]["pending-1"]
         checkpoints.append((dict(pending), dict(approval)))
+        snapshots.append(runtime.state.to_dict())
         return True
 
     runtime._persist_callback = persist
@@ -423,6 +425,35 @@ def test_non_idempotent_rest_write_persists_recovery_checkpoint_before_call():
     assert approval["consumed_for_execution"] is True
     assert client.correlation_ids == [checkpoint["request_correlation_id"]]
     assert "pending_human_tool" not in state.context
+
+    from interfaces.http.routes.agent_routes import AgentRunManager
+
+    restored_runtime = AgentRuntime(None, max_iterations=5, session_id="session-1")
+    restored_runtime.register_agent("task_figma", agent)
+    restored_runtime.register_agent("verification", FinishAgent())
+    restored_runtime.register_agent("planning", FinishAgent())
+    manager = AgentRunManager()
+    manager.create_runtime = lambda session_id: restored_runtime
+    record = {
+        "run_id": "run-1",
+        "session_id": "session-1",
+        "runtime": None,
+        "runtime_state": snapshots[0],
+        "stored_response": {"status": "waiting_human"},
+    }
+    restored = manager._rehydrate_runtime(record)
+
+    assert restored is restored_runtime
+    assert restored.state.status == RuntimeStatus.WAITING_HUMAN
+    recovery = restored.state.context["pending_human_tool"]
+    assert recovery["kind"] == "write_outcome_confirmation"
+
+    completed = asyncio.run(
+        restored.handle_decision(decision="mark_completed", pending_id=recovery["pending_id"])
+    )
+
+    assert completed.status == RuntimeStatus.COMPLETED
+    assert client.correlation_ids == [checkpoint["request_correlation_id"]]
 
 
 def test_non_idempotent_rest_write_fails_closed_when_checkpoint_cannot_persist():
