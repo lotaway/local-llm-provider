@@ -27,6 +27,7 @@ class CallableToolAgent(BaseAgent):
         provider: str = "",
         operation_builder=None,
         schema_version: str = "1",
+        approval_kind: str = "tool_approval",
     ):
         self.tools.register(
             tool_name,
@@ -39,6 +40,7 @@ class CallableToolAgent(BaseAgent):
                 "provider": provider,
                 "operation_builder": operation_builder,
                 "schema_version": schema_version,
+                "approval_kind": approval_kind,
             },
         )
 
@@ -155,9 +157,10 @@ class CallableToolAgent(BaseAgent):
             arguments = {"description": desc}
         tool = self.tools[name]
         operation = self._build_operation(name, arguments)
+        approval_kind = str(tool.get("approval_kind") or "tool_approval")
         payload = {
-            "kind": "tool_approval",
-            "action": "tool_approval",
+            "kind": approval_kind,
+            "action": approval_kind,
             "tool": name,
             "task": desc,
             "arguments": arguments,
