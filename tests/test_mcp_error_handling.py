@@ -49,7 +49,7 @@ def test_mcp_agent_no_tools():
     assert result.status == AgentStatus.NEEDS_CLIENT_EXECUTION, (
         f"Expected NEEDS_CLIENT_EXECUTION, got {result.status}"
     )
-    assert result.data.get("tool_name") == "file_manager"
+    assert result.data.get("tool") == "file_manager"
     assert result.data.get("backend_available") == [], (
         "Expected empty tools list in data"
     )
