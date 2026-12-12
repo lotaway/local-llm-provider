@@ -145,7 +145,14 @@ class FigmaRestClient:
                 if key in response.headers
             }
             if response.status_code == 403:
-                plan_restricted = bool(headers.get("X-Figma-Plan-Tier") and headers.get("X-Figma-Upgrade-Link"))
+                message = ""
+                try:
+                    payload = response.json()
+                    message = str(payload.get("message") or payload.get("error") or "")
+                except Exception:
+                    message = ""
+                plan_signal = "plan" in message.lower() and any(word in message.lower() for word in ("upgrade", "tier", "subscription"))
+                plan_restricted = bool(headers.get("X-Figma-Plan-Tier") and headers.get("X-Figma-Upgrade-Link")) or plan_signal
                 code = "plan_restricted" if plan_restricted else "forbidden"
                 raise FigmaAPIError(403, code, "Figma access forbidden", headers)
             if response.status_code >= 500 and effect == "non_idempotent_write":
