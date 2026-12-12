@@ -519,12 +519,12 @@ class AgentRuntime:
                 "consumed_at": time.time(),
                 "consumed_for_execution": True,
             }
-            self.state.context["_active_operation_approval"] = pending["pending_id"]
         context = self._replay_context(pending)
+        if approval_required:
+            context["_active_operation_approval"] = pending["pending_id"]
         recovery_pending = None
         if approval_required and tool_info.get("transport") == "rest" and tool_info.get("effect") == "non_idempotent_write" and callable(self._persist_callback):
             if not isinstance(saved_operation, dict):
-                self.state.context.pop("_active_operation_approval", None)
                 self.state.status = RuntimeStatus.FAILED
                 self.state.error_message = "Non-idempotent REST operation cannot be checkpointed without an operation snapshot"
                 return AgentResult(AgentStatus.FAILURE, None, self.state.error_message)
@@ -557,7 +557,6 @@ class AgentRuntime:
                 persisted = False
             if not persisted:
                 self.state.context.pop("pending_human_tool", None)
-                self.state.context.pop("_active_operation_approval", None)
                 self.state.status = RuntimeStatus.FAILED
                 self.state.error_message = "Unable to persist non-idempotent write recovery checkpoint"
                 return AgentResult(AgentStatus.FAILURE, None, self.state.error_message)
