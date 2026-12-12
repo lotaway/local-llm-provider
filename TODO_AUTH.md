@@ -1,6 +1,6 @@
 # TODO — 外部平台授权与按需认证
 
-Figma OAuth Provider、REST client/agent 与基础 HITL 已实现；最近选区 REST endpoint 尚未找到官方定义，完整验收仍待补齐并通过 CI。
+Figma OAuth Provider、REST client/agent、基础 HITL 和共享 Runtime 安全语义已实现；CI targeted regression 为 331 passed。最近选区 REST endpoint 尚未找到官方定义，因此该项保留为未实现项。
 
 ## 通用目标与约束
 
