@@ -201,4 +201,4 @@ def test_oauth_invalid_grant_is_normalized(monkeypatch):
     monkeypatch.setattr(httpx, "post", lambda *args, **kwargs: Response())
 
     with pytest.raises(ValueError, match="oauth_invalid_grant"):
-        AuthProvider._post("https://api.figma.com/v1/oauth/token", {})
+        AuthProvider({})._post("https://api.figma.com/v1/oauth/token", {})
