@@ -232,6 +232,66 @@ def test_figma_write_requires_approval_and_rechecks_permission_gate():
     assert state.context["operation_approvals"]["pending-1"]["consumed_at"] is not None
 
 
+def test_figma_auth_completion_resumes_read_through_rest_callable(monkeypatch, tmp_path):
+    import asyncio
+
+    from clients.agents.agent_base import AgentResult
+    from clients.agents.agent_runtime import AgentRuntime, RuntimeStatus
+    from infrastructure.external_auth.providers.figma import DEFAULT_SCOPES
+    from infrastructure.figma.rest_client import FigmaAuthRequiredError
+    from permission_manager import PermissionManager
+
+    monkeypatch.setenv("FIGMA_CLIENT_ID", "client-id")
+    monkeypatch.setenv("FIGMA_CLIENT_SECRET", "client-secret")
+    monkeypatch.setenv("FIGMA_ALLOWED_SCOPES", " ".join(DEFAULT_SCOPES))
+    monkeypatch.setenv("FIGMA_REDIRECT_URI", "http://localhost:8434/auth/figma/callback")
+    monkeypatch.setenv("LLP_AUTH_FLOWS_FILE", str(tmp_path / "flows.json"))
+
+    class Client:
+        def __init__(self):
+            self.calls = 0
+
+        def request(self, *args, **kwargs):
+            self.calls += 1
+            if self.calls == 1:
+                raise FigmaAuthRequiredError()
+            return {"name": "authorized-user"}
+
+    class FinishAgent:
+        name = "verification"
+
+        async def execute(self, *args, **kwargs):
+            return AgentResult(AgentStatus.COMPLETE, "finished")
+
+    client = Client()
+    agent = FigmaRestAgent(client=client)
+    agent.configure_permissions(PermissionManager())
+    runtime = AgentRuntime(None, max_iterations=5, session_id="session-1")
+    runtime.register_agent("task_figma", agent)
+    runtime.register_agent("verification", FinishAgent())
+    runtime.register_agent("planning", FinishAgent())
+    runtime.state.status = RuntimeStatus.RUNNING
+    runtime.state.current_agent = "task_figma"
+    runtime.state.context.update({"run_id": "run-1", "session_id": "session-1", "original_query": "who am I"})
+
+    first = asyncio.run(
+        runtime._run_loop({"tool_name": "figma.get_current_user", "description": "get current user", "arguments": {}})
+    )
+
+    pending = first.context["pending_human_tool"]
+    assert first.status == RuntimeStatus.WAITING_HUMAN
+    assert pending["kind"] == "mcp_auth_required"
+    assert pending["action"] == "provider_auth_required"
+    assert pending["provider"] == "figma"
+
+    monkeypatch.setattr(runtime, "_assert_authorized", lambda pending: None)
+    final = asyncio.run(runtime.handle_decision(decision="authorization_completed", pending_id=pending["pending_id"]))
+
+    assert final.status == RuntimeStatus.COMPLETED
+    assert client.calls == 2
+    assert final.context["last_agent_type"] == "rest"
+
+
 def test_figma_rest_agent_returns_write_outcome_confirmation_pending():
     class Client:
         def request(self, *args, **kwargs):
