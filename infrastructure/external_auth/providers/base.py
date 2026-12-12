@@ -107,7 +107,12 @@ class AuthProvider:
             return response.json()
         except httpx.HTTPStatusError as error:
             status = error.response.status_code
-            code = "oauth_invalid_grant" if status == 400 else "oauth_provider_error"
+            provider_error = ""
+            try:
+                provider_error = str(error.response.json().get("error") or "")
+            except Exception:
+                provider_error = ""
+            code = "oauth_invalid_grant" if provider_error == "invalid_grant" else "oauth_provider_error"
             raise ValueError(f"{code}: HTTP {status}") from error
 
     def exchange_code(self, code: str, verifier: str, redirect_uri: str) -> Token:
