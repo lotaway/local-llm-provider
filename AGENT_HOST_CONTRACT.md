@@ -25,8 +25,12 @@
 
 ## Pending Human
 
-Required fields: `pending_id`, `session_id`, `run_id`, `kind`, `action`, `tool`, `task`, `arguments`, `status`, `expires_at`, `resume_strategy`.
+Required fields: `pending_id`, `session_id`, `run_id`, `kind`, `action`, `tool`, `task`, `arguments`, `status`, `expires_at`, `resume_strategy`. Operation-capable pending also carries `effect`, `arguments_fingerprint`, `tool_schema_version`, and the registered `operation` snapshot. Authorization pending may carry `provider`, `scope`, and `authorize_url`; write-outcome pending may carry `request_correlation_id`.
 Kinds: `tool_approval`, `mcp_auth_required`, `operation_approval`, `write_outcome_confirmation`.
+
+## Capability Kinds
+
+Capabilities may use `SKILL`, `MCP`, or `REST`. REST capabilities are server-side callable tools with a fixed provider endpoint and an input schema. They are not MCP tools and do not imply an MCP server connection.
 
 ## Pending Client Execution
 
