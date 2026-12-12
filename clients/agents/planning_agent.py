@@ -4,7 +4,7 @@ from .agent_base import BaseAgent, AgentResult, AgentStatus
 class PlanningAgent(BaseAgent):
     SYSTEM_PROMPT = """You are a Task Planning Assistant. Your goals:
 1. Decompose complex queries into sub-tasks.
-2. Determine Agent type (llm|rag|mcp).
+2. Determine Agent type (llm|rag|mcp|rest).
 3. Create an execution plan with dependencies.
 4. **IMPORTANT**: Prioritize using capabilities from "Available Skills" and "Available Tools" lists. Only suggest using 'skill-creator' if existing capabilities cannot cover the requirements.
 5. If existing skills can complete the task through combination or multiple calls, do not create redundant new skills.
@@ -49,11 +49,21 @@ Output JSON format:
         from skills import registry
         skills = [f"- {s.name}: {s.description}" for s in registry.list_skills()]
         mcp = context.get("available_mcp_tools", [])
+        rest = [
+            capability
+            for capability in context.get("capabilities", [])
+            if capability.get("kind") == "REST"
+        ]
+        rest_tools = [
+            f"- {item.get('name')}: {item.get('description')} input_schema={item.get('input_schema', {})}"
+            for item in rest
+        ]
         client_caps = context.get("client_capabilities", [])
 
         return (
             f"Available Skills:\n{chr(10).join(skills)}\n"
-            f"Available Server Tools: {', '.join(mcp)}\n"
+            f"Available MCP Tools: {', '.join(mcp)}\n"
+            f"Available REST Tools:\n{chr(10).join(rest_tools)}\n"
             f"Client Capabilities: {', '.join(client_caps)}"
         )
 
