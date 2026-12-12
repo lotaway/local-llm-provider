@@ -549,7 +549,11 @@ class AgentRuntime:
         context["original_query"] = pending.get("original_query", "")
         return context
 
-    def _after_replay(self, result, data: Any) -> Any:
+    def _after_replay(self, result, data: Any, replay_context: Optional[Dict[str, Any]] = None) -> Any:
+        if replay_context is not None:
+            for key in ("last_agent_type", "skills_used", "tool_arguments", "last_tool_result"):
+                if key in replay_context:
+                    self.state.context[key] = replay_context[key]
         if result.next_agent:
             self.state.current_agent = result.next_agent
         if result.status == AgentStatus.FAILURE:
