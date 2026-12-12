@@ -147,7 +147,9 @@ def test_figma_authorize_uses_default_redirect_uri(monkeypatch, tmp_path):
 
     assert response.status_code == 200
     assert "redirect_uri=http" in response.json()["authorize_url"]
-    assert DEFAULT_REDIRECT_URI in response.json()["authorize_url"]
+    from urllib.parse import unquote
+
+    assert DEFAULT_REDIRECT_URI in unquote(response.json()["authorize_url"])
 
 
 def test_figma_unsupported_auth_flows_return_stable_errors(monkeypatch, tmp_path):
