@@ -19,22 +19,37 @@ class MCPTaskAgent(BaseAgent):
         self.tools = {}
         self.permission_manager = None
 
-    def register_tool(self, tool_name: str, tool_callable, permission_name: str = None, safety_level: str = None):
+    def register_tool(
+        self,
+        tool_name: str,
+        tool_callable,
+        permission_name: str = None,
+        safety_level: str = None,
+        effect: str = "unknown",
+        transport: str = "mcp",
+        provider: str = "",
+        operation_builder=None,
+        schema_version: str = "1",
+    ):
         self.tools[tool_name] = {
             "callable": tool_callable,
             "permission": permission_name or PermissionNames.from_tool_name(tool_name),
             "safety_level": (str(safety_level).upper() if safety_level else None),
+            "effect": effect,
+            "transport": transport,
+            "provider": provider,
+            "operation_builder": operation_builder,
+            "schema_version": schema_version,
         }
 
     def get_available_tools(self) -> list:
         return list(self.tools.keys())
 
     async def execute_approved(self, tool_name: str, task: str, context: Dict[str, Any]) -> AgentResult:
-        if tool_name not in self.tools:
-            return AgentResult(AgentStatus.FAILURE, None, f"Unknown tool: {tool_name}")
-        result = await self._invoke_tool(tool_name, task, context)
-        emit("mcp_tool_approved", tool=tool_name, status=result.status.value)
-        return result
+        return await self.execute(
+            {"tool_name": tool_name, "description": task, "arguments": context.get("tool_arguments") or {}},
+            context,
+        )
 
     async def execute(
         self,
@@ -100,21 +115,72 @@ class MCPTaskAgent(BaseAgent):
         )
 
     def _check_permissions(self, name, desc, context) -> Optional[AgentResult]:
+        tool = self.tools[name]
+        effect = str(tool.get("effect") or "unknown")
+        is_write = effect in {"idempotent_write", "non_idempotent_write"}
         if not self.permission_manager:
+            if is_write or effect == "unknown":
+                return AgentResult(AgentStatus.FAILURE, None, "PermissionManager is required for write or unclassified tools")
             return None
-        
-        perm_name = self.tools[name]["permission"]
+
+        perm_name = tool["permission"]
         res = self.permission_manager.check_permission(perm_name, {"tool": name, "task": desc})
-        
         if not res["allowed"]:
             return AgentResult(AgentStatus.FAILURE, None, f"Denied: {res['reason']}")
-            
+
         if res["needs_human"]:
+            approval_id = str(context.get("_active_operation_approval") or "")
+            approvals = context.get("operation_approvals") or {}
+            approval = approvals.get(approval_id) if approval_id else None
+            if approval:
+                import hashlib
+                import json
+
+                arguments = context.get("tool_arguments") or {}
+                fingerprint = hashlib.sha256(
+                    json.dumps(arguments, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False).encode("utf-8")
+                ).hexdigest()
+                valid = (
+                    approval.get("tool") == name
+                    and approval.get("arguments_fingerprint") == fingerprint
+                    and approval.get("consumed_at") is None
+                    and float(approval.get("expires_at") or 0) > time.time()
+                )
+                if valid:
+                    approval["consumed_at"] = time.time()
+                    context.pop("_active_operation_approval", None)
+                    return None
             return self._human_required(name, desc, context, res)
         return None
 
+    @staticmethod
+    def _arguments_fingerprint(arguments: Any) -> str:
+        import hashlib
+        import json
+
+        payload = json.dumps(arguments, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False)
+        return hashlib.sha256(payload.encode("utf-8")).hexdigest()
+
+    def _build_operation(self, name: str, arguments: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+        tool = self.tools[name]
+        builder = tool.get("operation_builder")
+        if not callable(builder):
+            if tool.get("transport") == "mcp":
+                return {"effect": tool.get("effect", "unknown")}
+            return None
+        operation = builder(arguments)
+        if not isinstance(operation, dict):
+            raise ValueError("operation builder must return an object")
+        operation = dict(operation)
+        operation["effect"] = tool.get("effect", "unknown")
+        operation["tool_schema_version"] = tool.get("schema_version", "1")
+        return operation
+
     def _human_required(self, name, desc, context, res) -> AgentResult:
         arguments = context.get("tool_arguments") or {"description": desc}
+        tool_info = self.tools[name]
+        fingerprint = self._arguments_fingerprint(arguments)
+        operation = self._build_operation(name, arguments)
         return AgentResult(
             AgentStatus.NEEDS_HUMAN,
             {
@@ -124,6 +190,10 @@ class MCPTaskAgent(BaseAgent):
                 "task": desc,
                 "arguments": arguments,
                 "safety": res["safety_level"],
+                "effect": tool_info.get("effect", "unknown"),
+                "arguments_fingerprint": fingerprint,
+                "tool_schema_version": tool_info.get("schema_version", "1"),
+                **({"operation": operation} if operation else {}),
             },
             message="Approval required",
             next_agent="planning",
@@ -139,7 +209,12 @@ class MCPTaskAgent(BaseAgent):
             "kind": "mcp_auth_required",
             "action": "mcp_auth_required", "provider": provider,
             "resource_metadata": str(err_ctx.get("resource_metadata") or ""),
-            "tool": name, "task": desc, "arguments": arguments, "safety": "HIGH", **auth,
+            "tool": name, "task": desc, "arguments": arguments, "safety": "HIGH",
+            "effect": self.tools.get(name, {}).get("effect", "unknown"),
+            "arguments_fingerprint": self._arguments_fingerprint(arguments),
+            "tool_schema_version": self.tools.get(name, {}).get("schema_version", "1"),
+            **({"operation": self._build_operation(name, arguments)} if self._build_operation(name, arguments) else {}),
+            **auth,
         }
         return AgentResult(
             AgentStatus.NEEDS_HUMAN, payload,
