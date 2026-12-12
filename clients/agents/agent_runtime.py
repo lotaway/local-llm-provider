@@ -302,7 +302,12 @@ class AgentRuntime:
         if action == "authorization_completed":
             self._assert_authorized(pending)
             self._validate_auth_resume_effect(pending)
-        if action in {"approve", "mark_completed", "confirm_retry"} and pending.get("kind") in {"operation_approval", "write_outcome_confirmation"}:
+            self._validate_registered_pending(pending)
+        if action in {"approve", "confirm_retry"}:
+            if pending.get("kind") in {"operation_approval", "write_outcome_confirmation"}:
+                self._validate_operation_pending(pending)
+            self._validate_registered_pending(pending)
+        if action == "mark_completed":
             self._validate_operation_pending(pending)
         self._record_decision(pending, action, feedback, data)
         self.state.context.pop("pending_human_tool", None)
@@ -368,6 +373,34 @@ class AgentRuntime:
         from .operation_fingerprint import arguments_fingerprint
 
         return arguments_fingerprint(value)
+
+    def _validate_registered_pending(self, pending: Dict[str, Any]) -> None:
+        agent_name = str(pending.get("agent") or "")
+        tool_name = str(pending.get("tool") or "")
+        agent = self.agents.get(agent_name)
+        tool_registry = getattr(agent, "tools", {})
+        tool_info = tool_registry.get(tool_name) if isinstance(tool_registry, dict) else None
+        if not isinstance(tool_info, dict):
+            raise ValueError("pending tool is no longer registered")
+        effect = str(tool_info.get("effect") or "unknown")
+        if effect != str(pending.get("effect") or "unknown"):
+            raise ValueError("registered tool effect changed while pending")
+        schema_version = str(tool_info.get("schema_version") or "1")
+        if schema_version != str(pending.get("tool_schema_version") or "1"):
+            raise ValueError("registered tool schema changed while pending")
+        arguments = pending.get("arguments")
+        if arguments is None:
+            arguments = {"description": pending.get("task", "")}
+        fingerprint = pending.get("arguments_fingerprint")
+        if fingerprint and self._canonical_fingerprint(arguments) != fingerprint:
+            raise ValueError("pending arguments fingerprint mismatch")
+        saved_operation = pending.get("operation")
+        if saved_operation is not None:
+            builder = getattr(agent, "_build_operation", None)
+            if not callable(builder):
+                raise ValueError("pending operation cannot be verified by the registered tool")
+            if builder(tool_name, arguments) != saved_operation:
+                raise ValueError("pending operation does not match registered tool definition")
 
     def _validate_operation_pending(self, pending: Dict[str, Any]) -> None:
         arguments = pending.get("arguments")
