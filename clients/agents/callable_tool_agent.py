@@ -1,0 +1,202 @@
+import asyncio
+import os
+import time
+from typing import Any, Dict, Optional
+
+from clients.agents.agent_base import AgentResult, AgentStatus, BaseAgent
+from clients.agents.operation_fingerprint import arguments_fingerprint
+from clients.agents.tool_registry import CallableToolRegistry
+from schemas.evolution_trace import ToolCallTrace
+from schemas.permission import PermissionNames
+
+
+class CallableToolAgent(BaseAgent):
+    def __init__(self, llm_model=None, name: str = None):
+        super().__init__(llm_model, name)
+        self.tools = CallableToolRegistry()
+        self.permission_manager = None
+
+    def register_tool(
+        self,
+        tool_name: str,
+        tool_callable,
+        permission_name: str = None,
+        safety_level: str = None,
+        effect: str = "unknown",
+        transport: str = "callable",
+        provider: str = "",
+        operation_builder=None,
+        schema_version: str = "1",
+    ):
+        self.tools.register(
+            tool_name,
+            {
+                "callable": tool_callable,
+                "permission": permission_name or PermissionNames.from_tool_name(tool_name),
+                "safety_level": str(safety_level).upper() if safety_level else None,
+                "effect": effect,
+                "transport": transport,
+                "provider": provider,
+                "operation_builder": operation_builder,
+                "schema_version": schema_version,
+            },
+        )
+
+    def get_available_tools(self) -> list:
+        return list(self.tools.keys())
+
+    async def execute_approved(self, tool_name: str, task: str, context: Dict[str, Any]) -> AgentResult:
+        return await self.execute(
+            {"tool_name": tool_name, "description": task, "arguments": context.get("tool_arguments") or {}},
+            context,
+        )
+
+    async def execute(
+        self,
+        input_data: Any,
+        context: Dict[str, Any],
+        private_context: Optional[Dict[str, Any]] = None,
+        stream_callback=None,
+    ) -> AgentResult:
+        task = input_data if isinstance(input_data, dict) else {}
+        name = task.get("tool_name", "")
+        desc = task.get("description", "")
+        if not name:
+            return AgentResult(AgentStatus.FAILURE, None, "No tool name specified")
+        if name not in self.tools:
+            return self._handle_missing_tool(name, desc, context, task)
+        self._apply_tool_arguments(task, context, desc)
+        permission_error = self._check_permissions(name, desc, context)
+        if permission_error:
+            return permission_error
+        return await self._invoke_tool(name, desc, context)
+
+    def _handle_missing_tool(self, name, desc, context, task=None) -> AgentResult:
+        return AgentResult(AgentStatus.FAILURE, None, f"Unknown callable tool: {name}")
+
+    @staticmethod
+    def _apply_tool_arguments(task: Dict[str, Any], context: Dict[str, Any], desc: str) -> None:
+        arguments = task.get("arguments")
+        if isinstance(arguments, dict):
+            context["tool_arguments"] = arguments
+            return
+        context.setdefault("tool_arguments", {"description": desc})
+
+    def _check_permissions(self, name, desc, context) -> Optional[AgentResult]:
+        tool = self.tools[name]
+        effect = str(tool.get("effect") or "unknown")
+        is_write = effect in {"idempotent_write", "non_idempotent_write"}
+        if not self.permission_manager:
+            if is_write or effect == "unknown":
+                return AgentResult(AgentStatus.FAILURE, None, "PermissionManager is required for write or unclassified tools")
+            return None
+
+        permission_name = tool["permission"]
+        result = self.permission_manager.check_permission(permission_name, {"tool": name, "task": desc})
+        if not result["allowed"]:
+            return AgentResult(AgentStatus.FAILURE, None, f"Denied: {result['reason']}")
+
+        approval_id = str(context.get("_active_operation_approval") or "")
+        if approval_id:
+            approvals = context.get("operation_approvals") or {}
+            approval = approvals.get(approval_id)
+            arguments = context.get("tool_arguments") or {}
+            valid = bool(
+                approval
+                and approval.get("run_id") == context.get("run_id", "")
+                and approval.get("session_id") == context.get("session_id", "")
+                and approval.get("pending_id") == approval_id
+                and approval.get("tool") == name
+                and approval.get("arguments_fingerprint") == arguments_fingerprint(arguments)
+                and approval.get("consumed_at") is None
+                and float(approval.get("issued_at") or 0) <= time.time()
+                and float(approval.get("expires_at") or 0) > time.time()
+            )
+            if not valid:
+                return AgentResult(AgentStatus.FAILURE, None, "Operation approval is invalid, expired, or already consumed")
+            approval["consumed_at"] = time.time()
+            context.pop("_active_operation_approval", None)
+            return None
+        if result["needs_human"]:
+            return self._human_required(name, desc, context, result)
+        return None
+
+    def _build_operation(self, name: str, arguments: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+        tool = self.tools[name]
+        builder = tool.get("operation_builder")
+        if not callable(builder):
+            if tool.get("transport") == "mcp":
+                return {
+                    "effect": tool.get("effect", "unknown"),
+                    "tool_schema_version": tool.get("schema_version", "1"),
+                    "arguments_fingerprint": arguments_fingerprint(arguments),
+                }
+            return None
+        operation = builder(arguments)
+        if not isinstance(operation, dict):
+            raise ValueError("operation builder must return an object")
+        operation = dict(operation)
+        operation["effect"] = tool.get("effect", "unknown")
+        operation["tool_schema_version"] = tool.get("schema_version", "1")
+        operation["arguments_fingerprint"] = arguments_fingerprint(arguments)
+        return operation
+
+    def _human_required(self, name, desc, context, result) -> AgentResult:
+        arguments = context.get("tool_arguments")
+        if arguments is None:
+            arguments = {"description": desc}
+        tool = self.tools[name]
+        operation = self._build_operation(name, arguments)
+        payload = {
+            "kind": "tool_approval",
+            "action": "tool_approval",
+            "tool": name,
+            "task": desc,
+            "arguments": arguments,
+            "safety": result["safety_level"],
+            "effect": tool.get("effect", "unknown"),
+            "arguments_fingerprint": arguments_fingerprint(arguments),
+            "tool_schema_version": tool.get("schema_version", "1"),
+        }
+        if operation:
+            payload["operation"] = operation
+        return AgentResult(
+            AgentStatus.NEEDS_HUMAN,
+            payload,
+            message="Approval required",
+            next_agent="planning",
+        )
+
+    async def _invoke_tool(self, name, desc, context) -> AgentResult:
+        tool = self.tools[name]
+        started = time.time()
+        try:
+            observation = await self._call_tool_callable(tool["callable"], name, desc, context)
+            latency = (time.time() - started) * 1000
+            arguments = context.get("tool_arguments") or {}
+            trace = ToolCallTrace(tool_name=name, arguments=arguments, raw_observation=observation, latency_ms=latency)
+            transport = str(tool.get("transport") or "callable")
+            context["last_agent_type"] = transport
+            context.setdefault("skills_used", []).append(f"{transport}:{name}")
+            return AgentResult(AgentStatus.SUCCESS, observation, f"Tool {name} executed", next_agent="verification", tool_calls=[trace])
+        except Exception as error:
+            return AgentResult(AgentStatus.FAILURE, None, f"Execution error: {error}")
+
+    async def _call_tool_callable(self, callable_obj, name, desc, context) -> Any:
+        query = context.get("original_query", "")
+        if asyncio.iscoroutinefunction(callable_obj):
+            return await callable_obj(query=query, task=desc, context=context)
+        return await asyncio.to_thread(callable_obj, query=query, task=desc, context=context)
+
+    def _open_auth_flow(self, flow: Dict[str, Any], scopes: list) -> Dict[str, Any]:
+        url = str(flow.get("authorize_url") or "")
+        if url and self._should_open_browser():
+            import webbrowser
+
+            webbrowser.open(url)
+        return {"authorize_url": url, "state": flow.get("state", ""), "scopes": scopes}
+
+    @staticmethod
+    def _should_open_browser() -> bool:
+        value = os.getenv("LLP_AUTH_OPEN_BROWSER", "false").strip().lower()
+        return value in {"1", "true", "yes", "on"}
