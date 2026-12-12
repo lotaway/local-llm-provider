@@ -252,7 +252,7 @@ Figma 用户账号 OAuth 与 REST API 调用尚未开始，具体任务见文末
    - 评论 POST 等非幂等操作在执行结果不确定时不得自动重放；必须先确认服务端是否已创建，或要求用户明确决定是否再次提交。
 
 6. **状态、刷新、撤销**
-   - `/auth/figma/status` 继续返回 `connected`、`expired`、`missing`。只允许返回 provider、status、token_type、scope/scopes、expires_at、`user_id_string` 等明确列入白名单的非敏感字段；禁止原样返回 credential record。
+   - `/auth/figma/status` 继续返回 `connected`、`expired`、`missing`。只允许返回 provider、status、token_type、`scope`、expires_at、`user_id_string` 等明确列入白名单的非敏感字段；禁止原样返回 credential record。
    - `/auth/figma/refresh` 走 Figma 独立 refresh endpoint，并按新旧 Token 合并规则保存。
    - `/auth/figma/revoke` 只删除本地凭证，不请求远端 revoke endpoint。
    - 审计继续覆盖 auth required、authorization started、authorization completed、operation approval required/decided、replay succeeded、replay failed；不得记录 token、secret 或完整敏感请求体。
@@ -275,7 +275,7 @@ Figma 用户账号 OAuth 与 REST API 调用尚未开始，具体任务见文末
 #### 授权路由契约
 
 - [ ] `/auth/{provider}/device` 与 `/auth/{provider}/installation` 根据 Provider 能力统一处理；Figma 对两者返回 HTTP 400，错误体固定为 `{"error":{"code":"unsupported_auth_flow","provider":"figma","flow":"device|installation"}}`。不得增加仅针对 Figma 的分散路由分支。
-- [ ] authorize 的 `redirect_uri` 使用 `FIGMA_REDIRECT_URI` 配置默认值；路由在请求未提供该参数时注入配置值，保留现有显式传入 `redirect_uri` 的调用兼容性。调用方显式传入时仍必须与 OAuth app 已登记 URI 完全匹配；配置缺失且请求也未提供时返回稳定配置错误，不得猜测默认地址。
+- [ ] authorize 的 `redirect_uri` 使用 `FIGMA_REDIRECT_URI` 配置默认值；路由在请求未提供该参数时，依次使用环境变量和代码中声明的本地默认值 `http://localhost:8434/auth/figma/callback`，保留现有显式传入 `redirect_uri` 的调用兼容性。调用方显式传入时仍必须与 OAuth app 已登记 URI 完全匹配；环境变量和代码默认值均不可用时返回稳定配置错误，不得猜测地址。
 - [ ] callback 在同步请求中校验 state 后立即 exchange code；不排队、不延迟、不二次跳转后换码。Token Endpoint 返回 code expired / invalid grant 时映射为稳定错误码，不保存凭证。
 - [ ] `AuthHeaders.token_info()` 与 `/auth/{provider}/status` 使用同一字段白名单，只返回 provider、status、token_type、`scope`、expires_at、`user_id_string` 等非敏感字段；`scope` 是唯一规范字段名，`user_id_string` 必须从 Token/credential record 正确保留。禁止返回 `scopes` 别名、access_token、refresh_token、client_secret、oauth_metadata 和原始 credential record。
 - [ ] 将 Token Endpoint / Refresh Endpoint 的 HTTP 错误归一化为稳定的 OAuth 错误，避免未捕获的 HTTPStatusError 变成 500。
