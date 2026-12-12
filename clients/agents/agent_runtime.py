@@ -39,6 +39,7 @@ class AgentRuntime:
         self.evolution_dispatcher = evolution_dispatcher
         self.trace_collector = None
         self.human_callback = None
+        self._persist_callback = None
 
         if self.session_id and self.context_storage:
             self._load_saved_state()
