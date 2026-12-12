@@ -18,6 +18,30 @@ class MCPTaskAgent(CallableToolAgent):
     def __init__(self, llm_model, name: str = None):
         super().__init__(llm_model, name)
 
+    def register_tool(
+        self,
+        tool_name: str,
+        tool_callable,
+        permission_name: str = None,
+        safety_level: str = None,
+        effect: str = "unknown",
+        transport: str = "mcp",
+        provider: str = "",
+        operation_builder=None,
+        schema_version: str = "1",
+    ):
+        return super().register_tool(
+            tool_name,
+            tool_callable,
+            permission_name,
+            safety_level,
+            effect,
+            transport,
+            provider,
+            operation_builder,
+            schema_version,
+        )
+
     async def execute(
         self,
         input_data: Any,
