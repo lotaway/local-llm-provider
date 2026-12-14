@@ -87,9 +87,15 @@ Install Vscode Continue Plugin and connect to the server.
 
 ### Install Requirements
 
+Install the PyTorch build for your host first (see HARDWARE.md), then use the
+guarded installer so pip cannot replace it with the default PyPI wheel:
+
 ```bash
-uv pip install -e .
+bash scripts/install.sh
 ```
+
+Plain `pip install -e .` (or `uv pip install -e .`) skips the pin and may
+silently replace a ROCm/CUDA `torch` build with the PyPI default.
 
 ### StyleTTS2 Voice Engine
 
@@ -503,7 +509,9 @@ pip replace a host-specific ROCm/CUDA wheel with the default PyPI build.
    `python scripts/check_torch_build.py --constraints /tmp/torch-constraints.txt`
 3. Install through the guarded entry point:
    `bash scripts/install.sh` or `EXTRAS=tts,quantization bash scripts/install.sh`
-   (`pip install -c /tmp/torch-constraints.txt -e ".[...]"` under the hood).
+   (writes a temp constraints file, runs
+   `pip install -c <tmp> -e ".[...]"`, then re-verifies the pinned versions
+   with `check_torch_build.py --expect <tmp>`).
 
 `scripts/setup_styletts2.sh` uses the same constraints generator, so TTS extras
 cannot silently upgrade torch either. CI applies the same constraint file.

@@ -52,9 +52,29 @@ def write_constraints(path: Path, versions: Dict[str, str]) -> None:
     path.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
+def read_constraints(path: Path) -> Dict[str, str]:
+    """Parse the ``name==version`` pins produced by :func:`write_constraints`."""
+    pins: Dict[str, str] = {}
+    for raw_line in path.read_text(encoding="utf-8").splitlines():
+        line = raw_line.strip()
+        if not line or line.startswith("#"):
+            continue
+        name, separator, version = line.partition("==")
+        if not separator or not name.strip() or not version.strip():
+            raise ValueError(f"unsupported constraint line: {raw_line!r}")
+        pins[name.strip()] = version.strip()
+    return pins
+
+
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Verify host PyTorch build and emit pip constraints")
     parser.add_argument("--constraints", type=Path, default=None)
+    parser.add_argument(
+        "--expect",
+        type=Path,
+        default=None,
+        help="fail if the installed builds no longer match this constraints file",
+    )
     parser.add_argument("--require-accelerator", action="store_true")
     return parser.parse_args()
 
@@ -65,11 +85,33 @@ def main() -> int:
     if "torch" not in versions:
         emit(f"[torch] torch is missing; install the host build first: {ROCM_HINT} or {PYTORCH_HINT}", True)
         return 1
-    report = build_report()
+    try:
+        report = build_report()
+    except Exception as error:  # noqa: BLE001 - surface a readable diagnostic instead of a traceback
+        emit(f"[torch] torch is installed but cannot be imported: {error}", True)
+        emit(f"[torch] reinstall the host build: {ROCM_HINT} or {PYTORCH_HINT}", True)
+        return 1
     if args.require_accelerator and report["accelerator"] == "cpu":
         emit("[torch] CPU build detected but an accelerator build is required", True)
         return 1
-    emit(f"[torch] {report['version']} ({report['accelerator']}) pinned: {versions}")
+    emit(f"[torch] {report['version']} ({report['accelerator']}) installed: {versions}")
+    if args.expect is not None:
+        try:
+            expected = read_constraints(args.expect)
+        except (OSError, ValueError) as error:
+            emit(f"[torch] cannot read constraints {args.expect}: {error}", True)
+            return 1
+        changed = [
+            (name, wanted, versions.get(name))
+            for name, wanted in sorted(expected.items())
+            if versions.get(name) != wanted
+        ]
+        if changed:
+            for name, wanted, found in changed:
+                emit(f"[torch] {name} mismatch: expected {wanted}, found {found or 'missing'}", True)
+            emit(f"[torch] reinstall the host build: {ROCM_HINT} or {PYTORCH_HINT}", True)
+            return 1
+        emit(f"[torch] installed builds match {args.expect}")
     if args.constraints:
         write_constraints(args.constraints, versions)
         emit(f"[torch] constraints written to {args.constraints}")
