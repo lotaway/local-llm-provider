@@ -128,7 +128,7 @@
 
 ### S4. 摘要、上下文压缩与长期记忆/RAG
 
-- [ ] **AGCTX-030** 设计 Session Summary 生命周期
+- [x] **AGCTX-030** 设计 Session Summary 生命周期 (`tests/test_session_summary_domain.py`)
   - 定义摘要生成触发条件，例如 token 预算接近阈值、消息数量/长度达到阈值或显式归档。
   - 摘要必须记录覆盖的 sequence 范围、源 message_id、模型/提示词版本、生成时间和摘要版本。
   - 摘要更新采用新版本替换引用，不覆盖原始 Conversation。
