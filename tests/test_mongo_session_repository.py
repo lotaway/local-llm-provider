@@ -33,6 +33,15 @@ def test_create_persists_owner_and_lifecycle_fields():
     assert record["status"] == "active"
 
 
+
+def test_create_recovers_duplicate_deterministic_session_id():
+    repository, collection = build_repository()
+    session = build_session()
+    collection.insert_one.side_effect = DuplicateKeyError("already created")
+    collection.find_one.return_value = repository._to_record(session)
+
+    assert repository.create(session) == session
+
 def test_get_filters_by_session_and_owner():
     repository, collection = build_repository()
     session = build_session()
