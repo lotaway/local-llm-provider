@@ -100,10 +100,15 @@ class AgentRunManager(AgentRunAcceptanceMixin, AgentRunStoreMixin, AgentRunConve
         from application.conversation.token_counter import ModelTokenCounter
         from bootstrap.container import get_container
 
+        container = get_container()
+        message_service = container.conversation_message_service()
+        try:
+            summary_service = container.conversation_summary_service()
+        except Exception:
+            logger.exception("Session Summary service initialization failed")
+            summary_service = None
         return ConversationSessionContextService(
-            get_container().conversation_message_service(),
-            ModelTokenCounter(model),
-            get_container().conversation_summary_service(),
+            message_service, ModelTokenCounter(model), summary_service
         )
 
     def _bind_runtime_persistence(self, runtime: AgentRuntime) -> None:
