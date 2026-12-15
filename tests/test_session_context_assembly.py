@@ -72,7 +72,7 @@ def test_context_assembly_keeps_newest_complete_messages_within_budget():
 
     result = service.assemble(
         "session-1", "run-4", "owner-1", "input",
-        {"context_window_tokens": 70, "reserved_tokens": 10},
+        {"context_window_tokens": 60, "reserved_tokens": 10},
     )
 
     assert [item["message_id"] for item in result["conversation_history"]] == ["m3"]
