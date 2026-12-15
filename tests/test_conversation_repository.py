@@ -155,3 +155,20 @@ def test_sequence_initialization_retries_after_concurrent_counter_creation():
     assert counter.find_one_and_update.call_count == 2
     assert counter.find_one_and_update.call_args_list[0].kwargs["upsert"] is True
     assert counter.find_one_and_update.call_args_list[1].kwargs["upsert"] is False
+
+
+
+def test_list_messages_returns_page_cursor_and_has_more():
+    repository, collections = build_repository()
+    records = [
+        build_conversation_message_record(build_message(1)),
+        build_conversation_message_record(build_message(2)),
+        build_conversation_message_record(build_message(3)),
+    ]
+    collections["conversation_messages"].find.return_value.sort.return_value.limit.return_value = records
+
+    page = repository.list_messages("session-1", "owner-1", None, None, 2, "user")
+
+    assert [message.sequence for message in page.messages] == [1, 2]
+    assert page.has_more is True
+    assert page.next_sequence == 2
