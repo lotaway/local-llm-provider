@@ -554,3 +554,15 @@ A Run may append one user-visible assistant message only after its runtime reach
 7. A failed message append does not roll back an already completed Run. The missing `final_message_id` allows later retrieval/retry to append with the same idempotency key.
 8. The Run Store persists `final_message_id` alongside its runtime snapshot. A restored completed Run can retry the idempotent append when it is read.
 9. The Run's final message is a derived user-visible record. Agent intermediate outputs, tool traces and private reasoning remain outside the ordinary Conversation timeline.
+
+## 17. AgentRuntime Initialization and Resource Lifecycle
+
+1. Every accepted Run owns a new `AgentRuntime` and a new `RuntimeState`. A Runtime must not load a previous Session's complete RuntimeState during construction.
+2. `RuntimeFactory` creates the runtime environment, registers Agents, loads current Skill/MCP capabilities, and then calls `initialize()`. Agent registration is rejected after initialization.
+3. Run acceptance calls `initialize_run()` with the authorized Session ID, generated Run ID, current user input, start Agent and validated runtime context before registering the Run or starting execution.
+4. `SessionContextService` is an injected application port. It assembles Session context for that Run; its output is validated as a dictionary and merged only into the new Run's state. RuntimeFactory-owned capabilities remain separate from Session context assembly.
+5. `execute()` starts only after Run initialization. It does not reset RuntimeState or restore prior state. Direct callers retain a compatibility path that initializes a new Run once before execution.
+6. A Runtime cannot accept Agent registration after initialization, cannot execute after close, and rejects a second execution input that differs from its prepared input.
+7. RuntimeFactory initialization is transactional. If Agent registration or capability setup fails, the partially built Runtime is closed and its MCP registry is stopped before the error is propagated.
+8. Terminal Run cleanup delegates to `AgentRuntime.close()`. MCP transports and child processes are stopped once; repeated close calls are safe.
+9. The legacy ContextStorage load path is no longer used to hydrate a new Runtime. Run Store snapshots remain the authoritative mechanism for restoring resumable `waiting_human` and `waiting_client` Runs.
