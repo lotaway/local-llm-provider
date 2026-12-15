@@ -80,9 +80,20 @@ class AgentRunManager(AgentRunAcceptanceMixin, AgentRunStoreMixin, AgentRunConve
         storage = self._context_storage()
         runtime = RuntimeFactory.create_with_all_agents(
             model, rag_instance=rag, session_id=session_id, context_storage=storage,
-            session_context_service=self.session_context_service,
+            session_context_service=self._session_context_service(model),
         )
         return runtime
+
+    def _session_context_service(self, model):
+        if self.session_context_service is not None:
+            return self.session_context_service
+        from application.conversation.session_context import ConversationSessionContextService
+        from application.conversation.token_counter import ModelTokenCounter
+        from bootstrap.container import get_container
+
+        return ConversationSessionContextService(
+            get_container().conversation_message_service(), ModelTokenCounter(model)
+        )
 
     def _bind_runtime_persistence(self, runtime: AgentRuntime) -> None:
         if self.store_enabled:
@@ -154,6 +165,7 @@ class AgentRunManager(AgentRunAcceptanceMixin, AgentRunStoreMixin, AgentRunConve
 
     def _prepared_context(self, req: RunRequest, client_id: str, client_identity: Optional[Dict[str, Any]]) -> Dict[str, Any]:
         context = dict(req.context or {})
+        context["owner_id"] = client_id
         context.pop("client_capabilities", None)
         requested_caps = [str(c) for c in (req.client_capabilities or [])]
         context["client_capabilities"] = self._effective_client_capabilities(client_id, client_identity, requested_caps)
