@@ -60,9 +60,9 @@ class StubRunManager:
         return {"run_id": run_id, "session_id": self.session_id}
 
 
-def build_message():
+def build_message(session_id):
     return ConversationMessage(
-        message_id="message-1", session_id="session-1", owner_id="client-a",
+        message_id="message-1", session_id=session_id, owner_id="client-a",
         sequence=1, role=ConversationMessageRole.ASSISTANT, content="hello",
         content_type=ConversationMessageContentType.TEXT,
         visibility=ConversationMessageVisibility.USER,
@@ -78,7 +78,7 @@ def build_client(monkeypatch):
     session = session_service.create("client-a", "client")
     message_repository = Mock(spec=ConversationMessageRepository)
     message_repository.list_messages.return_value = ConversationMessagePage(
-        (build_message(),), True, 1
+        (build_message(session.session_id),), True, 1
     )
     message_service = ConversationMessageService(message_repository)
     monkeypatch.setattr(session_routes, "_session_service", lambda: session_service)
