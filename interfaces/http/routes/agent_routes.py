@@ -26,7 +26,7 @@ router.include_router(session_router)
 
 class ContextPolicyRequest(BaseModel):
     mode: Literal["continue", "current_only", "window"] = "continue"
-    history_limit: int = Field(default=100, ge=1, le=100)
+    history_limit: int = Field(default=100, ge=1, le=100, strict=True)
 
     class Config:
         extra = "forbid"
