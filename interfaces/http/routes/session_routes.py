@@ -1,4 +1,4 @@
-from typing import Any, Dict, Optional
+from typing import Any, Dict, Literal, Optional
 
 from fastapi import APIRouter, HTTPException, Request
 
@@ -97,6 +97,89 @@ async def get_session(session_id: str, request: Request):
     if session.status is SessionStatus.DELETED:
         raise HTTPException(status_code=410, detail="Session is deleted")
     return _session_payload(session)
+
+
+
+def _message_service():
+    from bootstrap.container import get_container
+
+    return get_container().conversation_message_service()
+
+
+def _readable_session(session_id: str, owner_id: str):
+    try:
+        session = _session_service().get(session_id, owner_id)
+    except SessionNotFound as error:
+        raise HTTPException(status_code=404, detail="Session not found") from error
+    except ValueError as error:
+        raise HTTPException(status_code=400, detail=str(error)) from error
+    if session.status is SessionStatus.DELETED:
+        raise HTTPException(status_code=410, detail="Session is deleted")
+    return session
+
+
+def _validate_run_scope(run_id: str, session_id: str, owner_id: str) -> None:
+    from interfaces.http.routes.agent_routes import get_manager
+
+    try:
+        run = get_manager().get_run(run_id, client_id=owner_id)
+    except HTTPException as error:
+        if error.status_code in {403, 404}:
+            raise HTTPException(status_code=404, detail="Run not found") from error
+        raise
+    if run.get("session_id") != session_id:
+        raise HTTPException(status_code=404, detail="Run not found")
+
+
+def _validate_run_filter(run_id: str | None) -> None:
+    if run_id is not None and (
+        not isinstance(run_id, str) or not run_id.strip() or run_id != run_id.strip()
+    ):
+        raise HTTPException(status_code=400, detail="run_id must be a trimmed non-empty string")
+
+
+def _message_payload(message) -> Dict[str, Any]:
+    return {
+        "message_id": message.message_id,
+        "session_id": message.session_id,
+        "sequence": message.sequence,
+        "run_id": message.run_id,
+        "role": message.role.value,
+        "content": message.content,
+        "content_type": message.content_type.value,
+        "created_at": message.created_at.isoformat(),
+    }
+
+@router.get("/{session_id}/messages")
+async def list_session_messages(
+    session_id: str,
+    request: Request,
+    cursor: Optional[int] = None,
+    direction: Literal["asc", "desc"] = "asc",
+    limit: int = 50,
+    run_id: Optional[str] = None,
+):
+    owner_id, _ = _session_owner(request)
+    _readable_session(session_id, owner_id)
+    _validate_run_filter(run_id)
+    if run_id is not None:
+        _validate_run_scope(run_id, session_id, owner_id)
+    after_sequence = cursor if direction == "asc" else None
+    before_sequence = cursor if direction == "desc" else None
+    try:
+        page = _message_service().list_messages(
+            session_id, owner_id, after_sequence, before_sequence,
+            limit, "user", direction, run_id,
+        )
+    except ValueError as error:
+        raise HTTPException(status_code=400, detail=str(error)) from error
+    return {
+        "items": [_message_payload(message) for message in page.messages],
+        "has_more": page.has_more,
+        "next_cursor": page.next_sequence,
+        "direction": direction,
+        "limit": limit,
+    }
 
 
 @router.post("/{session_id}/archive")
