@@ -55,12 +55,9 @@ class AgentRunAcceptanceMixin:
         query = req.query if req.query is not None else (req.messages or "")
         context = self._prepared_context(req, client_id, client_identity)
         context.update({"run_id": run_id, "session_id": session_id})
-        runtime = self.create_runtime(session_id)
-        try:
-            self._initialize_runtime(runtime, run_id, query, req.start_agent, context)
-        except Exception:
-            self._cleanup_runtime_mcp({"runtime": runtime})
-            raise
+        runtime = self._create_initialized_runtime(
+            session_id, run_id, query, req.start_agent, context
+        )
         record = self._record(run_id, session_id, runtime, runtime.get_state(), client_id=client_id)
         previous_run_id = self.session_latest.get(session_id)
         self._register_run_record(record, req, session_id)
@@ -70,6 +67,18 @@ class AgentRunAcceptanceMixin:
             self._rollback_run_acceptance(run_id, session_id, previous_run_id, record)
             raise
         return record, query, context
+
+    def _create_initialized_runtime(
+        self, session_id: str, run_id: str, query: Any, start_agent: str,
+        context: Dict[str, Any],
+    ) -> Any:
+        runtime = self.create_runtime(session_id)
+        try:
+            self._initialize_runtime(runtime, run_id, query, start_agent, context)
+        except Exception:
+            self._cleanup_runtime_mcp({"runtime": runtime})
+            raise
+        return runtime
 
     def _initialize_runtime(
         self, runtime: Any, run_id: str, query: Any, start_agent: str,
