@@ -57,7 +57,8 @@ class StubRunManager:
     def get_run(self, run_id, client_id):
         if run_id == "foreign-run":
             raise HTTPException(status_code=403, detail="Run does not belong to client")
-        return {"run_id": run_id, "session_id": self.session_id}
+        session_id = "another-session" if run_id == "cross-session-run" else self.session_id
+        return {"run_id": run_id, "session_id": session_id}
 
 
 def build_message(session_id):
@@ -138,9 +139,14 @@ def test_history_rejects_foreign_session_and_run(monkeypatch):
         f"/v1/agents/sessions/{session.session_id}/messages",
         params={"run_id": "foreign-run"},
     )
+    cross_session_run = client.get(
+        f"/v1/agents/sessions/{session.session_id}/messages",
+        params={"run_id": "cross-session-run"},
+    )
 
     assert foreign_session.status_code == 404
     assert foreign_run.status_code == 404
+    assert cross_session_run.status_code == 404
     repository.list_messages.assert_not_called()
 
 
