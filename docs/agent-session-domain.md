@@ -526,3 +526,14 @@ Rules:
 - The public projection includes only message ID, Session ID, sequence, Run ID, role, content, content type and creation time. It omits owner identity, idempotency keys, metadata, visibility, RuntimeState and internal context.
 - Public `tool` messages must contain sanitized result summaries only. Public `system_event` messages use JSON content with `event_type` and `summary`, and may include a safe `tool_name` or `status`; raw tool arguments, raw internal results, credentials, MCP registry data and model reasoning are prohibited.
 - Tool or Agent execution details that do not satisfy the public event contract must use `visibility=internal` or `visibility=audit`. The public history endpoint never accepts a visibility override. `GET /v1/agents/sessions/{session_id}/messages/debug` is restricted to the admin role and accepts only `visibility=internal` or `visibility=audit`; it remains owner-scoped and returns the same field projection without exposing metadata or RuntimeState.
+
+## 16. Run Input and Conversation Acceptance
+
+- Authenticated `POST /v1/agents/runs` requires a trimmed `Idempotency-Key` supplied in the request body or header. If both are supplied they must match; keys are limited to 128 characters.
+- When `session_id` is omitted, the server derives a stable Session ID from the authenticated owner and idempotency key. Retries of the same request therefore resolve to the same Session. An explicit Session ID is resolved with the authenticated owner and must be active.
+- The user message is extracted from `query`, or otherwise from the last `role=user` item in `messages`. Structured content is stored as JSON content; empty input and requests without a user message are rejected.
+- The Run manager validates ownership, active-Run conflicts and client capabilities, then constructs the Runtime. Only after those checks succeed does the acceptance hook append the user message with the accepted Run ID. The Run record is registered and execution starts after the append succeeds.
+- A per-Session acceptance lock serializes concurrent Run creation within one process. An active Run conflict occurs before the message append, so a rejected request does not leave an orphan user message.
+- Reusing an idempotency key with the same user payload returns the existing Run and does not create another message or Run. Reusing it with a different payload returns 409. The generated Run ID is an association, not part of the client payload comparison.
+- The idempotency key is scoped to a Session. When the caller omits `session_id`, the deterministic Session ID makes the key stable across retries.
+- The user message is persisted before foreground or background execution. Assistant output persistence and reconciliation with Run completion are handled by the subsequent Run-output integration task.
