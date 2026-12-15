@@ -18,8 +18,8 @@ class RecordingContextService:
     def __init__(self):
         self.calls = []
 
-    def assemble(self, session_id, run_id, current_input, runtime_policy):
-        self.calls.append((session_id, run_id, current_input, runtime_policy))
+    def assemble(self, session_id, run_id, owner_id, current_input, runtime_policy):
+        self.calls.append((session_id, run_id, owner_id, current_input, runtime_policy))
         return {"assembled_context": True}
 
 
@@ -64,7 +64,7 @@ def test_runtime_assembles_session_context_before_agent_execution():
     runtime.initialize()
     runtime.initialize_run("run-a", "hello", "qa", {"runtime_policy": {"history": "recent"}})
 
-    assert service.calls == [("session-a", "run-a", "hello", {"history": "recent"})]
+    assert service.calls == [("session-a", "run-a", "", "hello", {"history": "recent"})]
     state = asyncio.run(runtime.execute("hello", start_agent="qa"))
 
     assert state.context["assembled_context"] is True
