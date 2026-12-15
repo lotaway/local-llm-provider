@@ -159,3 +159,41 @@ def test_current_input_uses_last_user_message_from_chat_payload():
     ])
 
     assert result == {"role": "user", "content": "new request"}
+
+
+
+def test_context_snapshot_records_fixed_read_version_and_token_breakdown():
+    service, repository = build_service([
+        message("m1", 1, "user", "previous"),
+        message("m2", 2, "assistant", "answer"),
+    ])
+
+    result = service.assemble(
+        "session-1", "run-3", "owner-1", "current",
+        {"context_window_tokens": 100, "reserved_tokens": 10},
+    )
+
+    metadata = result["context_snapshot"]
+    assert metadata["conversation_version"] == 2
+    assert metadata["consistency_strategy"] == "fixed_read"
+    assert metadata["assembly_duration_ms"] >= 0
+    assert metadata["token_breakdown"] == {
+        "input": 8,
+        "history": 16,
+        "summary": 0,
+        "memory": 0,
+    }
+    assert repository.scope == ("session-1", "owner-1", 100)
+
+
+def test_context_snapshot_token_breakdown_is_immutable():
+    snapshot = ContextSnapshot(
+        session_id="session-1", run_id="run-1", conversation_version=1,
+        generated_at=datetime.now(timezone.utc), policy_version="v1",
+        context_window_tokens=100, input_tokens=2, history_tokens=3,
+        conversation_history=(), source_message_ids=(),
+        token_breakdown={"input": 2, "history": 3},
+    )
+
+    with pytest.raises(TypeError):
+        snapshot.token_breakdown["input"] = 4
