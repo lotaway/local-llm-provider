@@ -97,7 +97,7 @@
   - RuntimeFactory 负责创建运行环境、注册 Agent、装配 Skill/MCP 能力；SessionContextService 负责提供会话上下文，两者通过明确接口组合。
   - 明确构造阶段、初始化阶段和 execute 阶段的调用顺序，禁止 Agent 在上下文未装配完成时启动。
   - 为初始化失败提供资源清理和状态回滚，避免遗留 MCP 连接、后台任务或半初始化 Runtime。
-- [ ] **AGCTX-021** 实现 Session Context Assembly Service
+- [x] **AGCTX-021** 实现 Session Context Assembly Service (`tests/test_session_context_assembly.py`, `tests/test_runtime_initialization.py`)
   - 输入：经过授权的 session_id、run_id、当前用户输入、模型上下文窗口和运行策略。
   - 输出：不可变或受控修改的 ContextSnapshot，包含最近对话窗口、有效摘要、相关记忆引用和上下文元数据。
   - 明确消息窗口的 token 预算；使用实际 tokenizer 或项目统一 token 估算器，不使用固定字符数替代 token 预算。
