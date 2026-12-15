@@ -135,10 +135,14 @@ class ConversationSessionContextService:
         mode = policy.get("mode", "continue")
         if mode not in {"continue", "current_only", "window"}:
             raise ValueError("context policy mode is invalid")
+        if mode == "current_only":
+            return 0
+        if mode == "continue":
+            return 100
         limit = policy.get("history_limit", 100)
         if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 100:
             raise ValueError("history_limit must be between 1 and 100")
-        return 0 if mode == "current_only" else 100 if mode == "continue" else limit
+        return limit
 
     @staticmethod
     def _truncation_reason(messages, run_id, history_limit, token_truncated):
