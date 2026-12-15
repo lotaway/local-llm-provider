@@ -24,6 +24,14 @@ router = APIRouter(prefix="/v1/agents", tags=["agents"])
 router.include_router(session_router)
 
 
+class ContextPolicyRequest(BaseModel):
+    mode: Literal["continue", "current_only", "window"] = "continue"
+    history_limit: int = Field(default=100, ge=1, le=100)
+
+    class Config:
+        extra = "forbid"
+
+
 class RunRequest(BaseModel):
     query: Any = None
     messages: Optional[list] = None
@@ -33,6 +41,7 @@ class RunRequest(BaseModel):
     start_agent: str = "qa"
     context: Dict[str, Any] = Field(default_factory=dict)
     client_capabilities: list[str] = Field(default_factory=list)
+    context_policy: ContextPolicyRequest = Field(default_factory=ContextPolicyRequest)
     background: bool = True
 
 
@@ -166,11 +175,22 @@ class AgentRunManager(AgentRunAcceptanceMixin, AgentRunStoreMixin, AgentRunConve
     def _prepared_context(self, req: RunRequest, client_id: str, client_identity: Optional[Dict[str, Any]]) -> Dict[str, Any]:
         context = dict(req.context or {})
         context["owner_id"] = client_id
-        context["runtime_policy"] = {"policy_version": "session-context-v1"}
+        context["runtime_policy"] = self._resolve_context_policy(req.context_policy)
         context.pop("client_capabilities", None)
         requested_caps = [str(c) for c in (req.client_capabilities or [])]
         context["client_capabilities"] = self._effective_client_capabilities(client_id, client_identity, requested_caps)
         return context
+
+    @staticmethod
+    def _resolve_context_policy(policy: ContextPolicyRequest) -> Dict[str, Any]:
+        history_limit = 0 if policy.mode == "current_only" else 100
+        if policy.mode == "window":
+            history_limit = policy.history_limit
+        return {
+            "policy_version": "session-context-v2",
+            "mode": policy.mode,
+            "history_limit": history_limit,
+        }
 
     def _start_background(self, record: Dict[str, Any], query: Any, start_agent: str, context: Dict[str, Any]) -> Dict[str, Any]:
         run_id = record["run_id"]
