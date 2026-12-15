@@ -33,10 +33,13 @@ def test_context_metadata_is_available_to_the_run_owner_without_context_body():
 
     assert result == {
         "run_id": "run-1",
-        "conversation_version": 7,
-        "source_message_ids": ["message-1"],
+        "context_snapshot": {
+            "run_id": "run-1",
+            "conversation_version": 7,
+            "source_message_ids": ["message-1"],
+        },
     }
-    assert "conversation_history" not in result
+    assert "conversation_history" not in result["context_snapshot"]
 
 
 def test_context_metadata_rejects_another_run_owner():
@@ -67,4 +70,4 @@ def test_context_metadata_is_read_from_live_runtime():
         "runtime_state": None,
     })
 
-    assert manager.get_context_metadata("run-1", "owner-1")["conversation_version"] == 3
+    assert manager.get_context_metadata("run-1", "owner-1")["context_snapshot"]["conversation_version"] == 3
