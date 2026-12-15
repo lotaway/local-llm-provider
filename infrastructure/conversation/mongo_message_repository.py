@@ -53,10 +53,16 @@ class MongoConversationMessageRepository(ConversationMessageRepository):
             return self._resolve_duplicate(draft)
 
     def _next_sequence(self, session_id: str) -> int:
+        try:
+            return self._increment_sequence(session_id, upsert=True)
+        except DuplicateKeyError:
+            return self._increment_sequence(session_id, upsert=False)
+
+    def _increment_sequence(self, session_id: str, upsert: bool) -> int:
         counter = self._sequences.find_one_and_update(
             {"_id": session_id},
             {"$inc": {"sequence": 1}},
-            upsert=True,
+            upsert=upsert,
             return_document=ReturnDocument.AFTER,
         )
         return int(counter["sequence"])
