@@ -25,6 +25,11 @@ class SessionSummaryService:
         self, summary: SessionSummary, expected_active_id: str | None
     ) -> SessionSummary:
         created = self.create_version(summary)
+        current = self._repository.get_active(
+            summary.session_id, summary.owner_id, summary.coverage_end_sequence
+        )
+        if current is not None and current.summary_id == created.summary_id:
+            return created
         activated = self._repository.compare_and_set_active(
             summary.session_id, summary.owner_id, expected_active_id, created.summary_id
         )
@@ -37,6 +42,9 @@ class SessionSummaryService:
     ) -> SessionSummary:
         target = self._repository.get_version(target_id, owner_id)
         self._validate_rollback_target(target, session_id)
+        current = self._repository.get_active(session_id, owner_id, target.coverage_end_sequence)
+        if current is not None and current.summary_id == target.summary_id:
+            return target
         activated = self._repository.compare_and_set_active(
             session_id, owner_id, expected_active_id, target.summary_id
         )
@@ -51,7 +59,11 @@ class SessionSummaryService:
     def _resolve_replay(existing: SessionSummary, requested: SessionSummary) -> SessionSummary:
         if existing.idempotency_key != requested.idempotency_key:
             raise SessionSummaryConflict("Summary idempotency key mismatch")
-        if existing.source_message_ids != requested.source_message_ids:
+        fields = (
+            "coverage_start_sequence", "coverage_end_sequence",
+            "source_message_ids", "model_id", "prompt_version",
+        )
+        if any(getattr(existing, field) != getattr(requested, field) for field in fields):
             raise SessionSummaryConflict("Summary idempotency payload mismatch")
         return existing
 
