@@ -53,7 +53,6 @@ class ContextSnapshot:
             "memory_ids": list(self.memory_ids),
             "truncation_reason": self.truncation_reason,
             "assembly_duration_ms": self.assembly_duration_ms,
-            "assembly_duration_ms": self.assembly_duration_ms,
             "token_breakdown": dict(self.token_breakdown),
             "consistency_strategy": self.consistency_strategy,
         }
