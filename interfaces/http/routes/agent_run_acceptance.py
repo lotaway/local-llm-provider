@@ -39,24 +39,36 @@ class AgentRunAcceptanceMixin:
         context.update({"run_id": run_id, "session_id": session_id})
         runtime = self.create_runtime(session_id)
         record = self._record(run_id, session_id, runtime, runtime.get_state(), client_id=client_id)
-        self._run_acceptance_hook(before_start, run_id, session_id, record)
         record["state"].status = RuntimeStatus.RUNNING
+        previous_run_id = self.session_latest.get(session_id)
         self.runs[run_id] = record
         self.session_latest[session_id] = run_id
-        self._bind_runtime_persistence(runtime)
+        try:
+            self._bind_runtime_persistence(runtime)
+            self._save_store()
+            self._run_acceptance_hook(before_start, run_id, session_id)
+        except Exception:
+            self._rollback_run_acceptance(run_id, session_id, previous_run_id, record)
+            raise
         return record, query, context
 
     def _run_acceptance_hook(
-        self, hook: Optional[Callable[[str, str], None]], run_id: str,
-        session_id: str, record: Dict[str, Any],
+        self, hook: Optional[Callable[[str, str], None]], run_id: str, session_id: str
     ) -> None:
-        if hook is None:
-            return
-        try:
+        if hook is not None:
             hook(run_id, session_id)
-        except Exception:
-            self._cleanup_runtime_mcp(record)
-            raise
+
+    def _rollback_run_acceptance(
+        self, run_id: str, session_id: str, previous_run_id: Optional[str],
+        record: Dict[str, Any],
+    ) -> None:
+        self.runs.pop(run_id, None)
+        if previous_run_id is None:
+            self.session_latest.pop(session_id, None)
+        else:
+            self.session_latest[session_id] = previous_run_id
+        self._cleanup_runtime_mcp(record)
+        self._save_store()
 
     async def _execute_foreground(
         self, record: Dict[str, Any], query: Any, start_agent: str, context: Dict[str, Any]
