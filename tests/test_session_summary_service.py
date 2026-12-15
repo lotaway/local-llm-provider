@@ -136,3 +136,18 @@ def test_summary_rollback_rejects_missing_or_foreign_version():
 
     with pytest.raises(SessionSummaryNotFound):
         service.rollback("session-1", "owner-1", "missing", "active")
+
+def test_summary_replay_rejects_different_source_coverage():
+    service, _ = build_service()
+    first = summary("summary-1", 1, key="same-key")
+    retry = summary("summary-retry", 1, key="same-key")
+    retry = SessionSummary(
+        **{
+            **retry.__dict__,
+            "source_message_ids": ("message-9",),
+        }
+    )
+    service.create_version(first)
+
+    with pytest.raises(SessionSummaryConflict):
+        service.create_version(retry)
