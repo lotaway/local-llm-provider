@@ -62,14 +62,47 @@ def test_runtime_assembles_session_context_before_agent_execution():
     runtime = AgentRuntime(None, max_iterations=3, session_id="session-a", session_context_service=service)
     runtime.register_agent("qa", CompleteAgent())
     runtime.initialize()
-
-    state = asyncio.run(runtime.execute(
-        "hello", start_agent="qa",
-        initial_context={"run_id": "run-a", "runtime_policy": {"history": "recent"}},
-    ))
+    runtime.initialize_run("run-a", "hello", "qa", {"runtime_policy": {"history": "recent"}})
 
     assert service.calls == [("session-a", "run-a", "hello", {"history": "recent"})]
+    state = asyncio.run(runtime.execute("hello", start_agent="qa"))
+
     assert state.context["assembled_context"] is True
+
+
+def test_runtime_factory_closes_partial_runtime_after_initialization_failure(monkeypatch):
+    from clients.agents.runtime_factory import RuntimeFactory
+
+    class Registry:
+        cleared = False
+
+        def list(self):
+            return {}
+
+        def clear(self):
+            self.cleared = True
+
+    runtime = AgentRuntime(None, max_iterations=3)
+    registry = Registry()
+    monkeypatch.setattr(RuntimeFactory, "_ensure_rag", staticmethod(lambda *args: object()))
+    monkeypatch.setattr(RuntimeFactory, "_ensure_permission_manager", staticmethod(lambda value: object()))
+    monkeypatch.setattr(RuntimeFactory, "_build_runtime_instance", staticmethod(lambda *args: runtime))
+
+    def register_agents(target, *args):
+        target.register_agent("qa", CompleteAgent())
+        target.state.context["mcp_registry"] = registry
+
+    def fail_context_setup(target, permission):
+        raise ValueError("context setup failed")
+
+    monkeypatch.setattr(RuntimeFactory, "_register_agents", staticmethod(register_agents))
+    monkeypatch.setattr(RuntimeFactory, "_setup_context", staticmethod(fail_context_setup))
+
+    with pytest.raises(ValueError, match="context setup failed"):
+        RuntimeFactory.create_with_all_agents(None, rag_instance=object())
+
+    assert runtime._closed is True
+    assert registry.cleared is True
 
 
 def test_runtime_constructor_does_not_restore_session_state():
