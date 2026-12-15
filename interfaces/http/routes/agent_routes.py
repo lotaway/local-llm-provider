@@ -14,9 +14,11 @@ from clients.agents.context_storage import ContextStorage, MemoryContextStorage
 from clients.agents.runtime_factory import RuntimeFactory
 from clients.agents.runtime_state import RuntimeStatus
 from interfaces.http.routes.agent_client_registry import ClientRegistrationRequest, ClientRegistryMixin
+from interfaces.http.routes.session_routes import bind_run_session, router as session_router
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/v1/agents", tags=["agents"])
+router.include_router(session_router)
 
 
 class RunRequest(BaseModel):
@@ -574,135 +576,8 @@ def _client_id(request: Request) -> str:
 async def create_run(req: RunRequest, request: Request):
     identity = _client_identity(request)
     if identity:
-        _bind_run_session(req, identity)
+        req.session_id = bind_run_session(req.session_id, identity)
     return await get_manager().start_run(req, client_id=str(identity.get("client_id") or ""), client_identity=identity)
-
-
-def _bind_run_session(req: RunRequest, identity: Dict[str, Any]) -> None:
-    from domain.conversation.session import SessionStatus
-    from domain.conversation.session_errors import SessionNotFound
-
-    owner_id, owner_type = _session_owner_from_identity(identity)
-    service = _session_service()
-    if req.session_id is None:
-        req.session_id = service.create(owner_id, owner_type).session_id
-        return
-    try:
-        session = service.get(req.session_id, owner_id)
-    except SessionNotFound as error:
-        raise HTTPException(status_code=404, detail="Session not found") from error
-    except ValueError as error:
-        raise HTTPException(status_code=400, detail=str(error)) from error
-    if session.status is SessionStatus.ARCHIVED:
-        raise HTTPException(status_code=409, detail="Archived Session cannot accept a new Run")
-    if session.status is SessionStatus.DELETED:
-        raise HTTPException(status_code=410, detail="Session is deleted")
-
-
-def _session_owner_from_identity(identity: Dict[str, Any]) -> tuple[str, str]:
-    owner_id = str(identity.get("client_id") or identity.get("token_id") or "")
-    owner_type = str(identity.get("role") or "")
-    if not owner_id or not owner_type:
-        raise HTTPException(status_code=401, detail="Authenticated owner identity required")
-    return owner_id, owner_type
-
-
-@router.get("/runs/{run_id}")
-async def get_run(run_id: str, request: Request):
-    return get_manager().get_run(run_id, client_id=_client_id(request))
-
-
-@router.post("/runs/{run_id}/decisions")
-async def decide_run(run_id: str, req: DecisionRequest, request: Request):
-    return await get_manager().decide(run_id, req, client_id=_client_id(request))
-
-
-@router.post("/runs/{run_id}/client-results")
-async def submit_client_result(run_id: str, req: ClientExecutionResultRequest, request: Request):
-    return await get_manager().submit_client_result(run_id, req, client_id=_client_id(request))
-
-
-def _session_service():
-    from bootstrap.container import get_container
-
-    return get_container().conversation_session_service()
-
-
-def _session_owner(request: Request) -> tuple[str, str]:
-    return _session_owner_from_identity(_client_identity(request))
-
-
-def _session_payload(session) -> Dict[str, Any]:
-    return {
-        "session_id": session.session_id,
-        "owner_id": session.owner_id,
-        "owner_type": session.owner_type,
-        "status": session.status.value,
-        "created_at": session.created_at.isoformat(),
-        "updated_at": session.updated_at.isoformat(),
-    }
-
-
-@router.post("/sessions", status_code=201)
-async def create_session(request: Request):
-    owner_id, owner_type = _session_owner(request)
-    try:
-        session = _session_service().create(owner_id, owner_type)
-    except ValueError as error:
-        raise HTTPException(status_code=400, detail=str(error)) from error
-    return _session_payload(session)
-
-
-@router.get("/sessions")
-async def list_sessions(
-    request: Request, limit: int = 50, offset: int = 0, status: Optional[str] = None
-):
-    from domain.conversation.session import SessionStatus
-
-    owner_id, _ = _session_owner(request)
-    try:
-        selected_status = SessionStatus(status) if status else None
-        sessions = _session_service().list_for_owner(owner_id, limit, offset, selected_status)
-    except ValueError as error:
-        raise HTTPException(status_code=400, detail=str(error)) from error
-    return {
-        "items": [_session_payload(session) for session in sessions],
-        "limit": limit,
-        "offset": offset,
-    }
-
-
-@router.get("/sessions/{session_id}")
-async def get_session(session_id: str, request: Request):
-    from domain.conversation.session import SessionStatus
-    from domain.conversation.session_errors import SessionNotFound
-
-    owner_id, _ = _session_owner(request)
-    try:
-        session = _session_service().get(session_id, owner_id)
-    except SessionNotFound as error:
-        raise HTTPException(status_code=404, detail="Session not found") from error
-    except ValueError as error:
-        raise HTTPException(status_code=400, detail=str(error)) from error
-    if session.status is SessionStatus.DELETED:
-        raise HTTPException(status_code=410, detail="Session is deleted")
-    return _session_payload(session)
-
-
-@router.post("/sessions/{session_id}/archive")
-async def archive_session(session_id: str, request: Request):
-    from domain.conversation.session_errors import SessionNotFound, SessionStateConflict
-
-    owner_id, _ = _session_owner(request)
-    try:
-        session = _session_service().archive(session_id, owner_id)
-    except SessionNotFound as error:
-        raise HTTPException(status_code=404, detail="Session not found") from error
-    except SessionStateConflict as error:
-        raise HTTPException(status_code=409, detail=str(error)) from error
-    except ValueError as error:
-        raise HTTPException(status_code=400, detail=str(error)) from error
-    return _session_payload(session)
 
 
 @router.get("/sessions/{session_id}/status")
