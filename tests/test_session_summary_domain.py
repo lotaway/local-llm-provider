@@ -70,3 +70,16 @@ def test_summary_assertion_rejects_invalid_confidence_and_missing_sources():
 def test_session_summary_rejects_naive_generation_time():
     with pytest.raises(ValueError, match="timezone-aware"):
         summary(generated_at=datetime(2026, 12, 15))
+
+def test_session_summary_freezes_section_inputs():
+    facts = [assertion()]
+    result = summary(facts=facts)
+    facts.clear()
+
+    assert len(result.facts) == 1
+    assert isinstance(result.facts, tuple)
+
+
+def test_later_summary_version_must_link_the_previous_version():
+    with pytest.raises(ValueError, match="superseded version"):
+        summary(version=2)
