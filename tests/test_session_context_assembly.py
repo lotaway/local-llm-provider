@@ -411,3 +411,26 @@ def test_summary_from_another_owner_is_not_injected():
     assert result["session_summary"] is None
     assert result["context_snapshot"]["summary_omitted_reason"] == "summary_scope_mismatch"
     assert [item["message_id"] for item in result["conversation_history"]] == ["m1"]
+
+def test_context_snapshot_metadata_never_contains_summary_body():
+    snapshot = ContextSnapshot(
+        session_id="session-1",
+        run_id="run-1",
+        conversation_version=3,
+        generated_at=datetime.now(timezone.utc),
+        policy_version="v1",
+        context_window_tokens=100,
+        input_tokens=8,
+        history_tokens=10,
+        session_summary="private summary body",
+        summary_id="summary-1",
+        summary_coverage_start_sequence=1,
+        summary_coverage_end_sequence=2,
+    )
+
+    metadata = snapshot.metadata()
+
+    assert metadata["summary_id"] == "summary-1"
+    assert metadata["summary_coverage_end_sequence"] == 2
+    assert "session_summary" not in metadata
+    assert "private summary body" not in str(metadata)
