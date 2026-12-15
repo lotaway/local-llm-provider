@@ -6,7 +6,7 @@ import uuid
 from typing import Any, Dict, Literal, Optional
 
 from fastapi import APIRouter, Header, HTTPException, Request
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, PrivateAttr
 
 from clients.agents.agent_runtime import AgentRuntime
 from clients.agents.context_storage import ContextStorage, MemoryContextStorage
@@ -28,6 +28,7 @@ class RunRequest(BaseModel):
     messages: Optional[list] = None
     session_id: Optional[str] = None
     idempotency_key: Optional[str] = None
+    _idempotency_fingerprint: Optional[str] = PrivateAttr(default=None)
     start_agent: str = "qa"
     context: Dict[str, Any] = Field(default_factory=dict)
     client_capabilities: list[str] = Field(default_factory=list)
