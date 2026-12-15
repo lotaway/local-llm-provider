@@ -1,0 +1,72 @@
+import json
+import logging
+from typing import Any, Dict, Optional, Tuple
+
+from domain.conversation.message import (
+    ConversationMessageContentType,
+    ConversationMessageDraft,
+    ConversationMessageRole,
+    ConversationMessageVisibility,
+)
+from interfaces.http.routes import session_routes
+
+logger = logging.getLogger(__name__)
+
+
+class AgentRunConversationMixin:
+    def _persist_final_message(self, record: Dict[str, Any]) -> None:
+        state = self._final_state(record)
+        if not self._is_successful_final_state(state):
+            return
+        content, content_type = self._serialize_final_result(state.get("final_result"))
+        if content is None or record.get("final_message_id"):
+            return
+        self._append_final_message(record, content, content_type)
+
+    @staticmethod
+    def _final_state(record: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+        runtime = record.get("runtime")
+        if runtime is not None:
+            return runtime.get_state().to_dict()
+        state = record.get("runtime_state")
+        return state if isinstance(state, dict) else None
+
+    @staticmethod
+    def _is_successful_final_state(state: Optional[Dict[str, Any]]) -> bool:
+        return isinstance(state, dict) and state.get("status") == "completed"
+
+    @staticmethod
+    def _serialize_final_result(result: Any) -> Tuple[Optional[str], ConversationMessageContentType]:
+        if isinstance(result, str):
+            return (result, ConversationMessageContentType.TEXT) if result.strip() else (None, ConversationMessageContentType.TEXT)
+        if isinstance(result, (dict, list, int, float, bool)):
+            return json.dumps(result, ensure_ascii=False, sort_keys=True, separators=(",", ":")), ConversationMessageContentType.JSON
+        return None, ConversationMessageContentType.TEXT
+
+    def _append_final_message(
+        self, record: Dict[str, Any], content: str, content_type: ConversationMessageContentType
+    ) -> None:
+        owner_id = str(record.get("client_id") or "")
+        if not owner_id:
+            logger.error("Cannot persist final message without a Run owner")
+            return
+        draft = self._final_message_draft(record, owner_id, content, content_type)
+        try:
+            message = session_routes._message_service().append(draft)
+        except Exception:
+            logger.exception("Failed to persist final Conversation message")
+            return
+        record["final_message_id"] = message.message_id
+
+    @staticmethod
+    def _final_message_draft(
+        record: Dict[str, Any], owner_id: str, content: str,
+        content_type: ConversationMessageContentType,
+    ) -> ConversationMessageDraft:
+        return ConversationMessageDraft(
+            session_id=record["session_id"], owner_id=owner_id,
+            role=ConversationMessageRole.ASSISTANT, content=content,
+            content_type=content_type, visibility=ConversationMessageVisibility.USER,
+            idempotency_key=f"run:{record['run_id']}:assistant:final:v1",
+            run_id=record["run_id"],
+        )
