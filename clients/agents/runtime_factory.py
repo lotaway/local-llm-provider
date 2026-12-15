@@ -30,6 +30,12 @@ class RuntimeFactory:
             session_context_service,
         )
 
+        return RuntimeFactory._initialize_runtime(
+            runtime, trace_collector, llm_model, rag, perm
+        )
+
+    @staticmethod
+    def _initialize_runtime(runtime, trace_collector, llm_model, rag, perm):
         try:
             if trace_collector:
                 runtime.set_trace_collector(trace_collector)
