@@ -106,3 +106,11 @@ The assembler records the maximum observed Conversation sequence, source message
 The server owns the runtime context policy. Client-supplied Run context cannot override its policy version, reserved token budget, or model context window. The initial policy reserves 1024 tokens for system instructions, developer constraints, and generation overhead. An input that cannot fit the remaining budget is rejected rather than silently truncated.
 
 The first implementation intentionally provides recent Conversation history only. Session summaries and long-term memory references remain separate follow-up tasks and are not represented by fabricated empty records.
+
+## Runtime Environment Context Boundary
+
+Runtime environment context is rebuilt by RuntimeFactory for every Run and is identified by `runtime_environment_version`. The runtime environment key set contains only current-run capabilities and resources: MCP registry, available MCP/Figma tools, available Skills, capabilities, planning hints, and the environment version.
+
+Conversation context uses separate typed keys: `conversation_history`, `session_summary`, `relevant_memories`, and `context_snapshot`. These keys are not part of the runtime environment preservation allowlist. Resetting a Runtime preserves only its current runtime environment; it does not carry Conversation Context or private Agent state forward.
+
+When a waiting Run is rehydrated, the newly created Runtime's environment replaces all persisted environment values. This refreshes Skills, MCP resources, capability declarations, and planning hints under current configuration and authorization. Runtime environment keys are removed from persisted Run snapshots; Conversation Context and snapshot metadata remain separate.
