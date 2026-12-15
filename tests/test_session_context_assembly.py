@@ -424,6 +424,8 @@ def test_context_snapshot_metadata_never_contains_summary_body():
         context_window_tokens=100,
         input_tokens=8,
         history_tokens=10,
+        conversation_history=(),
+        source_message_ids=(),
         session_summary="private summary body",
         summary_id="summary-1",
         summary_coverage_start_sequence=1,
