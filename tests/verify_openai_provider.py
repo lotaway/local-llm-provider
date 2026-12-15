@@ -5,15 +5,16 @@ PROJECT_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 if PROJECT_ROOT not in sys.path:
     sys.path.insert(0, PROJECT_ROOT)
 
-from constants import (
-    OPENAI_API_KEY,
-    OPENAI_BASE_URL,
-    OPENAI_ORGANIZATION,
-    OPENAI_PROJECT,
-    OPENAI_PROXY_URL,
-    OPENAI_TIMEOUT,
-)
 from remote_providers import OpenAIModelProvider, OpenAISettings
+
+# constants.py no longer exports OPENAI_* (they were replaced by the custom
+# provider settings in d363c01), so read them locally with the same defaults.
+OPENAI_API_KEY = os.getenv("OPENAI_API_KEY", "")
+OPENAI_BASE_URL = os.getenv("OPENAI_BASE_URL", "https://api.openai.com/v1")
+OPENAI_ORGANIZATION = os.getenv("OPENAI_ORGANIZATION", "")
+OPENAI_PROJECT = os.getenv("OPENAI_PROJECT", "")
+OPENAI_PROXY_URL = os.getenv("OPENAI_PROXY_URL", "")
+OPENAI_TIMEOUT = os.getenv("OPENAI_TIMEOUT", "")
 
 
 def _none_if_empty(value: str):

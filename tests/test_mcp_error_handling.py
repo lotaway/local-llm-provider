@@ -1,6 +1,7 @@
 """Test MCP agent graceful error handling when tools are unavailable"""
 
 import asyncio
+import sys
 
 from clients.agents.task_agents.mcp_agent import MCPTaskAgent
 from clients.agents.agent_base import AgentStatus

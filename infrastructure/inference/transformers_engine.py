@@ -72,7 +72,9 @@ class TransformersEngineAdapter(InferenceEngine):
         )
 
         if config.stop_sequences:
-            generation_kwargs["stopping_criteria"] = self._create_stopping_criteria(config.stop_sequences)
+            generation_kwargs["stopping_criteria"] = self._create_stopping_criteria(
+                config.stop_sequences, inputs.input_ids.shape[1]
+            )
 
         thread = Thread(target=self._model.generate, kwargs=generation_kwargs)
         thread.start()
@@ -125,7 +127,9 @@ class TransformersEngineAdapter(InferenceEngine):
         )
 
         if config.stop_sequences:
-            generation_kwargs["stopping_criteria"] = self._create_stopping_criteria(config.stop_sequences)
+            generation_kwargs["stopping_criteria"] = self._create_stopping_criteria(
+                config.stop_sequences, inputs.input_ids.shape[1]
+            )
 
         with torch.no_grad():
             outputs = self._model.generate(**generation_kwargs)
@@ -139,7 +143,7 @@ class TransformersEngineAdapter(InferenceEngine):
             token_count=len(generated),
         )
 
-    def _create_stopping_criteria(self, stop_sequences):
+    def _create_stopping_criteria(self, stop_sequences, prompt_length: int):
         from transformers import StoppingCriteria, StoppingCriteriaList
 
         class StopSequenceCriteria(StoppingCriteria):
@@ -156,7 +160,7 @@ class TransformersEngineAdapter(InferenceEngine):
                 return any(stop in decoded for stop in self.stop_sequences)
 
         return StoppingCriteriaList([
-            StopSequenceCriteria(self._tokenizer, stop_sequences, inputs.input_ids.shape[1])
+            StopSequenceCriteria(self._tokenizer, stop_sequences, prompt_length)
         ])
 
     def count_tokens(self, text: str) -> int:
