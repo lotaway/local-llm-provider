@@ -120,3 +120,9 @@ When a waiting Run is rehydrated, the newly created Runtime's environment replac
 Context assembly first captures the latest committed, owner-scoped user-visible Conversation sequence, then reads messages strictly below the next sequence. Messages appended after the captured version are excluded from that Run's snapshot. The snapshot records its sequence version, source message IDs, assembly duration, input/history token counts, per-source token counts, policy version, and truncation reason.
 
 The authenticated Run owner can retrieve snapshot metadata through `GET /v1/agents/runs/{run_id}/context`. The endpoint returns metadata only; Conversation text and memory contents remain excluded from this audit response and from the ordinary Run response.
+
+## Explicit Run Context Policy
+
+Run requests accept a typed `context_policy` object. The backward-compatible default is `continue`, which includes up to 100 recent user-visible messages. `current_only` excludes prior Conversation messages. `window` includes only the requested bounded history count from 1 to 100.
+
+The server maps these modes to a versioned runtime policy. Client-provided `context.runtime_policy` values are ignored and cannot override system/developer instructions, permissions, safety rules, token reserves, or model context limits. The policy mode and effective history limit are stored in the ContextSnapshot metadata and included in the Run idempotency fingerprint.
