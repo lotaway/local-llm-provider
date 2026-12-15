@@ -1,17 +1,18 @@
+from types import SimpleNamespace
+
 import pytest
 from pydantic import ValidationError
 
-from types import SimpleNamespace
-
 from application.conversation.session_context import ConversationSessionContextService
-from domain.conversation.message import ConversationMessageRole
+from domain.conversation.message import ConversationMessageContentType, ConversationMessageRole
 from interfaces.http.routes.agent_routes import (
     AgentRunManager,
     ContextPolicyRequest,
     RunRequest,
 )
 from interfaces.http.routes.run_conversation import _input_fingerprint
-from domain.conversation.message import ConversationMessageContentType
+
+
 class FakeTokenCounter:
     def count_messages(self, messages):
         return sum(len(message["content"]) + 1 for message in messages)
