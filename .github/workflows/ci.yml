@@ -65,6 +65,7 @@ jobs:
             tests/test_mcp_oauth_discovery.py \
             tests/test_agent_host_api.py \
             tests/test_conversation_message.py \
+            tests/test_agent_session_domain_contract.py \
             tests/test_client_execution.py \
             tests/test_figma_oauth.py \
             tests/test_figma_rest.py \
