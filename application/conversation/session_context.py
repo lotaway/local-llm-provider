@@ -130,6 +130,14 @@ class ConversationSessionContextService:
 
     @staticmethod
     def _current_message(current_input: Any) -> dict[str, str]:
+        if isinstance(current_input, list):
+            current_input = next(
+                (item.get("content") for item in reversed(current_input)
+                 if isinstance(item, dict) and item.get("role") == "user"),
+                None,
+            )
+        if current_input is None:
+            raise ValueError("Current Run input must contain a user message")
         content = current_input if isinstance(current_input, str) else json.dumps(
             current_input, ensure_ascii=False, separators=(",", ":"), default=str
         )
