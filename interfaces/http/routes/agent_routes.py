@@ -257,16 +257,6 @@ class AgentRunManager(AgentRunAcceptanceMixin, AgentRunStoreMixin, AgentRunConve
         context = state.get("context") or {}
         return context if isinstance(context, dict) else {}
 
-    def get_context_metadata(self, run_id: str, client_id: str = "") -> Dict[str, Any]:
-        record = self._get_owned_record(run_id, client_id)
-        runtime = record.get("runtime")
-        state = runtime.get_state().to_dict() if runtime is not None else record.get("runtime_state") or {}
-        context = state.get("context") if isinstance(state, dict) else None
-        metadata = context.get("context_snapshot") if isinstance(context, dict) else None
-        if not isinstance(metadata, dict):
-            raise HTTPException(status_code=404, detail="Context snapshot not found")
-        return dict(metadata)
-
     def get_session_status(self, session_id: str, client_id: str = "") -> Dict[str, Any]:
         run_id = self.session_latest.get(session_id)
         if not run_id:
