@@ -51,7 +51,7 @@ def bind_run_session(
         try:
             session = service.get(session_id, owner_id)
         except SessionNotFound:
-            return service.create(owner_id, owner_type, session_id).session_id
+            session = service.create(owner_id, owner_type, session_id)
     else:
         try:
             session = service.get(session_id, owner_id)
