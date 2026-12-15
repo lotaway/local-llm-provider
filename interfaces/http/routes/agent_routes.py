@@ -79,27 +79,38 @@ class AgentRunManager(AgentRunStoreMixin, ClientRegistryMixin):
             runtime._persist_callback = self._save_store
 
     def _context_storage(self):
-        backend = (os.getenv("CONTEXT_STORAGE_BACKEND") or os.getenv("AGENT_CONTEXT_STORAGE") or "memory").strip().lower()
-        if backend == "memory":
-            if self._shared_context_storage is None:
-                self._shared_context_storage = MemoryContextStorage()
-            return self._shared_context_storage
-        if backend == "redis":
-            if self._shared_context_storage is None:
-                from clients.agents.context_storage import RedisContextStorage
-                redis_url = os.getenv("REDIS_URL", "redis://localhost:6379/0")
-                self._shared_context_storage = RedisContextStorage(redis_url)
-            return self._shared_context_storage
-        if backend in {"postgres", "postgresql"}:
-            if self._shared_context_storage is None:
-                from clients.agents.context_storage import PostgreSQLContextStorage
-                postgres_url = os.getenv("POSTGRES_URL") or os.getenv("DATABASE_URL") or ""
-                self._shared_context_storage = PostgreSQLContextStorage(postgres_url)
-            return self._shared_context_storage
-        logger.warning("Unknown context storage backend '%s', falling back to memory", backend)
         if self._shared_context_storage is None:
-            self._shared_context_storage = MemoryContextStorage()
+            backend = self._context_storage_backend()
+            self._shared_context_storage = self._create_context_storage(backend)
         return self._shared_context_storage
+
+    @staticmethod
+    def _context_storage_backend() -> str:
+        value = os.getenv("CONTEXT_STORAGE_BACKEND") or os.getenv("AGENT_CONTEXT_STORAGE") or "memory"
+        return value.strip().lower()
+
+    def _create_context_storage(self, backend: str):
+        if backend == "memory":
+            return MemoryContextStorage()
+        if backend == "redis":
+            return self._redis_context_storage()
+        if backend in {"postgres", "postgresql"}:
+            return self._postgres_context_storage()
+        logger.warning("Unknown context storage backend '%s', falling back to memory", backend)
+        return MemoryContextStorage()
+
+    @staticmethod
+    def _redis_context_storage():
+        from clients.agents.context_storage import RedisContextStorage
+
+        return RedisContextStorage(os.getenv("REDIS_URL", "redis://localhost:6379/0"))
+
+    @staticmethod
+    def _postgres_context_storage():
+        from clients.agents.context_storage import PostgreSQLContextStorage
+
+        url = os.getenv("POSTGRES_URL") or os.getenv("DATABASE_URL") or ""
+        return PostgreSQLContextStorage(url)
 
     @staticmethod
     def _load_model():
@@ -234,83 +245,97 @@ class AgentRunManager(AgentRunStoreMixin, ClientRegistryMixin):
         if runtime is not None:
             return runtime
         state_dict = record.get("runtime_state")
-        if not isinstance(state_dict, dict):
-            return None
-        status = str((state_dict or {}).get("status") or (record.get("stored_response") or {}).get("status") or "")
-        if status not in {"waiting_human", "waiting_client"}:
+        if not self._is_resumable_state(record, state_dict):
             return None
         runtime = self.create_runtime(str(record.get("session_id") or ""))
-        try:
-            restored = runtime.state.__class__.from_dict(state_dict)
-        except Exception:
+        restored = self._restore_runtime_state(runtime, state_dict)
+        if restored is None:
             return None
-        # Preserve freshly initialized runtime resources (e.g. MCP registry/tools) when restoring state.
-        preserved = {}
-        try:
-            preserved = runtime._preserved_context()
-        except Exception:
-            preserved = {}
-        for k, v in preserved.items():
-            if k not in restored.context or restored.context.get(k) is None:
-                restored.context[k] = v
         runtime.state = restored
         record["runtime"] = runtime
         self._bind_runtime_persistence(runtime)
         return runtime
 
+    @staticmethod
+    def _is_resumable_state(record: Dict[str, Any], state_dict: Any) -> bool:
+        if not isinstance(state_dict, dict):
+            return False
+        status = str(state_dict.get("status") or (record.get("stored_response") or {}).get("status") or "")
+        return status in {"waiting_human", "waiting_client"}
+
+    def _restore_runtime_state(self, runtime: AgentRuntime, state_dict: Dict[str, Any]):
+        try:
+            restored = runtime.state.__class__.from_dict(state_dict)
+        except (TypeError, ValueError, KeyError):
+            return None
+        self._restore_preserved_context(runtime, restored)
+        return restored
+
+    @staticmethod
+    def _restore_preserved_context(runtime: AgentRuntime, restored: Any) -> None:
+        preserved = runtime._preserved_context()
+        for key, value in preserved.items():
+            if key not in restored.context or restored.context.get(key) is None:
+                restored.context[key] = value
+
     async def decide(self, run_id: str, req: DecisionRequest, client_id: str = "") -> Dict[str, Any]:
-        record = self.runs.get(run_id)
-        if not record:
-            raise HTTPException(status_code=404, detail="Run not found")
-        self._assert_owner(record, client_id)
+        record = self._get_owned_record(run_id, client_id)
         self._assert_session(record, req.session_id)
         async with self._lock_for(run_id):
-            runtime: AgentRuntime = record.get("runtime")
-            if runtime is None:
-                runtime = self._rehydrate_runtime(record)
-            if runtime is None:
-                raise HTTPException(status_code=409, detail="Run is not resumable after server restart")
-            try:
-                await runtime.handle_decision(
-                    approved=req.decision in {"approve", "authorization_completed"},
-                    feedback=req.feedback, data=req.data,
-                    decision=req.decision, pending_id=req.pending_id,
-                )
-            except ValueError as exc:
-                raise HTTPException(status_code=409, detail=str(exc)) from exc
-            except Exception as exc:
-                raise HTTPException(status_code=400, detail=str(exc)) from exc
-            self._cleanup_runtime_mcp_if_terminal(record)
-            self._save_store()
-            return self._response(record)
+            runtime = self._require_resumable_runtime(record)
+            await self._apply_decision(runtime, req)
+            return self._save_updated_record(record)
+
+    def _get_owned_record(self, run_id: str, client_id: str) -> Dict[str, Any]:
+        record = self.runs.get(run_id)
+        if record is None:
+            raise HTTPException(status_code=404, detail="Run not found")
+        self._assert_owner(record, client_id)
+        return record
+
+    def _require_resumable_runtime(self, record: Dict[str, Any]) -> AgentRuntime:
+        runtime = record.get("runtime") or self._rehydrate_runtime(record)
+        if runtime is None:
+            raise HTTPException(status_code=409, detail="Run is not resumable after server restart")
+        return runtime
+
+    async def _apply_decision(self, runtime: AgentRuntime, req: DecisionRequest) -> None:
+        try:
+            await runtime.handle_decision(
+                approved=req.decision in {"approve", "authorization_completed"},
+                feedback=req.feedback, data=req.data,
+                decision=req.decision, pending_id=req.pending_id,
+            )
+        except ValueError as error:
+            raise HTTPException(status_code=409, detail=str(error)) from error
+        except Exception as error:
+            raise HTTPException(status_code=400, detail=str(error)) from error
+
+    def _save_updated_record(self, record: Dict[str, Any]) -> Dict[str, Any]:
+        self._cleanup_runtime_mcp_if_terminal(record)
+        self._save_store()
+        return self._response(record)
 
     async def submit_client_result(self, run_id: str, req: ClientExecutionResultRequest, client_id: str = "") -> Dict[str, Any]:
-        record = self.runs.get(run_id)
-        if not record:
-            raise HTTPException(status_code=404, detail="Run not found")
-        self._assert_owner(record, client_id)
+        record = self._get_owned_record(run_id, client_id)
         self._assert_session(record, req.session_id)
         async with self._lock_for(run_id):
-            runtime: AgentRuntime = record.get("runtime")
-            if runtime is None:
-                runtime = self._rehydrate_runtime(record)
-            if runtime is None:
-                raise HTTPException(status_code=409, detail="Run is not resumable after server restart")
-            try:
-                await runtime.handle_client_result(
-                    result_data=req.data,
-                    success=req.success,
-                    error=req.error,
-                    execution_id=req.execution_id,
-                    session_id=req.session_id,
-                )
-            except ValueError as exc:
-                raise HTTPException(status_code=409, detail=str(exc)) from exc
-            except Exception as exc:
-                raise HTTPException(status_code=400, detail=str(exc)) from exc
-            self._cleanup_runtime_mcp_if_terminal(record)
-            self._save_store()
-            return self._response(record)
+            runtime = self._require_resumable_runtime(record)
+            await self._apply_client_result(runtime, req)
+            return self._save_updated_record(record)
+
+    async def _apply_client_result(
+        self, runtime: AgentRuntime, req: ClientExecutionResultRequest
+    ) -> None:
+        try:
+            await runtime.handle_client_result(
+                result_data=req.data, success=req.success, error=req.error,
+                execution_id=req.execution_id, session_id=req.session_id,
+            )
+        except ValueError as error:
+            raise HTTPException(status_code=409, detail=str(error)) from error
+        except Exception as error:
+            raise HTTPException(status_code=400, detail=str(error)) from error
 
     @staticmethod
     def _assert_session(record: Dict[str, Any], session_id: str) -> None:
@@ -338,35 +363,47 @@ class AgentRunManager(AgentRunStoreMixin, ClientRegistryMixin):
             self._cleanup_runtime_mcp(record)
 
     async def cancel_run(self, run_id: str, client_id: str = "") -> Dict[str, Any]:
-        record = self.runs.get(run_id)
-        if not record:
-            raise HTTPException(status_code=404, detail="Run not found")
-        self._assert_owner(record, client_id)
+        record = self._get_owned_record(run_id, client_id)
         async with self._lock_for(run_id):
-            task = self.tasks.get(run_id)
-            if task and not task.done():
-                task.cancel()
-                try:
-                    await asyncio.wait_for(asyncio.shield(task), timeout=0.1)
-                except (asyncio.CancelledError, Exception):
-                    pass
-            runtime = record.get("runtime")
-            if runtime is not None:
-                state = runtime.get_state()
-                if state.status.value in {"running", "waiting_human", "waiting_client"}:
-                    state.status = RuntimeStatus.FAILED
-                    state.error_message = "Run cancelled"
-                self._cleanup_runtime_mcp(record)
-            else:
-                stored = record.get("stored_response") or {}
-                stored["status"] = "failed"
-                stored.setdefault("state", {})
-                if isinstance(stored.get("state"), dict):
-                    stored["state"]["status"] = "failed"
-                    stored["state"]["error_message"] = "Run cancelled"
-                record["stored_response"] = stored
+            await self._cancel_background_task(run_id)
+            self._mark_cancelled(record)
             self._save_store()
             return self._response(record)
+
+    async def _cancel_background_task(self, run_id: str) -> None:
+        task = self.tasks.get(run_id)
+        if task is None or task.done():
+            return
+        task.cancel()
+        try:
+            await asyncio.wait_for(asyncio.shield(task), timeout=0.1)
+        except (asyncio.CancelledError, Exception):
+            return
+
+    def _mark_cancelled(self, record: Dict[str, Any]) -> None:
+        runtime = record.get("runtime")
+        if runtime is None:
+            self._mark_stored_cancelled(record)
+            return
+        self._mark_runtime_cancelled(runtime)
+        self._cleanup_runtime_mcp(record)
+
+    @staticmethod
+    def _mark_runtime_cancelled(runtime: AgentRuntime) -> None:
+        state = runtime.get_state()
+        if state.status.value in {"running", "waiting_human", "waiting_client"}:
+            state.status = RuntimeStatus.FAILED
+            state.error_message = "Run cancelled"
+
+    @staticmethod
+    def _mark_stored_cancelled(record: Dict[str, Any]) -> None:
+        stored = record.get("stored_response") or {}
+        stored["status"] = "failed"
+        state = stored.setdefault("state", {})
+        if isinstance(state, dict):
+            state["status"] = "failed"
+            state["error_message"] = "Run cancelled"
+        record["stored_response"] = stored
 
     async def shutdown(self) -> None:
         for task in list(self.tasks.values()):
