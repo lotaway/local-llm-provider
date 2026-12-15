@@ -59,10 +59,12 @@ class ConversationSessionContextService:
             session_id, owner_id, version, summary_end, history_limit
         )
         current_source = current_message.message_id if current_message else None
-        history, sources, used, truncated = self._select_history(
+        history, sources, used, truncated, message_truncated = self._select_history(
             messages, run_id, budget, history_limit
         )
-        reason = self._truncation_reason(messages, run_id, history_limit, truncated, has_more)
+        reason = self._truncation_reason(
+            messages, run_id, history_limit, truncated, has_more, message_truncated
+        )
         return self._create_snapshot(
             session_id, run_id, version, policy, context_window, input_tokens,
             history, sources, used, reason, started_at, current_source,
@@ -156,6 +158,7 @@ class ConversationSessionContextService:
         sources = []
         used = 0
         truncated = False
+        message_truncated = False
         for message in reversed(messages):
             if len(selected) >= max_messages:
                 break
@@ -164,14 +167,31 @@ class ConversationSessionContextService:
             item = self._history_item(message)
             cost = self._tokens.count_messages([item])
             if used + cost > budget:
-                truncated = True
+                item = self._truncate_history_item(item, budget - used)
+                if item is not None:
+                    selected.append(item)
+                    sources.append(message.message_id)
+                    used += self._tokens.count_messages([item])
+                    message_truncated = True
+                else:
+                    truncated = True
                 break
             selected.append(item)
             sources.append(message.message_id)
             used += cost
         selected.reverse()
         sources.reverse()
-        return selected, sources, used, truncated
+        return selected, sources, used, truncated, message_truncated
+
+    def _truncate_history_item(self, message, budget):
+        truncator = getattr(self._tokens, "truncate_message", None)
+        if budget < 1 or not callable(truncator):
+            return None
+        try:
+            return truncator(message, budget)
+        except Exception:
+            logger.exception("History message truncation failed")
+            return None
 
     @staticmethod
     def _history_limit(policy: dict[str, Any]) -> int:
@@ -188,9 +208,13 @@ class ConversationSessionContextService:
         return limit
 
     @staticmethod
-    def _truncation_reason(messages, run_id, history_limit, token_truncated, has_more):
+    def _truncation_reason(
+        messages, run_id, history_limit, token_truncated, has_more, message_truncated
+    ):
         if history_limit == 0:
             return "policy_current_only"
+        if message_truncated:
+            return "message_truncated"
         if token_truncated:
             return "token_budget"
         available = sum(
