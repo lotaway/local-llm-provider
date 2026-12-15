@@ -11,6 +11,7 @@ def build_record():
         "client_id": "client-a",
         "idempotency_key": "request-1",
         "idempotency_fingerprint": "fingerprint-1",
+        "final_message_id": "message-1",
         "runtime": None,
         "state": None,
         "stored_response": {
@@ -32,6 +33,7 @@ def test_run_store_restores_idempotency_metadata():
 
     assert restored["idempotency_key"] == "request-1"
     assert restored["idempotency_fingerprint"] == "fingerprint-1"
+    assert restored["final_message_id"] == "message-1"
 
 
 def test_run_lookup_recovers_by_idempotency_key():
