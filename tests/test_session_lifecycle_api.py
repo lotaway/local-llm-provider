@@ -98,6 +98,51 @@ def test_session_api_requires_authenticated_owner(monkeypatch):
     assert client.get("/v1/agents/sessions").status_code == 401
 
 
+
+class StubRunManager:
+    async def start_run(self, request, client_id, client_identity):
+        return {"session_id": request.session_id}
+
+
+def build_run_client(monkeypatch, service):
+    client = build_client(
+        monkeypatch, service,
+        {"client_id": "admin", "token_id": "admin", "role": "admin"},
+    )
+    monkeypatch.setattr(agent_routes, "manager", StubRunManager())
+    return client
+
+
+def test_run_creation_creates_session_when_session_id_is_omitted(monkeypatch):
+    service = ConversationSessionService(MemorySessionRepository())
+    client = build_run_client(monkeypatch, service)
+
+    response = client.post("/v1/agents/runs", json={"query": "hello"})
+
+    assert response.status_code == 200
+    session = service.get(response.json()["session_id"], "admin")
+    assert session.status.value == "active"
+
+
+def test_run_creation_rejects_foreign_archived_and_deleted_sessions(monkeypatch):
+    repository = MemorySessionRepository()
+    service = ConversationSessionService(repository)
+    owned = service.create("admin", "admin")
+    archived = service.create("admin", "admin")
+    service.archive(archived.session_id, "admin")
+    deleted = service.create("admin", "admin")
+    repository.sessions[deleted.session_id] = ConversationSession(
+        session_id=deleted.session_id, owner_id=deleted.owner_id,
+        owner_type=deleted.owner_type, status=SessionStatus.DELETED,
+        created_at=deleted.created_at, updated_at=deleted.updated_at,
+    )
+    client = build_run_client(monkeypatch, service)
+
+    assert client.post("/v1/agents/runs", json={"query": "x", "session_id": "foreign"}).status_code == 404
+    assert client.post("/v1/agents/runs", json={"query": "x", "session_id": archived.session_id}).status_code == 409
+    assert client.post("/v1/agents/runs", json={"query": "x", "session_id": deleted.session_id}).status_code == 410
+    assert client.post("/v1/agents/runs", json={"query": "x", "session_id": owned.session_id}).status_code == 200
+
 def test_session_list_validates_status_and_pagination(monkeypatch):
     service = ConversationSessionService(MemorySessionRepository())
     client = build_client(
