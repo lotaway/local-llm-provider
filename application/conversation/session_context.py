@@ -43,12 +43,14 @@ class ConversationSessionContextService:
         context_window, input_tokens, budget = self._input_budget(current_input, policy)
         history_limit = self._history_limit(policy)
         version = self._messages.latest_sequence(session_id, owner_id)
-        messages = self._read_history(session_id, owner_id, version, history_limit)
+        messages, has_more = self._read_history(session_id, owner_id, version, history_limit)
         current_source = self._current_source_for_run(session_id, owner_id, version, run_id)
         history, sources, used, truncated = self._select_history(
             messages, run_id, budget, history_limit
         )
-        reason = self._truncation_reason(messages, run_id, history_limit, truncated)
+        reason = self._truncation_reason(
+            messages, run_id, history_limit, truncated, has_more
+        )
         return self._create_snapshot(
             session_id, run_id, version, policy, context_window, input_tokens,
             history, sources, used, reason, started_at, current_source, history_limit,
@@ -56,11 +58,11 @@ class ConversationSessionContextService:
 
     def _read_history(self, session_id: str, owner_id: str, version: int, limit: int):
         if limit == 0:
-            return ()
+            return (), False
         page = self._messages.list_messages(
             session_id, owner_id, None, version + 1, 100, "user", "desc", None
         )
-        return tuple(reversed(page.messages))
+        return tuple(reversed(page.messages)), page.has_more
 
     def _current_source_for_run(self, session_id, owner_id, version, run_id):
         page = self._messages.list_messages(
@@ -145,7 +147,7 @@ class ConversationSessionContextService:
         return limit
 
     @staticmethod
-    def _truncation_reason(messages, run_id, history_limit, token_truncated):
+    def _truncation_reason(messages, run_id, history_limit, token_truncated, has_more):
         if history_limit == 0:
             return "policy_current_only"
         if token_truncated:
@@ -154,7 +156,7 @@ class ConversationSessionContextService:
             item.role.value in {"user", "assistant"} and item.run_id != run_id
             for item in messages
         )
-        return "history_window" if available > history_limit else None
+        return "history_window" if has_more or available > history_limit else None
 
     @staticmethod
     def _current_source(messages, run_id: str) -> str | None:
