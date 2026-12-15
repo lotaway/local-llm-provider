@@ -49,6 +49,10 @@ class ConversationMessageService:
         self._validate_query(session_id, owner_id, None, None, limit, "user", "asc", None)
         return self._repository.recent_messages(session_id, owner_id, limit, "user")
 
+    def latest_sequence(self, session_id: str, owner_id: str) -> int:
+        self._validate_identity(session_id, owner_id)
+        return self._repository.latest_sequence(session_id, owner_id)
+
     def messages_in_range(
         self, session_id: str, owner_id: str, start: int, end: int, limit: int = 100
     ) -> ConversationMessagePage:
