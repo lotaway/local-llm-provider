@@ -1,0 +1,119 @@
+from types import SimpleNamespace
+
+from clients.agents.runtime_state import RuntimeStatus
+from domain.conversation.message import ConversationMessageContentType, ConversationMessageRole
+from interfaces.http.routes import session_routes
+from interfaces.http.routes.agent_run_conversation import AgentRunConversationMixin
+
+
+class MemoryMessageService:
+    def __init__(self):
+        self.messages = {}
+
+    def append(self, draft):
+        existing = self.messages.get(draft.idempotency_key)
+        if existing is not None:
+            return existing
+        message = SimpleNamespace(message_id=f"message-{len(self.messages) + 1}", draft=draft)
+        self.messages[draft.idempotency_key] = message
+        return message
+
+
+class StubRuntimeState:
+    def __init__(self, status, final_result=None):
+        self.status = status
+        self.final_result = final_result
+
+    def to_dict(self):
+        return {"status": self.status.value, "final_result": self.final_result}
+
+
+class StubRuntime:
+    def __init__(self, status, final_result=None):
+        self.state = StubRuntimeState(status, final_result)
+
+    def get_state(self):
+        return self.state
+
+
+class RunConversationManager(AgentRunConversationMixin):
+    pass
+
+
+def build_record(runtime=None, runtime_state=None):
+    return {
+        "run_id": "run-1",
+        "session_id": "session-1",
+        "client_id": "owner-1",
+        "runtime": runtime,
+        "runtime_state": runtime_state,
+    }
+
+
+def test_completed_run_persists_user_visible_assistant_message(monkeypatch):
+    service = MemoryMessageService()
+    monkeypatch.setattr(session_routes, "_message_service", lambda: service)
+    record = build_record(StubRuntime(RuntimeStatus.COMPLETED, "final answer"))
+
+    RunConversationManager()._persist_final_message(record)
+
+    message = service.messages["run:run-1:assistant:final:v1"]
+    assert message.draft.role is ConversationMessageRole.ASSISTANT
+    assert message.draft.content == "final answer"
+    assert message.draft.content_type is ConversationMessageContentType.TEXT
+    assert message.draft.run_id == "run-1"
+    assert message.draft.visibility.value == "user"
+    assert record["final_message_id"] == message.message_id
+
+
+def test_waiting_and_failed_runs_do_not_create_assistant_messages(monkeypatch):
+    service = MemoryMessageService()
+    monkeypatch.setattr(session_routes, "_message_service", lambda: service)
+    manager = RunConversationManager()
+
+    manager._persist_final_message(build_record(StubRuntime(RuntimeStatus.WAITING_HUMAN, "pending")))
+    manager._persist_final_message(build_record(StubRuntime(RuntimeStatus.FAILED, "private error")))
+
+    assert service.messages == {}
+
+
+def test_final_message_retry_uses_stable_idempotency_key(monkeypatch):
+    service = MemoryMessageService()
+    monkeypatch.setattr(session_routes, "_message_service", lambda: service)
+    manager = RunConversationManager()
+    record = build_record(runtime_state={"status": "completed", "final_result": {"answer": "ok"}})
+
+    manager._persist_final_message(record)
+    first_id = record["final_message_id"]
+    record.pop("final_message_id")
+    manager._persist_final_message(record)
+
+    message = service.messages["run:run-1:assistant:final:v1"]
+    assert len(service.messages) == 1
+    assert record["final_message_id"] == first_id
+    assert message.draft.content == '{"answer":"ok"}'
+    assert message.draft.content_type is ConversationMessageContentType.JSON
+
+
+def test_final_message_append_failure_can_be_retried(monkeypatch):
+    service = MemoryMessageService()
+    attempts = 0
+
+    def append(draft):
+        nonlocal attempts
+        attempts += 1
+        if attempts == 1:
+            raise RuntimeError("temporary storage failure")
+        return service.append(draft)
+
+    monkeypatch.setattr(session_routes, "_message_service", lambda: SimpleNamespace(append=append))
+    manager = RunConversationManager()
+    record = build_record(StubRuntime(RuntimeStatus.COMPLETED, "answer"))
+
+    manager._persist_final_message(record)
+    assert "final_message_id" not in record
+
+    manager._persist_final_message(record)
+
+    assert attempts == 2
+    assert record["final_message_id"] == "message-1"
