@@ -1,0 +1,73 @@
+import asyncio
+
+import pytest
+from fastapi import HTTPException
+
+from clients.agents.runtime_state import RuntimeStatus
+from interfaces.http.routes.agent_routes import AgentRunManager, RunRequest
+
+
+class FakeRuntimeState:
+    def __init__(self):
+        self.status = RuntimeStatus.RUNNING
+        self.context = {}
+
+
+class FakeRuntime:
+    def __init__(self):
+        self.state = FakeRuntimeState()
+
+    def get_state(self):
+        return self.state
+
+
+def build_manager():
+    manager = AgentRunManager()
+    manager.create_runtime = lambda session_id: FakeRuntime()
+    manager._start_background = lambda record, query, start_agent, context: {
+        "run_id": record["run_id"], "session_id": record["session_id"]
+    }
+    return manager
+
+
+async def start_concurrent_runs(manager, before_start):
+    request = RunRequest(query="hello", session_id="session-1", background=True)
+    return await asyncio.gather(
+        manager.start_run(request, before_start=before_start),
+        manager.start_run(request, before_start=before_start),
+        return_exceptions=True,
+    )
+
+
+def test_same_session_acceptance_is_serialized():
+    manager = build_manager()
+    accepted = []
+
+    results = asyncio.run(
+        start_concurrent_runs(
+            manager, lambda run_id, session_id: accepted.append((run_id, session_id))
+        )
+    )
+
+    assert sum(isinstance(item, dict) for item in results) == 1
+    assert sum(isinstance(item, HTTPException) for item in results) == 1
+    assert len(accepted) == 1
+    assert len(manager.runs) == 1
+
+
+def test_acceptance_failure_does_not_register_run():
+    manager = build_manager()
+
+    def reject(run_id, session_id):
+        raise ValueError("message append failed")
+
+    with pytest.raises(ValueError):
+        asyncio.run(
+            manager.start_run(
+                RunRequest(query="hello", session_id="session-1"),
+                before_start=reject,
+            )
+        )
+
+    assert manager.runs == {}
+    assert manager.session_latest == {}
