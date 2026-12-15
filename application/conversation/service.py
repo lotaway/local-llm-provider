@@ -20,7 +20,9 @@ class ConversationMessageService:
         limit: int = 50,
         visibility: str = "user",
     ) -> ConversationMessagePage:
-        self._validate_query(session_id, owner_id, after_sequence, before_sequence, limit)
+        self._validate_query(
+            session_id, owner_id, after_sequence, before_sequence, limit, visibility
+        )
         return self._repository.list_messages(
             session_id, owner_id, after_sequence, before_sequence, limit, visibility
         )
@@ -28,7 +30,7 @@ class ConversationMessageService:
     def recent_messages(
         self, session_id: str, owner_id: str, limit: int = 20
     ) -> tuple[ConversationMessage, ...]:
-        self._validate_query(session_id, owner_id, None, None, limit)
+        self._validate_query(session_id, owner_id, None, None, limit, "user")
         return self._repository.recent_messages(session_id, owner_id, limit, "user")
 
     def messages_in_range(
@@ -52,6 +54,7 @@ class ConversationMessageService:
         after_sequence: int | None,
         before_sequence: int | None,
         limit: int,
+        visibility: str,
     ) -> None:
         if not session_id or not session_id.strip() or not owner_id or not owner_id.strip():
             raise ValueError("session_id and owner_id are required")
