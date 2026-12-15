@@ -206,3 +206,34 @@ def test_runtime_environment_is_removed_from_persisted_run_state():
     AgentRunManager._remove_runtime_context(state)
 
     assert set(state["context"]) == {"conversation_history"}
+
+
+
+def test_run_context_metadata_is_owner_scoped_and_excludes_context_body():
+    from fastapi import HTTPException
+    from interfaces.http.routes.agent_routes import AgentRunManager
+
+    manager = AgentRunManager()
+    manager.runs["run-1"] = {
+        "run_id": "run-1",
+        "client_id": "owner-1",
+        "runtime": None,
+        "runtime_state": {
+            "context": {
+                "context_snapshot": {
+                    "run_id": "run-1",
+                    "source_message_ids": ["message-1"],
+                    "conversation_version": 1,
+                },
+                "conversation_history": [{"role": "user", "content": "private body"}],
+            }
+        },
+    }
+
+    result = manager.get_context_metadata("run-1", "owner-1")
+
+    assert result["context_snapshot"]["source_message_ids"] == ["message-1"]
+    assert "conversation_history" not in result
+    with pytest.raises(HTTPException) as error:
+        manager.get_context_metadata("run-1", "other-owner")
+    assert error.value.status_code == 403
