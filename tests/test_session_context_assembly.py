@@ -189,7 +189,7 @@ def test_context_snapshot_records_fixed_read_version_and_token_breakdown():
         "summary": 0,
         "memory": 0,
     }
-    assert repository.scope == ("session-1", "owner-1", 100)
+    assert repository.scope == ("session-1", "owner-1", 3, 100)
 
 
 def test_context_snapshot_token_breakdown_is_immutable():
@@ -228,4 +228,9 @@ def test_snapshot_uses_fixed_sequence_when_a_message_arrives_during_assembly():
     assert [item["message_id"] for item in result["conversation_history"]] == ["m1", "m2"]
     assert "m4" not in result["context_snapshot"]["source_message_ids"]
     assert result["context_snapshot"]["assembly_duration_ms"] >= 0
-    assert result["context_snapshot"]["source_token_counts"]["current_input"] == 8
+    assert result["context_snapshot"]["token_breakdown"] == {
+        "input": 8,
+        "history": 13,
+        "summary": 0,
+        "memory": 0,
+    }
