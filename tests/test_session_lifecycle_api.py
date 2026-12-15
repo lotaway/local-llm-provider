@@ -186,11 +186,8 @@ def test_run_rejection_does_not_append_a_user_message(monkeypatch):
     assert messages.messages == {}
 
 
-def test_run_input_uses_last_user_message_and_preserves_structured_content(monkeypatch):
-    service = ConversationSessionService(MemorySessionRepository())
-    client, _, messages = build_run_client(monkeypatch, service)
-
-    response = client.post(
+def post_structured_run(client):
+    return client.post(
         "/v1/agents/runs",
         json={
             "messages": [
@@ -201,6 +198,13 @@ def test_run_input_uses_last_user_message_and_preserves_structured_content(monke
             "idempotency_key": "structured-input",
         },
     )
+
+
+def test_run_input_uses_last_user_message_and_preserves_structured_content(monkeypatch):
+    service = ConversationSessionService(MemorySessionRepository())
+    client, _, messages = build_run_client(monkeypatch, service)
+
+    response = post_structured_run(client)
 
     assert response.status_code == 200
     message = next(iter(messages.messages.values()))
