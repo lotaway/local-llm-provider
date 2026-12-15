@@ -26,6 +26,8 @@ class ConversationMessageRepository(ABC):
         before_sequence: int | None,
         limit: int,
         visibility: str | None = None,
+        direction: str = "asc",
+        run_id: str | None = None,
     ) -> ConversationMessagePage:
         ...
 
