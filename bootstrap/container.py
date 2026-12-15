@@ -181,10 +181,11 @@ class Container:
         from infrastructure.conversation.mongo_message_repository import (
             MongoConversationMessageRepository,
         )
-        database = self.mongo_client()[self.settings.rag.mongo_db_name]
         return self._get_or_create(
             ConversationMessageRepository,
-            lambda c: MongoConversationMessageRepository(database),
+            lambda c: MongoConversationMessageRepository(
+                c.mongo_client()[c.settings.rag.mongo_db_name]
+            ),
         )
 
     def conversation_message_service(self):
