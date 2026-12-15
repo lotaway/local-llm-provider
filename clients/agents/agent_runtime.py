@@ -144,7 +144,8 @@ class AgentRuntime:
             return {}
         context = initial_context or {}
         assembled = self.session_context_service.assemble(
-            self.session_id, str(context.get("run_id") or ""), current_input,
+            self.session_id, str(context.get("run_id") or ""),
+            str(context.get("owner_id") or ""), current_input,
             context.get("runtime_policy") or {},
         )
         return self._validated_context(assembled)
