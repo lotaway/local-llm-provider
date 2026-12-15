@@ -41,20 +41,32 @@ class ConversationSessionContextService:
     ) -> ContextSnapshot:
         started_at = time.perf_counter()
         context_window, input_tokens, budget = self._input_budget(current_input, policy)
+        history_limit = self._history_limit(policy)
         version = self._messages.latest_sequence(session_id, owner_id)
+        messages = self._read_history(session_id, owner_id, version, history_limit)
+        current_source = self._current_source_for_run(session_id, owner_id, version, run_id)
+        history, sources, used, truncated = self._select_history(
+            messages, run_id, budget, history_limit
+        )
+        reason = self._truncation_reason(messages, run_id, history_limit, truncated)
+        return self._create_snapshot(
+            session_id, run_id, version, policy, context_window, input_tokens,
+            history, sources, used, reason, started_at, current_source, history_limit,
+        )
+
+    def _read_history(self, session_id: str, owner_id: str, version: int, limit: int):
+        if limit == 0:
+            return ()
         page = self._messages.list_messages(
             session_id, owner_id, None, version + 1, 100, "user", "desc", None
         )
-        current = self._messages.list_messages(
+        return tuple(reversed(page.messages))
+
+    def _current_source_for_run(self, session_id, owner_id, version, run_id):
+        page = self._messages.list_messages(
             session_id, owner_id, None, version + 1, 1, "user", "desc", run_id
         )
-        messages = tuple(reversed(page.messages))
-        history, sources, used, truncated = self._select_history(messages, run_id, budget)
-        current_source = current.messages[0].message_id if current.messages else None
-        return self._create_snapshot(
-            session_id, run_id, version, policy, context_window, input_tokens,
-            history, sources, used, truncated, started_at, current_source,
-        )
+        return page.messages[0].message_id if page.messages else None
 
     def _input_budget(self, current_input: Any, policy: dict[str, Any]):
         context_window = self._context_window(policy)
@@ -65,7 +77,7 @@ class ConversationSessionContextService:
 
     def _create_snapshot(
         self, session_id, run_id, version, policy, context_window,
-        input_tokens, history, sources, used, truncated, started_at, current_source,
+        input_tokens, history, sources, used, reason, started_at, current_source, history_limit,
     ) -> ContextSnapshot:
         if current_source:
             sources.append(current_source)
@@ -78,8 +90,9 @@ class ConversationSessionContextService:
             input_tokens=input_tokens, history_tokens=used,
             conversation_history=tuple(history),
             source_message_ids=tuple(sources),
-            truncation_reason="token_budget" if truncated else None,
+            truncation_reason=reason,
             **self._snapshot_metrics(started_at, input_tokens, used),
+            context_policy={"mode": policy.get("mode", "continue"), "history_limit": history_limit},
         )
 
     @staticmethod
@@ -95,12 +108,14 @@ class ConversationSessionContextService:
             "consistency_strategy": "fixed_read",
         }
 
-    def _select_history(self, messages, run_id: str, budget: int):
+    def _select_history(self, messages, run_id: str, budget: int, max_messages: int):
         selected = []
         sources = []
         used = 0
         truncated = False
         for message in reversed(messages):
+            if len(selected) >= max_messages:
+                break
             if message.run_id == run_id or message.role.value not in {"user", "assistant"}:
                 continue
             item = self._history_item(message)
@@ -114,6 +129,28 @@ class ConversationSessionContextService:
         selected.reverse()
         sources.reverse()
         return selected, sources, used, truncated
+
+    @staticmethod
+    def _history_limit(policy: dict[str, Any]) -> int:
+        mode = policy.get("mode", "continue")
+        if mode not in {"continue", "current_only", "window"}:
+            raise ValueError("context policy mode is invalid")
+        limit = policy.get("history_limit", 100)
+        if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 100:
+            raise ValueError("history_limit must be between 1 and 100")
+        return 0 if mode == "current_only" else 100 if mode == "continue" else limit
+
+    @staticmethod
+    def _truncation_reason(messages, run_id, history_limit, token_truncated):
+        if history_limit == 0:
+            return "policy_current_only"
+        if token_truncated:
+            return "token_budget"
+        available = sum(
+            item.role.value in {"user", "assistant"} and item.run_id != run_id
+            for item in messages
+        )
+        return "history_window" if available > history_limit else None
 
     @staticmethod
     def _current_source(messages, run_id: str) -> str | None:
