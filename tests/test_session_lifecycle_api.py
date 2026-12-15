@@ -4,7 +4,7 @@ from fastapi.testclient import TestClient
 from application.conversation.session_service import ConversationSessionService
 from domain.conversation.session import ConversationSession, SessionStatus
 from domain.conversation.session_ports import ConversationSessionRepository
-from interfaces.http.routes import agent_routes
+from interfaces.http.routes import agent_routes, session_routes
 
 
 class MemorySessionRepository(ConversationSessionRepository):
@@ -39,7 +39,7 @@ class MemorySessionRepository(ConversationSessionRepository):
 
 
 def build_client(monkeypatch, service, identity=None):
-    monkeypatch.setattr(agent_routes.session_router, "_session_service", lambda: service)
+    monkeypatch.setattr(session_routes, "_session_service", lambda: service)
     app = FastAPI()
     app.include_router(agent_routes.router)
 
