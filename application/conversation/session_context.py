@@ -1,5 +1,6 @@
 from datetime import datetime, timezone
 import json
+import time
 from typing import Any, Protocol
 
 from application.conversation.context_snapshot import ContextSnapshot
@@ -40,12 +41,13 @@ class ConversationSessionContextService:
         self, session_id: str, run_id: str, owner_id: str,
         current_input: Any, policy: dict[str, Any],
     ) -> ContextSnapshot:
+        started_at = time.perf_counter()
         context_window, input_tokens, budget = self._input_budget(current_input, policy)
         messages = self._messages.recent_messages(session_id, owner_id, 100)
         history, sources, used, truncated = self._select_history(messages, run_id, budget)
         return self._create_snapshot(
             session_id, run_id, messages, policy, context_window,
-            input_tokens, history, sources, used, truncated,
+            input_tokens, history, sources, used, truncated, started_at,
         )
 
     def _input_budget(self, current_input: Any, policy: dict[str, Any]):
@@ -57,7 +59,7 @@ class ConversationSessionContextService:
 
     def _create_snapshot(
         self, session_id, run_id, messages, policy, context_window,
-        input_tokens, history, sources, used, truncated,
+        input_tokens, history, sources, used, truncated, started_at,
     ) -> ContextSnapshot:
         current_source = self._current_source(messages, run_id)
         if current_source:
@@ -72,7 +74,21 @@ class ConversationSessionContextService:
             conversation_history=tuple(history),
             source_message_ids=tuple(sources),
             truncation_reason="token_budget" if truncated else None,
+            **self._snapshot_metrics(started_at, input_tokens, used),
         )
+
+    @staticmethod
+    def _snapshot_metrics(started_at: float, input_tokens: int, history_tokens: int) -> dict[str, Any]:
+        return {
+            "assembly_duration_ms": max(0.0, (time.perf_counter() - started_at) * 1000),
+            "token_breakdown": {
+                "input": input_tokens,
+                "history": history_tokens,
+                "summary": 0,
+                "memory": 0,
+            },
+            "consistency_strategy": "fixed_read",
+        }
 
     def _select_history(self, messages, run_id: str, budget: int):
         selected = []
