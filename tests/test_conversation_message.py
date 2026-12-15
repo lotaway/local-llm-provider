@@ -110,6 +110,8 @@ def test_message_status_transition_returns_a_new_message():
     assert updated.message_id == message.message_id
     with pytest.raises(ValueError):
         updated.with_status(ConversationMessageStatus.REJECTED)
+    with pytest.raises(ValueError):
+        message.with_status([])
     with pytest.raises(FrozenInstanceError):
         message.status = ConversationMessageStatus.COMMITTED
 
