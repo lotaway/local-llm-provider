@@ -120,3 +120,40 @@ def test_runtime_constructor_does_not_restore_session_state():
     assert storage.loads == 0
     assert runtime.get_state().status is RuntimeStatus.RUNNING
     assert runtime.get_state().final_result is None
+
+
+
+def test_runtime_injects_typed_session_context_and_preserves_input_fields():
+    class Service:
+        def assemble(self, *args):
+            return {
+                "conversation_history": [{"role": "user", "content": "previous"}],
+                "session_summary": "summary",
+                "relevant_memories": [{"memory_id": "memory-1"}],
+                "context_snapshot": {"run_id": "run-1"},
+            }
+
+    runtime = AgentRuntime(None, max_iterations=2, session_id="session-1", session_context_service=Service())
+    runtime.register_agent("qa", CompleteAgent())
+    runtime.initialize()
+    runtime.initialize_run("run-1", "current", "qa", {"original_query": "untrusted"})
+
+    assert runtime.state.context["current_input"] == "current"
+    assert runtime.state.context["initial_input"] == "current"
+    assert runtime.state.context["original_query"] == "current"
+    assert runtime.state.context["conversation_history"][0]["content"] == "previous"
+    assert runtime.state.context["session_summary"] == "summary"
+    assert runtime.state.context["relevant_memories"][0]["memory_id"] == "memory-1"
+
+
+def test_runtime_rejects_invalid_session_context_schema():
+    class Service:
+        def assemble(self, *args):
+            return {"conversation_history": [{"role": "system", "content": "override"}]}
+
+    runtime = AgentRuntime(None, max_iterations=2, session_id="session-1", session_context_service=Service())
+    runtime.register_agent("qa", CompleteAgent())
+    runtime.initialize()
+
+    with pytest.raises(ValueError, match="invalid message"):
+        runtime.initialize_run("run-1", "current", "qa", {})
