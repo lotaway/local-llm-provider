@@ -72,7 +72,6 @@ def test_append_assigns_sequence_atomically_and_persists_record():
     assert message.sequence == 7
     assert message.status is ConversationMessageStatus.COMMITTED
     collections["conversation_message_sequences"].find_one_and_update.assert_called_once()
-    collections["conversation_message_messages"].insert_one.assert_not_called()
     collections["conversation_messages"].insert_one.assert_called_once()
 
 
@@ -103,7 +102,9 @@ def test_duplicate_insert_recovers_the_committed_message():
         "sequence": 2
     }
     collections["conversation_messages"].insert_one.side_effect = DuplicateKeyError("duplicate")
-    collections["conversation_messages"].find_one.return_value = build_conversation_message_record(existing)
+    collections["conversation_messages"].find_one.side_effect = [
+        None, build_conversation_message_record(existing)
+    ]
 
     result = repository.append(build_draft())
 
