@@ -1,4 +1,5 @@
 from typing import Any, Dict, Literal, Optional
+from uuid import NAMESPACE_URL, uuid5
 
 from fastapi import APIRouter, HTTPException, Request
 
@@ -40,22 +41,28 @@ def _session_payload(session) -> Dict[str, Any]:
     }
 
 
-def bind_run_session(session_id: Optional[str], identity: Dict[str, Any]) -> str:
+def bind_run_session(
+    session_id: Optional[str], identity: Dict[str, Any], idempotency_key: str
+) -> str:
     owner_id, owner_type = _session_owner_from_identity(identity)
     service = _session_service()
     if session_id is None:
-        return service.create(owner_id, owner_type).session_id
-    try:
+        session_id = str(uuid5(NAMESPACE_URL, f"agent-session:{owner_id}:{idempotency_key}"))
+        try:
+            session = service.get(session_id, owner_id)
+        except SessionNotFound:
+            return service.create(owner_id, owner_type, session_id).session_id
+    else:
         session = service.get(session_id, owner_id)
-    except SessionNotFound as error:
-        raise HTTPException(status_code=404, detail="Session not found") from error
-    except ValueError as error:
-        raise HTTPException(status_code=400, detail=str(error)) from error
+    _validate_run_session(session)
+    return session_id
+
+
+def _validate_run_session(session) -> None:
     if session.status is SessionStatus.ARCHIVED:
         raise HTTPException(status_code=409, detail="Archived Session cannot accept a new Run")
     if session.status is SessionStatus.DELETED:
         raise HTTPException(status_code=410, detail="Session is deleted")
-    return session_id
 
 
 @router.post("", status_code=201)
