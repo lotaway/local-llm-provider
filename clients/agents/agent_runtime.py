@@ -40,6 +40,7 @@ class AgentRuntime:
         self.evolution_dispatcher = evolution_dispatcher
         self.session_context_service = session_context_service
         self._initialized = False
+        self._run_prepared = False
         self._closed = False
         self.trace_collector = None
         self.human_callback = None
@@ -65,6 +66,7 @@ class AgentRuntime:
         self.state.context.update(environment_context)
         self.state.context.update(self._validated_context(initial_context))
         self._initialized = True
+        self._run_prepared = False
 
     def close(self) -> None:
         if self._closed:
@@ -95,6 +97,24 @@ class AgentRuntime:
         self.state = RuntimeState(max_iterations=self.state.max_iterations)
         self.state.context.update(context)
         self._initialized = False
+        self._run_prepared = False
+
+    def initialize_run(
+        self, run_id: str, current_input: Any, start_agent: str = "qa",
+        initial_context: Dict[str, Any] = None,
+    ) -> None:
+        if self._closed:
+            raise RuntimeError("Runtime is closed")
+        if not self._initialized:
+            self.initialize()
+        context = self._validated_context(initial_context)
+        context["run_id"] = run_id
+        assembled = self._assemble_session_context(current_input, context)
+        self.state.context.update(initial_input=current_input, original_query=current_input)
+        self.state.context.update(context)
+        self.state.context.update(assembled)
+        self.state.current_agent = start_agent
+        self._run_prepared = True
 
     async def execute(
         self,
@@ -105,13 +125,11 @@ class AgentRuntime:
     ) -> RuntimeState:
         if self._closed:
             raise RuntimeError("Runtime is closed")
-        if not self._initialized:
-            self.initialize()
-        self.state.context.update(initial_input=initial_input)
-        self.state.context.setdefault("original_query", initial_input)
-        self.state.context.update(self._validated_context(initial_context))
-        self.state.context.update(self._assemble_session_context(initial_input, initial_context))
-        self.state.current_agent = start_agent
+        if not self._run_prepared:
+            context = self._validated_context(initial_context)
+            self.initialize_run(str(context.get("run_id") or ""), initial_input, start_agent, context)
+        elif self.state.context.get("initial_input") != initial_input:
+            raise RuntimeError("Runtime was initialized for a different input")
 
         if self.trace_collector:
             self.trace_collector.start_workflow(self.session_id or "default", str(initial_input))
