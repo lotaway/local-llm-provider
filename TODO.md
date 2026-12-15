@@ -120,7 +120,7 @@
   - 若组装期间 Session 内容发生变化，按明确策略重试或继续使用已固定快照，禁止混合不同时间点的消息窗口。
   - 记录上下文装配耗时、输入 token 数、各来源 token 占比和裁剪情况。
   - 支持通过 run_id 查询该 Run 实际使用的上下文来源元数据；普通客户端响应不暴露内部上下文正文。
-- [x] **AGCTX-025** 为新 Run 增加显式上下文策略 (`tests/test_context_policy.py`, `tests/test_agent_run_idempotency.py`)
+- [x] **AGCTX-025** 为新 Run 增加显式上下文策略 (`tests/test_context_policy.py`, `tests/test_session_context_assembly.py`, `tests/test_agent_run_idempotency.py`)
   - 支持默认延续会话、仅使用当前输入、限制历史窗口等明确策略。
   - 策略必须由服务端白名单定义并校验，不能允许请求体任意覆盖系统提示词、权限或安全策略。
   - 对现有 API 请求保持默认行为兼容；新增字段必须有默认值和 Schema 测试。
