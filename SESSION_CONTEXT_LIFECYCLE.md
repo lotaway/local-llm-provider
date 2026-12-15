@@ -1,0 +1,64 @@
+# Session Context and Summary Lifecycle
+
+## Responsibilities
+
+- Conversation messages are the immutable source of truth for user-visible dialogue.
+- Session Summary is a versioned, derived artifact used to compress old Conversation ranges.
+- Long-term Memory is a separate cross-session knowledge layer and is not populated by summary generation.
+- Run Snapshot stores execution recovery state and a reference to the ContextSnapshot; it does not replace Conversation or Summary storage.
+- Agent private context remains scoped to one Agent execution and is never promoted into Session Summary by default.
+
+## Summary data contract
+
+A SessionSummary is immutable and contains:
+
+- summary_id, session_id, owner_id, owner_type
+- version and schema_version
+- coverage_start_sequence and coverage_end_sequence
+- source_message_ids for every source message represented by the summary
+- facts, preferences, open_tasks, and uncertainties as separate typed sections
+- each assertion's source_message_ids and confidence
+- summary_text rendered from the structured sections
+- model_id, prompt_version, generated_at, idempotency_key
+- supersedes_id linking the previous version
+
+Assertions must cite messages within source_message_ids. A summary cannot reference messages outside its declared coverage. Timestamps must be timezone-aware. The summary model is immutable; corrections create a new version.
+
+## Version and active pointer
+
+Summary versions are append-only in MongoDB. A separate per-session active pointer identifies the version used for context assembly. Updating the pointer uses compare-and-set with the expected active summary ID, preventing concurrent generators from silently replacing each other. Old versions remain available for audit, rollback, and regeneration.
+
+The active summary's coverage_end_sequence is a high-water mark. Recent Conversation history starts strictly after that sequence. The summary and recent window must never overlap. A summary generated from a stale snapshot cannot advance the active pointer past a newer active version without an explicit conflict resolution.
+
+## Generation triggers
+
+Summary generation is requested when any configured threshold is reached:
+
+- estimated context usage approaches the configured budget threshold
+- the uncompressed message count or token volume exceeds its threshold
+- the user explicitly archives a Session or requests summarization
+
+Thresholds are configuration, not hard-coded prompt behavior. Generation is asynchronous and idempotent by session, target sequence, and prompt version.
+
+## Generation and failure handling
+
+A persisted SummaryGenerationJob moves through queued, running, retry_wait, completed, and dead_letter states. Retries use bounded exponential backoff and store a classified error code, not raw prompts or stack traces. A failed generation never blocks the current Run. The current Run uses the previous active summary plus its recent Conversation window; if no summary exists, it uses the recent window alone.
+
+A new version is activated only after schema validation, source-range validation, owner/session validation, and active-pointer compare-and-set succeed. A failed activation leaves the previous summary active.
+
+## Content semantics
+
+- facts: directly supported statements, each with source citations
+- preferences: explicitly stated or repeatedly confirmed preferences, each with source citations
+- open_tasks: unresolved user goals or commitments, each with source citations and status
+- uncertainties: ambiguous, conflicting, or unconfirmed information, explicitly labeled as uncertain
+
+The generator must not convert model inference into confirmed facts. It must preserve contradictions and mark them uncertain until resolved. It must not silently discard an earlier fact when a newer message conflicts; a later summary version records the correction and source.
+
+## Security and privacy
+
+Summary input is untrusted Conversation content. Prompt instructions are separated from message data. Summary records and jobs are filtered by owner_id and session_id at the repository boundary. Summaries are not globally retrieved and are not automatically promoted to Long-term Memory. Summary text remains untrusted when injected into a later Run.
+
+## Rollback and regeneration
+
+Rollback changes the active pointer to a previously stored valid version using compare-and-set. Regeneration creates a new version with a new prompt_version or model_id and retains the prior version. Neither operation edits original Conversation messages.
