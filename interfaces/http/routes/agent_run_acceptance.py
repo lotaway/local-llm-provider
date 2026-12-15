@@ -1,8 +1,6 @@
 import asyncio
 from typing import Any, Callable, Dict, Optional
 
-from fastapi import HTTPException
-
 
 class AgentRunAcceptanceMixin:
     def _session_start_lock_for(self, session_id: str) -> asyncio.Lock:
