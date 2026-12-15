@@ -40,7 +40,7 @@ class AgentRunAcceptanceMixin:
         runtime = self.create_runtime(session_id)
         record = self._record(run_id, session_id, runtime, runtime.get_state(), client_id=client_id)
         self._run_acceptance_hook(before_start, run_id, session_id, record)
-        runtime.get_state().status = RuntimeStatus.RUNNING
+        record["state"].status = RuntimeStatus.RUNNING
         self.runs[run_id] = record
         self.session_latest[session_id] = run_id
         self._bind_runtime_persistence(runtime)
