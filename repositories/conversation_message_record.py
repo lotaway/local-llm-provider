@@ -9,6 +9,7 @@ def build_conversation_message_record(message: ConversationMessage) -> dict:
         "_id": message.message_id,
         "schema_version": MESSAGE_RECORD_SCHEMA_VERSION,
         "session_id": message.session_id,
+        "owner_id": message.owner_id,
         "sequence": message.sequence,
         "run_id": message.run_id,
         "role": message.role.value,
