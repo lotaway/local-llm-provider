@@ -45,7 +45,7 @@ def test_list_messages_validates_and_delegates_owner_scope():
 
     assert result.has_more is False
     repository.list_messages.assert_called_once_with(
-        "session-1", "owner-1", 2, None, 10, "user"
+        "session-1", "owner-1", 2, None, 10, "user", "asc", None
     )
 
 
@@ -60,6 +60,9 @@ def test_list_messages_validates_and_delegates_owner_scope():
         {"session_id": "session-1", "owner_id": "owner-1", "limit": True},
         {"session_id": "session-1", "owner_id": "owner-1", "visibility": "secret"},
         {"session_id": "session-1 ", "owner_id": "owner-1"},
+        {"session_id": "session-1", "owner_id": "owner-1", "direction": "sideways"},
+        {"session_id": "session-1", "owner_id": "owner-1", "direction": []},
+        {"session_id": "session-1", "owner_id": "owner-1", "run_id": ""},
     ],
 )
 def test_list_messages_rejects_invalid_query(kwargs):
@@ -68,6 +71,22 @@ def test_list_messages_rejects_invalid_query(kwargs):
 
     with pytest.raises(ValueError):
         service.list_messages(**kwargs)
+
+
+
+def test_list_messages_delegates_direction_and_run_filter():
+    repository = Mock()
+    repository.list_messages.return_value = ConversationMessagePage((), False, None)
+    service = ConversationMessageService(repository)
+
+    service.list_messages(
+        "session-1", "owner-1", before_sequence=20,
+        direction="desc", run_id="run-1",
+    )
+
+    repository.list_messages.assert_called_once_with(
+        "session-1", "owner-1", None, 20, 50, "user", "desc", "run-1"
+    )
 
 
 def test_range_query_uses_inclusive_sequence_boundaries():
