@@ -78,3 +78,24 @@ def test_range_query_uses_inclusive_sequence_boundaries():
     repository.list_messages.assert_called_once_with(
         "session-1", "owner-1", 2, 9, 100, "user"
     )
+
+
+
+def test_recent_messages_requests_user_visible_latest_window():
+    repository = Mock()
+    repository.recent_messages.return_value = ()
+    service = ConversationMessageService(repository)
+
+    assert service.recent_messages("session-1", "owner-1", 12) == ()
+    repository.recent_messages.assert_called_once_with("session-1", "owner-1", 12, "user")
+
+
+def test_container_resolves_service_from_repository_override():
+    from bootstrap.container import Container
+    from domain.conversation.ports import ConversationMessageRepository
+
+    repository = Mock()
+    container = Container()
+    container.register_override(ConversationMessageRepository, repository)
+
+    assert container.conversation_message_service()._repository is repository
