@@ -1,3 +1,4 @@
+from dataclasses import replace
 from datetime import datetime, timezone
 
 import pytest
@@ -141,12 +142,7 @@ def test_summary_replay_rejects_different_source_coverage():
     service, _ = build_service()
     first = summary("summary-1", 1, key="same-key")
     retry = summary("summary-retry", 1, key="same-key")
-    retry = SessionSummary(
-        **{
-            **retry.__dict__,
-            "source_message_ids": ("message-9",),
-        }
-    )
+    retry = replace(retry, source_message_ids=("message-9",))
     service.create_version(first)
 
     with pytest.raises(SessionSummaryConflict):
