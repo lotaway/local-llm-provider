@@ -100,14 +100,16 @@ def test_metadata_rejects_invalid_values(metadata):
 
 
 def test_message_status_transition_returns_a_new_message():
-    message = build_message()
-    updated = message.with_status(ConversationMessageStatus.REJECTED)
+    message = build_message(status=ConversationMessageStatus.PENDING)
+    updated = message.with_status(ConversationMessageStatus.COMMITTED)
 
-    assert message.status is ConversationMessageStatus.COMMITTED
-    assert updated.status is ConversationMessageStatus.REJECTED
+    assert message.status is ConversationMessageStatus.PENDING
+    assert updated.status is ConversationMessageStatus.COMMITTED
     assert updated.message_id == message.message_id
+    with pytest.raises(ValueError):
+        updated.with_status(ConversationMessageStatus.REJECTED)
     with pytest.raises(FrozenInstanceError):
-        message.status = ConversationMessageStatus.REJECTED
+        message.status = ConversationMessageStatus.COMMITTED
 
 
 def test_message_record_has_stable_storage_fields():
