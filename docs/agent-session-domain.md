@@ -566,3 +566,12 @@ A Run may append one user-visible assistant message only after its runtime reach
 7. RuntimeFactory initialization is transactional. If Agent registration or capability setup fails, the partially built Runtime is closed and its MCP registry is stopped before the error is propagated.
 8. Terminal Run cleanup delegates to `AgentRuntime.close()`. MCP transports and child processes are stopped once; repeated close calls are safe.
 9. The legacy ContextStorage load path is no longer used to hydrate a new Runtime. Run Store snapshots remain the authoritative mechanism for restoring resumable `waiting_human` and `waiting_client` Runs.
+
+
+## 8. Context Snapshot Consistency and Diagnostics
+
+Context assembly reads the authorized Conversation window once and treats that result as the fixed input snapshot for the Run. Messages appended after that read are intentionally excluded and become eligible for the next Run. The snapshot records the highest included sequence as conversation_version; assembly must not fetch a second window and combine it with the first.
+
+The ContextSnapshot metadata records assembly duration, token counts by source, policy version, truncation reason and consistency strategy. Token breakdown currently reports input and history; summary and memory remain zero until their providers are integrated.
+
+The authenticated owner may retrieve metadata for a Run through GET /v1/agents/runs/{run_id}/context. The endpoint returns source/version/diagnostic metadata only and never returns conversation, summary, memory or prompt bodies. Ordinary Run status responses remain unchanged.
