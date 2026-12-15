@@ -25,7 +25,7 @@
 
 ### S1. 明确 Session / Run / Conversation 数据边界
 
-- [ ] **AGCTX-001** 定义并固化 Session、Conversation、Run、Agent Task、Long-term Memory 的领域边界
+- [x] **AGCTX-001** 定义并固化 Session、Conversation、Run、Agent Task、Long-term Memory 的领域边界 (`tests/test_agent_session_domain_contract.py`)
   - Session：跨 Run 持续存在的会话容器，负责身份归属、会话配置、生命周期和上下文引用。
   - Conversation：Session 内按顺序追加的用户消息、助手回复及必要的工具/Agent 交互记录。
   - Run：一次用户请求触发的执行实例，拥有独立 RuntimeState、执行计划、迭代计数、错误、取消信号和 Pending 状态。
@@ -33,17 +33,17 @@
   - Long-term Memory：经记忆策略筛选、提炼并持久化的跨会话知识，不等同于原始 Conversation。
   - 明确实体关系、主键、唯一约束、状态枚举、创建/更新时间和归属字段。
   - 输出领域模型文档和数据迁移说明，统一 API、存储层、Runtime、测试中的术语。
-- [ ] **AGCTX-002** 定义 Session 与 Run 的状态机及合法转换
+- [x] **AGCTX-002** 定义 Session 与 Run 的状态机及合法转换 (`tests/test_agent_session_domain_contract.py`)
   - Session 状态至少覆盖 active、archived、deleted；如项目现有状态体系有更合适的命名，沿用现有约定。
   - Run 状态沿用现有 RuntimeStatus / Host API 语义，明确 queued、running、waiting_human、waiting_client、completed、failed、cancelled 等状态之间的合法转换。
   - 明确同一 Session 是否允许多个活跃 Run；第一阶段继续保持现有单活跃 Run 的 409 约束，不因上下文持久化改造意外开放并发。
   - 明确终态 Run 不得被新请求复用或重置；恢复旧 Run 必须通过原 run_id 和恢复流程完成。
-- [ ] **AGCTX-003** 定义跨 Run 上下文组装契约
+- [x] **AGCTX-003** 定义跨 Run 上下文组装契约 (`tests/test_agent_session_domain_contract.py`)
   - 新 Run 的上下文由系统指令/Agent 配置、当前用户输入、Conversation History、Session Summary、Relevant Long-term Memory、当前 Run 临时上下文组成。
   - 明确各类上下文的优先级、冲突处理、token 预算和截断策略。
   - 对历史消息和记忆内容标记来源、时间、可信级别及可见范围，避免把检索内容误当作系统指令。
   - 将用户可见对话历史与 Agent 内部执行数据分开，禁止默认向模型暴露凭证、内部配置、其他 Agent 私有上下文或未经授权的工具结果。
-- [ ] **AGCTX-004** 明确历史记录与模型上下文的区别
+- [x] **AGCTX-004** 明确历史记录与模型上下文的区别 (`tests/test_agent_session_domain_contract.py`)
   - Conversation History 是持久化事实记录；Prompt Context 是每次 Run 根据 token 预算动态构造的输入视图。
   - 不允许为了控制上下文长度而直接删除或覆盖原始会话记录。
   - 历史摘要、窗口裁剪和相关记忆检索必须可追溯到原始消息或记忆记录。
@@ -51,7 +51,7 @@
 
 ### S2. Session Conversation 持久化与 API
 
-- [ ] **AGCTX-010** 新增独立的 Conversation / Message 持久化模型
+- [x] **AGCTX-010** 新增独立的 Conversation / Message 持久化模型 (`tests/test_conversation_message.py`)
   - 使用项目现有数据访问与配置模式实现，不将全部历史继续塞入单条 RuntimeState JSON。
   - Message 至少包含 message_id、session_id、sequence、role、content、content_type、created_at、metadata、关联 run_id（可空）。
   - 为消息顺序建立稳定约束；并发写入时不得依赖客户端时间戳排序。
