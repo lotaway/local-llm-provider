@@ -501,3 +501,15 @@ Rules:
 - Recent-message reads select the highest sequence values first and return the selected messages in ascending order.
 - The application service depends only on the domain repository port. MongoDB collections, indexes, and counter mechanics remain in the infrastructure adapter; AgentRuntime is not imported by the repository or service.
 - The MongoDB client is created lazily through the application container and closed during container shutdown.
+
+## 14. Session Lifecycle Repository and API
+
+- MongoDB stores Session metadata in `conversation_sessions`; the Session document is independent of Run snapshots and Conversation Message records.
+- The server generates `session_id`, `created_at` and `updated_at`. The authenticated identity supplies `owner_id` and `owner_type`; request bodies cannot override ownership.
+- `owner_id` is the authenticated `client_id`, falling back to the authenticated `token_id`. `owner_type` is the authenticated role.
+- Session reads and lists apply owner filters inside the repository query. A missing Session and a Session owned by another principal both return 404.
+- The Session status is one of `active`, `archived` or `deleted`. Archiving is a compare-and-set transition from active to archived and is idempotent when already archived. Deleted Sessions cannot be archived.
+- The lifecycle endpoints are `POST /v1/agents/sessions`, `GET /v1/agents/sessions`, `GET /v1/agents/sessions/{session_id}` and `POST /v1/agents/sessions/{session_id}/archive`.
+- Session listing is owner-scoped and supports `limit` (1–100), `offset` (non-negative) and optional status filtering. Results are ordered by `updated_at` and `session_id), descending.
+- An owned deleted Session returns 410 from the detail endpoint. A Session that does not exist or belongs to another owner returns 404 without disclosing cross-owner existence.
+- The existing `GET /v1/agents/sessions/{session_id}/status` endpoint remains the Run-status compatibility endpoint; it is distinct from Session metadata retrieval.
