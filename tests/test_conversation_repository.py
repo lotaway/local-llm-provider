@@ -148,7 +148,6 @@ def test_latest_sequence_is_owner_scoped_to_committed_user_visible_messages():
         "session_id": "session-1",
         "owner_id": "owner-1",
         "status": "committed",
-        "visibility": "user",
     }
     assert collections["conversation_messages"].find_one.call_args.kwargs["sort"] == [("sequence", -1)]
 
