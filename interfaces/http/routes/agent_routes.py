@@ -273,7 +273,10 @@ class AgentRunManager(AgentRunStoreMixin, ClientRegistryMixin):
 
     @staticmethod
     def _restore_preserved_context(runtime: AgentRuntime, restored: Any) -> None:
-        preserved = runtime._preserved_context()
+        try:
+            preserved = runtime._preserved_context()
+        except (AttributeError, RuntimeError, TypeError, ValueError):
+            return
         for key, value in preserved.items():
             if key not in restored.context or restored.context.get(key) is None:
                 restored.context[key] = value
