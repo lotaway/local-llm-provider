@@ -172,6 +172,7 @@ class RuntimeFactory:
         runtime.state.context["available_figma_tools"] = runtime.agents.get("task_figma").get_available_tools()
         runtime.state.context["capabilities"] = caps
         runtime.state.context["planning_hints"] = {"capabilities": caps}
+        runtime.state.context["runtime_environment_version"] = "1"
 
     @staticmethod
     def _build_capabilities(skills, mcp_agent, perm, rest_agent=None) -> List[Dict]:
