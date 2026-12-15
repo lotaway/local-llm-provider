@@ -8,6 +8,7 @@ from application.conversation.session_context import ConversationSessionContextS
 from application.conversation.token_counter import ModelTokenCounter
 from clients.agents.agent_runtime import AgentRuntime
 from domain.conversation.message import ConversationMessageRole
+from domain.conversation.summary import SessionSummary
 
 
 class FakeTokenCounter:
@@ -49,9 +50,11 @@ def message(message_id, sequence, role, content, run_id=None):
     )
 
 
-def build_service(messages):
+def build_service(messages, summary_service=None):
     repository = MemoryMessages(messages)
-    service = ConversationSessionContextService(repository, FakeTokenCounter())
+    service = ConversationSessionContextService(
+        repository, FakeTokenCounter(), summary_service
+    )
     return service, repository
 
 
@@ -242,3 +245,114 @@ def test_snapshot_uses_fixed_sequence_when_a_message_arrives_during_assembly():
         "summary": 0,
         "memory": 0,
     }
+
+
+class FakeSummaryService:
+    def __init__(self, summary=None, error=None):
+        self.summary = summary
+        self.error = error
+        self.calls = []
+
+    def get_active(self, session_id, owner_id, sequence):
+        self.calls.append((session_id, owner_id, sequence))
+        if self.error:
+            raise self.error
+        return self.summary
+
+
+def build_summary(coverage_end=1, summary_text="User prefers concise replies"):
+    return SessionSummary(
+        summary_id="summary-1",
+        session_id="session-1",
+        owner_id="owner-1",
+        owner_type="user",
+        version=1,
+        schema_version=1,
+        coverage_start_sequence=1,
+        coverage_end_sequence=coverage_end,
+        source_message_ids=("m1",),
+        summary_text=summary_text,
+        facts=(),
+        preferences=(),
+        open_tasks=(),
+        uncertainties=(),
+        model_id="model-1",
+        prompt_version="summary-v1",
+        idempotency_key="summary-1",
+        generated_at=datetime.now(timezone.utc),
+    )
+
+
+def test_summary_and_recent_history_do_not_overlap():
+    summary_service = FakeSummaryService(build_summary())
+    service, _ = build_service([
+        message("m1", 1, "user", "old fact"),
+        message("m2", 2, "assistant", "recent answer"),
+        message("m3", 3, "user", "current", "run-1"),
+        message("m4", 4, "assistant", "later run"),
+    ], summary_service)
+
+    result = service.assemble(
+        "session-1", "run-1", "owner-1", "current",
+        {"context_window_tokens": 100, "reserved_tokens": 10},
+    )
+
+    assert result["session_summary"] == "User prefers concise replies"
+    assert [item["message_id"] for item in result["conversation_history"]] == ["m2"]
+    assert result["context_snapshot"]["summary_id"] == "summary-1"
+    assert result["context_snapshot"]["summary_coverage_end_sequence"] == 1
+    assert result["context_snapshot"]["source_message_ids"] == ["m1", "m2", "m3"]
+    assert result["context_snapshot"]["token_breakdown"]["summary"] > 0
+    assert summary_service.calls == [("session-1", "owner-1", 3)]
+
+
+def test_summary_that_exceeds_budget_is_omitted_without_blocking_history():
+    summary_service = FakeSummaryService(build_summary(summary_text="s" * 50))
+    service, _ = build_service([
+        message("m1", 1, "user", "old"),
+        message("m2", 2, "user", "current", "run-1"),
+    ], summary_service)
+
+    result = service.assemble(
+        "session-1", "run-1", "owner-1", "current",
+        {"context_window_tokens": 30, "reserved_tokens": 10},
+    )
+
+    assert result["session_summary"] is None
+    assert [item["message_id"] for item in result["conversation_history"]] == ["m1"]
+    assert result["context_snapshot"]["summary_omitted_reason"] == "summary_exceeds_budget"
+    assert result["context_snapshot"]["token_breakdown"]["summary"] == 0
+
+
+def test_summary_lookup_failure_falls_back_to_conversation_history():
+    summary_service = FakeSummaryService(error=RuntimeError("storage unavailable"))
+    service, _ = build_service([
+        message("m1", 1, "user", "old"),
+        message("m2", 2, "user", "current", "run-1"),
+    ], summary_service)
+
+    result = service.assemble(
+        "session-1", "run-1", "owner-1", "current",
+        {"context_window_tokens": 100, "reserved_tokens": 10},
+    )
+
+    assert result["session_summary"] is None
+    assert [item["message_id"] for item in result["conversation_history"]] == ["m1"]
+    assert result["context_snapshot"]["summary_omitted_reason"] == "summary_unavailable"
+
+
+def test_run_snapshot_stops_at_current_input_sequence():
+    service, _ = build_service([
+        message("m1", 1, "user", "previous"),
+        message("m2", 2, "user", "current", "run-1"),
+        message("m3", 3, "assistant", "later run"),
+    ])
+
+    result = service.assemble(
+        "session-1", "run-1", "owner-1", "current",
+        {"context_window_tokens": 100, "reserved_tokens": 10},
+    )
+
+    assert result["context_snapshot"]["conversation_version"] == 2
+    assert [item["message_id"] for item in result["conversation_history"]] == ["m1"]
+    assert "m3" not in result["context_snapshot"]["source_message_ids"]
