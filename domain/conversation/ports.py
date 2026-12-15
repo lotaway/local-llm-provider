@@ -30,6 +30,12 @@ class ConversationMessageRepository(ABC):
         ...
 
     @abstractmethod
+    def recent_messages(
+        self, session_id: str, owner_id: str, limit: int, visibility: str | None = None
+    ) -> tuple[ConversationMessage, ...]:
+        ...
+
+    @abstractmethod
     def get_by_idempotency_key(
         self, session_id: str, owner_id: str, idempotency_key: str
     ) -> ConversationMessage | None:
