@@ -62,3 +62,11 @@ Summary input is untrusted Conversation content. Prompt instructions are separat
 ## Rollback and regeneration
 
 Rollback changes the active pointer to a previously stored valid version using compare-and-set. Regeneration creates a new version with a new prompt_version or model_id and retains the prior version. Neither operation edits original Conversation messages.
+
+## Run context composition
+
+Context assembly captures the current Run's accepted user-message sequence as its high-water mark, rather than including messages appended by later Runs. It selects the active Summary version whose coverage ends at or before that sequence. Recent history is queried strictly after the Summary coverage end and before the Run high-water mark, so summarized messages are not duplicated.
+
+The token budget is allocated in this order: current user input, active Summary, then recent Conversation messages, while preserving the configured output reserve. A Summary that cannot fit is omitted and the recent Conversation window is used instead. Summary lookup failures are logged and fall back to Conversation history without blocking the Run.
+
+If one history message exceeds the remaining budget, the active tokenizer may retain a bounded prefix and mark `content_truncated`. The original Conversation message is never changed, and the snapshot retains its original message_id. Snapshot metadata records summary_id, summary coverage range, token breakdown, and any omission or truncation reason; it does not expose summary text.
