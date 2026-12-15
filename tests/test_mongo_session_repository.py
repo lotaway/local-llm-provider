@@ -1,6 +1,8 @@
 from datetime import datetime, timezone
 from unittest.mock import MagicMock, Mock
 
+from pymongo.errors import DuplicateKeyError
+
 from domain.conversation.session import ConversationSession, SessionStatus
 from infrastructure.conversation.mongo_session_repository import (
     MongoConversationSessionRepository,
