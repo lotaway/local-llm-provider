@@ -110,6 +110,8 @@ class ConversationMessage:
         return value is None or isinstance(value, (str, int, bool))
 
     def with_status(self, status: ConversationMessageStatus) -> "ConversationMessage":
-        if not isinstance(status, ConversationMessageStatus):
-            raise ValueError("status must be a ConversationMessageStatus")
+        if self.status is not ConversationMessageStatus.PENDING:
+            raise ValueError("only pending messages can transition")
+        if status not in {ConversationMessageStatus.COMMITTED, ConversationMessageStatus.REJECTED}:
+            raise ValueError("pending messages must transition to a terminal status")
         return replace(self, status=status)
