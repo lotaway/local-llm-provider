@@ -26,7 +26,7 @@ class SessionSummaryService:
     ) -> SessionSummary:
         created = self.create_version(summary)
         current = self._repository.get_active(
-            summary.session_id, summary.owner_id, summary.coverage_end_sequence
+            summary.session_id, summary.owner_id, 2**63 - 1
         )
         if current is not None and current.summary_id == created.summary_id:
             return created
@@ -42,7 +42,7 @@ class SessionSummaryService:
     ) -> SessionSummary:
         target = self._repository.get_version(target_id, owner_id)
         self._validate_rollback_target(target, session_id)
-        current = self._repository.get_active(session_id, owner_id, target.coverage_end_sequence)
+        current = self._repository.get_active(session_id, owner_id, 2**63 - 1)
         if current is not None and current.summary_id == target.summary_id:
             return target
         activated = self._repository.compare_and_set_active(
