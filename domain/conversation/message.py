@@ -54,7 +54,7 @@ class ConversationMessage:
         self._validate_types()
         self._validate_content()
         self._validate_timestamp()
-        object.__setattr__(self, "metadata", self._validated_metadata())
+        object.__setattr__(self, "metadata", _validated_metadata(self.metadata))
         object.__setattr__(self, "created_at", self.created_at.astimezone(timezone.utc))
 
     def _validate_identifiers(self) -> None:
@@ -86,35 +86,11 @@ class ConversationMessage:
         if not isinstance(self.content, str) or not self.content:
             raise ValueError("content must be a non-empty string")
         if self.content_type is not ConversationMessageContentType.TEXT:
-            self._validate_structured_content()
-
-    def _validate_structured_content(self) -> None:
-        try:
-            value = json.loads(self.content)
-        except (TypeError, ValueError) as error:
-            raise ValueError("structured content must contain valid JSON") from error
-        if not isinstance(value, (dict, list)):
-            raise ValueError("structured content must be a JSON object or array")
+            _validate_structured_content(self.content)
 
     def _validate_timestamp(self) -> None:
         if not isinstance(self.created_at, datetime) or self.created_at.utcoffset() is None:
             raise ValueError("created_at must be a timezone-aware datetime")
-
-    def _validated_metadata(self) -> Mapping[str, str | int | float | bool | None]:
-        if not isinstance(self.metadata, Mapping):
-            raise ValueError("metadata must be a mapping")
-        metadata = dict(self.metadata)
-        if any(not isinstance(key, str) or not key.strip() for key in metadata):
-            raise ValueError("metadata keys must be non-empty strings")
-        if any(not self._is_json_scalar(value) for value in metadata.values()):
-            raise ValueError("metadata values must be JSON scalar values")
-        return MappingProxyType(metadata)
-
-    @staticmethod
-    def _is_json_scalar(value: object) -> bool:
-        if isinstance(value, float):
-            return math.isfinite(value)
-        return value is None or isinstance(value, (str, int, bool))
 
     def with_status(self, status: ConversationMessageStatus) -> "ConversationMessage":
         if self.status is not ConversationMessageStatus.PENDING:
@@ -124,3 +100,82 @@ class ConversationMessage:
         if status not in {ConversationMessageStatus.COMMITTED, ConversationMessageStatus.REJECTED}:
             raise ValueError("pending messages must transition to a terminal status")
         return replace(self, status=status)
+
+
+@dataclass(frozen=True, slots=True)
+class ConversationMessageDraft:
+    session_id: str
+    owner_id: str
+    role: ConversationMessageRole
+    content: str
+    content_type: ConversationMessageContentType
+    visibility: ConversationMessageVisibility
+    idempotency_key: str
+    run_id: str | None = None
+    metadata: Mapping[str, str | int | float | bool | None] = field(default_factory=dict)
+
+    def __post_init__(self) -> None:
+        self._validate()
+        object.__setattr__(self, "metadata", _validated_metadata(self.metadata))
+
+    def _validate(self) -> None:
+        values = (self.session_id, self.owner_id, self.idempotency_key)
+        if any(not isinstance(value, str) or not value.strip() or value != value.strip() for value in values):
+            raise ValueError("draft identifiers must be trimmed non-empty strings")
+        if not isinstance(self.role, ConversationMessageRole):
+            raise ValueError("role must use ConversationMessageRole")
+        if not isinstance(self.content_type, ConversationMessageContentType):
+            raise ValueError("content_type must use ConversationMessageContentType")
+        if not isinstance(self.visibility, ConversationMessageVisibility):
+            raise ValueError("visibility must use ConversationMessageVisibility")
+        if not isinstance(self.content, str) or not self.content:
+            raise ValueError("content must be a non-empty string")
+        if self.run_id is not None and (
+            not isinstance(self.run_id, str) or not self.run_id.strip() or self.run_id != self.run_id.strip()
+        ):
+            raise ValueError("run_id must be omitted or a trimmed non-empty string")
+        if self.content_type is not ConversationMessageContentType.TEXT:
+            _validate_structured_content(self.content)
+
+    def to_message(self, sequence: int, message_id: str, created_at: datetime) -> ConversationMessage:
+        return ConversationMessage(
+            message_id=message_id,
+            session_id=self.session_id,
+            owner_id=self.owner_id,
+            sequence=sequence,
+            role=self.role,
+            content=self.content,
+            content_type=self.content_type,
+            visibility=self.visibility,
+            status=ConversationMessageStatus.COMMITTED,
+            idempotency_key=self.idempotency_key,
+            created_at=created_at,
+            run_id=self.run_id,
+            metadata=self.metadata,
+        )
+
+
+def _validate_structured_content(content: str) -> None:
+    try:
+        value = json.loads(content)
+    except (TypeError, ValueError) as error:
+        raise ValueError("structured content must contain valid JSON") from error
+    if not isinstance(value, (dict, list)):
+        raise ValueError("structured content must be a JSON object or array")
+
+
+def _validated_metadata(metadata: Mapping) -> Mapping:
+    if not isinstance(metadata, Mapping):
+        raise ValueError("metadata must be a mapping")
+    values = dict(metadata)
+    if any(not isinstance(key, str) or not key.strip() for key in values):
+        raise ValueError("metadata keys must be non-empty strings")
+    if any(not _is_json_scalar(value) for value in values.values()):
+        raise ValueError("metadata values must be JSON scalar values")
+    return MappingProxyType(values)
+
+
+def _is_json_scalar(value: object) -> bool:
+    if isinstance(value, float):
+        return math.isfinite(value)
+    return value is None or isinstance(value, (str, int, bool))
