@@ -69,7 +69,7 @@
   - 对不存在、已归档、已删除、无权访问的 Session 返回稳定且可区分的错误语义，避免通过错误响应泄露其他用户的 Session 是否存在。
   - Session 的 owner/client identity 必须由认证上下文确定，不能仅信任请求体中的 client_id。
   - 保持现有 API 兼容；如需新增或调整字段，更新 README、Schema 和接口测试。
-- [ ] **AGCTX-013** 实现 Conversation History 查询接口
+- [x] **AGCTX-013** 实现 Conversation History 查询接口 (`tests/test_conversation_history_api.py`, `tests/test_conversation_repository.py`, `tests/test_conversation_service.py`)
   - 支持分页、游标、方向和条数上限，避免一次请求返回完整历史。
   - 返回用户可见的对话记录，不默认暴露 RuntimeState、private_contexts、模型思维过程、MCP registry、内部工具参数或凭证。
   - 明确工具调用和 Agent 执行事件的客户端展示协议；内部事件仅在授权调试接口中可见。
