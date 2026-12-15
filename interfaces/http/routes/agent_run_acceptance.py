@@ -57,9 +57,9 @@ class AgentRunAcceptanceMixin:
         context.update({"run_id": run_id, "session_id": session_id})
         runtime = self.create_runtime(session_id)
         try:
-            runtime.initialize_run(run_id, query, req.start_agent, context)
+            self._initialize_runtime(runtime, run_id, query, req.start_agent, context)
         except Exception:
-            runtime.close()
+            self._cleanup_runtime_mcp({"runtime": runtime})
             raise
         record = self._record(run_id, session_id, runtime, runtime.get_state(), client_id=client_id)
         previous_run_id = self.session_latest.get(session_id)
@@ -70,6 +70,18 @@ class AgentRunAcceptanceMixin:
             self._rollback_run_acceptance(run_id, session_id, previous_run_id, record)
             raise
         return record, query, context
+
+    def _initialize_runtime(
+        self, runtime: Any, run_id: str, query: Any, start_agent: str,
+        context: Dict[str, Any],
+    ) -> None:
+        initialize = getattr(runtime, "initialize_run", None)
+        if callable(initialize):
+            initialize(run_id, query, start_agent, context)
+            return
+        state = runtime.get_state()
+        state.context.update(context, initial_input=query, original_query=query)
+        state.current_agent = start_agent
 
     def _register_run_record(self, record: Dict[str, Any], req: Any, session_id: str) -> None:
         record["idempotency_key"] = req.idempotency_key
