@@ -139,3 +139,18 @@ def test_recent_messages_returns_latest_messages_in_ascending_order():
     collections["conversation_messages"].find.return_value.sort.assert_called_once_with(
         "sequence", -1
     )
+
+
+
+def test_sequence_initialization_retries_after_concurrent_counter_creation():
+    repository, collections = build_repository()
+    counter = collections["conversation_message_sequences"]
+    counter.find_one_and_update.side_effect = [
+        DuplicateKeyError("counter already created"),
+        {"sequence": 1},
+    ]
+
+    assert repository._next_sequence("session-1") == 1
+    assert counter.find_one_and_update.call_count == 2
+    assert counter.find_one_and_update.call_args_list[0].kwargs["upsert"] is True
+    assert counter.find_one_and_update.call_args_list[1].kwargs["upsert"] is False
