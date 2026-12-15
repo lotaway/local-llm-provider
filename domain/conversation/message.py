@@ -60,8 +60,12 @@ class ConversationMessage:
         values = (self.message_id, self.session_id, self.idempotency_key)
         if any(not isinstance(value, str) or not value.strip() or value != value.strip() for value in values):
             raise ValueError("message identifiers must be trimmed non-empty strings")
-        if self.run_id is not None and (not isinstance(self.run_id, str) or not self.run_id.strip()):
-            raise ValueError("run_id must be omitted or a non-empty string")
+        if self.run_id is not None and (
+            not isinstance(self.run_id, str)
+            or not self.run_id.strip()
+            or self.run_id != self.run_id.strip()
+        ):
+            raise ValueError("run_id must be omitted or a trimmed non-empty string")
 
     def _validate_sequence(self) -> None:
         if isinstance(self.sequence, bool) or not isinstance(self.sequence, int) or self.sequence < 1:
@@ -85,9 +89,11 @@ class ConversationMessage:
 
     def _validate_structured_content(self) -> None:
         try:
-            json.loads(self.content)
+            value = json.loads(self.content)
         except (TypeError, ValueError) as error:
             raise ValueError("structured content must contain valid JSON") from error
+        if not isinstance(value, (dict, list)):
+            raise ValueError("structured content must be a JSON object or array")
 
     def _validate_timestamp(self) -> None:
         if not isinstance(self.created_at, datetime) or self.created_at.utcoffset() is None:
