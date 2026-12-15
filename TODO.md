@@ -57,7 +57,7 @@
   - 为消息顺序建立稳定约束；并发写入时不得依赖客户端时间戳排序。
   - 支持必要的结构化内容，例如文本、多模态引用、Agent 最终回复和工具结果摘要；二进制文件通过现有文件/对象存储机制引用，不直接写入消息文档。
   - 对超长内容、敏感字段和大对象设置明确的存储策略。
-- [ ] **AGCTX-011** 实现 Conversation Repository 与 Service
+- [x] **AGCTX-011** 实现 Conversation Repository 与 Service (`tests/test_conversation_service.py`, `tests/test_conversation_repository.py`)
   - 提供按 session_id 分页读取、按 sequence 游标读取、追加消息、读取最近 N 条、读取指定范围等能力。
   - 追加消息必须具备幂等键，重复提交不得生成重复消息。
   - 保证同一 Session 的消息顺序一致；为并发写入提供原子 sequence 分配或等价机制。
