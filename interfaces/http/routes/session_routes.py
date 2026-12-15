@@ -150,6 +150,42 @@ def _message_payload(message) -> Dict[str, Any]:
         "created_at": message.created_at.isoformat(),
     }
 
+def _history_page(
+    session_id: str, owner_id: str, cursor: Optional[int], direction: str,
+    limit: int, visibility: str, run_id: Optional[str],
+) -> Dict[str, Any]:
+    _validate_run_filter(run_id)
+    if run_id is not None:
+        _validate_run_scope(run_id, session_id, owner_id)
+    after_sequence = cursor if direction == "asc" else None
+    before_sequence = cursor if direction == "desc" else None
+    try:
+        page = _message_service().list_messages(
+            session_id, owner_id, after_sequence, before_sequence,
+            limit, visibility, direction, run_id,
+        )
+    except ValueError as error:
+        raise HTTPException(status_code=400, detail=str(error)) from error
+    return _history_payload(page, direction, limit)
+
+
+def _history_payload(page, direction: str, limit: int) -> Dict[str, Any]:
+    return {
+        "items": [_message_payload(message) for message in page.messages],
+        "has_more": page.has_more,
+        "next_cursor": page.next_sequence,
+        "direction": direction,
+        "limit": limit,
+    }
+
+
+def _debug_owner(request: Request) -> str:
+    identity = getattr(getattr(request, "state", None), "client_identity", None)
+    if not isinstance(identity, dict) or identity.get("role") != "admin":
+        raise HTTPException(status_code=403, detail="Conversation debug access requires admin role")
+    return _session_owner_from_identity(identity)[0]
+
+
 @router.get("/{session_id}/messages")
 async def list_session_messages(
     session_id: str,
@@ -161,25 +197,22 @@ async def list_session_messages(
 ):
     owner_id, _ = _session_owner(request)
     _readable_session(session_id, owner_id)
-    _validate_run_filter(run_id)
-    if run_id is not None:
-        _validate_run_scope(run_id, session_id, owner_id)
-    after_sequence = cursor if direction == "asc" else None
-    before_sequence = cursor if direction == "desc" else None
-    try:
-        page = _message_service().list_messages(
-            session_id, owner_id, after_sequence, before_sequence,
-            limit, "user", direction, run_id,
-        )
-    except ValueError as error:
-        raise HTTPException(status_code=400, detail=str(error)) from error
-    return {
-        "items": [_message_payload(message) for message in page.messages],
-        "has_more": page.has_more,
-        "next_cursor": page.next_sequence,
-        "direction": direction,
-        "limit": limit,
-    }
+    return _history_page(session_id, owner_id, cursor, direction, limit, "user", run_id)
+
+
+@router.get("/{session_id}/messages/debug")
+async def list_session_debug_messages(
+    session_id: str,
+    request: Request,
+    visibility: Literal["internal", "audit"] = "internal",
+    cursor: Optional[int] = None,
+    direction: Literal["asc", "desc"] = "asc",
+    limit: int = 50,
+    run_id: Optional[str] = None,
+):
+    owner_id = _debug_owner(request)
+    _readable_session(session_id, owner_id)
+    return _history_page(session_id, owner_id, cursor, direction, limit, visibility, run_id)
 
 
 @router.post("/{session_id}/archive")
