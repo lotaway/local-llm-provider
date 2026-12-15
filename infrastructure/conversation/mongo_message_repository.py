@@ -116,9 +116,14 @@ class MongoConversationMessageRepository(ConversationMessageRepository):
         before_sequence: int | None,
         limit: int,
         visibility: str | None = None,
+        direction: str = "asc",
+        run_id: str | None = None,
     ) -> ConversationMessagePage:
-        query = self._build_query(session_id, owner_id, after_sequence, before_sequence, visibility)
-        records = list(self._messages.find(query).sort("sequence", 1).limit(limit + 1))
+        query = self._build_query(
+            session_id, owner_id, after_sequence, before_sequence, visibility, run_id
+        )
+        order = -1 if direction == "desc" else 1
+        records = list(self._messages.find(query).sort("sequence", order).limit(limit + 1))
         return self._build_page(records, limit)
 
     @staticmethod
@@ -128,6 +133,7 @@ class MongoConversationMessageRepository(ConversationMessageRepository):
         after_sequence: int | None,
         before_sequence: int | None,
         visibility: str | None,
+        run_id: str | None = None,
     ) -> dict:
         query = {"session_id": session_id, "owner_id": owner_id, "status": "committed"}
         if after_sequence is not None:
@@ -136,6 +142,8 @@ class MongoConversationMessageRepository(ConversationMessageRepository):
             query.setdefault("sequence", {})["$lt"] = before_sequence
         if visibility is not None:
             query["visibility"] = visibility
+        if run_id is not None:
+            query["run_id"] = run_id
         return query
 
     def _build_page(self, records: list[dict], limit: int) -> ConversationMessagePage:
