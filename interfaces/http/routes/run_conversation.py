@@ -120,9 +120,12 @@ async def _start_run(
     except HTTPException as error:
         if error.status_code != 409:
             raise
-        existing = _existing_run_response(
-            request.session_id, owner_id, key, content, content_type, manager
-        )
+        try:
+            existing = _existing_run_response(
+                request.session_id, owner_id, key, content, content_type, manager
+            )
+        except IdempotencyConflict as conflict:
+            raise HTTPException(status_code=409, detail=str(conflict)) from conflict
         if existing is not None:
             return existing
         raise
