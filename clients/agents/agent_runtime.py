@@ -10,13 +10,14 @@ from .agent_base import BaseAgent, AgentResult, AgentStatus
 from .context_storage import ContextStorage
 from .runtime_state import RuntimeState, RuntimeStatus
 
-PRESERVED_CONTEXT_KEYS = (
+RUNTIME_ENVIRONMENT_CONTEXT_KEYS = (
     "mcp_registry",
     "available_mcp_tools",
     "available_figma_tools",
     "available_skills",
     "capabilities",
     "planning_hints",
+    "runtime_environment_version",
 )
 
 
@@ -229,7 +230,7 @@ class AgentRuntime:
         return {
             key: value
             for key, value in self.state.context.items()
-            if key in PRESERVED_CONTEXT_KEYS
+            if key in RUNTIME_ENVIRONMENT_CONTEXT_KEYS
         }
 
     def _pending_payload(self, name, result) -> Dict[str, Any]:
