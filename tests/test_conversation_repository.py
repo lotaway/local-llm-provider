@@ -1,0 +1,140 @@
+from datetime import datetime, timezone
+from unittest.mock import Mock
+
+import pytest
+from pymongo.errors import DuplicateKeyError
+
+from domain.conversation.message import (
+    ConversationMessage,
+    ConversationMessageContentType,
+    ConversationMessageRole,
+    ConversationMessageStatus,
+    ConversationMessageVisibility,
+    ConversationMessageDraft,
+)
+from infrastructure.conversation.mongo_message_repository import (
+    IdempotencyConflict,
+    MongoConversationMessageRepository,
+)
+from repositories.conversation_message_record import build_conversation_message_record
+
+
+def build_draft(**overrides):
+    values = {
+        "session_id": "session-1",
+        "owner_id": "owner-1",
+        "role": ConversationMessageRole.USER,
+        "content": "hello",
+        "content_type": ConversationMessageContentType.TEXT,
+        "visibility": ConversationMessageVisibility.USER,
+        "idempotency_key": "request-1",
+    }
+    values.update(overrides)
+    return ConversationMessageDraft(**values)
+
+
+def build_message(sequence=1, **overrides):
+    values = {
+        "message_id": f"message-{sequence}",
+        "session_id": "session-1",
+        "owner_id": "owner-1",
+        "sequence": sequence,
+        "role": ConversationMessageRole.USER,
+        "content": f"message {sequence}",
+        "content_type": ConversationMessageContentType.TEXT,
+        "visibility": ConversationMessageVisibility.USER,
+        "status": ConversationMessageStatus.COMMITTED,
+        "idempotency_key": f"request-{sequence}",
+        "created_at": datetime(2026, 1, sequence, tzinfo=timezone.utc),
+    }
+    values.update(overrides)
+    return ConversationMessage(**values)
+
+
+def build_repository():
+    collections = {
+        "conversation_messages": Mock(),
+        "conversation_message_sequences": Mock(),
+    }
+    database = Mock()
+    database.__getitem__.side_effect = collections.__getitem__
+    return MongoConversationMessageRepository(database), collections
+
+
+def test_append_assigns_sequence_atomically_and_persists_record():
+    repository, collections = build_repository()
+    collections["conversation_message_sequences"].find_one_and_update.return_value = {
+        "sequence": 7
+    }
+
+    message = repository.append(build_draft())
+
+    assert message.sequence == 7
+    assert message.status is ConversationMessageStatus.COMMITTED
+    collections["conversation_message_sequences"].find_one_and_update.assert_called_once()
+    collections["conversation_message_messages"].insert_one.assert_not_called()
+    collections["conversation_messages"].insert_one.assert_called_once()
+
+
+def test_append_returns_existing_message_for_matching_idempotency_key():
+    repository, collections = build_repository()
+    existing = build_message(content="hello", idempotency_key="request-1")
+    collections["conversation_messages"].find_one.return_value = build_conversation_message_record(existing)
+
+    result = repository.append(build_draft())
+
+    assert result == existing
+    collections["conversation_message_sequences"].find_one_and_update.assert_not_called()
+    collections["conversation_messages"].insert_one.assert_not_called()
+
+
+def test_idempotency_key_reuse_with_different_payload_is_rejected():
+    repository, _ = build_repository()
+    existing = build_message(content="original", idempotency_key="request-1")
+
+    with pytest.raises(IdempotencyConflict):
+        repository._return_existing(existing, build_draft())
+
+
+def test_duplicate_insert_recovers_the_committed_message():
+    repository, collections = build_repository()
+    existing = build_message(content="hello", idempotency_key="request-1")
+    collections["conversation_message_sequences"].find_one_and_update.return_value = {
+        "sequence": 2
+    }
+    collections["conversation_messages"].insert_one.side_effect = DuplicateKeyError("duplicate")
+    collections["conversation_messages"].find_one.return_value = build_conversation_message_record(existing)
+
+    result = repository.append(build_draft())
+
+    assert result == existing
+
+
+def test_query_always_scopes_by_session_owner_and_committed_status():
+    query = MongoConversationMessageRepository._build_query(
+        "session-1", "owner-1", 3, 9, "user"
+    )
+
+    assert query == {
+        "session_id": "session-1",
+        "owner_id": "owner-1",
+        "status": "committed",
+        "sequence": {"$gt": 3, "$lt": 9},
+        "visibility": "user",
+    }
+
+
+def test_recent_messages_returns_latest_messages_in_ascending_order():
+    repository, collections = build_repository()
+    records = [
+        build_conversation_message_record(build_message(4)),
+        build_conversation_message_record(build_message(3)),
+    ]
+    collections["conversation_messages"].find.return_value.sort.return_value.limit.return_value = records
+
+    messages = repository.recent_messages("session-1", "owner-1", 2, "user")
+
+    assert [message.sequence for message in messages] == [3, 4]
+    collections["conversation_messages"].find.return_value.sort.assert_called_once_with(
+        "sequence", -1
+    )
