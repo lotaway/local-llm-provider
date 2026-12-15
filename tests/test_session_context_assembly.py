@@ -1,0 +1,150 @@
+from datetime import datetime, timezone
+from types import SimpleNamespace
+
+import pytest
+
+from application.conversation.context_snapshot import ContextSnapshot
+from application.conversation.session_context import ConversationSessionContextService
+from application.conversation.token_counter import ModelTokenCounter
+from clients.agents.agent_runtime import AgentRuntime
+from domain.conversation.message import ConversationMessageRole
+
+
+class FakeTokenCounter:
+    def context_window(self):
+        return 100
+
+    def count_messages(self, messages):
+        return sum(len(message["content"]) + 1 for message in messages)
+
+
+class MemoryMessages:
+    def __init__(self, messages):
+        self.messages = messages
+        self.scope = None
+
+    def recent_messages(self, session_id, owner_id, limit):
+        self.scope = (session_id, owner_id, limit)
+        return tuple(self.messages[-limit:])
+
+
+def message(message_id, sequence, role, content, run_id=None):
+    return SimpleNamespace(
+        message_id=message_id,
+        sequence=sequence,
+        role=ConversationMessageRole(role),
+        content=content,
+        run_id=run_id,
+    )
+
+
+def build_service(messages):
+    repository = MemoryMessages(messages)
+    service = ConversationSessionContextService(repository, FakeTokenCounter())
+    return service, repository
+
+
+def test_context_snapshot_contains_recent_history_and_source_metadata():
+    service, repository = build_service([
+        message("m1", 1, "user", "first"),
+        message("m2", 2, "assistant", "answer"),
+        message("m3", 3, "user", "current", "run-2"),
+    ])
+
+    result = service.assemble(
+        "session-1", "run-2", "owner-1", "current",
+        {"context_window_tokens": 100, "reserved_tokens": 10},
+    )
+
+    assert repository.scope == ("session-1", "owner-1", 100)
+    assert [item["message_id"] for item in result["conversation_history"]] == ["m1", "m2"]
+    assert result["context_snapshot"]["source_message_ids"] == ["m1", "m2", "m3"]
+    assert result["context_snapshot"]["conversation_version"] == 3
+    assert result["context_snapshot"]["policy_version"] == "session-context-v1"
+
+
+def test_context_assembly_keeps_newest_complete_messages_within_budget():
+    service, _ = build_service([
+        message("m1", 1, "user", "a" * 30),
+        message("m2", 2, "assistant", "b" * 30),
+        message("m3", 3, "user", "c" * 20),
+    ])
+
+    result = service.assemble(
+        "session-1", "run-4", "owner-1", "input",
+        {"context_window_tokens": 70, "reserved_tokens": 10},
+    )
+
+    assert [item["message_id"] for item in result["conversation_history"]] == ["m3"]
+    assert result["context_snapshot"]["truncation_reason"] == "token_budget"
+    assert result["context_snapshot"]["history_tokens"] == 21
+
+
+def test_context_assembly_rejects_current_input_over_budget():
+    service, _ = build_service([])
+
+    with pytest.raises(ValueError, match="Current user input"):
+        service.assemble(
+            "session-1", "run-1", "owner-1", "x" * 20,
+            {"context_window_tokens": 10, "reserved_tokens": 1},
+        )
+
+
+def test_context_assembly_rejects_missing_owner_identity():
+    service, _ = build_service([])
+
+    with pytest.raises(ValueError, match="owner_id"):
+        service.assemble(
+            "session-1", "run-1", "", "input",
+            {"context_window_tokens": 100, "reserved_tokens": 1},
+        )
+
+
+def test_context_snapshot_is_immutable():
+    snapshot = ContextSnapshot(
+        session_id="session-1", run_id="run-1", conversation_version=1,
+        generated_at=datetime.now(timezone.utc), policy_version="v1",
+        context_window_tokens=100, input_tokens=2, history_tokens=3,
+        conversation_history=({"role": "user", "content": "hello"},),
+        source_message_ids=("message-1",),
+    )
+
+    with pytest.raises(TypeError):
+        snapshot.conversation_history[0]["content"] = "changed"
+
+
+def test_model_token_counter_uses_active_model_tokenizer():
+    class Tokenizer:
+        model_max_length = 4096
+
+        def encode(self, text, add_special_tokens=False):
+            return list(text)
+
+    class Model:
+        engine = SimpleNamespace(tokenizer=Tokenizer())
+
+        def load_model(self):
+            return None
+
+    counter = ModelTokenCounter(Model())
+
+    assert counter.count_messages([{"role": "user", "content": "abc"}]) == 5
+    assert counter.context_window() == 4096
+
+
+def test_runtime_passes_authenticated_owner_to_context_assembly():
+    class Service:
+        def __init__(self):
+            self.arguments = None
+
+        def assemble(self, session_id, run_id, owner_id, current_input, runtime_policy):
+            self.arguments = (session_id, run_id, owner_id, current_input, runtime_policy)
+            return {}
+
+    service = Service()
+    runtime = AgentRuntime(None, max_iterations=2, session_id="session-1", session_context_service=service)
+    runtime.register_agent("qa", SimpleNamespace())
+    runtime.initialize()
+    runtime.initialize_run("run-1", "input", "qa", {"owner_id": "owner-1"})
+
+    assert service.arguments == ("session-1", "run-1", "owner-1", "input", {})
