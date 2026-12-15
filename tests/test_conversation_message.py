@@ -43,6 +43,7 @@ def build_message(**overrides):
         ("sequence", 0),
         ("sequence", True),
         ("run_id", 1),
+        ("run_id", " run-1 "),
     ],
 )
 def test_message_rejects_invalid_required_values(field, value):
@@ -78,9 +79,10 @@ def test_message_requires_declared_enum_values():
         build_message(role=ConversationMessageVisibility.USER)
 
 
-def test_structured_content_must_be_valid_json():
+@pytest.mark.parametrize("content", ["{invalid", '"text"', "null"])
+def test_structured_content_must_be_a_json_object_or_array(content):
     with pytest.raises(ValueError):
-        build_message(content="{invalid", content_type=ConversationMessageContentType.JSON)
+        build_message(content=content, content_type=ConversationMessageContentType.JSON)
 
 
 def test_metadata_is_copied_and_read_only():
