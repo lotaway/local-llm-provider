@@ -166,6 +166,7 @@ class AgentRunManager(AgentRunAcceptanceMixin, AgentRunStoreMixin, AgentRunConve
     def _prepared_context(self, req: RunRequest, client_id: str, client_identity: Optional[Dict[str, Any]]) -> Dict[str, Any]:
         context = dict(req.context or {})
         context["owner_id"] = client_id
+        context["runtime_policy"] = {"policy_version": "session-context-v1"}
         context.pop("client_capabilities", None)
         requested_caps = [str(c) for c in (req.client_capabilities or [])]
         context["client_capabilities"] = self._effective_client_capabilities(client_id, client_identity, requested_caps)
