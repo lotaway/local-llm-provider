@@ -18,7 +18,7 @@ class ConversationMessageService:
         after_sequence: int | None = None,
         before_sequence: int | None = None,
         limit: int = 50,
-        visibility: str | None = None,
+        visibility: str = "user",
     ) -> ConversationMessagePage:
         self._validate_query(session_id, owner_id, after_sequence, before_sequence, limit)
         return self._repository.list_messages(
@@ -65,7 +65,7 @@ class ConversationMessageService:
             or before_sequence < 1
         ):
             raise ValueError("before_sequence must be a positive integer")
-        if visibility is not None and visibility not in {"user", "internal", "audit"}:
+        if visibility not in {"user", "internal", "audit"}:
             raise ValueError("visibility is invalid")
         if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 100:
             raise ValueError("limit must be between 1 and 100")
