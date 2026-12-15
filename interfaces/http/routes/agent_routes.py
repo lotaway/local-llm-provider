@@ -345,8 +345,19 @@ class AgentRunManager(AgentRunAcceptanceMixin, AgentRunStoreMixin, AgentRunConve
 
     def _cleanup_runtime_mcp(self, record: Dict[str, Any]) -> None:
         runtime = record.get("runtime")
-        if runtime is not None:
-            runtime.close()
+        close = getattr(runtime, "close", None)
+        if callable(close):
+            close()
+            return
+        self._cleanup_legacy_runtime_mcp(runtime)
+
+    def _cleanup_legacy_runtime_mcp(self, runtime: Any) -> None:
+        context = getattr(getattr(runtime, "state", None), "context", {})
+        registry = context.get("mcp_registry") if isinstance(context, dict) else None
+        if registry is None:
+            return
+        from utils.mcp_loader import stop_all
+        stop_all(registry)
 
     def _cleanup_runtime_mcp_if_terminal(self, record: Dict[str, Any]) -> None:
         status = self._record_status(record)
