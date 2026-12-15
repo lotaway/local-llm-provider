@@ -90,7 +90,8 @@
 
 ### S3. 新 Run 上下文恢复与 Runtime 隔离
 
-- [ ] **AGCTX-020** 重构 AgentRuntime 初始化流程
+- [x] **AGCTX-020** 重构 AgentRuntime 初始化流程
+  - 测试：`tests/test_runtime_initialization.py`、`tests/test_run_acceptance.py`、`tests/test_agent_host_api.py`
   - 保留每次 Run 创建独立 AgentRuntime / RuntimeState 的原则。
   - 移除“加载完整旧 RuntimeState 后再由 execute() 重置”的隐式恢复模式，改为显式的 Run 初始化与 Context Assembly 阶段。
   - RuntimeFactory 负责创建运行环境、注册 Agent、装配 Skill/MCP 能力；SessionContextService 负责提供会话上下文，两者通过明确接口组合。
