@@ -6,7 +6,7 @@ from fastapi.testclient import TestClient
 from clients.agents.agent_base import AgentResult, AgentStatus
 from clients.agents.agent_runtime import AgentRuntime
 from clients.agents.runtime_state import RuntimeStatus
-from interfaces.http.routes import agent_routes, session_routes
+from interfaces.http.routes import agent_routes
 from session_test_support import stub_conversation_services
 
 
