@@ -148,6 +148,7 @@ class MongoSessionSummaryRepository:
                 "idempotency_key", "generated_at", "supersedes_id",
             )
         }
+        document["source_message_ids"] = list(summary.source_message_ids)
         for name in ("facts", "preferences", "open_tasks", "uncertainties"):
             document[name] = [
                 {"content": item.content, "source_message_ids": list(item.source_message_ids),
