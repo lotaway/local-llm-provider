@@ -1,3 +1,4 @@
+import hashlib
 import json
 from typing import Any, Dict, Optional
 
@@ -19,16 +20,21 @@ async def create_run_with_conversation(
     key = _resolve_idempotency_key(request.idempotency_key, header_key)
     owner_id, _ = session_routes._session_owner_from_identity(identity)
     content, content_type = _user_content(request)
+    fingerprint = _input_fingerprint(content, content_type)
+    request.idempotency_key = key
+    request._idempotency_fingerprint = fingerprint
     request.session_id = session_routes.bind_run_session(request.session_id, identity, key)
     try:
         existing = _existing_run_response(
-            request.session_id, owner_id, key, content, content_type, manager
+            request.session_id, owner_id, key, content, content_type, fingerprint, manager
         )
     except IdempotencyConflict as error:
         raise HTTPException(status_code=409, detail=str(error)) from error
     if existing is not None:
         return existing
-    return await _start_run(request, identity, owner_id, key, content, content_type, manager)
+    return await _start_run(
+        request, identity, owner_id, key, content, content_type, fingerprint, manager
+    )
 
 
 def _resolve_idempotency_key(body_key: Optional[str], header_key: Optional[str]) -> str:
@@ -55,21 +61,27 @@ def _serialize_content(content: Any) -> tuple[str, ConversationMessageContentTyp
             raise HTTPException(status_code=400, detail="User message content cannot be empty")
         return content, ConversationMessageContentType.TEXT
     if isinstance(content, (dict, list)):
-        return json.dumps(content, ensure_ascii=False, separators=(",", ":")), ConversationMessageContentType.JSON
+        serialized = json.dumps(content, ensure_ascii=False, separators=(",", ":"))
+        return serialized, ConversationMessageContentType.JSON
     if content is None:
         raise HTTPException(status_code=400, detail="User message content is required")
     return str(content), ConversationMessageContentType.TEXT
 
 
+def _input_fingerprint(content: str, content_type: ConversationMessageContentType) -> str:
+    payload = f"{content_type.value}\\0{content}".encode()
+    return hashlib.sha256(payload).hexdigest()
+
+
 def _draft(
-    session_id: str, owner_id: str, idempotency_key: str,
-    content: str, content_type: ConversationMessageContentType, run_id: Optional[str],
+    session_id: str, owner_id: str, key: str, content: str,
+    content_type: ConversationMessageContentType, run_id: Optional[str],
 ) -> ConversationMessageDraft:
     return ConversationMessageDraft(
         session_id=session_id, owner_id=owner_id, role=ConversationMessageRole.USER,
         content=content, content_type=content_type,
         visibility=ConversationMessageVisibility.USER,
-        idempotency_key=idempotency_key, run_id=run_id,
+        idempotency_key=key, run_id=run_id,
     )
 
 
@@ -77,15 +89,35 @@ def _message_service():
     return session_routes._message_service()
 
 
+def _recover_accepted_run(
+    session_id: str, owner_id: str, key: str, content: str,
+    content_type: ConversationMessageContentType, fingerprint: str,
+    service: Any, manager: Any,
+) -> Optional[Dict[str, Any]]:
+    lookup = getattr(manager, "get_run_by_idempotency_key", None)
+    if not callable(lookup):
+        return None
+    run = lookup(session_id, owner_id, key, fingerprint)
+    if run is not None:
+        service.append(_draft(session_id, owner_id, key, content, content_type, run["run_id"]))
+    return run
+
+
 def _existing_run_response(
     session_id: str, owner_id: str, key: str, content: str,
-    content_type: ConversationMessageContentType, manager: Any,
+    content_type: ConversationMessageContentType, fingerprint: str, manager: Any,
 ) -> Optional[Dict[str, Any]]:
     service = _message_service()
     existing = service.get_by_idempotency_key(session_id, owner_id, key)
     if existing is None:
-        return None
+        return _recover_accepted_run(
+            session_id, owner_id, key, content, content_type, fingerprint, service, manager
+        )
     service.append(_draft(session_id, owner_id, key, content, content_type, existing.run_id))
+    return _existing_message_run(existing, manager, owner_id)
+
+
+def _existing_message_run(existing, manager: Any, owner_id: str) -> Dict[str, Any]:
     if existing.run_id is None:
         raise HTTPException(status_code=409, detail="Idempotent message has no accepted Run")
     try:
@@ -105,9 +137,22 @@ def _append_user_message(
         raise HTTPException(status_code=409, detail="Idempotent request was already accepted")
 
 
+def _recover_after_conflict(
+    request: Any, owner_id: str, key: str, content: str,
+    content_type: ConversationMessageContentType, fingerprint: str, manager: Any,
+) -> Optional[Dict[str, Any]]:
+    try:
+        return _existing_run_response(
+            request.session_id, owner_id, key, content, content_type, fingerprint, manager
+        )
+    except IdempotencyConflict as error:
+        raise HTTPException(status_code=409, detail=str(error)) from error
+
+
 async def _start_run(
     request: Any, identity: Dict[str, Any], owner_id: str, key: str,
-    content: str, content_type: ConversationMessageContentType, manager: Any,
+    content: str, content_type: ConversationMessageContentType,
+    fingerprint: str, manager: Any,
 ) -> Dict[str, Any]:
     def before_start(run_id: str, session_id: str) -> None:
         _append_user_message(run_id, session_id, owner_id, key, content, content_type)
@@ -120,12 +165,9 @@ async def _start_run(
     except HTTPException as error:
         if error.status_code != 409:
             raise
-        try:
-            existing = _existing_run_response(
-                request.session_id, owner_id, key, content, content_type, manager
-            )
-        except IdempotencyConflict as conflict:
-            raise HTTPException(status_code=409, detail=str(conflict)) from conflict
+        existing = _recover_after_conflict(
+            request, owner_id, key, content, content_type, fingerprint, manager
+        )
         if existing is not None:
             return existing
         raise
