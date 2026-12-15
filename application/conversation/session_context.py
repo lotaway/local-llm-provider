@@ -154,34 +154,37 @@ class ConversationSessionContextService:
         }
 
     def _select_history(self, messages, run_id: str, budget: int, max_messages: int):
-        selected = []
-        sources = []
-        used = 0
-        truncated = False
-        message_truncated = False
+        selected, sources, used = [], [], 0
+        token_truncated = message_truncated = False
         for message in reversed(messages):
             if len(selected) >= max_messages:
                 break
-            if message.run_id == run_id or message.role.value not in {"user", "assistant"}:
+            if not self._is_history_message(message, run_id):
                 continue
-            item = self._history_item(message)
-            cost = self._tokens.count_messages([item])
-            if used + cost > budget:
-                item = self._truncate_history_item(item, budget - used)
-                if item is not None:
-                    selected.append(item)
-                    sources.append(message.message_id)
-                    used += self._tokens.count_messages([item])
-                    message_truncated = True
-                else:
-                    truncated = True
+            used, token_truncated, message_truncated = self._append_history(
+                message, budget, selected, sources, used
+            )
+            if token_truncated or message_truncated:
                 break
+        return list(reversed(selected)), list(reversed(sources)), used, token_truncated, message_truncated
+
+    @staticmethod
+    def _is_history_message(message, run_id):
+        return message.run_id != run_id and message.role.value in {"user", "assistant"}
+
+    def _append_history(self, message, budget, selected, sources, used):
+        item = self._history_item(message)
+        cost = self._tokens.count_messages([item])
+        if used + cost <= budget:
             selected.append(item)
             sources.append(message.message_id)
-            used += cost
-        selected.reverse()
-        sources.reverse()
-        return selected, sources, used, truncated, message_truncated
+            return used + cost, False, False
+        partial = self._truncate_history_item(item, budget - used)
+        if partial is None:
+            return used, True, False
+        selected.append(partial)
+        sources.append(message.message_id)
+        return used + self._tokens.count_messages([partial]), False, True
 
     def _truncate_history_item(self, message, budget):
         truncator = getattr(self._tokens, "truncate_message", None)
