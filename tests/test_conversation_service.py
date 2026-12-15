@@ -97,7 +97,7 @@ def test_range_query_uses_inclusive_sequence_boundaries():
     service.messages_in_range("session-1", "owner-1", 3, 8)
 
     repository.list_messages.assert_called_once_with(
-        "session-1", "owner-1", 2, 9, 100, "user"
+        "session-1", "owner-1", 2, 9, 100, "user", "asc", None
     )
 
 
