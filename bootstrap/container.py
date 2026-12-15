@@ -170,6 +170,30 @@ class Container:
 
         return self._get_or_create(RAGService, factory)
 
+    def mongo_client(self):
+        from pymongo import MongoClient
+        return self._get_or_create(
+            MongoClient, lambda c: MongoClient(c.settings.rag.mongo_uri)
+        )
+
+    def conversation_message_repository(self):
+        from domain.conversation.ports import ConversationMessageRepository
+        from infrastructure.conversation.mongo_message_repository import (
+            MongoConversationMessageRepository,
+        )
+        database = self.mongo_client()[self.settings.rag.mongo_db_name]
+        return self._get_or_create(
+            ConversationMessageRepository,
+            lambda c: MongoConversationMessageRepository(database),
+        )
+
+    def conversation_message_service(self):
+        from application.conversation.service import ConversationMessageService
+        return self._get_or_create(
+            ConversationMessageService,
+            lambda c: ConversationMessageService(c.conversation_message_repository()),
+        )
+
     def runtime_clock(self):
         from domain.runtime.ports import RuntimeClock
         from infrastructure.runtime.monotonic_clock import MonotonicRuntimeClock
@@ -189,6 +213,7 @@ class Container:
         logger.info("Shutting down container...")
         await self._stop_schedulers()
         self._clear_inference_engine()
+        self._close_mongo_client()
         self._singletons.clear()
         self._initialized = False
         logger.info("Container shutdown complete")
@@ -199,6 +224,12 @@ class Container:
             await self._singletons[TaskScheduler].shutdown(graceful=True)
         if BatchScheduler in self._singletons:
             await self._singletons[BatchScheduler].shutdown()
+
+    def _close_mongo_client(self) -> None:
+        from pymongo import MongoClient
+        client = self._singletons.get(MongoClient)
+        if client is not None:
+            client.close()
 
     def _clear_inference_engine(self) -> None:
         from domain.inference.services import InferenceDomainService
