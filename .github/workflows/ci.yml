@@ -67,6 +67,7 @@ jobs:
             tests/test_runtime_initialization.py \
             tests/test_session_context_assembly.py \
             tests/test_runtime_context_boundaries.py \
+            tests/test_session_context_snapshot_api.py \
             tests/test_conversation_message.py \
             tests/test_conversation_service.py \
             tests/test_conversation_repository.py \
