@@ -168,6 +168,7 @@ def test_run_creation_creates_session_when_session_id_is_omitted(monkeypatch):
     assert session.status.value == "active"
     assert messages.append_count == 2
     assert len(messages.messages) == 1
+    assert next(iter(messages.messages.values())).run_id == first.json()["run_id"]
     assert len(manager.runs) == 1
 
 
