@@ -514,3 +514,15 @@ Rules:
 - An owned deleted Session returns 410 from the detail endpoint. A Session that does not exist or belongs to another owner returns 404 without disclosing cross-owner existence.
 - Authenticated Run creation creates a Session when `session_id` is omitted. A supplied Session is resolved by authenticated owner before Runtime construction; archived Sessions return 409, deleted Sessions return 410, and missing or foreign Sessions return 404.
 - The existing `GET /v1/agents/sessions/{session_id}/status` endpoint remains the Run-status compatibility endpoint; it is distinct from Session metadata retrieval.
+
+## 15. Conversation History Query Contract
+
+- Public history is queried through `GET /v1/agents/sessions/{session_id}/messages`. The authenticated owner is derived from the request identity; callers cannot override `owner_id`.
+- The route verifies Session ownership before reading messages. Missing and foreign Sessions both return 404; an owned deleted Session returns 410. Archived Sessions remain readable.
+- Repository queries always constrain `session_id`, `owner_id`, `status=committed` and `visibility=user`. Internal and audit messages are not exposed by this endpoint.
+- `limit` is bounded to 1–100. `direction=asc` uses an exclusive `cursor` as `after_sequence`; the first page starts with the oldest message. `direction=desc` uses an exclusive `cursor` as `before_sequence`; the first page starts with the newest message.
+- The response returns `has_more` and `next_cursor`. The next request reuses `next_cursor` with the same direction. Sequence gaps are valid and do not imply missing committed messages.
+- An optional `run_id` filter is checked against the authenticated owner and the requested Session before repository access. Unknown, foreign or cross-Session Runs return 404.
+- The public projection includes only message ID, Session ID, sequence, Run ID, role, content, content type and creation time. It omits owner identity, idempotency keys, metadata, visibility, RuntimeState and internal context.
+- Public `tool` messages must contain sanitized result summaries only. Public `system_event` messages use JSON content with `event_type` and `summary`, and may include a safe `tool_name` or `status`; raw tool arguments, raw internal results, credentials, MCP registry data and model reasoning are prohibited.
+- Tool or Agent execution details that do not satisfy the public event contract must use `visibility=internal` or `visibility=audit`. This history endpoint never accepts a visibility override. An authorized debugging endpoint is a separate future surface.
