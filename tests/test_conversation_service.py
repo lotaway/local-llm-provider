@@ -58,6 +58,8 @@ def test_list_messages_validates_and_delegates_owner_scope():
         {"session_id": "session-1", "owner_id": "owner-1", "before_sequence": 0},
         {"session_id": "session-1", "owner_id": "owner-1", "limit": 101},
         {"session_id": "session-1", "owner_id": "owner-1", "limit": True},
+        {"session_id": "session-1", "owner_id": "owner-1", "visibility": "secret"},
+        {"session_id": "session-1 ", "owner_id": "owner-1"},
     ],
 )
 def test_list_messages_rejects_invalid_query(kwargs):
