@@ -6,7 +6,7 @@ import uuid
 from typing import Any, Dict, Literal, Optional
 
 from fastapi import APIRouter, Header, HTTPException, Request
-from pydantic import BaseModel, Field, PrivateAttr
+from pydantic import BaseModel, ConfigDict, Field, PrivateAttr
 
 from clients.agents.agent_runtime import AgentRuntime, RUNTIME_ENVIRONMENT_CONTEXT_KEYS
 from clients.agents.context_storage import ContextStorage, MemoryContextStorage
@@ -25,11 +25,9 @@ router.include_router(session_router)
 
 
 class ContextPolicyRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
     mode: Literal["continue", "current_only", "window"] = "continue"
     history_limit: int = Field(default=100, ge=1, le=100, strict=True)
-
-    class Config:
-        extra = "forbid"
 
 
 class RunRequest(BaseModel):
