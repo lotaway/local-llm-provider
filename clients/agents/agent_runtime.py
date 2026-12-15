@@ -60,7 +60,9 @@ class AgentRuntime:
     def initialize(self, initial_context: Dict[str, Any] = None) -> None:
         if self._closed or self._initialized or not self.agents:
             raise RuntimeError("Runtime cannot be initialized in its current state")
+        environment_context = dict(self.state.context)
         self.state = RuntimeState(max_iterations=self.state.max_iterations)
+        self.state.context.update(environment_context)
         self.state.context.update(self._validated_context(initial_context))
         self._initialized = True
 
@@ -68,10 +70,14 @@ class AgentRuntime:
         if self._closed:
             return
         registry = self.state.context.get("mcp_registry")
-        if registry is not None:
-            from utils.mcp_loader import stop_all
-            stop_all(registry)
-        self._closed = True
+        try:
+            if registry is not None:
+                from utils.mcp_loader import stop_all
+                stop_all(registry)
+        except Exception:
+            self.logger.exception("Failed to close runtime resources")
+        finally:
+            self._closed = True
 
     @staticmethod
     def _validated_context(context: Dict[str, Any] = None) -> Dict[str, Any]:
