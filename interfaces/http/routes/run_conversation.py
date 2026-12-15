@@ -22,11 +22,14 @@ async def create_run_with_conversation(
 ) -> Dict[str, Any]:
     key = _resolve_idempotency_key(request.idempotency_key, header_key)
     owner_id, _ = _session_owner_from_identity(identity)
-    request.session_id = bind_run_session(request.session_id, identity, key)
     content, content_type = _user_content(request)
-    existing = _existing_run_response(
-        request.session_id, owner_id, key, content, content_type, manager
-    )
+    request.session_id = bind_run_session(request.session_id, identity, key)
+    try:
+        existing = _existing_run_response(
+            request.session_id, owner_id, key, content, content_type, manager
+        )
+    except IdempotencyConflict as error:
+        raise HTTPException(status_code=409, detail=str(error)) from error
     if existing is not None:
         return existing
     return await _start_run(request, identity, owner_id, key, content, content_type, manager)
