@@ -63,21 +63,28 @@ def _stub_session_service(monkeypatch):
     return stub_conversation_services(monkeypatch)
 
 
-def _client(monkeypatch, runtime_factory, message_service=None):
+def _client(monkeypatch, runtime_factory, message_service=None, identity=None):
     if message_service is None:
         _stub_session_service(monkeypatch)
     manager = agent_routes.AgentRunManager()
     monkeypatch.setattr(manager, "create_runtime", runtime_factory)
     monkeypatch.setattr(agent_routes, "manager", manager)
     app = FastAPI()
+
+    @app.middleware("http")
+    async def inject_identity(request, call_next):
+        if identity is not None:
+            request.state.client_identity = identity
+        return await call_next(request)
+
     app.include_router(agent_routes.router)
     return TestClient(app), manager
 
 
 def test_run_status_and_session_status(monkeypatch):
     messages = _stub_session_service(monkeypatch)
-    client, _ = _client(monkeypatch, lambda session_id: _runtime(CompleteAgent()), messages)
-    created = client.post("/v1/agents/runs", json={"query": "hello", "session_id": "s1", "background": False}).json()
+    client, _ = _client(monkeypatch, lambda session_id: _runtime(CompleteAgent()), messages, {"client_id": "admin", "token_id": "admin", "role": "admin"})
+    created = client.post("/v1/agents/runs", json={"query": "hello", "session_id": "s1", "background": False, "idempotency_key": "complete-run"}).json()
     assert created["session_id"] == "s1"
     assert created["status"] == "completed"
     assert created["final_message_id"]
@@ -130,10 +137,10 @@ def _decision_runtime():
 def test_decision_is_idempotent(monkeypatch):
     agent, runtime = _decision_runtime()
     messages = _stub_session_service(monkeypatch)
-    client, _ = _client(monkeypatch, lambda session_id: runtime, messages)
+    client, _ = _client(monkeypatch, lambda session_id: runtime, messages, {"client_id": "admin", "token_id": "admin", "role": "admin"})
     created = client.post(
         "/v1/agents/runs",
-        json={"query": "hello", "session_id": "s1", "start_agent": "task_mcp", "background": False},
+        json={"query": "hello", "session_id": "s1", "start_agent": "task_mcp", "background": False, "idempotency_key": "decision-run"},
     ).json()
     body = {"session_id": "s1", "pending_id": created["pending"]["pending_id"], "decision": "approve"}
     first = client.post(f"/v1/agents/runs/{created['run_id']}/decisions", json=body)
