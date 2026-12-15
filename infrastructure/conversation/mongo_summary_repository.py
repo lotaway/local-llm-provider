@@ -62,14 +62,20 @@ class MongoSessionSummaryRepository:
     def get_active(self, session_id: str, owner_id: str, at_or_before_sequence: int):
         state = self._states.find_one({"session_id": session_id, "owner_id": owner_id})
         summary = self.get_version(state["active_summary_id"], owner_id) if state else None
-        return self._resolve_coverage(summary, owner_id, at_or_before_sequence)
+        return self._resolve_coverage(
+            summary, session_id, owner_id, at_or_before_sequence
+        )
 
-    def _resolve_coverage(self, summary, owner_id: str, sequence: int):
-        while summary is not None and summary.coverage_end_sequence > sequence:
+    def _resolve_coverage(self, summary, session_id: str, owner_id: str, sequence: int):
+        while summary is not None:
+            if summary.session_id != session_id or summary.owner_id != owner_id:
+                return None
+            if summary.coverage_end_sequence <= sequence:
+                return summary
             if summary.supersedes_id is None:
                 return None
             summary = self.get_version(summary.supersedes_id, owner_id)
-        return summary
+        return None
 
     def list_versions(self, session_id: str, owner_id: str, limit: int):
         self._validate_limit(limit)
