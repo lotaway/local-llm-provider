@@ -1,5 +1,7 @@
 import json
 import logging
+
+from clients.agents.agent_runtime import RUNTIME_ENVIRONMENT_CONTEXT_KEYS
 import os
 from typing import Any, Dict, Optional
 
@@ -89,7 +91,8 @@ class AgentRunStoreMixin:
     def _remove_runtime_context(state: Dict[str, Any]) -> None:
         context = state.get("context")
         if isinstance(context, dict):
-            context.pop("mcp_registry", None)
+            for key in RUNTIME_ENVIRONMENT_CONTEXT_KEYS:
+                context.pop(key, None)
 
     @staticmethod
     def _bound_history(state: Dict[str, Any]) -> None:
