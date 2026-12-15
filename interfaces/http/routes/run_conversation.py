@@ -20,7 +20,7 @@ async def create_run_with_conversation(
     key = _resolve_idempotency_key(request.idempotency_key, header_key)
     owner_id, _ = session_routes._session_owner_from_identity(identity)
     content, content_type = _user_content(request)
-    fingerprint = _input_fingerprint(content, content_type)
+    fingerprint = _input_fingerprint(request, content, content_type)
     request.idempotency_key = key
     request._idempotency_fingerprint = fingerprint
     request.session_id = session_routes.bind_run_session(request.session_id, identity, key)
@@ -68,9 +68,21 @@ def _serialize_content(content: Any) -> tuple[str, ConversationMessageContentTyp
     return str(content), ConversationMessageContentType.TEXT
 
 
-def _input_fingerprint(content: str, content_type: ConversationMessageContentType) -> str:
-    payload = f"{content_type.value}\\0{content}".encode()
-    return hashlib.sha256(payload).hexdigest()
+def _input_fingerprint(
+    request: Any, content: str, content_type: ConversationMessageContentType
+) -> str:
+    payload = {
+        "content": content,
+        "content_type": content_type.value,
+        "query": request.query,
+        "messages": request.messages,
+        "start_agent": request.start_agent,
+        "context": request.context,
+        "client_capabilities": request.client_capabilities,
+        "background": request.background,
+    }
+    encoded = json.dumps(payload, sort_keys=True, ensure_ascii=False, separators=(",", ":"), default=str)
+    return hashlib.sha256(encoded.encode()).hexdigest()
 
 
 def _draft(
