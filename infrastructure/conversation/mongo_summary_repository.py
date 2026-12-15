@@ -141,6 +141,9 @@ class MongoSessionSummaryRepository:
 
     @staticmethod
     def _from_document(document: dict[str, Any]) -> SessionSummary:
+        generated_at = document["generated_at"]
+        if generated_at.tzinfo is None:
+            generated_at = generated_at.replace(tzinfo=timezone.utc)
         return SessionSummary(
             **{
                 key: document[key]
@@ -148,9 +151,10 @@ class MongoSessionSummaryRepository:
                     "summary_id", "session_id", "owner_id", "owner_type", "version",
                     "schema_version", "coverage_start_sequence", "coverage_end_sequence",
                     "source_message_ids", "summary_text", "model_id", "prompt_version",
-                    "idempotency_key", "generated_at", "supersedes_id",
+                    "idempotency_key", "supersedes_id",
                 )
             },
+            generated_at=generated_at,
             facts=MongoSessionSummaryRepository._assertions(document, "facts"),
             preferences=MongoSessionSummaryRepository._assertions(document, "preferences"),
             open_tasks=MongoSessionSummaryRepository._assertions(document, "open_tasks"),
