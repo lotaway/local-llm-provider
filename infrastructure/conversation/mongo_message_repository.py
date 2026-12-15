@@ -90,6 +90,13 @@ class MongoConversationMessageRepository(ConversationMessageRepository):
             and dict(message.metadata) == dict(draft.metadata)
         )
 
+    def latest_sequence(self, session_id: str, owner_id: str) -> int:
+        query = self._build_query(session_id, owner_id, None, None, "user")
+        record = self._messages.find_one(
+            query, projection={"sequence": 1}, sort=[("sequence", -1)]
+        )
+        return int(record["sequence"]) if record else 0
+
     def recent_messages(
         self, session_id: str, owner_id: str, limit: int, visibility: str | None = None
     ) -> tuple[ConversationMessage, ...]:
