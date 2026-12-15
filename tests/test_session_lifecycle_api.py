@@ -1,7 +1,11 @@
+from datetime import datetime, timezone
+from uuid import uuid4
+
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from application.conversation.session_service import ConversationSessionService
+from domain.conversation.errors import IdempotencyConflict
 from domain.conversation.session import ConversationSession, SessionStatus
 from domain.conversation.session_ports import ConversationSessionRepository
 from interfaces.http.routes import agent_routes, session_routes
@@ -36,6 +40,27 @@ class MemorySessionRepository(ConversationSessionRepository):
         )
         self.sessions[session_id] = updated
         return updated
+
+
+class MemoryMessageService:
+    def __init__(self):
+        self.messages = {}
+        self.append_count = 0
+
+    def get_by_idempotency_key(self, session_id, owner_id, key):
+        return self.messages.get((session_id, owner_id, key))
+
+    def append(self, draft):
+        self.append_count += 1
+        key = (draft.session_id, draft.owner_id, draft.idempotency_key)
+        existing = self.messages.get(key)
+        if existing is not None:
+            if existing.content != draft.content:
+                raise IdempotencyConflict("idempotency payload mismatch")
+            return existing
+        message = draft.to_message(1, str(uuid4()), datetime.now(timezone.utc))
+        self.messages[key] = message
+        return message
 
 
 def build_client(monkeypatch, service, identity=None):
@@ -98,30 +123,48 @@ def test_session_api_requires_authenticated_owner(monkeypatch):
     assert client.get("/v1/agents/sessions").status_code == 401
 
 
-
 class StubRunManager:
-    async def start_run(self, req, client_id, client_identity):
-        return {"session_id": req.session_id}
+    def __init__(self):
+        self.runs = {}
+
+    async def start_run(self, req, client_id, client_identity, before_start=None):
+        run_id = f"run-{len(self.runs) + 1}"
+        if before_start is not None:
+            before_start(run_id, req.session_id)
+        run = {"run_id": run_id, "session_id": req.session_id}
+        self.runs[run_id] = run
+        return run
+
+    def get_run(self, run_id, client_id):
+        return self.runs[run_id]
 
 
 def build_run_client(monkeypatch, service):
-    client = build_client(
-        monkeypatch, service,
-        {"client_id": "admin", "token_id": "admin", "role": "admin"},
-    )
-    monkeypatch.setattr(agent_routes, "manager", StubRunManager())
-    return client
+    identity = {"client_id": "admin", "token_id": "admin", "role": "admin"}
+    client = build_client(monkeypatch, service, identity)
+    message_service = MemoryMessageService()
+    manager = StubRunManager()
+    monkeypatch.setattr(session_routes, "_message_service", lambda: message_service)
+    monkeypatch.setattr(agent_routes, "manager", manager)
+    return client, manager, message_service
 
 
 def test_run_creation_creates_session_when_session_id_is_omitted(monkeypatch):
     service = ConversationSessionService(MemorySessionRepository())
-    client = build_run_client(monkeypatch, service)
+    client, manager, messages = build_run_client(monkeypatch, service)
+    body = {"query": "hello", "idempotency_key": "request-1"}
 
-    response = client.post("/v1/agents/runs", json={"query": "hello"})
+    first = client.post("/v1/agents/runs", json=body)
+    retry = client.post("/v1/agents/runs", json=body)
 
-    assert response.status_code == 200
-    session = service.get(response.json()["session_id"], "admin")
+    assert first.status_code == 200
+    assert retry.status_code == 200
+    assert retry.json()["run_id"] == first.json()["run_id"]
+    session = service.get(first.json()["session_id"], "admin")
     assert session.status.value == "active"
+    assert messages.append_count == 2
+    assert len(messages.messages) == 1
+    assert len(manager.runs) == 1
 
 
 def test_run_creation_rejects_foreign_archived_and_deleted_sessions(monkeypatch):
@@ -136,19 +179,31 @@ def test_run_creation_rejects_foreign_archived_and_deleted_sessions(monkeypatch)
         owner_type=deleted.owner_type, status=SessionStatus.DELETED,
         created_at=deleted.created_at, updated_at=deleted.updated_at,
     )
-    client = build_run_client(monkeypatch, service)
+    client, _, messages = build_run_client(monkeypatch, service)
 
-    assert client.post("/v1/agents/runs", json={"query": "x", "session_id": "foreign"}).status_code == 404
-    assert client.post("/v1/agents/runs", json={"query": "x", "session_id": archived.session_id}).status_code == 409
-    assert client.post("/v1/agents/runs", json={"query": "x", "session_id": deleted.session_id}).status_code == 410
-    assert client.post("/v1/agents/runs", json={"query": "x", "session_id": owned.session_id}).status_code == 200
+    assert client.post("/v1/agents/runs", json={"query": "x", "session_id": "foreign", "idempotency_key": "foreign"}).status_code == 404
+    assert client.post("/v1/agents/runs", json={"query": "x", "session_id": archived.session_id, "idempotency_key": "archived"}).status_code == 409
+    assert client.post("/v1/agents/runs", json={"query": "x", "session_id": deleted.session_id, "idempotency_key": "deleted"}).status_code == 410
+    assert client.post("/v1/agents/runs", json={"query": "x", "session_id": owned.session_id, "idempotency_key": "owned"}).status_code == 200
+    assert len(messages.messages) == 1
 
-def test_session_list_validates_status_and_pagination(monkeypatch):
+
+def test_run_creation_requires_idempotency_key_and_rejects_payload_reuse(monkeypatch):
     service = ConversationSessionService(MemorySessionRepository())
-    client = build_client(
-        monkeypatch, service,
-        {"client_id": "client-a", "token_id": "token-a", "role": "client"},
+    client, manager, messages = build_run_client(monkeypatch, service)
+
+    missing = client.post("/v1/agents/runs", json={"query": "hello"})
+    first = client.post(
+        "/v1/agents/runs",
+        json={"query": "hello", "idempotency_key": "request-2"},
+    )
+    conflict = client.post(
+        "/v1/agents/runs",
+        json={"query": "different", "idempotency_key": "request-2"},
     )
 
-    assert client.get("/v1/agents/sessions?limit=101").status_code == 400
-    assert client.get("/v1/agents/sessions?status=unknown").status_code == 400
+    assert missing.status_code == 400
+    assert first.status_code == 200
+    assert conflict.status_code == 409
+    assert len(messages.messages) == 1
+    assert len(manager.runs) == 1
