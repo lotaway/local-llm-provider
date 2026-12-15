@@ -17,6 +17,8 @@ class ContextSnapshot:
     conversation_history: tuple[Mapping[str, Any], ...]
     source_message_ids: tuple[str, ...]
     summary_id: str | None = None
+    summary_coverage_start_sequence: int | None = None
+    summary_coverage_end_sequence: int | None = None
     session_summary: str | None = None
     summary_omitted_reason: str | None = None
     memory_ids: tuple[str, ...] = ()
@@ -54,6 +56,8 @@ class ContextSnapshot:
             "history_tokens": self.history_tokens,
             "source_message_ids": list(self.source_message_ids),
             "summary_id": self.summary_id,
+            "summary_coverage_start_sequence": self.summary_coverage_start_sequence,
+            "summary_coverage_end_sequence": self.summary_coverage_end_sequence,
             "summary_omitted_reason": self.summary_omitted_reason,
             "memory_ids": list(self.memory_ids),
             "truncation_reason": self.truncation_reason,
