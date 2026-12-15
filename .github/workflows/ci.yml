@@ -70,6 +70,7 @@ jobs:
             tests/test_conversation_session.py \
             tests/test_mongo_session_repository.py \
             tests/test_session_lifecycle_api.py \
+            tests/test_agent_run_conversation.py \
             tests/test_run_acceptance.py \
             tests/test_agent_run_idempotency.py \
             tests/test_conversation_history_api.py \
