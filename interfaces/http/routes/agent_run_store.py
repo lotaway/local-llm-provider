@@ -201,6 +201,7 @@ class AgentRunStoreMixin:
         response = record.get("stored_response") or {}
         response.setdefault("run_id", record.get("run_id"))
         response.setdefault("session_id", record.get("session_id"))
+        response.setdefault("final_message_id", record.get("final_message_id"))
         return response
 
     def _runtime_response(self, record: Dict[str, Any], runtime: Any) -> Dict[str, Any]:
@@ -210,6 +211,7 @@ class AgentRunStoreMixin:
         return {
             "run_id": record["run_id"],
             "session_id": record["session_id"],
+            "final_message_id": record.get("final_message_id"),
             "status": state.status.value,
             "current_agent": state.current_agent,
             "pending": pending_human or pending_client,
