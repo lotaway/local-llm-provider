@@ -58,7 +58,9 @@ class ConversationMessageService:
     ) -> None:
         if (
             not isinstance(session_id, str) or not session_id.strip()
+            or session_id != session_id.strip()
             or not isinstance(owner_id, str) or not owner_id.strip()
+            or owner_id != owner_id.strip()
         ):
             raise ValueError("session_id and owner_id are required")
         if after_sequence is not None and (
@@ -71,7 +73,7 @@ class ConversationMessageService:
             or before_sequence < 1
         ):
             raise ValueError("before_sequence must be a positive integer")
-        if visibility not in {"user", "internal", "audit"}:
+        if not isinstance(visibility, str) or visibility not in {"user", "internal", "audit"}:
             raise ValueError("visibility is invalid")
         if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 100:
             raise ValueError("limit must be between 1 and 100")
