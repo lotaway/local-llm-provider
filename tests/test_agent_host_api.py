@@ -7,6 +7,7 @@ from clients.agents.agent_base import AgentResult, AgentStatus
 from clients.agents.agent_runtime import AgentRuntime
 from clients.agents.runtime_state import RuntimeStatus
 from interfaces.http.routes import agent_routes, session_routes
+from session_test_support import stub_conversation_services
 
 
 class CompleteAgent:
@@ -59,41 +60,7 @@ def _runtime(agent):
 
 
 def _stub_session_service(monkeypatch):
-    from datetime import datetime, timezone
-    from types import SimpleNamespace
-    from uuid import uuid4
-    from domain.conversation.errors import IdempotencyConflict
-
-    class StubService:
-        def get(self, session_id, owner_id):
-            return SimpleNamespace(status=SessionStatus.ACTIVE)
-
-        def create(self, owner_id, owner_type, session_id=None):
-            return SimpleNamespace(session_id=session_id or "generated-session")
-
-    class StubMessageService:
-        def __init__(self):
-            self.messages = {}
-
-        def get_by_idempotency_key(self, session_id, owner_id, key):
-            return self.messages.get((session_id, owner_id, key))
-
-        def append(self, draft):
-            key = (draft.session_id, draft.owner_id, draft.idempotency_key)
-            existing = self.messages.get(key)
-            if existing is not None:
-                if existing.content != draft.content:
-                    raise IdempotencyConflict("idempotency payload mismatch")
-                return existing
-            message = draft.to_message(1, str(uuid4()), datetime.now(timezone.utc))
-            self.messages[key] = message
-            return message
-
-    from domain.conversation.session import SessionStatus
-
-    message_service = StubMessageService()
-    monkeypatch.setattr(session_routes, "_session_service", lambda: StubService())
-    monkeypatch.setattr(session_routes, "_message_service", lambda: message_service)
+    stub_conversation_services(monkeypatch)
 
 
 def _client(monkeypatch, runtime_factory):
