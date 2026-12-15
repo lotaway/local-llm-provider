@@ -96,6 +96,17 @@ def test_idempotency_key_reuse_with_different_payload_is_rejected():
         repository._return_existing(existing, build_draft())
 
 
+
+def test_idempotency_replay_ignores_generated_run_id():
+    repository, _ = build_repository()
+    existing = build_message(
+        content="hello", idempotency_key="request-1", run_id="run-original"
+    )
+    draft = build_draft(run_id="run-retry")
+
+    assert repository._return_existing(existing, draft) == existing
+
+
 def test_duplicate_insert_recovers_the_committed_message():
     repository, collections = build_repository()
     existing = build_message(content="hello", idempotency_key="request-1")
