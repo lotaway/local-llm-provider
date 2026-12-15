@@ -331,7 +331,7 @@ def test_cross_client_run_access_forbidden(monkeypatch):
     c = TestClient(app)
     reg = c.post("/v1/agents/clients/register", json={"capabilities": []}, headers={"Authorization": "Bearer a"})
     assert reg.status_code == 200
-    created = c.post("/v1/agents/runs", json={"query": "hello", "session_id": "s1", "background": False}, headers={"Authorization": "Bearer a"}).json()
+    created = c.post("/v1/agents/runs", json={"query": "hello", "session_id": "s1", "background": False, "idempotency_key": "cross-client-run"}, headers={"Authorization": "Bearer a"}).json()
     assert created["status"] == "completed"
     ok = c.get(f"/v1/agents/runs/{created['run_id']}", headers={"Authorization": "Bearer a"})
     assert ok.status_code == 200
@@ -457,7 +457,7 @@ def test_context_client_capabilities_cannot_bypass_validation(monkeypatch):
     c = TestClient(app)
     reg = c.post("/v1/agents/clients/register", json={"capabilities": ["filesystem"]}, headers={"Authorization": "Bearer a"})
     assert reg.status_code == 200
-    res = c.post("/v1/agents/runs", json={"query": "hello", "session_id": "s1", "background": False, "context": {"client_capabilities": ["shell", "filesystem"]}})
+    res = c.post("/v1/agents/runs", json={"query": "hello", "session_id": "s1", "background": False, "idempotency_key": "context-capabilities-run", "context": {"client_capabilities": ["shell", "filesystem"]}})
     assert res.status_code == 200
     run_id = res.json()["run_id"]
     record = manager.runs[run_id]
@@ -483,7 +483,7 @@ def test_unauthorized_capability_rejected_before_runtime_creation(monkeypatch):
     c = TestClient(app)
     reg = c.post("/v1/agents/clients/register", json={"capabilities": ["filesystem"]}, headers={"Authorization": "Bearer a"})
     assert reg.status_code == 200
-    res = c.post("/v1/agents/runs", json={"query": "hello", "session_id": "s1", "background": False, "client_capabilities": ["shell"]})
+    res = c.post("/v1/agents/runs", json={"query": "hello", "session_id": "s1", "background": False, "idempotency_key": "unauthorized-capability-run", "client_capabilities": ["shell"]})
     assert res.status_code == 403
     assert calls["count"] == 0
 
@@ -634,19 +634,19 @@ def test_client_capability_registration_lifecycle(monkeypatch):
     assert reg_a.status_code == 200
     assert reg_b.status_code == 200
 
-    ok = c.post("/v1/agents/runs", json={"query": "hello", "session_id": "s1", "background": False}, headers={"Authorization": "Bearer a"})
+    ok = c.post("/v1/agents/runs", json={"query": "hello", "session_id": "s1", "background": False, "idempotency_key": "client-a-run-1"}, headers={"Authorization": "Bearer a"})
     assert ok.status_code == 200
 
     off = c.post("/v1/agents/clients/disconnect", headers={"Authorization": "Bearer a"})
     assert off.status_code == 200
-    blocked = c.post("/v1/agents/runs", json={"query": "hello", "session_id": "s2", "background": False}, headers={"Authorization": "Bearer a"})
+    blocked = c.post("/v1/agents/runs", json={"query": "hello", "session_id": "s2", "background": False, "idempotency_key": "client-a-run-2"}, headers={"Authorization": "Bearer a"})
     assert blocked.status_code == 409
 
     re = c.post("/v1/agents/clients/register", json={"capabilities": ["filesystem"]}, headers={"Authorization": "Bearer a"})
     assert re.status_code == 200
-    ok2 = c.post("/v1/agents/runs", json={"query": "hello", "session_id": "s3", "background": False}, headers={"Authorization": "Bearer a"})
+    ok2 = c.post("/v1/agents/runs", json={"query": "hello", "session_id": "s3", "background": False, "idempotency_key": "client-a-run-3"}, headers={"Authorization": "Bearer a"})
     assert ok2.status_code == 200
 
-    b = c.post("/v1/agents/runs", json={"query": "hello", "session_id": "s4", "background": False}, headers={"Authorization": "Bearer b"})
+    b = c.post("/v1/agents/runs", json={"query": "hello", "session_id": "s4", "background": False, "idempotency_key": "client-b-run-1"}, headers={"Authorization": "Bearer b"})
     assert b.status_code == 200
 
