@@ -32,6 +32,10 @@ class AgentRunAcceptanceMixin:
             self._assert_owner(record, client_id)
             if record.get("idempotency_fingerprint") != fingerprint:
                 raise HTTPException(status_code=409, detail="Idempotency payload mismatch")
+            previous_message_id = record.get("final_message_id")
+            self._persist_final_message(record)
+            if record.get("final_message_id") != previous_message_id:
+                self._save_store()
             return self._response(record)
         return None
 
