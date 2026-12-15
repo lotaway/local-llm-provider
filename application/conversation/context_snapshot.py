@@ -29,6 +29,8 @@ class ContextSnapshot:
     def to_runtime_context(self) -> dict[str, Any]:
         return {
             "conversation_history": [dict(message) for message in self.conversation_history],
+            "session_summary": None,
+            "relevant_memories": [],
             "context_snapshot": self.metadata(),
         }
 
