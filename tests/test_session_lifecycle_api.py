@@ -39,7 +39,7 @@ class MemorySessionRepository(ConversationSessionRepository):
 
 
 def build_client(monkeypatch, service, identity=None):
-    monkeypatch.setattr(agent_routes, "_session_service", lambda: service)
+    monkeypatch.setattr(agent_routes.session_router, "_session_service", lambda: service)
     app = FastAPI()
     app.include_router(agent_routes.router)
 
