@@ -2,6 +2,7 @@ from datetime import datetime, timezone
 from typing import Any
 
 from pymongo.collection import Collection
+from pymongo.errors import DuplicateKeyError
 
 from domain.conversation.session import ConversationSession, SessionStatus
 from domain.conversation.session_ports import ConversationSessionRepository
@@ -17,7 +18,13 @@ class MongoConversationSessionRepository(ConversationSessionRepository):
         self._sessions.create_index([("owner_id", 1), ("status", 1)])
 
     def create(self, session: ConversationSession) -> ConversationSession:
-        self._sessions.insert_one(self._to_record(session))
+        try:
+            self._sessions.insert_one(self._to_record(session))
+        except DuplicateKeyError:
+            existing = self.get(session.session_id, session.owner_id)
+            if existing is None:
+                raise
+            return existing
         return session
 
     def get(self, session_id: str, owner_id: str) -> ConversationSession | None:
