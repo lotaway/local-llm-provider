@@ -6,6 +6,16 @@ from domain.conversation.summary import SessionSummary
 
 class SessionSummaryRepository(ABC):
     @abstractmethod
+    def next_version(self, session_id: str, owner_id: str) -> int:
+        ...
+
+    @abstractmethod
+    def get_by_idempotency(
+        self, session_id: str, owner_id: str, idempotency_key: str
+    ) -> SessionSummary | None:
+        ...
+
+    @abstractmethod
     def create_version(self, summary: SessionSummary) -> SessionSummary:
         ...
 
