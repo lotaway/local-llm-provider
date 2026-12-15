@@ -10,6 +10,8 @@ from interfaces.http.routes.agent_routes import (
     ContextPolicyRequest,
     RunRequest,
 )
+from interfaces.http.routes.run_conversation import _input_fingerprint
+from domain.conversation.message import ConversationMessageContentType
 class FakeTokenCounter:
     def count_messages(self, messages):
         return sum(len(message["content"]) + 1 for message in messages)
@@ -119,6 +121,9 @@ def test_context_policy_rejects_unlisted_modes_and_extra_fields():
     with pytest.raises(ValidationError):
         ContextPolicyRequest(mode="window", system_prompt="override")
 
+    with pytest.raises(ValidationError):
+        ContextPolicyRequest(mode="window", history_limit=True)
+
 
 def test_client_context_cannot_override_server_context_policy():
     manager = AgentRunManager()
@@ -135,3 +140,17 @@ def test_client_context_cannot_override_server_context_policy():
         "mode": "continue",
         "history_limit": 100,
     }
+
+
+def test_context_policy_is_part_of_run_idempotency_fingerprint():
+    default = RunRequest(query="hello")
+    current_only = RunRequest(query="hello", context_policy={"mode": "current_only"})
+
+    default_fingerprint = _input_fingerprint(
+        default, "hello", ConversationMessageContentType.TEXT
+    )
+    current_only_fingerprint = _input_fingerprint(
+        current_only, "hello", ConversationMessageContentType.TEXT
+    )
+
+    assert default_fingerprint != current_only_fingerprint
