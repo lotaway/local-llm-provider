@@ -22,14 +22,19 @@ class MemoryMessages:
     def __init__(self, messages):
         self.messages = messages
         self.scope = None
+        self.scopes = []
 
     def latest_sequence(self, session_id, owner_id):
         self.scope = (session_id, owner_id)
         return max((item.sequence for item in self.messages), default=0)
 
     def list_messages(self, session_id, owner_id, after_sequence, before_sequence, limit, visibility, direction, run_id):
-        self.scope = (session_id, owner_id, before_sequence, limit)
-        selected = [item for item in self.messages if item.sequence < before_sequence]
+        self.scope = (session_id, owner_id, before_sequence, limit, run_id)
+        self.scopes.append(self.scope)
+        selected = [
+            item for item in self.messages
+            if item.sequence < before_sequence and (run_id is None or item.run_id == run_id)
+        ]
         selected.sort(key=lambda item: item.sequence, reverse=direction == "desc")
         return SimpleNamespace(messages=tuple(selected[:limit]), has_more=len(selected) > limit)
 
@@ -62,7 +67,10 @@ def test_context_snapshot_contains_recent_history_and_source_metadata():
         {"context_window_tokens": 100, "reserved_tokens": 10},
     )
 
-    assert repository.scope == ("session-1", "owner-1", 4, 100)
+    assert repository.scopes == [
+        ("session-1", "owner-1", 4, 100, None),
+        ("session-1", "owner-1", 4, 1, "run-2"),
+    ]
     assert [item["message_id"] for item in result["conversation_history"]] == ["m1", "m2"]
     assert result["context_snapshot"]["source_message_ids"] == ["m1", "m2", "m3"]
     assert result["context_snapshot"]["conversation_version"] == 3
@@ -189,7 +197,7 @@ def test_context_snapshot_records_fixed_read_version_and_token_breakdown():
         "summary": 0,
         "memory": 0,
     }
-    assert repository.scope == ("session-1", "owner-1", 3, 100)
+    assert repository.scopes[-1] == ("session-1", "owner-1", 3, 1, "run-3")
 
 
 def test_context_snapshot_token_breakdown_is_immutable():
