@@ -61,25 +61,27 @@ class StubRunManager:
         return {"run_id": run_id, "session_id": session_id}
 
 
-def build_message(session_id):
+def build_message(session_id, owner_id, visibility=ConversationMessageVisibility.USER):
     return ConversationMessage(
-        message_id="message-1", session_id=session_id, owner_id="client-a",
+        message_id="message-1", session_id=session_id, owner_id=owner_id,
         sequence=1, role=ConversationMessageRole.ASSISTANT, content="hello",
         content_type=ConversationMessageContentType.TEXT,
-        visibility=ConversationMessageVisibility.USER,
+        visibility=visibility,
         status=ConversationMessageStatus.COMMITTED, idempotency_key="key-1",
         created_at=datetime(2026, 12, 15, tzinfo=timezone.utc),
         run_id="run-1", metadata={"internal_note": "hidden"},
     )
 
 
-def build_client(monkeypatch):
+def build_client(monkeypatch, identity=None, visibility=ConversationMessageVisibility.USER):
+    identity = identity or {"client_id": "client-a", "token_id": "token-a", "role": "client"}
+    owner_id = identity["client_id"]
     session_repository = MemorySessionRepository()
     session_service = ConversationSessionService(session_repository)
-    session = session_service.create("client-a", "client")
+    session = session_service.create(owner_id, identity["role"])
     message_repository = Mock(spec=ConversationMessageRepository)
     message_repository.list_messages.return_value = ConversationMessagePage(
-        (build_message(session.session_id),), True, 1
+        (build_message(session.session_id, owner_id, visibility),), True, 1
     )
     message_service = ConversationMessageService(message_repository)
     monkeypatch.setattr(session_routes, "_session_service", lambda: session_service)
@@ -90,9 +92,7 @@ def build_client(monkeypatch):
 
     @app.middleware("http")
     async def inject_identity(request, call_next):
-        request.state.client_identity = {
-            "client_id": "client-a", "token_id": "token-a", "role": "client"
-        }
+        request.state.client_identity = identity
         return await call_next(request)
 
     return TestClient(app), session, message_repository
@@ -148,6 +148,31 @@ def test_history_rejects_foreign_session_and_run(monkeypatch):
     assert foreign_run.status_code == 404
     assert cross_session_run.status_code == 404
     repository.list_messages.assert_not_called()
+
+
+
+def test_debug_history_is_admin_only_and_visibility_scoped(monkeypatch):
+    client, session, repository = build_client(monkeypatch)
+
+    denied = client.get(f"/v1/agents/sessions/{session.session_id}/messages/debug")
+
+    assert denied.status_code == 403
+    repository.list_messages.assert_not_called()
+
+    admin, admin_session, admin_repository = build_client(
+        monkeypatch,
+        {"client_id": "admin", "token_id": "admin", "role": "admin"},
+        ConversationMessageVisibility.INTERNAL,
+    )
+    response = admin.get(
+        f"/v1/agents/sessions/{admin_session.session_id}/messages/debug",
+        params={"visibility": "internal"},
+    )
+
+    assert response.status_code == 200
+    admin_repository.list_messages.assert_called_once_with(
+        admin_session.session_id, "admin", None, None, 50, "internal", "asc", None
+    )
 
 
 def test_history_validates_cursor_and_limit(monkeypatch):
