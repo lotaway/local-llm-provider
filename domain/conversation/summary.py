@@ -10,10 +10,12 @@ class SummaryAssertion:
     confidence: float
 
     def __post_init__(self) -> None:
-        if not self.content.strip():
+        if not isinstance(self.content, str) or not self.content.strip():
             raise ValueError("summary assertion content is required")
         if not self.source_message_ids or len(set(self.source_message_ids)) != len(self.source_message_ids):
             raise ValueError("summary assertion requires unique source message IDs")
+        if isinstance(self.confidence, bool) or not isinstance(self.confidence, (int, float)):
+            raise ValueError("summary assertion confidence must be numeric")
         if not 0.0 <= self.confidence <= 1.0:
             raise ValueError("summary assertion confidence must be between zero and one")
 
@@ -44,7 +46,6 @@ class SessionSummary:
         self._validate_identity()
         self._validate_coverage()
         self._validate_sources()
-        self._validate_provenance()
 
     def _validate_identity(self) -> None:
         values = (
@@ -53,13 +54,17 @@ class SessionSummary:
         )
         if any(not isinstance(value, str) or not value.strip() for value in values):
             raise ValueError("summary identity and provenance fields are required")
-        if self.version < 1 or self.schema_version < 1:
+        versions = (self.version, self.schema_version)
+        if any(isinstance(value, bool) or not isinstance(value, int) or value < 1 for value in versions):
             raise ValueError("summary versions must be positive integers")
 
     def _validate_coverage(self) -> None:
-        if self.coverage_start_sequence < 1 or self.coverage_end_sequence < self.coverage_start_sequence:
+        sequences = (self.coverage_start_sequence, self.coverage_end_sequence)
+        if any(isinstance(value, bool) or not isinstance(value, int) or value < 1 for value in sequences):
             raise ValueError("summary coverage sequence range is invalid")
-        if self.generated_at.tzinfo is None:
+        if self.coverage_end_sequence < self.coverage_start_sequence:
+            raise ValueError("summary coverage sequence range is invalid")
+        if not isinstance(self.generated_at, datetime) or self.generated_at.tzinfo is None:
             raise ValueError("summary generated_at must be timezone-aware")
         if self.supersedes_id == self.summary_id:
             raise ValueError("summary cannot supersede itself")
@@ -67,14 +72,12 @@ class SessionSummary:
     def _validate_sources(self) -> None:
         if not self.source_message_ids or len(set(self.source_message_ids)) != len(self.source_message_ids):
             raise ValueError("summary requires unique source message IDs")
-        source_ids = set(self.source_message_ids)
-        assertions: Sequence[SummaryAssertion] = (
-            self.facts + self.preferences + self.open_tasks + self.uncertainties
+        sections: Sequence[tuple[SummaryAssertion, ...]] = (
+            self.facts, self.preferences, self.open_tasks, self.uncertainties,
         )
-        if any(not set(item.source_message_ids).issubset(source_ids) for item in assertions):
-            raise ValueError("summary assertion references a message outside its coverage")
-
-    def _validate_provenance(self) -> None:
-        sections = (self.facts, self.preferences, self.open_tasks, self.uncertainties)
         if any(not isinstance(item, SummaryAssertion) for section in sections for item in section):
             raise ValueError("summary sections must contain SummaryAssertion values")
+        source_ids = set(self.source_message_ids)
+        assertions = tuple(item for section in sections for item in section)
+        if any(not set(item.source_message_ids).issubset(source_ids) for item in assertions):
+            raise ValueError("summary assertion references a message outside its coverage")
