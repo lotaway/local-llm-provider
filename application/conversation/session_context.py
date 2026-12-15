@@ -96,8 +96,11 @@ class ConversationSessionContextService:
             return None, None
         try:
             return self._summaries.get_active(session_id, owner_id, version), None
-        except Exception:
-            logger.exception("Session Summary lookup failed", extra={"session_id": session_id})
+        except Exception as error:
+            logger.warning(
+                "Session Summary lookup failed",
+                extra={"session_id": session_id, "error_type": type(error).__name__},
+            )
             return None, "summary_unavailable"
 
     def _read_history(self, session_id, owner_id, version, summary_end, limit):
@@ -206,8 +209,8 @@ class ConversationSessionContextService:
             return None
         try:
             return truncator(message, budget)
-        except Exception:
-            logger.exception("History message truncation failed")
+        except Exception as error:
+            logger.warning("History message truncation failed", extra={"error_type": type(error).__name__})
             return None
 
     @staticmethod
