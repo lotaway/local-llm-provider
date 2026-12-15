@@ -73,20 +73,21 @@ def build_message(session_id, owner_id, visibility=ConversationMessageVisibility
     )
 
 
-def build_client(monkeypatch, identity=None, visibility=ConversationMessageVisibility.USER):
-    identity = identity or {"client_id": "client-a", "token_id": "token-a", "role": "client"}
-    owner_id = identity["client_id"]
-    session_repository = MemorySessionRepository()
-    session_service = ConversationSessionService(session_repository)
-    session = session_service.create(owner_id, identity["role"])
-    message_repository = Mock(spec=ConversationMessageRepository)
-    message_repository.list_messages.return_value = ConversationMessagePage(
+def build_session_service(identity):
+    service = ConversationSessionService(MemorySessionRepository())
+    session = service.create(identity["client_id"], identity["role"])
+    return service, session
+
+
+def build_message_repository(session, owner_id, visibility):
+    repository = Mock(spec=ConversationMessageRepository)
+    repository.list_messages.return_value = ConversationMessagePage(
         (build_message(session.session_id, owner_id, visibility),), True, 1
     )
-    message_service = ConversationMessageService(message_repository)
-    monkeypatch.setattr(session_routes, "_session_service", lambda: session_service)
-    monkeypatch.setattr(session_routes, "_message_service", lambda: message_service)
-    monkeypatch.setattr(agent_routes, "manager", StubRunManager(session.session_id))
+    return repository
+
+
+def build_test_client(identity):
     app = FastAPI()
     app.include_router(agent_routes.router)
 
@@ -95,7 +96,19 @@ def build_client(monkeypatch, identity=None, visibility=ConversationMessageVisib
         request.state.client_identity = identity
         return await call_next(request)
 
-    return TestClient(app), session, message_repository
+    return TestClient(app)
+
+
+def build_client(monkeypatch, identity=None, visibility=ConversationMessageVisibility.USER):
+    identity = identity or {"client_id": "client-a", "token_id": "token-a", "role": "client"}
+    owner_id = identity["client_id"]
+    session_service, session = build_session_service(identity)
+    repository = build_message_repository(session, owner_id, visibility)
+    message_service = ConversationMessageService(repository)
+    monkeypatch.setattr(session_routes, "_session_service", lambda: session_service)
+    monkeypatch.setattr(session_routes, "_message_service", lambda: message_service)
+    monkeypatch.setattr(agent_routes, "manager", StubRunManager(session.session_id))
+    return build_test_client(identity), session, repository
 
 
 def test_history_defaults_to_ascending_user_visible_messages(monkeypatch):
@@ -151,27 +164,29 @@ def test_history_rejects_foreign_session_and_run(monkeypatch):
 
 
 
-def test_debug_history_is_admin_only_and_visibility_scoped(monkeypatch):
+def test_debug_history_rejects_non_admin_users(monkeypatch):
     client, session, repository = build_client(monkeypatch)
 
-    denied = client.get(f"/v1/agents/sessions/{session.session_id}/messages/debug")
+    response = client.get(f"/v1/agents/sessions/{session.session_id}/messages/debug")
 
-    assert denied.status_code == 403
+    assert response.status_code == 403
     repository.list_messages.assert_not_called()
 
-    admin, admin_session, admin_repository = build_client(
-        monkeypatch,
-        {"client_id": "admin", "token_id": "admin", "role": "admin"},
-        ConversationMessageVisibility.INTERNAL,
+
+def test_debug_history_allows_admin_internal_visibility(monkeypatch):
+    identity = {"client_id": "admin", "token_id": "admin", "role": "admin"}
+    client, session, repository = build_client(
+        monkeypatch, identity, ConversationMessageVisibility.INTERNAL
     )
-    response = admin.get(
-        f"/v1/agents/sessions/{admin_session.session_id}/messages/debug",
+
+    response = client.get(
+        f"/v1/agents/sessions/{session.session_id}/messages/debug",
         params={"visibility": "internal"},
     )
 
     assert response.status_code == 200
-    admin_repository.list_messages.assert_called_once_with(
-        admin_session.session_id, "admin", None, None, 50, "internal", "asc", None
+    repository.list_messages.assert_called_once_with(
+        session.session_id, "admin", None, None, 50, "internal", "asc", None
     )
 
 
