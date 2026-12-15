@@ -19,25 +19,30 @@ class RuntimeFactory:
         context_storage: Any = None,
         session_id: Optional[str] = None,
         trace_collector: Any = None,
+        session_context_service: Any = None,
     ) -> AgentRuntime:
         rag = RuntimeFactory._ensure_rag(llm_model, rag_instance)
         perm = RuntimeFactory._ensure_permission_manager(permission_manager)
 
         runtime = RuntimeFactory._build_runtime_instance(
-            llm_model, max_iterations, context_storage, session_id, rag
+            llm_model, max_iterations, context_storage, session_id, rag,
+            session_context_service,
         )
 
-        if trace_collector:
-            runtime.set_trace_collector(trace_collector)
-
-        RuntimeFactory._register_agents(runtime, llm_model, rag, perm)
-        RuntimeFactory._setup_context(runtime, perm)
-
-        return runtime
+        try:
+            if trace_collector:
+                runtime.set_trace_collector(trace_collector)
+            RuntimeFactory._register_agents(runtime, llm_model, rag, perm)
+            RuntimeFactory._setup_context(runtime, perm)
+            runtime.initialize()
+            return runtime
+        except Exception:
+            runtime.close()
+            raise
 
     @staticmethod
     def _build_runtime_instance(
-        llm, max_iters, storage, session_id, rag
+        llm, max_iters, storage, session_id, rag, session_context_service
     ) -> AgentRuntime:
         from services.feedback_judge import FeedbackJudge
 
@@ -48,6 +53,7 @@ class RuntimeFactory:
             session_id=session_id,
             feedback_judge=FeedbackJudge(),
             evolution_dispatcher=RuntimeFactory._evolution_dispatcher(rag, llm),
+            session_context_service=session_context_service,
         )
 
     @staticmethod
@@ -134,6 +140,9 @@ class RuntimeFactory:
             runtime.state.context["mcp_registry"] = registry
             load_from_env(mcp, registry)
         except MCP_LOAD_FAILURES as error:
+            from utils.mcp_loader import stop_all
+            stop_all(registry)
+            runtime.state.context.pop("mcp_registry", None)
             logging.getLogger(__name__).exception(
                 "Failed to load MCP tools into runtime context",
                 extra={"error": str(error)},
