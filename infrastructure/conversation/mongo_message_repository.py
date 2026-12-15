@@ -1,5 +1,6 @@
 from datetime import datetime, timezone
 from typing import Any
+from uuid import uuid4
 
 from pymongo import ReturnDocument
 from pymongo.collection import Collection
@@ -42,7 +43,9 @@ class MongoConversationMessageRepository(ConversationMessageRepository):
         return self._insert_new_message(draft)
 
     def _insert_new_message(self, draft: ConversationMessageDraft) -> ConversationMessage:
-        message = draft.to_message(self._next_sequence(draft.session_id))
+        message = draft.to_message(
+            self._next_sequence(draft.session_id), str(uuid4()), datetime.now(timezone.utc)
+        )
         try:
             self._messages.insert_one(build_conversation_message_record(message))
             return message
@@ -84,6 +87,13 @@ class MongoConversationMessageRepository(ConversationMessageRepository):
             and message.run_id == draft.run_id
             and dict(message.metadata) == dict(draft.metadata)
         )
+
+    def recent_messages(
+        self, session_id: str, owner_id: str, limit: int, visibility: str | None = None
+    ) -> tuple[ConversationMessage, ...]:
+        query = self._build_query(session_id, owner_id, None, None, visibility)
+        records = list(self._messages.find(query).sort("sequence", -1).limit(limit))
+        return tuple(self._to_message(record) for record in reversed(records))
 
     def get_by_idempotency_key(
         self, session_id: str, owner_id: str, idempotency_key: str
@@ -128,7 +138,7 @@ class MongoConversationMessageRepository(ConversationMessageRepository):
     def _build_page(self, records: list[dict], limit: int) -> ConversationMessagePage:
         has_more = len(records) > limit
         messages = tuple(self._to_message(record) for record in records[:limit])
-        next_sequence = messages[-1].sequence if messages and has_more else None
+        next_sequence = messages[-1].sequence if messages else None
         return ConversationMessagePage(messages, has_more, next_sequence)
 
     def _to_message(self, record: dict) -> ConversationMessage:
