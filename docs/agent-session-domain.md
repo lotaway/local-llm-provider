@@ -77,13 +77,13 @@ Message fields:
 | sequence | Monotonically increasing sequence within the Session |
 | run_id | Run that produced or accepted the message; nullable for imported records |
 | role | user, assistant, tool or system_event |
-| content | Structured content payload or text |
+| content | Text content, or a canonical JSON string for structured payloads |
 | content_type | Content representation type |
 | visibility | user, internal or audit |
 | status | pending, committed or rejected |
 | idempotency_key | Stable key for deduplicating a logical append |
 | created_at | Server-generated creation time |
-| metadata | Validated non-secret metadata |
+| metadata | Validated non-secret scalar metadata |
 
 Invariants:
 
