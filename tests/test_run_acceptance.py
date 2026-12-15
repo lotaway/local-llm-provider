@@ -77,6 +77,26 @@ def test_runtime_creation_failure_does_not_call_acceptance_hook():
     assert manager.runs == {}
 
 
+
+def test_run_store_failure_prevents_conversation_append():
+    manager = build_manager()
+    manager.store_enabled = True
+    manager._save_store = lambda: False
+    accepted = []
+
+    with pytest.raises(HTTPException) as error:
+        asyncio.run(
+            manager.start_run(
+                RunRequest(query="hello", session_id="session-1"),
+                before_start=lambda run_id, session_id: accepted.append(run_id),
+            )
+        )
+
+    assert error.value.status_code == 503
+    assert accepted == []
+    assert manager.runs == {}
+
+
 def test_acceptance_failure_does_not_register_run():
     manager = build_manager()
 
