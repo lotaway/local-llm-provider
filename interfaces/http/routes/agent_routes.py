@@ -8,7 +8,7 @@ from typing import Any, Dict, Literal, Optional
 from fastapi import APIRouter, Header, HTTPException, Request
 from pydantic import BaseModel, Field, PrivateAttr
 
-from clients.agents.agent_runtime import AgentRuntime
+from clients.agents.agent_runtime import AgentRuntime, RUNTIME_ENVIRONMENT_CONTEXT_KEYS
 from clients.agents.context_storage import ContextStorage, MemoryContextStorage
 from clients.agents.runtime_factory import RuntimeFactory
 from clients.agents.runtime_state import RuntimeStatus
@@ -285,9 +285,9 @@ class AgentRunManager(AgentRunAcceptanceMixin, AgentRunStoreMixin, AgentRunConve
             preserved = runtime._preserved_context()
         except (AttributeError, RuntimeError, TypeError, ValueError):
             return
-        for key, value in preserved.items():
-            if key not in restored.context or restored.context.get(key) is None:
-                restored.context[key] = value
+        for key in RUNTIME_ENVIRONMENT_CONTEXT_KEYS:
+            restored.context.pop(key, None)
+        restored.context.update(preserved)
 
     async def decide(self, run_id: str, req: DecisionRequest, client_id: str = "") -> Dict[str, Any]:
         record = self._get_owned_record(run_id, client_id)
