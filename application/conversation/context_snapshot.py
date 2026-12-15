@@ -17,6 +17,8 @@ class ContextSnapshot:
     conversation_history: tuple[Mapping[str, Any], ...]
     source_message_ids: tuple[str, ...]
     summary_id: str | None = None
+    session_summary: str | None = None
+    summary_omitted_reason: str | None = None
     memory_ids: tuple[str, ...] = ()
     truncation_reason: str | None = None
     assembly_duration_ms: float = 0.0
@@ -35,7 +37,7 @@ class ContextSnapshot:
     def to_runtime_context(self) -> dict[str, Any]:
         return {
             "conversation_history": [dict(message) for message in self.conversation_history],
-            "session_summary": None,
+            "session_summary": self.session_summary,
             "relevant_memories": [],
             "context_snapshot": self.metadata(),
         }
@@ -52,6 +54,7 @@ class ContextSnapshot:
             "history_tokens": self.history_tokens,
             "source_message_ids": list(self.source_message_ids),
             "summary_id": self.summary_id,
+            "summary_omitted_reason": self.summary_omitted_reason,
             "memory_ids": list(self.memory_ids),
             "truncation_reason": self.truncation_reason,
             "assembly_duration_ms": self.assembly_duration_ms,
