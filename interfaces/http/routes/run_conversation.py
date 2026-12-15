@@ -10,20 +10,16 @@ from domain.conversation.message import (
     ConversationMessageRole,
     ConversationMessageVisibility,
 )
-from interfaces.http.routes.session_routes import (
-    _message_service,
-    _session_owner_from_identity,
-    bind_run_session,
-)
+from interfaces.http.routes import session_routes
 
 
 async def create_run_with_conversation(
     request: Any, identity: Dict[str, Any], header_key: Optional[str], manager: Any
 ) -> Dict[str, Any]:
     key = _resolve_idempotency_key(request.idempotency_key, header_key)
-    owner_id, _ = _session_owner_from_identity(identity)
+    owner_id, _ = session_routes._session_owner_from_identity(identity)
     content, content_type = _user_content(request)
-    request.session_id = bind_run_session(request.session_id, identity, key)
+    request.session_id = session_routes.bind_run_session(request.session_id, identity, key)
     try:
         existing = _existing_run_response(
             request.session_id, owner_id, key, content, content_type, manager
@@ -81,7 +77,7 @@ def _existing_run_response(
     session_id: str, owner_id: str, key: str, content: str,
     content_type: ConversationMessageContentType, manager: Any,
 ) -> Optional[Dict[str, Any]]:
-    service = _message_service()
+    service = session_routes._message_service()
     existing = service.get_by_idempotency_key(session_id, owner_id, key)
     if existing is None:
         return None
