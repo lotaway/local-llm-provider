@@ -6,6 +6,21 @@ from clients.agents.runtime_state import RuntimeStatus
 
 
 class AgentRunAcceptanceMixin:
+    async def start_run(
+        self, req: Any, client_id: str = "",
+        client_identity: Optional[Dict[str, Any]] = None,
+        before_start: Optional[Callable[[str, str], None]] = None,
+    ) -> Dict[str, Any]:
+        session_id = self._resolve_session_id(req.session_id, client_id)
+        async with self._session_start_lock_for(session_id):
+            self._resolve_session_id(session_id, client_id)
+            record, query, context = self._prepare_run_locked(
+                req, client_id, client_identity, session_id, before_start
+            )
+        if req.background:
+            return self._start_background(record, query, req.start_agent, context)
+        return await self._execute_foreground(record, query, req.start_agent, context)
+
     def _session_start_lock_for(self, session_id: str) -> asyncio.Lock:
         lock = self.session_start_locks.get(session_id)
         if lock is None:
