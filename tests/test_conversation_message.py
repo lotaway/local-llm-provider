@@ -20,6 +20,7 @@ def build_message(**overrides):
     values = {
         "message_id": "message-1",
         "session_id": "session-1",
+        "owner_id": "owner-1",
         "sequence": 1,
         "role": ConversationMessageRole.USER,
         "content": "hello",
@@ -38,6 +39,7 @@ def build_message(**overrides):
     [
         ("message_id", ""),
         ("session_id", " "),
+        ("owner_id", ""),
         ("idempotency_key", ""),
         ("content", ""),
         ("sequence", 0),
@@ -56,6 +58,7 @@ def test_message_preserves_domain_fields():
 
     assert message.message_id == "message-1"
     assert message.session_id == "session-1"
+    assert message.owner_id == "owner-1"
     assert message.sequence == 1
     assert message.run_id == "run-1"
     assert message.metadata["source"] == "api"
@@ -123,6 +126,7 @@ def test_message_record_has_stable_storage_fields():
     assert record["_id"] == message.message_id
     assert record["schema_version"] == MESSAGE_RECORD_SCHEMA_VERSION
     assert record["session_id"] == message.session_id
+    assert record["owner_id"] == message.owner_id
     assert record["sequence"] == message.sequence
     assert record["role"] == "user"
     assert record["content"] == "hello"
