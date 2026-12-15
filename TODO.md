@@ -134,7 +134,7 @@
   - 摘要更新采用新版本替换引用，不覆盖原始 Conversation。
   - 摘要生成失败不得阻断当前 Run；应保留旧摘要并记录可重试任务。
   - 对摘要中的事实、用户偏好、待办状态和不确定信息采用清晰区分，避免模型推测被固化为事实。
-- [x] **AGCTX-031** 实现摘要与历史窗口组合策略 (`tests/test_session_context_assembly.py`, `tests/test_session_summary_service.py`, `tests/test_session_summary_repository.py`)
+- [x] **AGCTX-031** 实现摘要与历史窗口组合策略 (`tests/test_session_context_assembly.py`, `tests/test_session_summary_domain.py`, `tests/test_session_summary_service.py`, `tests/test_session_summary_repository.py`)
   - 新 Run 默认加载最新有效摘要和摘要之后的近期消息。
   - 防止摘要覆盖范围与近期消息窗口重叠导致重复上下文。
   - 支持按 token 预算动态调整近期消息数量。
