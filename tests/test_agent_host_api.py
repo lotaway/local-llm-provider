@@ -58,6 +58,20 @@ def _runtime(agent):
     return runtime
 
 
+def _stub_session_service(monkeypatch):
+    from types import SimpleNamespace
+    from domain.conversation.session import SessionStatus
+
+    class StubService:
+        def get(self, session_id, owner_id):
+            return SimpleNamespace(status=SessionStatus.ACTIVE)
+
+        def create(self, owner_id, owner_type):
+            return SimpleNamespace(session_id="generated-session")
+
+    monkeypatch.setattr(agent_routes, "_session_service", lambda: StubService())
+
+
 def _client(monkeypatch, runtime_factory):
     manager = agent_routes.AgentRunManager()
     monkeypatch.setattr(manager, "create_runtime", runtime_factory)
@@ -274,6 +288,7 @@ def test_blank_session_id_rejected_on_create(monkeypatch):
 
 
 def test_cross_client_run_access_forbidden(monkeypatch):
+    _stub_session_service(monkeypatch)
     # simulate middleware identity by calling manager directly
     from fastapi import FastAPI
     manager = agent_routes.AgentRunManager()
@@ -404,6 +419,7 @@ def test_waiting_client_run_rehydrated_after_restart(monkeypatch, tmp_path):
 
 
 def test_context_client_capabilities_cannot_bypass_validation(monkeypatch):
+    _stub_session_service(monkeypatch)
     from fastapi import FastAPI
     manager = agent_routes.AgentRunManager()
     monkeypatch.setattr(manager, "create_runtime", lambda session_id: _runtime(CompleteAgent()))
@@ -426,6 +442,7 @@ def test_context_client_capabilities_cannot_bypass_validation(monkeypatch):
 
 
 def test_unauthorized_capability_rejected_before_runtime_creation(monkeypatch):
+    _stub_session_service(monkeypatch)
     from fastapi import FastAPI
     manager = agent_routes.AgentRunManager()
     calls = {"count": 0}
@@ -568,6 +585,7 @@ def test_background_cancel_does_not_raise(monkeypatch):
     assert res.json()["status"] == "failed"
 
 def test_client_capability_registration_lifecycle(monkeypatch):
+    _stub_session_service(monkeypatch)
     from fastapi import FastAPI
     manager = agent_routes.AgentRunManager()
     monkeypatch.setattr(manager, "create_runtime", lambda session_id: _runtime(CompleteAgent()))
