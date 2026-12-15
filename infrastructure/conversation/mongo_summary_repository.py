@@ -133,7 +133,7 @@ class MongoSessionSummaryRepository:
     def _same_idempotent_payload(existing, requested):
         fields = (
             "coverage_start_sequence", "coverage_end_sequence",
-            "source_message_ids", "model_id", "prompt_version",
+            "source_message_ids", "model_id", "prompt_version", "supersedes_id",
         )
         return all(getattr(existing, field) == getattr(requested, field) for field in fields)
 
