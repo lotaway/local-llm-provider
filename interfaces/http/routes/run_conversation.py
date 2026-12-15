@@ -1,0 +1,127 @@
+import json
+from typing import Any, Dict, Optional
+
+from fastapi import HTTPException
+
+from domain.conversation.errors import IdempotencyConflict
+from domain.conversation.message import (
+    ConversationMessageContentType,
+    ConversationMessageDraft,
+    ConversationMessageRole,
+    ConversationMessageVisibility,
+)
+from interfaces.http.routes.session_routes import (
+    _message_service,
+    _session_owner_from_identity,
+    bind_run_session,
+)
+
+
+async def create_run_with_conversation(
+    request: Any, identity: Dict[str, Any], header_key: Optional[str], manager: Any
+) -> Dict[str, Any]:
+    key = _resolve_idempotency_key(request.idempotency_key, header_key)
+    owner_id, _ = _session_owner_from_identity(identity)
+    request.session_id = bind_run_session(request.session_id, identity, key)
+    content, content_type = _user_content(request)
+    existing = _existing_run_response(
+        request.session_id, owner_id, key, content, content_type, manager
+    )
+    if existing is not None:
+        return existing
+    return await _start_run(request, identity, owner_id, key, content, content_type, manager)
+
+
+def _resolve_idempotency_key(body_key: Optional[str], header_key: Optional[str]) -> str:
+    if body_key and header_key and body_key != header_key:
+        raise HTTPException(status_code=400, detail="Idempotency keys do not match")
+    key = body_key or header_key
+    if not isinstance(key, str) or not key.strip() or key != key.strip() or len(key) > 128:
+        raise HTTPException(status_code=400, detail="A trimmed Idempotency-Key is required")
+    return key
+
+
+def _user_content(request: Any) -> tuple[str, ConversationMessageContentType]:
+    if request.query is not None:
+        return _serialize_content(request.query)
+    for message in reversed(request.messages or []):
+        if isinstance(message, dict) and message.get("role") == "user":
+            return _serialize_content(message.get("content"))
+    raise HTTPException(status_code=400, detail="Run input must contain a user message")
+
+
+def _serialize_content(content: Any) -> tuple[str, ConversationMessageContentType]:
+    if isinstance(content, str):
+        if not content.strip():
+            raise HTTPException(status_code=400, detail="User message content cannot be empty")
+        return content, ConversationMessageContentType.TEXT
+    if isinstance(content, (dict, list)):
+        return json.dumps(content, ensure_ascii=False, separators=(",", ":")), ConversationMessageContentType.JSON
+    if content is None:
+        raise HTTPException(status_code=400, detail="User message content is required")
+    return str(content), ConversationMessageContentType.TEXT
+
+
+def _draft(
+    session_id: str, owner_id: str, idempotency_key: str,
+    content: str, content_type: ConversationMessageContentType, run_id: Optional[str],
+) -> ConversationMessageDraft:
+    return ConversationMessageDraft(
+        session_id=session_id, owner_id=owner_id, role=ConversationMessageRole.USER,
+        content=content, content_type=content_type,
+        visibility=ConversationMessageVisibility.USER,
+        idempotency_key=idempotency_key, run_id=run_id,
+    )
+
+
+def _existing_run_response(
+    session_id: str, owner_id: str, key: str, content: str,
+    content_type: ConversationMessageContentType, manager: Any,
+) -> Optional[Dict[str, Any]]:
+    service = _message_service()
+    existing = service.get_by_idempotency_key(session_id, owner_id, key)
+    if existing is None:
+        return None
+    service.append(_draft(session_id, owner_id, key, content, content_type, existing.run_id))
+    if existing.run_id is None:
+        raise HTTPException(status_code=409, detail="Idempotent message has no accepted Run")
+    try:
+        return manager.get_run(existing.run_id, client_id=owner_id)
+    except HTTPException as error:
+        raise HTTPException(status_code=409, detail="Accepted Run is no longer available") from error
+
+
+def _append_user_message(
+    run_id: str, session_id: str, owner_id: str, key: str,
+    content: str, content_type: ConversationMessageContentType,
+) -> None:
+    message = _message_service().append(
+        _draft(session_id, owner_id, key, content, content_type, run_id)
+    )
+    if message.run_id != run_id:
+        raise HTTPException(status_code=409, detail="Idempotent request was already accepted")
+
+
+async def _start_run(
+    request: Any, identity: Dict[str, Any], owner_id: str, key: str,
+    content: str, content_type: ConversationMessageContentType, manager: Any,
+) -> Dict[str, Any]:
+    def before_start(run_id: str, session_id: str) -> None:
+        _append_user_message(run_id, session_id, owner_id, key, content, content_type)
+
+    try:
+        return await manager.start_run(
+            request, client_id=owner_id, client_identity=identity,
+            before_start=before_start,
+        )
+    except HTTPException as error:
+        if error.status_code != 409:
+            raise
+        existing = _existing_run_response(
+            request.session_id, owner_id, key, content, content_type, manager
+        )
+        if existing is not None:
+            return existing
+        raise
+    except IdempotencyConflict as error:
+        raise HTTPException(status_code=409, detail=str(error)) from error
