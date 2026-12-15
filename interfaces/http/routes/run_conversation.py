@@ -73,11 +73,15 @@ def _draft(
     )
 
 
+def _message_service():
+    return session_routes._message_service()
+
+
 def _existing_run_response(
     session_id: str, owner_id: str, key: str, content: str,
     content_type: ConversationMessageContentType, manager: Any,
 ) -> Optional[Dict[str, Any]]:
-    service = session_routes._message_service()
+    service = _message_service()
     existing = service.get_by_idempotency_key(session_id, owner_id, key)
     if existing is None:
         return None
