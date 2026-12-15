@@ -34,7 +34,11 @@ class ConversationMessageService:
     def messages_in_range(
         self, session_id: str, owner_id: str, start: int, end: int, limit: int = 100
     ) -> ConversationMessagePage:
-        if start < 1 or end < start:
+        if (
+            isinstance(start, bool) or not isinstance(start, int)
+            or isinstance(end, bool) or not isinstance(end, int)
+            or start < 1 or end < start
+        ):
             raise ValueError("sequence range must be positive and ordered")
         return self.list_messages(
             session_id, owner_id, after_sequence=start - 1, before_sequence=end + 1,
@@ -51,10 +55,16 @@ class ConversationMessageService:
     ) -> None:
         if not session_id or not session_id.strip() or not owner_id or not owner_id.strip():
             raise ValueError("session_id and owner_id are required")
-        if after_sequence is not None and after_sequence < 0:
-            raise ValueError("after_sequence cannot be negative")
-        if before_sequence is not None and before_sequence < 1:
-            raise ValueError("before_sequence must be positive")
+        if after_sequence is not None and (
+            isinstance(after_sequence, bool) or not isinstance(after_sequence, int)
+            or after_sequence < 0
+        ):
+            raise ValueError("after_sequence must be a non-negative integer")
+        if before_sequence is not None and (
+            isinstance(before_sequence, bool) or not isinstance(before_sequence, int)
+            or before_sequence < 1
+        ):
+            raise ValueError("before_sequence must be a positive integer")
         if visibility is not None and visibility not in {"user", "internal", "audit"}:
             raise ValueError("visibility is invalid")
         if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 100:
