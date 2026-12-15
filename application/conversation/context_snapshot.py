@@ -19,12 +19,16 @@ class ContextSnapshot:
     summary_id: str | None = None
     memory_ids: tuple[str, ...] = ()
     truncation_reason: str | None = None
+    assembly_duration_ms: float = 0.0
+    token_breakdown: Mapping[str, int] = None
+    consistency_strategy: str = "fixed_read"
 
     def __post_init__(self) -> None:
         object.__setattr__(
             self, "conversation_history",
             tuple(MappingProxyType(dict(message)) for message in self.conversation_history),
         )
+        object.__setattr__(self, "token_breakdown", MappingProxyType(dict(self.token_breakdown or {})))
 
     def to_runtime_context(self) -> dict[str, Any]:
         return {
@@ -48,4 +52,7 @@ class ContextSnapshot:
             "summary_id": self.summary_id,
             "memory_ids": list(self.memory_ids),
             "truncation_reason": self.truncation_reason,
+            "assembly_duration_ms": self.assembly_duration_ms,
+            "token_breakdown": dict(self.token_breakdown),
+            "consistency_strategy": self.consistency_strategy,
         }
