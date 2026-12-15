@@ -62,7 +62,6 @@ def _stub_session_service(monkeypatch):
     from datetime import datetime, timezone
     from types import SimpleNamespace
     from uuid import uuid4
-    from domain.conversation.message import ConversationMessageStatus
     from domain.conversation.errors import IdempotencyConflict
 
     class StubService:
@@ -92,8 +91,9 @@ def _stub_session_service(monkeypatch):
 
     from domain.conversation.session import SessionStatus
 
+    message_service = StubMessageService()
     monkeypatch.setattr(session_routes, "_session_service", lambda: StubService())
-    monkeypatch.setattr(session_routes, "_message_service", lambda: StubMessageService())
+    monkeypatch.setattr(session_routes, "_message_service", lambda: message_service)
 
 
 def _client(monkeypatch, runtime_factory):
