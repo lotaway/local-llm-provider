@@ -8,7 +8,9 @@ from application.conversation.session_service import ConversationSessionService
 from domain.conversation.errors import IdempotencyConflict
 from domain.conversation.session import ConversationSession, SessionStatus
 from domain.conversation.session_ports import ConversationSessionRepository
+from domain.conversation.message import ConversationMessageContentType
 from interfaces.http.routes import agent_routes, session_routes
+from interfaces.http.routes.run_conversation import _input_fingerprint
 
 
 class MemorySessionRepository(ConversationSessionRepository):
@@ -126,9 +128,12 @@ def test_session_api_requires_authenticated_owner(monkeypatch):
 class StubRunManager:
     def __init__(self):
         self.runs = {}
+        self.recovered = {}
         self.failure_status = None
+        self.start_calls = 0
 
     async def start_run(self, req, client_id, client_identity, before_start=None):
+        self.start_calls += 1
         if self.failure_status is not None:
             raise HTTPException(status_code=self.failure_status, detail="Run rejected")
         run_id = f"run-{len(self.runs) + 1}"
@@ -140,6 +145,15 @@ class StubRunManager:
 
     def get_run(self, run_id, client_id):
         return self.runs[run_id]
+
+    def get_run_by_idempotency_key(self, session_id, client_id, key, fingerprint):
+        recovered = self.recovered.get((session_id, client_id, key))
+        if recovered is None:
+            return None
+        expected, run = recovered
+        if expected != fingerprint:
+            raise HTTPException(status_code=409, detail="Idempotency payload mismatch")
+        return run
 
 
 def build_run_client(monkeypatch, service):
@@ -240,6 +254,48 @@ def test_run_rejects_conflicting_header_and_body_idempotency_keys(monkeypatch):
 
     assert response.status_code == 400
     assert messages.messages == {}
+
+
+
+def test_run_retry_recovers_persisted_run_when_message_append_was_interrupted(monkeypatch):
+    service = ConversationSessionService(MemorySessionRepository())
+    client, manager, messages = build_run_client(monkeypatch, service)
+    identity = {"client_id": "admin", "token_id": "admin", "role": "admin"}
+    key = "interrupted-acceptance"
+    session_id = session_routes.bind_run_session(None, identity, key)
+    fingerprint = _input_fingerprint("hello", ConversationMessageContentType.TEXT)
+    manager.recovered[(session_id, "admin", key)] = (
+        fingerprint, {"run_id": "run-recovered", "session_id": session_id, "status": "failed"}
+    )
+
+    response = client.post(
+        "/v1/agents/runs", json={"query": "hello", "idempotency_key": key}
+    )
+
+    assert response.status_code == 200
+    assert response.json()["run_id"] == "run-recovered"
+    assert next(iter(messages.messages.values())).run_id == "run-recovered"
+    assert manager.start_calls == 0
+
+
+def test_run_recovery_rejects_different_input_for_same_key(monkeypatch):
+    service = ConversationSessionService(MemorySessionRepository())
+    client, manager, messages = build_run_client(monkeypatch, service)
+    identity = {"client_id": "admin", "token_id": "admin", "role": "admin"}
+    key = "interrupted-conflict"
+    session_id = session_routes.bind_run_session(None, identity, key)
+    fingerprint = _input_fingerprint("original", ConversationMessageContentType.TEXT)
+    manager.recovered[(session_id, "admin", key)] = (
+        fingerprint, {"run_id": "run-recovered", "session_id": session_id, "status": "failed"}
+    )
+
+    response = client.post(
+        "/v1/agents/runs", json={"query": "different", "idempotency_key": key}
+    )
+
+    assert response.status_code == 409
+    assert messages.messages == {}
+    assert manager.start_calls == 0
 
 
 def test_run_creation_rejects_foreign_archived_and_deleted_sessions(monkeypatch):
