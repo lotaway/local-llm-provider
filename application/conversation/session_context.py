@@ -45,11 +45,15 @@ class ConversationSessionContextService:
         page = self._messages.list_messages(
             session_id, owner_id, None, version + 1, 100, "user", "desc", None
         )
+        current = self._messages.list_messages(
+            session_id, owner_id, None, version + 1, 1, "user", "desc", run_id
+        )
         messages = tuple(reversed(page.messages))
         history, sources, used, truncated = self._select_history(messages, run_id, budget)
+        current_source = current.messages[0].message_id if current.messages else None
         return self._create_snapshot(
-            session_id, run_id, messages, version, policy, context_window,
-            input_tokens, history, sources, used, truncated, started_at,
+            session_id, run_id, version, policy, context_window, input_tokens,
+            history, sources, used, truncated, started_at, current_source,
         )
 
     def _input_budget(self, current_input: Any, policy: dict[str, Any]):
@@ -60,10 +64,9 @@ class ConversationSessionContextService:
         )
 
     def _create_snapshot(
-        self, session_id, run_id, messages, version, policy, context_window,
-        input_tokens, history, sources, used, truncated, started_at,
+        self, session_id, run_id, version, policy, context_window,
+        input_tokens, history, sources, used, truncated, started_at, current_source,
     ) -> ContextSnapshot:
-        current_source = self._current_source(messages, run_id)
         if current_source:
             sources.append(current_source)
         return ContextSnapshot(
