@@ -42,3 +42,4 @@ def stub_conversation_services(monkeypatch):
     message_service = StubMessageService()
     monkeypatch.setattr(session_routes, "_session_service", lambda: StubSessionService())
     monkeypatch.setattr(session_routes, "_message_service", lambda: message_service)
+    return message_service
