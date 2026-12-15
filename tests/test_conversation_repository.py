@@ -1,5 +1,5 @@
 from datetime import datetime, timezone
-from unittest.mock import Mock
+from unittest.mock import MagicMock, Mock
 
 import pytest
 from pymongo.errors import DuplicateKeyError
@@ -56,7 +56,7 @@ def build_repository():
         "conversation_messages": Mock(),
         "conversation_message_sequences": Mock(),
     }
-    database = Mock()
+    database = MagicMock()
     database.__getitem__.side_effect = collections.__getitem__
     return MongoConversationMessageRepository(database), collections
 
@@ -66,6 +66,7 @@ def test_append_assigns_sequence_atomically_and_persists_record():
     collections["conversation_message_sequences"].find_one_and_update.return_value = {
         "sequence": 7
     }
+    collections["conversation_messages"].find_one.return_value = None
 
     message = repository.append(build_draft())
 
