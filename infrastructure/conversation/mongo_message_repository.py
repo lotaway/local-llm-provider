@@ -87,7 +87,6 @@ class MongoConversationMessageRepository(ConversationMessageRepository):
             and message.content == draft.content
             and message.content_type is draft.content_type
             and message.visibility is draft.visibility
-            and message.run_id == draft.run_id
             and dict(message.metadata) == dict(draft.metadata)
         )
 
