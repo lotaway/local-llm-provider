@@ -47,8 +47,9 @@ class ConversationMessageService:
             limit=limit,
         )
 
-    @staticmethod
+    @classmethod
     def _validate_query(
+        cls,
         session_id: str,
         owner_id: str,
         after_sequence: int | None,
@@ -56,13 +57,21 @@ class ConversationMessageService:
         limit: int,
         visibility: str,
     ) -> None:
-        if (
-            not isinstance(session_id, str) or not session_id.strip()
-            or session_id != session_id.strip()
-            or not isinstance(owner_id, str) or not owner_id.strip()
-            or owner_id != owner_id.strip()
-        ):
-            raise ValueError("session_id and owner_id are required")
+        cls._validate_identity(session_id, owner_id)
+        cls._validate_cursors(after_sequence, before_sequence)
+        cls._validate_visibility(visibility)
+        cls._validate_limit(limit)
+
+    @staticmethod
+    def _validate_identity(session_id: str, owner_id: str) -> None:
+        values = (session_id, owner_id)
+        if any(not isinstance(value, str) or not value.strip() or value != value.strip() for value in values):
+            raise ValueError("session_id and owner_id must be trimmed non-empty strings")
+
+    @staticmethod
+    def _validate_cursors(
+        after_sequence: int | None, before_sequence: int | None
+    ) -> None:
         if after_sequence is not None and (
             isinstance(after_sequence, bool) or not isinstance(after_sequence, int)
             or after_sequence < 0
@@ -73,7 +82,13 @@ class ConversationMessageService:
             or before_sequence < 1
         ):
             raise ValueError("before_sequence must be a positive integer")
+
+    @staticmethod
+    def _validate_visibility(visibility: str) -> None:
         if not isinstance(visibility, str) or visibility not in {"user", "internal", "audit"}:
             raise ValueError("visibility is invalid")
+
+    @staticmethod
+    def _validate_limit(limit: int) -> None:
         if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 100:
             raise ValueError("limit must be between 1 and 100")
