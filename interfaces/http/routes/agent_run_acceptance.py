@@ -53,21 +53,30 @@ class AgentRunAcceptanceMixin:
         context.update({"run_id": run_id, "session_id": session_id})
         runtime = self.create_runtime(session_id)
         record = self._record(run_id, session_id, runtime, runtime.get_state(), client_id=client_id)
-        record["idempotency_key"] = req.idempotency_key
-        record["idempotency_fingerprint"] = req._idempotency_fingerprint
-        record["state"].status = RuntimeStatus.RUNNING
         previous_run_id = self.session_latest.get(session_id)
-        self.runs[run_id] = record
-        self.session_latest[session_id] = run_id
+        self._register_run_record(record, req, session_id)
         try:
-            self._bind_runtime_persistence(runtime)
-            if self.store_enabled and not self._save_store():
-                raise HTTPException(status_code=503, detail="Run acceptance persistence is unavailable")
-            self._run_acceptance_hook(before_start, run_id, session_id)
+            self._persist_run_acceptance(runtime, before_start, run_id, session_id)
         except Exception:
             self._rollback_run_acceptance(run_id, session_id, previous_run_id, record)
             raise
         return record, query, context
+
+    def _register_run_record(self, record: Dict[str, Any], req: Any, session_id: str) -> None:
+        record["idempotency_key"] = req.idempotency_key
+        record["idempotency_fingerprint"] = req._idempotency_fingerprint
+        record["state"].status = RuntimeStatus.RUNNING
+        self.runs[record["run_id"]] = record
+        self.session_latest[session_id] = record["run_id"]
+
+    def _persist_run_acceptance(
+        self, runtime: Any, hook: Optional[Callable[[str, str], None]],
+        run_id: str, session_id: str,
+    ) -> None:
+        self._bind_runtime_persistence(runtime)
+        if self.store_enabled and not self._save_store():
+            raise HTTPException(status_code=503, detail="Run acceptance persistence is unavailable")
+        self._run_acceptance_hook(hook, run_id, session_id)
 
     def _run_acceptance_hook(
         self, hook: Optional[Callable[[str, str], None]], run_id: str, session_id: str
