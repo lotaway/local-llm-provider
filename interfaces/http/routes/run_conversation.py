@@ -126,6 +126,11 @@ def _existing_run_response(
             session_id, owner_id, key, content, content_type, fingerprint, service, manager
         )
     service.append(_draft(session_id, owner_id, key, content, content_type, existing.run_id))
+    lookup = getattr(manager, "get_run_by_idempotency_key", None)
+    if callable(lookup):
+        run = lookup(session_id, owner_id, key, fingerprint)
+        if run is not None:
+            return run
     return _existing_message_run(existing, manager, owner_id)
 
 
