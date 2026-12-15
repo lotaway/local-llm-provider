@@ -56,7 +56,10 @@ class ConversationMessageService:
         limit: int,
         visibility: str,
     ) -> None:
-        if not session_id or not session_id.strip() or not owner_id or not owner_id.strip():
+        if (
+            not isinstance(session_id, str) or not session_id.strip()
+            or not isinstance(owner_id, str) or not owner_id.strip()
+        ):
             raise ValueError("session_id and owner_id are required")
         if after_sequence is not None and (
             isinstance(after_sequence, bool) or not isinstance(after_sequence, int)
