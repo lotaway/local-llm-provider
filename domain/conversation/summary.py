@@ -10,9 +10,12 @@ class SummaryAssertion:
     confidence: float
 
     def __post_init__(self) -> None:
+        object.__setattr__(self, "source_message_ids", tuple(self.source_message_ids))
         if not isinstance(self.content, str) or not self.content.strip():
             raise ValueError("summary assertion content is required")
-        if not self.source_message_ids or len(set(self.source_message_ids)) != len(self.source_message_ids):
+        if not self.source_message_ids or any(not isinstance(value, str) or not value.strip() for value in self.source_message_ids):
+            raise ValueError("summary assertion requires unique source message IDs")
+        if len(set(self.source_message_ids)) != len(self.source_message_ids):
             raise ValueError("summary assertion requires unique source message IDs")
         if isinstance(self.confidence, bool) or not isinstance(self.confidence, (int, float)):
             raise ValueError("summary assertion confidence must be numeric")
@@ -43,9 +46,14 @@ class SessionSummary:
     supersedes_id: str | None = None
 
     def __post_init__(self) -> None:
+        self._freeze_sections()
         self._validate_identity()
         self._validate_coverage()
         self._validate_sources()
+
+    def _freeze_sections(self) -> None:
+        for name in ("source_message_ids", "facts", "preferences", "open_tasks", "uncertainties"):
+            object.__setattr__(self, name, tuple(getattr(self, name)))
 
     def _validate_identity(self) -> None:
         values = (
@@ -68,9 +76,13 @@ class SessionSummary:
             raise ValueError("summary generated_at must be timezone-aware")
         if self.supersedes_id == self.summary_id:
             raise ValueError("summary cannot supersede itself")
+        if self.version > 1 and not self.supersedes_id:
+            raise ValueError("later summary versions must identify the superseded version")
 
     def _validate_sources(self) -> None:
-        if not self.source_message_ids or len(set(self.source_message_ids)) != len(self.source_message_ids):
+        if not self.source_message_ids or any(not isinstance(value, str) or not value.strip() for value in self.source_message_ids):
+            raise ValueError("summary requires unique source message IDs")
+        if len(set(self.source_message_ids)) != len(self.source_message_ids):
             raise ValueError("summary requires unique source message IDs")
         sections: Sequence[tuple[SummaryAssertion, ...]] = (
             self.facts, self.preferences, self.open_tasks, self.uncertainties,
