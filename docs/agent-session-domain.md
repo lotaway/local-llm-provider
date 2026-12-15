@@ -74,6 +74,7 @@ Message fields:
 |---|---|
 | message_id | Stable server-generated message identifier |
 | session_id | Owning Session |
+| owner_id | Authenticated owner of the Session |
 | sequence | Monotonically increasing sequence within the Session |
 | run_id | Run that produced or accepted the message; nullable for imported records |
 | role | user, assistant, tool or system_event |
