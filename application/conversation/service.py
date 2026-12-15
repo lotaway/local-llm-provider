@@ -15,8 +15,12 @@ class ConversationMessageService:
         self, session_id: str, owner_id: str, idempotency_key: str
     ) -> ConversationMessage | None:
         self._validate_identity(session_id, owner_id)
-        if not isinstance(idempotency_key, str) or not idempotency_key.strip():
-            raise ValueError("idempotency_key must be a non-empty string")
+        if (
+            not isinstance(idempotency_key, str)
+            or not idempotency_key.strip()
+            or idempotency_key != idempotency_key.strip()
+        ):
+            raise ValueError("idempotency_key must be a trimmed non-empty string")
         return self._repository.get_by_idempotency_key(session_id, owner_id, idempotency_key)
 
     def list_messages(
