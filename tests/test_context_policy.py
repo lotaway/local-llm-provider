@@ -1,13 +1,51 @@
 import pytest
 from pydantic import ValidationError
 
+from types import SimpleNamespace
+
 from application.conversation.session_context import ConversationSessionContextService
+from domain.conversation.message import ConversationMessageRole
 from interfaces.http.routes.agent_routes import (
     AgentRunManager,
     ContextPolicyRequest,
     RunRequest,
 )
-from tests.test_session_context_assembly import build_service, message
+class FakeTokenCounter:
+    def count_messages(self, messages):
+        return sum(len(message["content"]) + 1 for message in messages)
+
+    def context_window(self):
+        return 100
+
+
+class MemoryMessages:
+    def __init__(self, messages):
+        self.messages = messages
+
+    def latest_sequence(self, session_id, owner_id):
+        return max((item.sequence for item in self.messages), default=0)
+
+    def list_messages(self, session_id, owner_id, after_sequence, before_sequence, limit, visibility, direction, run_id):
+        selected = [
+            item for item in self.messages
+            if item.sequence < before_sequence and (run_id is None or item.run_id == run_id)
+        ]
+        selected.sort(key=lambda item: item.sequence, reverse=direction == "desc")
+        return SimpleNamespace(messages=tuple(selected[:limit]), has_more=len(selected) > limit)
+
+
+def message(message_id, sequence, role, content, run_id=None):
+    return SimpleNamespace(
+        message_id=message_id,
+        sequence=sequence,
+        role=ConversationMessageRole(role),
+        content=content,
+        run_id=run_id,
+    )
+
+
+def build_service(messages):
+    return ConversationSessionContextService(MemoryMessages(messages), FakeTokenCounter()), None
 
 
 def test_run_request_defaults_to_compatible_continue_policy():
