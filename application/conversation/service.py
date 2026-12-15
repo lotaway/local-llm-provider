@@ -98,7 +98,7 @@ class ConversationMessageService:
 
     @staticmethod
     def _validate_direction(direction: str) -> None:
-        if direction not in {"asc", "desc"}:
+        if not isinstance(direction, str) or direction not in {"asc", "desc"}:
             raise ValueError("direction must be asc or desc")
 
     @staticmethod
