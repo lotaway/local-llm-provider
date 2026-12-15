@@ -45,7 +45,11 @@ class ConversationSessionContextService:
     ) -> ContextSnapshot:
         started_at = time.perf_counter()
         context_window, input_tokens, budget = self._input_budget(current_input, policy)
-        version = self._messages.latest_sequence(session_id, owner_id)
+        latest_version = self._messages.latest_sequence(session_id, owner_id)
+        current_message = self._current_message_for_run(
+            session_id, owner_id, latest_version, run_id
+        )
+        version = current_message.sequence if current_message else latest_version
         summary, summary_tokens, omitted_reason, budget = self._resolve_summary(
             session_id, owner_id, version, budget
         )
@@ -54,7 +58,7 @@ class ConversationSessionContextService:
         messages, has_more = self._read_history(
             session_id, owner_id, version, summary_end, history_limit
         )
-        current_source = self._current_source_for_run(session_id, owner_id, version, run_id)
+        current_source = current_message.message_id if current_message else None
         history, sources, used, truncated = self._select_history(
             messages, run_id, budget, history_limit
         )
@@ -91,11 +95,11 @@ class ConversationSessionContextService:
         )
         return tuple(reversed(page.messages)), page.has_more
 
-    def _current_source_for_run(self, session_id, owner_id, version, run_id):
+    def _current_message_for_run(self, session_id, owner_id, version, run_id):
         page = self._messages.list_messages(
             session_id, owner_id, None, version + 1, 1, "user", "desc", run_id
         )
-        return page.messages[0].message_id if page.messages else None
+        return page.messages[0] if page.messages else None
 
     def _input_budget(self, current_input: Any, policy: dict[str, Any]):
         context_window = self._context_window(policy)
