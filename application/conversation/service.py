@@ -1,0 +1,61 @@
+from domain.conversation.message import ConversationMessage, ConversationMessageDraft
+from domain.conversation.ports import ConversationMessagePage, ConversationMessageRepository
+
+
+class ConversationMessageService:
+    def __init__(self, repository: ConversationMessageRepository):
+        self._repository = repository
+
+    def append(self, draft: ConversationMessageDraft) -> ConversationMessage:
+        if not isinstance(draft, ConversationMessageDraft):
+            raise ValueError("draft must be a ConversationMessageDraft")
+        return self._repository.append(draft)
+
+    def list_messages(
+        self,
+        session_id: str,
+        owner_id: str,
+        after_sequence: int | None = None,
+        before_sequence: int | None = None,
+        limit: int = 50,
+        visibility: str | None = None,
+    ) -> ConversationMessagePage:
+        self._validate_query(session_id, owner_id, after_sequence, before_sequence, limit)
+        return self._repository.list_messages(
+            session_id, owner_id, after_sequence, before_sequence, limit, visibility
+        )
+
+    def recent_messages(
+        self, session_id: str, owner_id: str, limit: int = 20
+    ) -> tuple[ConversationMessage, ...]:
+        page = self.list_messages(
+            session_id, owner_id, limit=limit, visibility="user"
+        )
+        return tuple(page.messages)
+
+    def messages_in_range(
+        self, session_id: str, owner_id: str, start: int, end: int, limit: int = 100
+    ) -> ConversationMessagePage:
+        if start < 1 or end < start:
+            raise ValueError("sequence range must be positive and ordered")
+        return self.list_messages(
+            session_id, owner_id, after_sequence=start - 1, before_sequence=end + 1,
+            limit=limit,
+        )
+
+    @staticmethod
+    def _validate_query(
+        session_id: str,
+        owner_id: str,
+        after_sequence: int | None,
+        before_sequence: int | None,
+        limit: int,
+    ) -> None:
+        if not session_id or not session_id.strip() or not owner_id or not owner_id.strip():
+            raise ValueError("session_id and owner_id are required")
+        if after_sequence is not None and after_sequence < 0:
+            raise ValueError("after_sequence cannot be negative")
+        if before_sequence is not None and before_sequence < 1:
+            raise ValueError("before_sequence must be positive")
+        if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 100:
+            raise ValueError("limit must be between 1 and 100")
