@@ -44,7 +44,8 @@ class MemoryMessages:
         self.scopes.append(self.scope)
         selected = [
             item for item in self.messages
-            if item.sequence < before_sequence and (run_id is None or item.run_id == run_id)
+            if item.sequence < before_sequence and item.sequence > (after_sequence or 0)
+            and (run_id is None or item.run_id == run_id)
         ]
         selected.sort(key=lambda item: item.sequence, reverse=direction == "desc")
         return SimpleNamespace(messages=tuple(selected[:limit]), has_more=len(selected) > limit)
