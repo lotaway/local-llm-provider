@@ -148,3 +148,14 @@ def test_runtime_passes_authenticated_owner_to_context_assembly():
     runtime.initialize_run("run-1", "input", "qa", {"owner_id": "owner-1"})
 
     assert service.arguments == ("session-1", "run-1", "owner-1", "input", {})
+
+def test_current_input_uses_last_user_message_from_chat_payload():
+    from application.conversation.session_context import ConversationSessionContextService
+
+    result = ConversationSessionContextService._current_message([
+        {"role": "user", "content": "old request"},
+        {"role": "assistant", "content": "old response"},
+        {"role": "user", "content": "new request"},
+    ])
+
+    assert result == {"role": "user", "content": "new request"}
