@@ -540,3 +540,17 @@ Rules:
 - The user message is persisted before foreground or background execution. Cancellation and timeout do not delete or roll back an accepted user message; the Run status records the terminal outcome. A service restart with the Run store enabled rehydrates the Run snapshot. If the process stopped after the Run snapshot was saved but before the message append, an idempotent retry recovers the Run by its persisted key and fingerprint and completes the missing append. If it stopped after the append, the retry returns the existing Run and message. A Run interrupted while running is restored as failed; its user message remains in history.
 - If the Run store is disabled, the message still persists, but Run state cannot be recovered after restart. A retry finds the existing message and returns 409 rather than creating a duplicate Run or message. Enable the Run store when restart-safe idempotent replay is required.
 - Assistant output persistence and reconciliation with Run completion are handled by the subsequent Run-output integration task.
+
+## 14. Final Assistant Message Persistence Contract
+
+A Run may append one user-visible assistant message only after its runtime reaches the successful `completed` state and exposes a non-empty `final_result`.
+
+1. The final message uses role `assistant`, visibility `user`, and references the producing `run_id`.
+2. Its idempotency key is deterministic: `run:{run_id}:assistant:final:v1`. Repeated completion callbacks and API retries must resolve to the same committed message.
+3. Text results remain text. JSON-compatible structured results are serialized canonically and stored with content type `json`. Unsupported result objects are not written implicitly.
+4. `waiting_human` and `waiting_client` are non-terminal states and never create assistant final messages.
+5. Failed, cancelled, interrupted and max-iteration Runs retain their Run status and error metadata. Internal exception text, stack traces, credentials and private runtime context are never copied into Conversation messages.
+6. Foreground execution, background execution, decision resumption and client-result resumption all invoke the same final-message persistence boundary after the runtime state is updated.
+7. A failed message append does not roll back an already completed Run. The missing `final_message_id` allows later retrieval/retry to append with the same idempotency key.
+8. The Run Store persists `final_message_id` alongside its runtime snapshot. A restored completed Run can retry the idempotent append when it is read.
+9. The Run's final message is a derived user-visible record. Agent intermediate outputs, tool traces and private reasoning remain outside the ordinary Conversation timeline.
