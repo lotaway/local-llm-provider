@@ -15,6 +15,16 @@ class FakeTokenCounter:
     def context_window(self):
         return 100
 
+    def truncate_message(self, message, max_tokens):
+        length = max_tokens - 1
+        if length < 1:
+            return None
+        return {
+            **message,
+            "content": message["content"][:length],
+            "content_truncated": True,
+        }
+
     def count_messages(self, messages):
         return sum(len(message["content"]) + 1 for message in messages)
 
@@ -356,3 +366,23 @@ def test_run_snapshot_stops_at_current_input_sequence():
     assert result["context_snapshot"]["conversation_version"] == 2
     assert [item["message_id"] for item in result["conversation_history"]] == ["m1"]
     assert "m3" not in result["context_snapshot"]["source_message_ids"]
+
+
+def test_oversized_history_message_is_truncated_with_original_source_reference():
+    service, _ = build_service([
+        message("m1", 1, "user", "x" * 100),
+        message("m2", 2, "user", "current", "run-1"),
+    ])
+
+    result = service.assemble(
+        "session-1", "run-1", "owner-1", "current",
+        {"context_window_tokens": 30, "reserved_tokens": 10},
+    )
+
+    history = result["conversation_history"]
+    assert len(history) == 1
+    assert history[0]["message_id"] == "m1"
+    assert history[0]["content_truncated"] is True
+    assert len(history[0]["content"]) == 11
+    assert result["context_snapshot"]["source_message_ids"] == ["m1", "m2"]
+    assert result["context_snapshot"]["truncation_reason"] == "message_truncated"
