@@ -497,11 +497,6 @@ async def get_run_context(run_id: str, request: Request):
     return get_manager().get_context_metadata(run_id, client_id=_client_id(request))
 
 
-@router.get("/runs/{run_id}/context")
-async def get_run_context(run_id: str, request: Request):
-    return get_manager().get_context_metadata(run_id, client_id=_client_id(request))
-
-
 @router.get("/runs/{run_id}")
 async def get_run(run_id: str, request: Request):
     return get_manager().get_run(run_id, client_id=_client_id(request))
