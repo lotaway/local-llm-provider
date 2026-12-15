@@ -81,8 +81,8 @@ def test_context_snapshot_contains_recent_history_and_source_metadata():
     )
 
     assert repository.scopes == [
-        ("session-1", "owner-1", 4, 100, None),
         ("session-1", "owner-1", 4, 1, "run-2"),
+        ("session-1", "owner-1", 4, 100, None),
     ]
     assert [item["message_id"] for item in result["conversation_history"]] == ["m1", "m2"]
     assert result["context_snapshot"]["source_message_ids"] == ["m1", "m2", "m3"]
@@ -216,7 +216,7 @@ def test_context_snapshot_records_fixed_read_version_and_token_breakdown():
         "summary": 0,
         "memory": 0,
     }
-    assert repository.scopes[-1] == ("session-1", "owner-1", 3, 1, "run-3")
+    assert repository.scopes[0] == ("session-1", "owner-1", 3, 1, "run-3")
 
 
 def test_context_snapshot_token_breakdown_is_immutable():
@@ -242,7 +242,8 @@ def test_snapshot_uses_fixed_sequence_when_a_message_arrives_during_assembly():
     original_list = repository.list_messages
 
     def append_during_read(*args):
-        repository.messages.append(message("m4", 4, "assistant", "late"))
+        if not any(item.message_id == "m4" for item in repository.messages):
+            repository.messages.append(message("m4", 4, "assistant", "late"))
         return original_list(*args)
 
     repository.list_messages = append_during_read
