@@ -120,6 +120,8 @@ class ConversationSessionContextService:
             conversation_history=tuple(history),
             source_message_ids=source_ids,
             summary_id=summary.summary_id if summary else None,
+            summary_coverage_start_sequence=summary.coverage_start_sequence if summary else None,
+            summary_coverage_end_sequence=summary.coverage_end_sequence if summary else None,
             session_summary=summary.summary_text if summary else None,
             summary_omitted_reason=omitted_reason,
             truncation_reason=reason,
