@@ -143,6 +143,28 @@ def test_recent_messages_returns_latest_messages_in_ascending_order():
 
 
 
+
+def test_list_messages_descending_uses_exclusive_cursor_and_run_scope():
+    repository, collections = build_repository()
+    records = [
+        build_conversation_message_record(build_message(5, run_id="run-1")),
+        build_conversation_message_record(build_message(4, run_id="run-1")),
+        build_conversation_message_record(build_message(3, run_id="run-1")),
+    ]
+    cursor = collections["conversation_messages"].find.return_value
+    cursor.sort.return_value.limit.return_value = records
+
+    page = repository.list_messages(
+        "session-1", "owner-1", None, 6, 2, "user", "desc", "run-1"
+    )
+
+    assert [message.sequence for message in page.messages] == [5, 4]
+    assert page.has_more is True
+    assert page.next_sequence == 4
+    cursor.sort.assert_called_once_with("sequence", -1)
+    assert collections["conversation_messages"].find.call_args.args[0]["run_id"] == "run-1"
+
+
 def test_sequence_initialization_retries_after_concurrent_counter_creation():
     repository, collections = build_repository()
     counter = collections["conversation_message_sequences"]
