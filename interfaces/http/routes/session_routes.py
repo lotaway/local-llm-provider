@@ -57,6 +57,8 @@ def bind_run_session(
             session = service.get(session_id, owner_id)
         except SessionNotFound as error:
             raise HTTPException(status_code=404, detail="Session not found") from error
+        except ValueError as error:
+            raise HTTPException(status_code=400, detail=str(error)) from error
     _validate_run_session(session)
     return session_id
 
