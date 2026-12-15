@@ -53,7 +53,10 @@ def bind_run_session(
         except SessionNotFound:
             return service.create(owner_id, owner_type, session_id).session_id
     else:
-        session = service.get(session_id, owner_id)
+        try:
+            session = service.get(session_id, owner_id)
+        except SessionNotFound as error:
+            raise HTTPException(status_code=404, detail="Session not found") from error
     _validate_run_session(session)
     return session_id
 
