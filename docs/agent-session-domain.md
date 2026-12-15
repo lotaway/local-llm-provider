@@ -269,6 +269,83 @@ The existing ContextStorage API stores one serialized RuntimeState by session_id
 
 A waiting_human or waiting_client Run remains non-terminal and retains its Pending state. It blocks a new Run in the same Session under the current concurrency policy.
 
+
+
+## 6. State Machine Contract
+
+### 6.1 Session states
+
+| State | Accept new Run | Read history | Allowed transition |
+|---|---:|---:|---|
+| active | Yes, after owner validation and active-Run check | Yes, after authorization | archived |
+| archived | No | Yes, after authorization and retention checks | active through explicit restore; deleted |
+| deleted | No | No through ordinary APIs | terminal tombstone |
+
+Session transition rules:
+
+1. Session creation produces active.
+2. Archiving is an explicit owner-authorized operation and does not delete messages or Run records.
+3. Restoring an archived Session is an explicit operation and must not silently happen as a side effect of Run creation.
+4. Deletion is a coordinated operation; the deleted marker remains sufficient to prevent accidental identifier reuse.
+5. No transition is triggered merely because a Run completes or fails.
+
+### 6.2 Run states
+
+The current RuntimeStatus enum contains running, completed, failed, waiting_human, waiting_client and max_iterations. The current Host cancellation path records cancellation as failed, and a server restart converts a persisted running Run to failed while preserving waiting_human and waiting_client for rehydration.
+
+The target lifecycle keeps existing v1 response values compatible and distinguishes cancellation internally only when the API can represent it without breaking existing clients.
+
+| State | Category | Meaning |
+|---|---|---|
+| queued | Non-terminal, target extension | Accepted but not yet scheduled |
+| running | Non-terminal | Runtime is executing |
+| waiting_human | Non-terminal | A validated human decision is required |
+| waiting_client | Non-terminal | A registered client must execute an authorized operation |
+| completed | Terminal | Run produced a successful final result |
+| failed | Terminal | Run ended because of an execution or infrastructure failure |
+| max_iterations | Terminal outcome | Runtime reached its configured iteration limit |
+| cancelled | Terminal, target extension | Run was explicitly cancelled |
+
+Allowed transitions:
+
+| From | To | Condition |
+|---|---|---|
+| created | queued or running | Run accepted; queued is used only when a scheduler is configured |
+| queued | running | Scheduler claims the Run |
+| queued | failed or cancelled | Dispatch failure or explicit cancellation |
+| running | waiting_human | Agent returns a validated human approval request |
+| running | waiting_client | Agent returns a validated client execution request |
+| running | completed | Agent workflow returns a final successful result |
+| running | failed | Unrecoverable execution or infrastructure failure |
+| running | max_iterations | Iteration limit is reached |
+| running | cancelled | Explicit cancellation in a version that exposes this state |
+| waiting_human | running | A valid decision resumes the same Run |
+| waiting_human | failed | Decision rejects/cancels the operation or resume validation fails |
+| waiting_client | running | A valid, authorized client result resumes the same Run |
+| waiting_client | failed | Client execution fails or the pending request becomes invalid |
+| waiting_human | cancelled | Explicit cancellation |
+| waiting_client | cancelled | Explicit cancellation |
+
+Transition rules:
+
+1. A transition must be validated by the Run state owner; API handlers must not assign arbitrary status values.
+2. waiting_human and waiting_client retain their Pending record and the same run_id until resumed or terminated.
+3. A decision or client result must match run_id, session_id, pending_id/execution_id, owner and current authorization.
+4. A duplicate accepted decision/result is idempotent; a conflicting duplicate is rejected.
+5. Terminal states are immutable. Retrying work creates a new Run unless the original Run is explicitly in a supported resumable state.
+6. A process restart must not mark a Run completed based only on an incomplete snapshot. Running work is failed or recovered only under an explicit, side-effect-safe recovery protocol.
+7. The current v1 API continues to report cancellation as failed until a versioned or backward-compatible cancelled status is implemented.
+8. max_iterations remains a terminal outcome distinct from a successful completion; clients must not interpret it as completed.
+
+### 6.3 Session concurrency invariant
+
+1. The first implementation continues to allow at most one active Run per Session.
+2. Active means queued, running, waiting_human or waiting_client.
+3. A new Run for a Session with an active Run is rejected with the existing HTTP 409 behavior.
+4. The concurrency check and Run reservation must eventually be atomic at the persistence boundary before multi-process deployment is enabled.
+5. A terminal Run does not prevent a later Run from being created in the same active Session.
+6. Separate Sessions may execute independently, subject to global identity and resource quotas.
+
 ## 7. Migration Plan
 
 ### Phase 0: Domain contract
