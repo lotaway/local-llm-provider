@@ -147,6 +147,9 @@ def test_model_token_counter_uses_active_model_tokenizer():
         def encode(self, text, add_special_tokens=False):
             return list(text)
 
+        def decode(self, token_ids, skip_special_tokens=True):
+            return "".join(token_ids)
+
     class Model:
         engine = SimpleNamespace(tokenizer=Tokenizer())
 
@@ -157,6 +160,9 @@ def test_model_token_counter_uses_active_model_tokenizer():
 
     assert counter.count_messages([{"role": "user", "content": "abc"}]) == 9
     assert counter.context_window() == 4096
+    truncated = counter.truncate_message({"role": "user", "content": "abcdefghij"}, 8)
+    assert truncated["content"] == "ab"
+    assert truncated["content_truncated"] is True
 
 
 def test_runtime_passes_authenticated_owner_to_context_assembly():
