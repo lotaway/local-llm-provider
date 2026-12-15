@@ -70,6 +70,8 @@ jobs:
             tests/test_session_context_snapshot_api.py \
             tests/test_context_policy.py \
             tests/test_session_summary_domain.py \
+            tests/test_session_summary_repository.py \
+            tests/test_session_summary_service.py \
             tests/test_conversation_message.py \
             tests/test_conversation_service.py \
             tests/test_conversation_repository.py \
