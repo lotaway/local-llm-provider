@@ -3,7 +3,7 @@ import logging
 import os
 import time
 import uuid
-from typing import Any, Callable, Dict, Literal, Optional
+from typing import Any, Dict, Literal, Optional
 
 from fastapi import APIRouter, Header, HTTPException, Request
 from pydantic import BaseModel, Field
@@ -129,21 +129,6 @@ class AgentRunManager(AgentRunAcceptanceMixin, AgentRunStoreMixin, ClientRegistr
         from constants import DATA_PATH
 
         return local_rag or LocalRAG(model, data_path=DATA_PATH)
-
-    async def start_run(
-        self, req: RunRequest, client_id: str = "",
-        client_identity: Optional[Dict[str, Any]] = None,
-        before_start: Optional[Callable[[str, str], None]] = None,
-    ) -> Dict[str, Any]:
-        session_id = self._resolve_session_id(req.session_id, client_id)
-        async with self._session_start_lock_for(session_id):
-            self._resolve_session_id(session_id, client_id)
-            record, query, context = self._prepare_run_locked(
-                req, client_id, client_identity, session_id, before_start
-            )
-        if req.background:
-            return self._start_background(record, query, req.start_agent, context)
-        return await self._execute_foreground(record, query, req.start_agent, context)
 
     def _resolve_session_id(self, session_id: Optional[str], client_id: str) -> str:
         if session_id is not None and not str(session_id).strip():
