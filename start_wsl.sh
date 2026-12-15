@@ -1,5 +1,10 @@
 #!/bin/bash
-# mamba create -n ai python=3.12.12 # Use it to create conda virtual environment in first time
+# Current WSL runtime uses the py313 conda env with torch ROCm builds.
 cd "$(dirname "$0")"
 source .env
-mamba run -n ai python main.py
+
+# Stale BNB overrides make bitsandbytes 0.50.0.dev0 look for a rocm1 library.
+unset BNB_ROCM_VERSION BNB_ROCM_ARCH
+
+PYTHON_BIN="${PYTHON_BIN:-/home/wayluk/miniforge3/envs/py313/bin/python}"
+exec "$PYTHON_BIN" main.py
