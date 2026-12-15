@@ -56,6 +56,11 @@ class AgentRunAcceptanceMixin:
         context = self._prepared_context(req, client_id, client_identity)
         context.update({"run_id": run_id, "session_id": session_id})
         runtime = self.create_runtime(session_id)
+        try:
+            runtime.initialize_run(run_id, query, req.start_agent, context)
+        except Exception:
+            runtime.close()
+            raise
         record = self._record(run_id, session_id, runtime, runtime.get_state(), client_id=client_id)
         previous_run_id = self.session_latest.get(session_id)
         self._register_run_record(record, req, session_id)
