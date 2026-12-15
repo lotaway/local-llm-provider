@@ -447,6 +447,21 @@ async def create_run(req: RunRequest, request: Request):
     return await get_manager().start_run(req, client_id=str(identity.get("client_id") or ""), client_identity=identity)
 
 
+@router.get("/runs/{run_id}")
+async def get_run(run_id: str, request: Request):
+    return get_manager().get_run(run_id, client_id=_client_id(request))
+
+
+@router.post("/runs/{run_id}/decisions")
+async def decide_run(run_id: str, req: DecisionRequest, request: Request):
+    return await get_manager().decide(run_id, req, client_id=_client_id(request))
+
+
+@router.post("/runs/{run_id}/client-results")
+async def submit_client_result(run_id: str, req: ClientExecutionResultRequest, request: Request):
+    return await get_manager().submit_client_result(run_id, req, client_id=_client_id(request))
+
+
 @router.get("/sessions/{session_id}/status")
 async def session_status(session_id: str, request: Request):
     return get_manager().get_session_status(session_id, client_id=_client_id(request))
