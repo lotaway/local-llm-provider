@@ -96,3 +96,13 @@ Pending operation metadata is a validation snapshot, not an HTTP execution instr
 - `waiting_human` and `waiting_client` are mutually exclusive.
 - Decision/result submission is idempotent for the same pending/execution id.
 - Mismatched session or pending/execution id is rejected.
+
+## Session Context Assembly
+
+Each accepted Run receives a new ContextSnapshot assembled from owner-scoped, user-visible Conversation messages. The current Run input is counted separately and is not duplicated in its history window. Previous messages are selected newest-first under the active model tokenizer's context window, then restored to chronological order.
+
+The assembler records the maximum observed Conversation sequence, source message IDs, generation time, policy version, token counts, and truncation reason. It does not mutate Conversation records or restore RuntimeState, private contexts, pending actions, MCP connections, or Skill instances.
+
+The server owns the runtime context policy. Client-supplied Run context cannot override its policy version, reserved token budget, or model context window. The initial policy reserves 1024 tokens for system instructions, developer constraints, and generation overhead. An input that cannot fit the remaining budget is rejected rather than silently truncated.
+
+The first implementation intentionally provides recent Conversation history only. Session summaries and long-term memory references remain separate follow-up tasks and are not represented by fabricated empty records.
