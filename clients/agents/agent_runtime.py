@@ -5,6 +5,7 @@ import uuid
 from typing import Dict, Any, List, Optional
 
 from infrastructure.external_auth.audit import emit
+from application.conversation.session_context import SessionContextService
 from .agent_base import BaseAgent, AgentResult, AgentStatus
 from .context_storage import ContextStorage
 from .runtime_state import RuntimeState, RuntimeStatus
@@ -28,7 +29,7 @@ class AgentRuntime:
         session_id: str = None,
         feedback_judge=None,
         evolution_dispatcher=None,
-        session_context_service=None,
+        session_context_service: Optional[SessionContextService] = None,
     ):
         self.llm = llm_model
         self.agents: Dict[str, BaseAgent] = {}
