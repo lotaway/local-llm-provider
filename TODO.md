@@ -63,7 +63,7 @@
   - 保证同一 Session 的消息顺序一致；为并发写入提供原子 sequence 分配或等价机制。
   - 区分用户消息、助手最终消息、工具/Agent 事件和内部审计事件，明确哪些类型会进入模型上下文。
   - Repository 不直接依赖 AgentRuntime；Runtime 通过 Service 接口访问会话能力。
-- [ ] **AGCTX-012** 实现 Session 生命周期 API
+- [x] **AGCTX-012** 实现 Session 生命周期 API (`tests/test_conversation_session.py`, `tests/test_mongo_session_repository.py`, `tests/test_session_lifecycle_api.py`, `tests/test_agent_host_api.py`)
   - 提供创建 Session、查询 Session、列出当前身份可访问的 Session、归档 Session 等必要接口。
   - 创建 Run 时省略 session_id 仍按现有语义创建新 Session；显式传入有效 session_id 时沿用该 Session。
   - 对不存在、已归档、已删除、无权访问的 Session 返回稳定且可区分的错误语义，避免通过错误响应泄露其他用户的 Session 是否存在。
