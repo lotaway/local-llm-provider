@@ -277,11 +277,11 @@ class FakeSummaryService:
         return self.summary
 
 
-def build_summary(coverage_end=1, summary_text="User prefers concise replies"):
+def build_summary(coverage_end=1, summary_text="User prefers concise replies", owner_id="owner-1"):
     return SessionSummary(
         summary_id="summary-1",
         session_id="session-1",
-        owner_id="owner-1",
+        owner_id=owner_id,
         owner_type="user",
         version=1,
         schema_version=1,
@@ -393,3 +393,20 @@ def test_oversized_history_message_is_truncated_with_original_source_reference()
     assert len(history[0]["content"]) == 11
     assert result["context_snapshot"]["source_message_ids"] == ["m1", "m2"]
     assert result["context_snapshot"]["truncation_reason"] == "message_truncated"
+
+
+def test_summary_from_another_owner_is_not_injected():
+    summary_service = FakeSummaryService(build_summary(owner_id="owner-2"))
+    service, _ = build_service([
+        message("m1", 1, "user", "old"),
+        message("m2", 2, "user", "current", "run-1"),
+    ], summary_service)
+
+    result = service.assemble(
+        "session-1", "run-1", "owner-1", "current",
+        {"context_window_tokens": 100, "reserved_tokens": 10},
+    )
+
+    assert result["session_summary"] is None
+    assert result["context_snapshot"]["summary_omitted_reason"] == "summary_scope_mismatch"
+    assert [item["message_id"] for item in result["conversation_history"]] == ["m1"]
