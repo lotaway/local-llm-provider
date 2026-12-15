@@ -111,9 +111,13 @@ class AgentRuntime:
         context = self._validated_context(initial_context)
         context["run_id"] = run_id
         assembled = self._assemble_session_context(current_input, context)
-        self.state.context.update(initial_input=current_input, original_query=current_input)
         self.state.context.update(context)
-        self.state.context.update(assembled)
+        self.state.context.update(self._validated_session_context(assembled))
+        self.state.context.update(
+            current_input=current_input,
+            initial_input=current_input,
+            original_query=current_input,
+        )
         self.state.current_agent = start_agent
         self._run_prepared = True
 
@@ -149,6 +153,42 @@ class AgentRuntime:
             context.get("runtime_policy") or {},
         )
         return self._validated_context(assembled)
+
+    @staticmethod
+    def _validated_session_context(context: Dict[str, Any]) -> Dict[str, Any]:
+        value = AgentRuntime._validated_context(context)
+        AgentRuntime._validate_history(value.get("conversation_history", []))
+        AgentRuntime._validate_optional_text(value.get("session_summary"), "session_summary")
+        AgentRuntime._validate_memory_references(value.get("relevant_memories", []))
+        AgentRuntime._validate_snapshot_metadata(value.get("context_snapshot"))
+        return value
+
+    @staticmethod
+    def _validate_history(history: Any) -> None:
+        if not isinstance(history, (list, tuple)):
+            raise TypeError("conversation_history must be a list or tuple")
+        for item in history:
+            if not isinstance(item, dict) or item.get("role") not in {"user", "assistant"}:
+                raise ValueError("conversation_history contains an invalid message")
+            if not isinstance(item.get("content"), str):
+                raise ValueError("conversation_history message content must be text")
+
+    @staticmethod
+    def _validate_optional_text(value: Any, name: str) -> None:
+        if value is not None and not isinstance(value, str):
+            raise TypeError(f"{name} must be text or None")
+
+    @staticmethod
+    def _validate_memory_references(memories: Any) -> None:
+        if not isinstance(memories, (list, tuple)):
+            raise TypeError("relevant_memories must be a list or tuple")
+        if any(not isinstance(item, dict) or not item.get("memory_id") for item in memories):
+            raise ValueError("relevant_memories contains an invalid reference")
+
+    @staticmethod
+    def _validate_snapshot_metadata(metadata: Any) -> None:
+        if metadata is not None and not isinstance(metadata, dict):
+            raise TypeError("context_snapshot must be a dictionary")
 
     async def _run_loop(self, current_input: Any, stream_callback=None) -> RuntimeState:
         while self.state.status == RuntimeStatus.RUNNING:
