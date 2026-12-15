@@ -3,6 +3,7 @@ import uuid
 from typing import Any, Callable, Dict, Optional
 
 from clients.agents.runtime_state import RuntimeStatus
+from fastapi import HTTPException
 
 
 class AgentRunAcceptanceMixin:
@@ -20,6 +21,19 @@ class AgentRunAcceptanceMixin:
         if req.background:
             return self._start_background(record, query, req.start_agent, context)
         return await self._execute_foreground(record, query, req.start_agent, context)
+
+
+    def get_run_by_idempotency_key(
+        self, session_id: str, client_id: str, key: str, fingerprint: str
+    ) -> Optional[Dict[str, Any]]:
+        for record in self.runs.values():
+            if record.get("session_id") != session_id or record.get("idempotency_key") != key:
+                continue
+            self._assert_owner(record, client_id)
+            if record.get("idempotency_fingerprint") != fingerprint:
+                raise HTTPException(status_code=409, detail="Idempotency payload mismatch")
+            return self._response(record)
+        return None
 
     def _session_start_lock_for(self, session_id: str) -> asyncio.Lock:
         lock = self.session_start_locks.get(session_id)
@@ -39,6 +53,8 @@ class AgentRunAcceptanceMixin:
         context.update({"run_id": run_id, "session_id": session_id})
         runtime = self.create_runtime(session_id)
         record = self._record(run_id, session_id, runtime, runtime.get_state(), client_id=client_id)
+        record["idempotency_key"] = req.idempotency_key
+        record["idempotency_fingerprint"] = req._idempotency_fingerprint
         record["state"].status = RuntimeStatus.RUNNING
         previous_run_id = self.session_latest.get(session_id)
         self.runs[run_id] = record
