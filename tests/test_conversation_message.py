@@ -33,6 +33,23 @@ def build_message(**overrides):
     return ConversationMessage(**values)
 
 
+@pytest.mark.parametrize(
+    "field,value",
+    [
+        ("message_id", ""),
+        ("session_id", " "),
+        ("idempotency_key", ""),
+        ("content", ""),
+        ("sequence", 0),
+        ("sequence", True),
+        ("run_id", 1),
+    ],
+)
+def test_message_rejects_invalid_required_values(field, value):
+    with pytest.raises(ValueError):
+        build_message(**{field: value})
+
+
 def test_message_preserves_domain_fields():
     message = build_message(run_id="run-1", metadata={"source": "api"})
 
@@ -43,30 +60,27 @@ def test_message_preserves_domain_fields():
     assert message.metadata["source"] == "api"
 
 
-@pytest.mark.parametrize(
-    "field,value",
-    [
-        ("message_id", ""),
-        ("session_id", " "),
-        ("idempotency_key", ""),
-        ("content", ""),
-        ("sequence", 0),
-        ("sequence", True),
-    ],
-)
-def test_message_rejects_invalid_required_values(field, value):
-    with pytest.raises(ValueError):
-        build_message(**{field: value})
-
-
 def test_message_requires_timezone_aware_timestamp():
     with pytest.raises(ValueError):
         build_message(created_at=datetime(2026, 1, 1))
 
 
+def test_message_normalizes_timestamp_to_utc():
+    timestamp = datetime.fromisoformat("2026-01-01T08:00:00+08:00")
+
+    assert build_message(created_at=timestamp).created_at == datetime(2026, 1, 1, tzinfo=timezone.utc)
+
+
 def test_message_requires_declared_enum_values():
     with pytest.raises(ValueError):
         build_message(role="user")
+    with pytest.raises(ValueError):
+        build_message(role=ConversationMessageVisibility.USER)
+
+
+def test_structured_content_must_be_valid_json():
+    with pytest.raises(ValueError):
+        build_message(content="{invalid", content_type=ConversationMessageContentType.JSON)
 
 
 def test_metadata_is_copied_and_read_only():
@@ -79,11 +93,10 @@ def test_metadata_is_copied_and_read_only():
         message.metadata["source"] = "changed"
 
 
-def test_metadata_rejects_nested_values_and_non_finite_numbers():
+@pytest.mark.parametrize("metadata", [None, {"nested": {"key": "value"}}, {"score": float("nan")}])
+def test_metadata_rejects_invalid_values(metadata):
     with pytest.raises(ValueError):
-        build_message(metadata={"nested": {"key": "value"}})
-    with pytest.raises(ValueError):
-        build_message(metadata={"score": float("nan")})
+        build_message(metadata=metadata)
 
 
 def test_message_status_transition_returns_a_new_message():
