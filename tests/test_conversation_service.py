@@ -1,4 +1,3 @@
-from datetime import datetime, timezone
 from unittest.mock import Mock
 
 import pytest
@@ -46,7 +45,7 @@ def test_list_messages_validates_and_delegates_owner_scope():
 
     assert result.has_more is False
     repository.list_messages.assert_called_once_with(
-        "session-1", "owner-1", 2, None, 10, None
+        "session-1", "owner-1", 2, None, 10, "user"
     )
 
 
@@ -77,5 +76,5 @@ def test_range_query_uses_inclusive_sequence_boundaries():
     service.messages_in_range("session-1", "owner-1", 3, 8)
 
     repository.list_messages.assert_called_once_with(
-        "session-1", "owner-1", 2, 9, 100, None
+        "session-1", "owner-1", 2, 9, 100, "user"
     )
