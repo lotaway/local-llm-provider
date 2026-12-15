@@ -80,7 +80,8 @@
   - 为请求引入稳定的 idempotency_key 或等价机制，避免客户端重试造成重复用户消息和重复 Run。
   - 记录消息与 run_id 的关联，确保可追踪一次输入由哪个 Run 处理。
   - 明确同步执行、后台执行、取消、超时和服务重启场景下的消息写入时机。
-- [ ] **AGCTX-015** 将助手最终结果写回 Conversation
+- [x] **AGCTX-015** 将助手最终结果写回 Conversation
+  - 测试：`tests/test_agent_run_conversation.py`、`tests/test_agent_host_api.py`、`tests/test_agent_run_idempotency.py`、`tests/test_client_execution.py`
   - 仅在 Run 产生可对用户展示的最终结果时写入 assistant message。
   - waiting_human、waiting_client 等中间状态应作为 Run 状态/Pending 事件记录，不得伪装成最终助手回答。
   - 失败、取消、超时应按统一策略记录状态和可展示错误；不得把内部异常堆栈或敏感信息写入用户消息。
