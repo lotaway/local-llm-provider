@@ -2,7 +2,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from application.conversation.session_service import ConversationSessionService
-from domain.conversation.session import ConversationSession
+from domain.conversation.session import ConversationSession, SessionStatus
 from domain.conversation.session_ports import ConversationSessionRepository
 from interfaces.http.routes import agent_routes
 
@@ -100,8 +100,8 @@ def test_session_api_requires_authenticated_owner(monkeypatch):
 
 
 class StubRunManager:
-    async def start_run(self, request, client_id, client_identity):
-        return {"session_id": request.session_id}
+    async def start_run(self, req, client_id, client_identity):
+        return {"session_id": req.session_id}
 
 
 def build_run_client(monkeypatch, service):
