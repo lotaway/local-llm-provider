@@ -645,8 +645,6 @@ def _session_payload(session) -> Dict[str, Any]:
 
 @router.post("/sessions", status_code=201)
 async def create_session(request: Request):
-    from domain.conversation.session_errors import SessionStateConflict
-
     owner_id, owner_type = _session_owner(request)
     try:
         session = _session_service().create(owner_id, owner_type)
