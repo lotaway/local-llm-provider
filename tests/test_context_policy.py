@@ -154,3 +154,21 @@ def test_context_policy_is_part_of_run_idempotency_fingerprint():
     )
 
     assert default_fingerprint != current_only_fingerprint
+
+def test_continue_policy_records_history_page_truncation():
+    messages = [message(f"m{i}", i, "user", "x") for i in range(1, 103)]
+    service, _ = build_service(messages)
+
+    result = service.assemble(
+        "session-1", "run-1", "owner-1", "current",
+        {
+            "mode": "continue",
+            "history_limit": 100,
+            "policy_version": "session-context-v2",
+            "context_window_tokens": 10000,
+            "reserved_tokens": 10,
+        },
+    )
+
+    assert len(result["conversation_history"]) == 100
+    assert result["context_snapshot"]["truncation_reason"] == "history_window"
