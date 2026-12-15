@@ -101,7 +101,9 @@ class AgentRunManager(AgentRunAcceptanceMixin, AgentRunStoreMixin, AgentRunConve
         from bootstrap.container import get_container
 
         return ConversationSessionContextService(
-            get_container().conversation_message_service(), ModelTokenCounter(model)
+            get_container().conversation_message_service(),
+            ModelTokenCounter(model),
+            get_container().conversation_summary_service(),
         )
 
     def _bind_runtime_persistence(self, runtime: AgentRuntime) -> None:
