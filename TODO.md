@@ -110,7 +110,7 @@
   - 继续保留必要的运行时能力上下文，例如 MCP registry、available_mcp_tools、available_skills、capabilities、planning_hints。
   - 明确哪些能力数据由 RuntimeFactory 每次重新生成，哪些只允许从可信配置恢复；不得从用户历史中恢复可执行对象或权限。
   - 增加上下文 schema 校验，拒绝不符合契约的持久化数据和外部输入。
-- [ ] **AGCTX-023** 明确 PRESERVED_CONTEXT_KEYS 的职责
+- [x] **AGCTX-023** 明确运行环境上下文的职责 (`tests/test_runtime_initialization.py`, `tests/test_agent_host_api.py`)
   - 将运行环境/能力配置与 Conversation Context 分离，避免继续依赖单一白名单承担所有上下文恢复职责。
   - MCP registry、连接、transport、client/process 等运行时对象不得跨 Run 序列化复用。
   - Skill 列表、MCP 工具描述、客户端能力声明等应从当前配置和已认证客户端注册状态重新构建，并重新校验权限。
