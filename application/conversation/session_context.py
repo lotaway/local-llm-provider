@@ -75,10 +75,21 @@ class ConversationSessionContextService:
         summary, failure = self._load_summary(session_id, owner_id, version)
         if summary is None:
             return None, 0, failure, budget
+        if not self._summary_matches_scope(summary, session_id, owner_id, version):
+            logger.error("Session Summary scope mismatch", extra={"session_id": session_id})
+            return None, 0, "summary_scope_mismatch", budget
         tokens = self._tokens.count_messages([{"role": "assistant", "content": summary.summary_text}])
         if tokens > budget:
             return None, 0, "summary_exceeds_budget", budget
         return summary, tokens, None, budget - tokens
+
+    @staticmethod
+    def _summary_matches_scope(summary, session_id, owner_id, version):
+        return (
+            summary.session_id == session_id
+            and summary.owner_id == owner_id
+            and summary.coverage_end_sequence <= version
+        )
 
     def _load_summary(self, session_id, owner_id, version):
         if self._summaries is None:
