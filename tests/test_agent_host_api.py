@@ -63,7 +63,9 @@ def _stub_session_service(monkeypatch):
     return stub_conversation_services(monkeypatch)
 
 
-def _client(monkeypatch, runtime_factory):
+def _client(monkeypatch, runtime_factory, message_service=None):
+    if message_service is None:
+        _stub_session_service(monkeypatch)
     manager = agent_routes.AgentRunManager()
     monkeypatch.setattr(manager, "create_runtime", runtime_factory)
     monkeypatch.setattr(agent_routes, "manager", manager)
@@ -74,7 +76,7 @@ def _client(monkeypatch, runtime_factory):
 
 def test_run_status_and_session_status(monkeypatch):
     messages = _stub_session_service(monkeypatch)
-    client, _ = _client(monkeypatch, lambda session_id: _runtime(CompleteAgent()))
+    client, _ = _client(monkeypatch, lambda session_id: _runtime(CompleteAgent()), messages)
     created = client.post("/v1/agents/runs", json={"query": "hello", "session_id": "s1", "background": False}).json()
     assert created["session_id"] == "s1"
     assert created["status"] == "completed"
@@ -128,7 +130,7 @@ def _decision_runtime():
 def test_decision_is_idempotent(monkeypatch):
     agent, runtime = _decision_runtime()
     messages = _stub_session_service(monkeypatch)
-    client, _ = _client(monkeypatch, lambda session_id: runtime)
+    client, _ = _client(monkeypatch, lambda session_id: runtime, messages)
     created = client.post(
         "/v1/agents/runs",
         json={"query": "hello", "session_id": "s1", "start_agent": "task_mcp", "background": False},
