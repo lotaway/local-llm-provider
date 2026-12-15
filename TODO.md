@@ -104,7 +104,7 @@
   - 优先保留当前用户请求、系统/开发约束、最近必要对话和任务相关信息；低相关历史应由摘要或检索补足。
   - ContextSnapshot 记录来源 message_id、summary_id、memory_id、生成时间、策略版本和截断原因，便于审计与复现。
   - ContextSnapshot 仅作为本次 Run 的输入快照，不直接修改历史事实记录。
-- [ ] **AGCTX-022** 在 AgentRuntime.execute() 中注入已组装上下文
+- [x] **AGCTX-022** 在 AgentRuntime.execute() 中注入已组装上下文 (`tests/test_runtime_initialization.py`, `tests/test_session_context_assembly.py`)
   - 将 Conversation History、Session Summary 和 Relevant Memory 通过明确的上下文键或类型化对象注入。
   - 区分 original_query、当前输入、历史对话和 Agent 中间产物，避免不同 Agent 对同一字段产生不同解释。
   - 继续保留必要的运行时能力上下文，例如 MCP registry、available_mcp_tools、available_skills、capabilities、planning_hints。
