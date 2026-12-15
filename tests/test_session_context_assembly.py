@@ -91,7 +91,7 @@ def test_context_snapshot_contains_recent_history_and_source_metadata():
     assert result["context_snapshot"]["policy_version"] == "session-context-v1"
 
 
-def test_context_assembly_keeps_newest_complete_messages_within_budget():
+def test_context_assembly_truncates_older_message_after_newest_history():
     service, _ = build_service([
         message("m1", 1, "user", "a" * 30),
         message("m2", 2, "assistant", "b" * 30),
@@ -103,9 +103,11 @@ def test_context_assembly_keeps_newest_complete_messages_within_budget():
         {"context_window_tokens": 60, "reserved_tokens": 10},
     )
 
-    assert [item["message_id"] for item in result["conversation_history"]] == ["m3"]
-    assert result["context_snapshot"]["truncation_reason"] == "token_budget"
-    assert result["context_snapshot"]["history_tokens"] == 21
+    history = result["conversation_history"]
+    assert [item["message_id"] for item in history] == ["m2", "m3"]
+    assert history[0]["content_truncated"] is True
+    assert result["context_snapshot"]["truncation_reason"] == "message_truncated"
+    assert result["context_snapshot"]["history_tokens"] == 44
 
 
 def test_context_assembly_rejects_current_input_over_budget():
