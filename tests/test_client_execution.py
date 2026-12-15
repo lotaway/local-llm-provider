@@ -35,7 +35,9 @@ def _client(monkeypatch, runtime_factory):
     from fastapi import FastAPI
     from fastapi.testclient import TestClient
     from interfaces.http.routes import agent_routes
+    from session_test_support import stub_conversation_services
 
+    stub_conversation_services(monkeypatch)
     manager = agent_routes.AgentRunManager()
     monkeypatch.setattr(manager, "create_runtime", runtime_factory)
     monkeypatch.setattr(agent_routes, "manager", manager)
