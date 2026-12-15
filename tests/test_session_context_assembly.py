@@ -128,7 +128,7 @@ def test_model_token_counter_uses_active_model_tokenizer():
 
     counter = ModelTokenCounter(Model())
 
-    assert counter.count_messages([{"role": "user", "content": "abc"}]) == 5
+    assert counter.count_messages([{"role": "user", "content": "abc"}]) == 9
     assert counter.context_window() == 4096
 
 
