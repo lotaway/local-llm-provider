@@ -3,7 +3,7 @@ import logging
 import os
 import time
 import uuid
-from typing import Any, Dict, Literal, Optional
+from typing import Any, Callable, Dict, Literal, Optional
 
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, Field
@@ -60,6 +60,7 @@ class AgentRunManager(AgentRunStoreMixin, ClientRegistryMixin):
         self.session_latest: Dict[str, str] = {}
         self.tasks: Dict[str, asyncio.Task] = {}
         self.locks: Dict[str, asyncio.Lock] = {}
+        self.session_start_locks: Dict[str, asyncio.Lock] = {}
         self.client_registry: Dict[str, Dict[str, Any]] = {}
         self._shared_context_storage = None
         self.store_path = os.getenv("AGENT_RUN_STORE_PATH", "").strip()
@@ -126,21 +127,63 @@ class AgentRunManager(AgentRunStoreMixin, ClientRegistryMixin):
 
         return local_rag or LocalRAG(model, data_path=DATA_PATH)
 
-    async def start_run(self, req: RunRequest, client_id: str = "", client_identity: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+    async def start_run(
+        self, req: RunRequest, client_id: str = "",
+        client_identity: Optional[Dict[str, Any]] = None,
+        before_start: Optional[Callable[[str, str], None]] = None,
+    ) -> Dict[str, Any]:
         session_id = self._resolve_session_id(req.session_id, client_id)
+        async with self._session_start_lock_for(session_id):
+            self._resolve_session_id(session_id, client_id)
+            return await self._start_run_locked(
+                req, client_id, client_identity, session_id, before_start
+            )
+
+    def _session_start_lock_for(self, session_id: str) -> asyncio.Lock:
+        lock = self.session_start_locks.get(session_id)
+        if lock is None:
+            lock = asyncio.Lock()
+            self.session_start_locks[session_id] = lock
+        return lock
+
+    async def _start_run_locked(
+        self, req: RunRequest, client_id: str,
+        client_identity: Optional[Dict[str, Any]], session_id: str,
+        before_start: Optional[Callable[[str, str], None]],
+    ) -> Dict[str, Any]:
         run_id = str(uuid.uuid4())
         query = req.query if req.query is not None else (req.messages or "")
         context = self._prepared_context(req, client_id, client_identity)
-        context["run_id"] = run_id
-        context["session_id"] = session_id
+        context.update({"run_id": run_id, "session_id": session_id})
         runtime = self.create_runtime(session_id)
         record = self._record(run_id, session_id, runtime, runtime.get_state(), client_id=client_id)
+        self._run_acceptance_hook(before_start, run_id, session_id, record)
         self.runs[run_id] = record
         self.session_latest[session_id] = run_id
         self._bind_runtime_persistence(runtime)
         if req.background:
             return self._start_background(record, query, req.start_agent, context)
-        state = await runtime.execute(query, start_agent=req.start_agent, initial_context=context)
+        return await self._execute_foreground(record, query, req.start_agent, context)
+
+    def _run_acceptance_hook(
+        self, hook: Optional[Callable[[str, str], None]], run_id: str,
+        session_id: str, record: Dict[str, Any],
+    ) -> None:
+        if hook is None:
+            return
+        try:
+            hook(run_id, session_id)
+        except Exception:
+            self._cleanup_runtime_mcp(record)
+            raise
+
+    async def _execute_foreground(
+        self, record: Dict[str, Any], query: Any, start_agent: str, context: Dict[str, Any]
+    ) -> Dict[str, Any]:
+        self._save_store()
+        state = await record["runtime"].execute(
+            query, start_agent=start_agent, initial_context=context
+        )
         record["state"] = state
         self._cleanup_runtime_mcp_if_terminal(record)
         self._save_store()
