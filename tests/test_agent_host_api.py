@@ -6,7 +6,7 @@ from fastapi.testclient import TestClient
 from clients.agents.agent_base import AgentResult, AgentStatus
 from clients.agents.agent_runtime import AgentRuntime
 from clients.agents.runtime_state import RuntimeStatus
-from interfaces.http.routes import agent_routes
+from interfaces.http.routes import agent_routes, session_routes
 
 
 class CompleteAgent:
@@ -69,7 +69,7 @@ def _stub_session_service(monkeypatch):
         def create(self, owner_id, owner_type):
             return SimpleNamespace(session_id="generated-session")
 
-    monkeypatch.setattr(agent_routes.session_router, "_session_service", lambda: StubService())
+    monkeypatch.setattr(session_routes, "_session_service", lambda: StubService())
 
 
 def _client(monkeypatch, runtime_factory):
