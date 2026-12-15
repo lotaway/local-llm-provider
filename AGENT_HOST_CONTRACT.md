@@ -114,3 +114,9 @@ Runtime environment context is rebuilt by RuntimeFactory for every Run and is id
 Conversation context uses separate typed keys: `conversation_history`, `session_summary`, `relevant_memories`, and `context_snapshot`. These keys are not part of the runtime environment preservation allowlist. Resetting a Runtime preserves only its current runtime environment; it does not carry Conversation Context or private Agent state forward.
 
 When a waiting Run is rehydrated, the newly created Runtime's environment replaces all persisted environment values. This refreshes Skills, MCP resources, capability declarations, and planning hints under current configuration and authorization. Runtime environment keys are removed from persisted Run snapshots; Conversation Context and snapshot metadata remain separate.
+
+## Context Snapshot Consistency and Audit
+
+Context assembly first captures the latest committed, owner-scoped user-visible Conversation sequence, then reads messages strictly below the next sequence. Messages appended after the captured version are excluded from that Run's snapshot. The snapshot records its sequence version, source message IDs, assembly duration, input/history token counts, per-source token counts, policy version, and truncation reason.
+
+The authenticated Run owner can retrieve snapshot metadata through `GET /v1/agents/runs/{run_id}/context`. The endpoint returns metadata only; Conversation text and memory contents remain excluded from this audit response and from the ordinary Run response.
