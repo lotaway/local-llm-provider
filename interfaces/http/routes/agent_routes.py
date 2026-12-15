@@ -573,7 +573,38 @@ def _client_id(request: Request) -> str:
 @router.post("/runs")
 async def create_run(req: RunRequest, request: Request):
     identity = _client_identity(request)
+    if identity:
+        _bind_run_session(req, identity)
     return await get_manager().start_run(req, client_id=str(identity.get("client_id") or ""), client_identity=identity)
+
+
+def _bind_run_session(req: RunRequest, identity: Dict[str, Any]) -> None:
+    from domain.conversation.session import SessionStatus
+    from domain.conversation.session_errors import SessionNotFound
+
+    owner_id, owner_type = _session_owner_from_identity(identity)
+    service = _session_service()
+    if req.session_id is None:
+        req.session_id = service.create(owner_id, owner_type).session_id
+        return
+    try:
+        session = service.get(req.session_id, owner_id)
+    except SessionNotFound as error:
+        raise HTTPException(status_code=404, detail="Session not found") from error
+    except ValueError as error:
+        raise HTTPException(status_code=400, detail=str(error)) from error
+    if session.status is SessionStatus.ARCHIVED:
+        raise HTTPException(status_code=409, detail="Archived Session cannot accept a new Run")
+    if session.status is SessionStatus.DELETED:
+        raise HTTPException(status_code=410, detail="Session is deleted")
+
+
+def _session_owner_from_identity(identity: Dict[str, Any]) -> tuple[str, str]:
+    owner_id = str(identity.get("client_id") or identity.get("token_id") or "")
+    owner_type = str(identity.get("role") or "")
+    if not owner_id or not owner_type:
+        raise HTTPException(status_code=401, detail="Authenticated owner identity required")
+    return owner_id, owner_type
 
 
 @router.get("/runs/{run_id}")
@@ -598,12 +629,7 @@ def _session_service():
 
 
 def _session_owner(request: Request) -> tuple[str, str]:
-    identity = _client_identity(request)
-    owner_id = str(identity.get("client_id") or identity.get("token_id") or "")
-    owner_type = str(identity.get("role") or "")
-    if not owner_id or not owner_type:
-        raise HTTPException(status_code=401, detail="Authenticated owner identity required")
-    return owner_id, owner_type
+    return _session_owner_from_identity(_client_identity(request))
 
 
 def _session_payload(session) -> Dict[str, Any]:
