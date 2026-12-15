@@ -10,12 +10,20 @@ class ConversationSessionService:
     def __init__(self, repository: ConversationSessionRepository):
         self._repository = repository
 
-    def create(self, owner_id: str, owner_type: str) -> ConversationSession:
+    def create(
+        self, owner_id: str, owner_type: str, session_id: str | None = None
+    ) -> ConversationSession:
         self._validate_identity(owner_id, owner_type)
+        if session_id is not None:
+            self._validate_session_id(session_id)
+            existing = self._repository.get(session_id, owner_id)
+            if existing is not None:
+                return existing
         now = datetime.now(timezone.utc)
         session = ConversationSession(
-            session_id=str(uuid4()), owner_id=owner_id, owner_type=owner_type,
-            status=SessionStatus.ACTIVE, created_at=now, updated_at=now,
+            session_id=session_id or str(uuid4()), owner_id=owner_id,
+            owner_type=owner_type, status=SessionStatus.ACTIVE,
+            created_at=now, updated_at=now,
         )
         return self._repository.create(session)
 
