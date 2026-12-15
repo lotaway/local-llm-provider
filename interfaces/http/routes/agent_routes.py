@@ -5,7 +5,7 @@ import time
 import uuid
 from typing import Any, Callable, Dict, Literal, Optional
 
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, Header, HTTPException, Request
 from pydantic import BaseModel, Field
 
 from clients.agents.agent_runtime import AgentRuntime
@@ -15,7 +15,8 @@ from clients.agents.runtime_state import RuntimeStatus
 from interfaces.http.routes.agent_client_registry import ClientRegistrationRequest, ClientRegistryMixin
 from interfaces.http.routes.agent_run_store import AgentRunStoreMixin
 from interfaces.http.routes.agent_run_acceptance import AgentRunAcceptanceMixin
-from interfaces.http.routes.session_routes import bind_run_session, router as session_router
+from interfaces.http.routes.session_routes import router as session_router
+from interfaces.http.routes.run_conversation import create_run_with_conversation
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/v1/agents", tags=["agents"])
@@ -25,7 +26,8 @@ router.include_router(session_router)
 class RunRequest(BaseModel):
     query: Any = None
     messages: Optional[list] = None
-    session_id: Optional[str] = None  # None => create new session; non-empty => existing session
+    session_id: Optional[str] = None
+    idempotency_key: Optional[str] = None
     start_agent: str = "qa"
     context: Dict[str, Any] = Field(default_factory=dict)
     client_capabilities: list[str] = Field(default_factory=list)
@@ -434,11 +436,16 @@ def _client_id(request: Request) -> str:
 
 
 @router.post("/runs")
-async def create_run(req: RunRequest, request: Request):
+async def create_run(
+    req: RunRequest,
+    request: Request,
+    idempotency_key: Optional[str] = Header(default=None, alias="Idempotency-Key"),
+):
     identity = _client_identity(request)
+    manager = get_manager()
     if identity:
-        req.session_id = bind_run_session(req.session_id, identity)
-    return await get_manager().start_run(req, client_id=str(identity.get("client_id") or ""), client_identity=identity)
+        return await create_run_with_conversation(req, identity, idempotency_key, manager)
+    return await manager.start_run(req, client_identity=identity)
 
 
 @router.get("/runs/{run_id}")
