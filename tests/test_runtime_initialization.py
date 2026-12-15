@@ -157,3 +157,52 @@ def test_runtime_rejects_invalid_session_context_schema():
 
     with pytest.raises(ValueError, match="invalid message"):
         runtime.initialize_run("run-1", "current", "qa", {})
+
+
+
+def test_runtime_environment_replaces_serialized_values_during_rehydration():
+    from types import SimpleNamespace
+    from interfaces.http.routes.agent_routes import AgentRunManager
+
+    runtime = AgentRuntime(None, max_iterations=2)
+    runtime.state.context.update({
+        "available_skills": [{"name": "fresh"}],
+        "capabilities": [{"id": "fresh"}],
+        "planning_hints": {"capabilities": [{"id": "fresh"}]},
+        "runtime_environment_version": "1",
+        "mcp_registry": object(),
+    })
+    restored = SimpleNamespace(context={
+        "available_skills": [{"name": "stale"}],
+        "capabilities": [{"id": "stale"}],
+        "planning_hints": {"capabilities": [{"id": "stale"}]},
+        "runtime_environment_version": "old",
+        "mcp_registry": "serialized",
+        "conversation_history": [{"role": "user", "content": "keep"}],
+    })
+
+    AgentRunManager._restore_preserved_context(runtime, restored)
+
+    assert restored.context["available_skills"] == [{"name": "fresh"}]
+    assert restored.context["capabilities"] == [{"id": "fresh"}]
+    assert restored.context["runtime_environment_version"] == "1"
+    assert restored.context["mcp_registry"] is runtime.state.context["mcp_registry"]
+    assert restored.context["conversation_history"] == [{"role": "user", "content": "keep"}]
+
+
+def test_runtime_environment_is_removed_from_persisted_run_state():
+    from interfaces.http.routes.agent_routes import AgentRunManager
+
+    state = {"context": {
+        "mcp_registry": "live",
+        "available_mcp_tools": [{"name": "old"}],
+        "available_skills": [{"name": "old"}],
+        "capabilities": [{"id": "old"}],
+        "planning_hints": {"capabilities": []},
+        "runtime_environment_version": "old",
+        "conversation_history": [{"role": "user", "content": "keep"}],
+    }}
+
+    AgentRunManager._remove_runtime_context(state)
+
+    assert set(state["context"]) == {"conversation_history"}
