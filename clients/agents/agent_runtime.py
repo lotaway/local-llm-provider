@@ -28,6 +28,7 @@ class AgentRuntime:
         session_id: str = None,
         feedback_judge=None,
         evolution_dispatcher=None,
+        session_context_service=None,
     ):
         self.llm = llm_model
         self.agents: Dict[str, BaseAgent] = {}
@@ -37,12 +38,13 @@ class AgentRuntime:
         self.session_id = session_id
         self.feedback_judge = feedback_judge
         self.evolution_dispatcher = evolution_dispatcher
+        self.session_context_service = session_context_service
+        self._initialized = False
+        self._closed = False
         self.trace_collector = None
         self.human_callback = None
         self._persist_callback = None
 
-        if self.session_id and self.context_storage:
-            self._load_saved_state()
 
     def set_trace_collector(self, collector):
         self.trace_collector = collector
@@ -51,13 +53,42 @@ class AgentRuntime:
         self.human_callback = callback
 
     def register_agent(self, name: str, agent: BaseAgent):
+        if self._initialized or self._closed:
+            raise RuntimeError("Agents cannot be registered after runtime initialization")
         self.agents[name] = agent
+
+    def initialize(self, initial_context: Dict[str, Any] = None) -> None:
+        if self._closed or self._initialized or not self.agents:
+            raise RuntimeError("Runtime cannot be initialized in its current state")
+        self.state = RuntimeState(max_iterations=self.state.max_iterations)
+        self.state.context.update(self._validated_context(initial_context))
+        self._initialized = True
+
+    def close(self) -> None:
+        if self._closed:
+            return
+        registry = self.state.context.get("mcp_registry")
+        if registry is not None:
+            from utils.mcp_loader import stop_all
+            stop_all(registry)
+        self._closed = True
+
+    @staticmethod
+    def _validated_context(context: Dict[str, Any] = None) -> Dict[str, Any]:
+        if context is None:
+            return {}
+        if not isinstance(context, dict):
+            raise TypeError("Runtime context must be a dictionary")
+        return dict(context)
 
     def get_state(self) -> RuntimeState:
         return self.state
 
     def reset(self):
+        context = self._preserved_context()
         self.state = RuntimeState(max_iterations=self.state.max_iterations)
+        self.state.context.update(context)
+        self._initialized = False
 
     async def execute(
         self,
@@ -66,10 +97,14 @@ class AgentRuntime:
         stream_callback=None,
         initial_context: Dict[str, Any] = None,
     ) -> RuntimeState:
-        preserved = self._preserved_context()
-        self.state = RuntimeState(max_iterations=self.state.max_iterations)
-        self.state.context.update(preserved, initial_input=initial_input)
-        self.state.context.update(initial_context or {})
+        if self._closed:
+            raise RuntimeError("Runtime is closed")
+        if not self._initialized:
+            self.initialize()
+        self.state.context.update(initial_input=initial_input)
+        self.state.context.setdefault("original_query", initial_input)
+        self.state.context.update(self._validated_context(initial_context))
+        self.state.context.update(self._assemble_session_context(initial_input, initial_context))
         self.state.current_agent = start_agent
 
         if self.trace_collector:
@@ -78,6 +113,16 @@ class AgentRuntime:
         result = await self._run_loop(initial_input, stream_callback)
         self._save_current_state()
         return result
+
+    def _assemble_session_context(self, current_input: Any, initial_context: Dict[str, Any] = None) -> Dict[str, Any]:
+        if self.session_context_service is None:
+            return {}
+        context = initial_context or {}
+        assembled = self.session_context_service.assemble(
+            self.session_id, str(context.get("run_id") or ""), current_input,
+            context.get("runtime_policy") or {},
+        )
+        return self._validated_context(assembled)
 
     async def _run_loop(self, current_input: Any, stream_callback=None) -> RuntimeState:
         while self.state.status == RuntimeStatus.RUNNING:
@@ -235,11 +280,6 @@ class AgentRuntime:
     def _handle_missing_agent(self, name):
         self.state.status = RuntimeStatus.FAILED
         self.state.error_message = f"AgentNotFound: {name}"
-
-    def _load_saved_state(self):
-        saved = self.context_storage.load(self.session_id)
-        if saved:
-            self.state = RuntimeState.from_dict(saved)
 
     def _save_current_state(self):
         if not (self.session_id and self.context_storage):
