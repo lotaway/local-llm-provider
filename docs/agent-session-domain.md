@@ -512,4 +512,5 @@ Rules:
 - The lifecycle endpoints are `POST /v1/agents/sessions`, `GET /v1/agents/sessions`, `GET /v1/agents/sessions/{session_id}` and `POST /v1/agents/sessions/{session_id}/archive`.
 - Session listing is owner-scoped and supports `limit` (1–100), `offset` (non-negative) and optional status filtering. Results are ordered by `updated_at` and `session_id), descending.
 - An owned deleted Session returns 410 from the detail endpoint. A Session that does not exist or belongs to another owner returns 404 without disclosing cross-owner existence.
+- Authenticated Run creation creates a Session when `session_id` is omitted. A supplied Session is resolved by authenticated owner before Runtime construction; archived Sessions return 409, deleted Sessions return 410, and missing or foreign Sessions return 404.
 - The existing `GET /v1/agents/sessions/{session_id}/status` endpoint remains the Run-status compatibility endpoint; it is distinct from Session metadata retrieval.
