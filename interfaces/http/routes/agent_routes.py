@@ -104,8 +104,11 @@ class AgentRunManager(AgentRunAcceptanceMixin, AgentRunStoreMixin, AgentRunConve
         message_service = container.conversation_message_service()
         try:
             summary_service = container.conversation_summary_service()
-        except Exception:
-            logger.exception("Session Summary service initialization failed")
+        except Exception as error:
+            logger.warning(
+                "Session Summary service initialization failed",
+                extra={"error_type": type(error).__name__},
+            )
             summary_service = None
         return ConversationSessionContextService(
             message_service, ModelTokenCounter(model), summary_service
