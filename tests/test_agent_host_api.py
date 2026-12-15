@@ -106,7 +106,7 @@ def test_decision_requires_matching_session_and_pending(monkeypatch):
     assert bad_pending.status_code == 409
 
 
-def test_decision_is_idempotent(monkeypatch):
+def _decision_runtime():
     class WaitMcp(ReplayAgent):
         async def execute(self, *args, **kwargs):
             self.calls += 1
@@ -122,21 +122,23 @@ def test_decision_is_idempotent(monkeypatch):
     runtime = AgentRuntime(None, max_iterations=5)
     runtime.register_agent("task_mcp", agent)
     runtime.register_agent("qa", CompleteAgent())
+    return agent, runtime
+
+
+def test_decision_is_idempotent(monkeypatch):
+    agent, runtime = _decision_runtime()
     messages = _stub_session_service(monkeypatch)
     client, _ = _client(monkeypatch, lambda session_id: runtime)
     created = client.post(
         "/v1/agents/runs",
         json={"query": "hello", "session_id": "s1", "start_agent": "task_mcp", "background": False},
     ).json()
-    pending_id = created["pending"]["pending_id"]
-    body = {"session_id": "s1", "pending_id": pending_id, "decision": "approve"}
+    body = {"session_id": "s1", "pending_id": created["pending"]["pending_id"], "decision": "approve"}
     first = client.post(f"/v1/agents/runs/{created['run_id']}/decisions", json=body)
     second = client.post(f"/v1/agents/runs/{created['run_id']}/decisions", json=body)
-    assert first.status_code == 200
-    assert second.status_code == 200
+    assert first.status_code == second.status_code == 200
     assert agent.calls == 2
     assert len([item for item in messages.messages.values() if item.role.value == "assistant"]) == 1
-
 
 def test_sessions_are_isolated(monkeypatch):
     runtimes = {}
