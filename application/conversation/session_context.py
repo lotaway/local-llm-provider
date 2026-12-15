@@ -1,5 +1,4 @@
 from datetime import datetime, timezone
-from time import perf_counter
 import json
 import time
 from typing import Any, Protocol
@@ -67,7 +66,7 @@ class ConversationSessionContextService:
             sources.append(current_source)
         return ContextSnapshot(
             session_id=session_id, run_id=run_id,
-            conversation_version=version,
+            conversation_version=max((item.sequence for item in messages), default=0),
             generated_at=datetime.now(timezone.utc),
             policy_version=str(policy.get("policy_version") or "session-context-v1"),
             context_window_tokens=context_window,
