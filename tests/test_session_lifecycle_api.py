@@ -263,7 +263,7 @@ def test_run_retry_recovers_persisted_run_when_message_append_was_interrupted(mo
     identity = {"client_id": "admin", "token_id": "admin", "role": "admin"}
     key = "interrupted-acceptance"
     session_id = session_routes.bind_run_session(None, identity, key)
-    fingerprint = _input_fingerprint("hello", ConversationMessageContentType.TEXT)
+    fingerprint = _input_fingerprint(agent_routes.RunRequest(query="hello"), "hello", ConversationMessageContentType.TEXT)
     manager.recovered[(session_id, "admin", key)] = (
         fingerprint, {"run_id": "run-recovered", "session_id": session_id, "status": "failed"}
     )
@@ -284,7 +284,7 @@ def test_run_recovery_rejects_different_input_for_same_key(monkeypatch):
     identity = {"client_id": "admin", "token_id": "admin", "role": "admin"}
     key = "interrupted-conflict"
     session_id = session_routes.bind_run_session(None, identity, key)
-    fingerprint = _input_fingerprint("original", ConversationMessageContentType.TEXT)
+    fingerprint = _input_fingerprint(agent_routes.RunRequest(query="original"), "original", ConversationMessageContentType.TEXT)
     manager.recovered[(session_id, "admin", key)] = (
         fingerprint, {"run_id": "run-recovered", "session_id": session_id, "status": "failed"}
     )
