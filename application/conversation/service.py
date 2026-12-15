@@ -28,10 +28,8 @@ class ConversationMessageService:
     def recent_messages(
         self, session_id: str, owner_id: str, limit: int = 20
     ) -> tuple[ConversationMessage, ...]:
-        page = self.list_messages(
-            session_id, owner_id, limit=limit, visibility="user"
-        )
-        return tuple(page.messages)
+        self._validate_query(session_id, owner_id, None, None, limit)
+        return self._repository.recent_messages(session_id, owner_id, limit, "user")
 
     def messages_in_range(
         self, session_id: str, owner_id: str, start: int, end: int, limit: int = 100
@@ -57,5 +55,7 @@ class ConversationMessageService:
             raise ValueError("after_sequence cannot be negative")
         if before_sequence is not None and before_sequence < 1:
             raise ValueError("before_sequence must be positive")
+        if visibility is not None and visibility not in {"user", "internal", "audit"}:
+            raise ValueError("visibility is invalid")
         if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 100:
             raise ValueError("limit must be between 1 and 100")
