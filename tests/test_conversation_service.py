@@ -36,6 +36,18 @@ def test_append_delegates_to_repository():
     repository.append.assert_called_once_with(draft)
 
 
+
+def test_get_by_idempotency_key_delegates_owner_scope():
+    repository = Mock()
+    service = ConversationMessageService(repository)
+
+    service.get_by_idempotency_key("session-1", "owner-1", "request-1")
+
+    repository.get_by_idempotency_key.assert_called_once_with(
+        "session-1", "owner-1", "request-1"
+    )
+
+
 def test_list_messages_validates_and_delegates_owner_scope():
     repository = Mock()
     repository.list_messages.return_value = ConversationMessagePage((), False, None)
