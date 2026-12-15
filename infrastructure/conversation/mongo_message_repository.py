@@ -6,6 +6,7 @@ from pymongo import ReturnDocument
 from pymongo.collection import Collection
 from pymongo.errors import DuplicateKeyError
 
+from domain.conversation.errors import IdempotencyConflict
 from domain.conversation.message import (
     ConversationMessage,
     ConversationMessageContentType,
@@ -16,10 +17,6 @@ from domain.conversation.message import (
 )
 from domain.conversation.ports import ConversationMessagePage, ConversationMessageRepository
 from repositories.conversation_message_record import build_conversation_message_record
-
-
-class IdempotencyConflict(ValueError):
-    pass
 
 
 class MongoConversationMessageRepository(ConversationMessageRepository):
