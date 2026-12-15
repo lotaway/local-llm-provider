@@ -2,6 +2,7 @@ import logging
 import os
 from typing import List, Dict, Any, Optional
 from .agent_runtime import AgentRuntime
+from application.conversation.session_context import SessionContextService
 from constants import DATA_PATH
 from schemas.capability import Capability, CapabilityKind
 from schemas.permission import SafetyLevel, normalize_safety_level
@@ -19,7 +20,7 @@ class RuntimeFactory:
         context_storage: Any = None,
         session_id: Optional[str] = None,
         trace_collector: Any = None,
-        session_context_service: Any = None,
+        session_context_service: Optional[SessionContextService] = None,
     ) -> AgentRuntime:
         rag = RuntimeFactory._ensure_rag(llm_model, rag_instance)
         perm = RuntimeFactory._ensure_permission_manager(permission_manager)
@@ -42,7 +43,8 @@ class RuntimeFactory:
 
     @staticmethod
     def _build_runtime_instance(
-        llm, max_iters, storage, session_id, rag, session_context_service
+        llm, max_iters, storage, session_id, rag,
+        session_context_service: Optional[SessionContextService],
     ) -> AgentRuntime:
         from services.feedback_judge import FeedbackJudge
 
