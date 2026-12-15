@@ -216,8 +216,10 @@ class AgentRunManager(AgentRunAcceptanceMixin, AgentRunStoreMixin, AgentRunConve
         if not record:
             raise HTTPException(status_code=404, detail="Run not found")
         self._assert_owner(record, client_id)
+        previous_message_id = record.get("final_message_id")
         self._persist_final_message(record)
-        self._save_store()
+        if record.get("final_message_id") != previous_message_id:
+            self._save_store()
         return self._response(record)
 
     def get_session_status(self, session_id: str, client_id: str = "") -> Dict[str, Any]:
