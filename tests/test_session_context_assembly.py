@@ -23,9 +23,15 @@ class MemoryMessages:
         self.messages = messages
         self.scope = None
 
-    def recent_messages(self, session_id, owner_id, limit):
-        self.scope = (session_id, owner_id, limit)
-        return tuple(self.messages[-limit:])
+    def latest_sequence(self, session_id, owner_id):
+        self.scope = (session_id, owner_id)
+        return max((item.sequence for item in self.messages), default=0)
+
+    def list_messages(self, session_id, owner_id, after_sequence, before_sequence, limit, visibility, direction, run_id):
+        self.scope = (session_id, owner_id, before_sequence, limit)
+        selected = [item for item in self.messages if item.sequence < before_sequence]
+        selected.sort(key=lambda item: item.sequence, reverse=direction == "desc")
+        return SimpleNamespace(messages=tuple(selected[:limit]), has_more=len(selected) > limit)
 
 
 def message(message_id, sequence, role, content, run_id=None):
@@ -56,7 +62,7 @@ def test_context_snapshot_contains_recent_history_and_source_metadata():
         {"context_window_tokens": 100, "reserved_tokens": 10},
     )
 
-    assert repository.scope == ("session-1", "owner-1", 100)
+    assert repository.scope == ("session-1", "owner-1", 4, 100)
     assert [item["message_id"] for item in result["conversation_history"]] == ["m1", "m2"]
     assert result["context_snapshot"]["source_message_ids"] == ["m1", "m2", "m3"]
     assert result["context_snapshot"]["conversation_version"] == 3
@@ -197,3 +203,29 @@ def test_context_snapshot_token_breakdown_is_immutable():
 
     with pytest.raises(TypeError):
         snapshot.token_breakdown["input"] = 4
+
+
+def test_snapshot_uses_fixed_sequence_when_a_message_arrives_during_assembly():
+    messages = [
+        message("m1", 1, "user", "first"),
+        message("m2", 2, "assistant", "answer"),
+        message("m3", 3, "user", "current", "run-2"),
+    ]
+    service, repository = build_service(messages)
+    original_list = repository.list_messages
+
+    def append_during_read(*args):
+        repository.messages.append(message("m4", 4, "assistant", "late"))
+        return original_list(*args)
+
+    repository.list_messages = append_during_read
+    result = service.assemble(
+        "session-1", "run-2", "owner-1", "current",
+        {"context_window_tokens": 100, "reserved_tokens": 10},
+    )
+
+    assert result["context_snapshot"]["conversation_version"] == 3
+    assert [item["message_id"] for item in result["conversation_history"]] == ["m1", "m2"]
+    assert "m4" not in result["context_snapshot"]["source_message_ids"]
+    assert result["context_snapshot"]["assembly_duration_ms"] >= 0
+    assert result["context_snapshot"]["source_token_counts"]["current_input"] == 8
