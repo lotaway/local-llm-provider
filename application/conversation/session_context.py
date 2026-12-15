@@ -32,9 +32,7 @@ class ConversationSessionContextService:
         current_input: Any, runtime_policy: dict[str, Any],
     ) -> dict[str, Any]:
         self._validate_request(session_id, run_id, owner_id, runtime_policy)
-        snapshot = self._build_snapshot(
-            session_id, run_id, owner_id, current_input, runtime_policy
-        )
+        snapshot = self._build_snapshot(session_id, run_id, owner_id, current_input, runtime_policy)
         return snapshot.to_runtime_context()
 
     def _build_snapshot(
@@ -43,10 +41,14 @@ class ConversationSessionContextService:
     ) -> ContextSnapshot:
         started_at = time.perf_counter()
         context_window, input_tokens, budget = self._input_budget(current_input, policy)
-        messages = self._messages.recent_messages(session_id, owner_id, 100)
+        version = self._messages.latest_sequence(session_id, owner_id)
+        page = self._messages.list_messages(
+            session_id, owner_id, None, version + 1, 100, "user", "desc", None
+        )
+        messages = tuple(reversed(page.messages))
         history, sources, used, truncated = self._select_history(messages, run_id, budget)
         return self._create_snapshot(
-            session_id, run_id, messages, policy, context_window,
+            session_id, run_id, messages, version, policy, context_window,
             input_tokens, history, sources, used, truncated, started_at,
         )
 
@@ -58,7 +60,7 @@ class ConversationSessionContextService:
         )
 
     def _create_snapshot(
-        self, session_id, run_id, messages, policy, context_window,
+        self, session_id, run_id, messages, version, policy, context_window,
         input_tokens, history, sources, used, truncated, started_at,
     ) -> ContextSnapshot:
         current_source = self._current_source(messages, run_id)
@@ -66,7 +68,7 @@ class ConversationSessionContextService:
             sources.append(current_source)
         return ContextSnapshot(
             session_id=session_id, run_id=run_id,
-            conversation_version=max((item.sequence for item in messages), default=0),
+            conversation_version=version,
             generated_at=datetime.now(timezone.utc),
             policy_version=str(policy.get("policy_version") or "session-context-v1"),
             context_window_tokens=context_window,
