@@ -137,6 +137,22 @@ def test_query_always_scopes_by_session_owner_and_committed_status():
     }
 
 
+def test_latest_sequence_is_owner_scoped_to_committed_user_visible_messages():
+    repository, collections = build_repository()
+    collections["conversation_messages"].find_one.return_value = {"sequence": 8}
+
+    assert repository.latest_sequence("session-1", "owner-1") == 8
+
+    query = collections["conversation_messages"].find_one.call_args.args[0]
+    assert query == {
+        "session_id": "session-1",
+        "owner_id": "owner-1",
+        "status": "committed",
+        "visibility": "user",
+    }
+    assert collections["conversation_messages"].find_one.call_args.kwargs["sort"] == [("sequence", -1)]
+
+
 def test_recent_messages_returns_latest_messages_in_ascending_order():
     repository, collections = build_repository()
     records = [
