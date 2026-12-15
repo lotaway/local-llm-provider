@@ -60,7 +60,7 @@ def _runtime(agent):
 
 
 def _stub_session_service(monkeypatch):
-    stub_conversation_services(monkeypatch)
+    return stub_conversation_services(monkeypatch)
 
 
 def _client(monkeypatch, runtime_factory):
@@ -73,10 +73,15 @@ def _client(monkeypatch, runtime_factory):
 
 
 def test_run_status_and_session_status(monkeypatch):
+    messages = _stub_session_service(monkeypatch)
     client, _ = _client(monkeypatch, lambda session_id: _runtime(CompleteAgent()))
     created = client.post("/v1/agents/runs", json={"query": "hello", "session_id": "s1", "background": False}).json()
     assert created["session_id"] == "s1"
     assert created["status"] == "completed"
+    assert created["final_message_id"]
+    final_message = messages.messages[("s1", "admin", f"run:{created['run_id']}:assistant:final:v1")]
+    assert final_message.role.value == "assistant"
+    assert final_message.content == "ok"
     run = client.get(f"/v1/agents/runs/{created['run_id']}").json()
     assert run["run_id"] == created["run_id"]
     session = client.get("/v1/agents/sessions/s1/status").json()
@@ -117,6 +122,7 @@ def test_decision_is_idempotent(monkeypatch):
     runtime = AgentRuntime(None, max_iterations=5)
     runtime.register_agent("task_mcp", agent)
     runtime.register_agent("qa", CompleteAgent())
+    messages = _stub_session_service(monkeypatch)
     client, _ = _client(monkeypatch, lambda session_id: runtime)
     created = client.post(
         "/v1/agents/runs",
@@ -129,6 +135,7 @@ def test_decision_is_idempotent(monkeypatch):
     assert first.status_code == 200
     assert second.status_code == 200
     assert agent.calls == 2
+    assert len([item for item in messages.messages.values() if item.role.value == "assistant"]) == 1
 
 
 def test_sessions_are_isolated(monkeypatch):
