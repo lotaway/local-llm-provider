@@ -4,6 +4,7 @@ from unittest.mock import MagicMock, Mock
 import pytest
 from pymongo.errors import DuplicateKeyError
 
+from domain.conversation.errors import IdempotencyConflict
 from domain.conversation.message import (
     ConversationMessage,
     ConversationMessageContentType,
@@ -13,7 +14,6 @@ from domain.conversation.message import (
     ConversationMessageDraft,
 )
 from infrastructure.conversation.mongo_message_repository import (
-    IdempotencyConflict,
     MongoConversationMessageRepository,
 )
 from repositories.conversation_message_record import build_conversation_message_record
