@@ -1,7 +1,17 @@
 import os
 
-os.environ["PYTORCH_CUDA_ALLOC_CONF"] = "expandable_segments:True"
-os.environ["PYTORCH_HIP_ALLOC_CONF"] = "expandable_segments:True"
+import torch
+
+# expandable_segments is broken on the ROCm/HIP allocator (torch 2.15 +
+# rocm10.0): the model warmup allocation fails with hipErrorInvalidValue.
+# Keep it for CUDA only and make sure a stale external config cannot leak in
+# through the HIP allocator.
+if getattr(torch.version, "hip", None):
+    os.environ.pop("PYTORCH_HIP_ALLOC_CONF", None)
+    os.environ.pop("PYTORCH_CUDA_ALLOC_CONF", None)
+else:
+    os.environ.setdefault("PYTORCH_CUDA_ALLOC_CONF", "expandable_segments:True")
+
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import (
     JSONResponse,
