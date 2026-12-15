@@ -1,7 +1,7 @@
 from datetime import datetime, timezone
 from uuid import uuid4
 
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
 
 from application.conversation.session_service import ConversationSessionService
@@ -126,8 +126,11 @@ def test_session_api_requires_authenticated_owner(monkeypatch):
 class StubRunManager:
     def __init__(self):
         self.runs = {}
+        self.failure_status = None
 
     async def start_run(self, req, client_id, client_identity, before_start=None):
+        if self.failure_status is not None:
+            raise HTTPException(status_code=self.failure_status, detail="Run rejected")
         run_id = f"run-{len(self.runs) + 1}"
         if before_start is not None:
             before_start(run_id, req.session_id)
@@ -160,11 +163,78 @@ def test_run_creation_creates_session_when_session_id_is_omitted(monkeypatch):
     assert first.status_code == 200
     assert retry.status_code == 200
     assert retry.json()["run_id"] == first.json()["run_id"]
+    assert retry.json()["session_id"] == first.json()["session_id"]
     session = service.get(first.json()["session_id"], "admin")
     assert session.status.value == "active"
     assert messages.append_count == 2
     assert len(messages.messages) == 1
     assert len(manager.runs) == 1
+
+
+
+def test_run_rejection_does_not_append_a_user_message(monkeypatch):
+    service = ConversationSessionService(MemorySessionRepository())
+    client, manager, messages = build_run_client(monkeypatch, service)
+    manager.failure_status = 409
+
+    response = client.post(
+        "/v1/agents/runs",
+        json={"query": "hello", "idempotency_key": "rejected-run"},
+    )
+
+    assert response.status_code == 409
+    assert messages.messages == {}
+
+
+def test_run_input_uses_last_user_message_and_preserves_structured_content(monkeypatch):
+    service = ConversationSessionService(MemorySessionRepository())
+    client, _, messages = build_run_client(monkeypatch, service)
+
+    response = client.post(
+        "/v1/agents/runs",
+        json={
+            "messages": [
+                {"role": "user", "content": "old"},
+                {"role": "assistant", "content": "answer"},
+                {"role": "user", "content": {"text": "new"}},
+            ],
+            "idempotency_key": "structured-input",
+        },
+    )
+
+    assert response.status_code == 200
+    message = next(iter(messages.messages.values()))
+    assert message.content == '{"text":"new"}'
+    assert message.content_type.value == "json"
+
+
+def test_run_input_validation_does_not_create_session_or_message(monkeypatch):
+    repository = MemorySessionRepository()
+    service = ConversationSessionService(repository)
+    client, _, messages = build_run_client(monkeypatch, service)
+
+    response = client.post(
+        "/v1/agents/runs",
+        json={"query": " ", "idempotency_key": "empty-input"},
+    )
+
+    assert response.status_code == 400
+    assert repository.sessions == {}
+    assert messages.messages == {}
+
+
+def test_run_rejects_conflicting_header_and_body_idempotency_keys(monkeypatch):
+    service = ConversationSessionService(MemorySessionRepository())
+    client, _, messages = build_run_client(monkeypatch, service)
+
+    response = client.post(
+        "/v1/agents/runs",
+        json={"query": "hello", "idempotency_key": "body-key"},
+        headers={"Idempotency-Key": "header-key"},
+    )
+
+    assert response.status_code == 400
+    assert messages.messages == {}
 
 
 def test_run_creation_rejects_foreign_archived_and_deleted_sessions(monkeypatch):
