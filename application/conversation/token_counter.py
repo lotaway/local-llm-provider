@@ -26,6 +26,9 @@ class ModelTokenCounter:
         engine_length = getattr(self._model.engine, "n_ctx", None)
         if isinstance(engine_length, int) and engine_length > 1:
             return engine_length
+        engine_length = getattr(self._model.engine, "max_model_len", None)
+        if isinstance(engine_length, int) and engine_length > 1:
+            return engine_length
         raise RuntimeError("Model context window is unavailable")
 
     def _tokenizer(self):
