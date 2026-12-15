@@ -2,6 +2,8 @@ import asyncio
 import uuid
 from typing import Any, Callable, Dict, Optional
 
+from clients.agents.runtime_state import RuntimeStatus
+
 
 class AgentRunAcceptanceMixin:
     def _session_start_lock_for(self, session_id: str) -> asyncio.Lock:
@@ -11,11 +13,11 @@ class AgentRunAcceptanceMixin:
             self.session_start_locks[session_id] = lock
         return lock
 
-    async def _start_run_locked(
+    def _prepare_run_locked(
         self, req: Any, client_id: str,
         client_identity: Optional[Dict[str, Any]], session_id: str,
         before_start: Optional[Callable[[str, str], None]],
-    ) -> Dict[str, Any]:
+    ) -> tuple[Dict[str, Any], Any, Dict[str, Any]]:
         run_id = str(uuid.uuid4())
         query = req.query if req.query is not None else (req.messages or "")
         context = self._prepared_context(req, client_id, client_identity)
@@ -23,12 +25,11 @@ class AgentRunAcceptanceMixin:
         runtime = self.create_runtime(session_id)
         record = self._record(run_id, session_id, runtime, runtime.get_state(), client_id=client_id)
         self._run_acceptance_hook(before_start, run_id, session_id, record)
+        runtime.get_state().status = RuntimeStatus.RUNNING
         self.runs[run_id] = record
         self.session_latest[session_id] = run_id
         self._bind_runtime_persistence(runtime)
-        if req.background:
-            return self._start_background(record, query, req.start_agent, context)
-        return await self._execute_foreground(record, query, req.start_agent, context)
+        return record, query, context
 
     def _run_acceptance_hook(
         self, hook: Optional[Callable[[str, str], None]], run_id: str,
