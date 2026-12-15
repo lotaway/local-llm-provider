@@ -68,6 +68,7 @@ class AgentRunManager(AgentRunAcceptanceMixin, AgentRunStoreMixin, AgentRunConve
         self.session_start_locks: Dict[str, asyncio.Lock] = {}
         self.client_registry: Dict[str, Dict[str, Any]] = {}
         self._shared_context_storage = None
+        self.session_context_service = None
         self.store_path = os.getenv("AGENT_RUN_STORE_PATH", "").strip()
         self.store_enabled = os.getenv("AGENT_RUN_STORE_ENABLED", "").lower() in {"1","true","yes"} or bool(self.store_path)
         if self.store_enabled:
@@ -77,7 +78,10 @@ class AgentRunManager(AgentRunAcceptanceMixin, AgentRunStoreMixin, AgentRunConve
         model = self._load_model()
         rag = self._load_rag(model)
         storage = self._context_storage()
-        runtime = RuntimeFactory.create_with_all_agents(model, rag_instance=rag, session_id=session_id, context_storage=storage)
+        runtime = RuntimeFactory.create_with_all_agents(
+            model, rag_instance=rag, session_id=session_id, context_storage=storage,
+            session_context_service=self.session_context_service,
+        )
         return runtime
 
     def _bind_runtime_persistence(self, runtime: AgentRuntime) -> None:
