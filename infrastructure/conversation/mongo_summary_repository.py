@@ -5,6 +5,7 @@ from pymongo import ReturnDocument
 from pymongo.errors import DuplicateKeyError
 
 from domain.conversation.summary import SessionSummary, SummaryAssertion
+from domain.conversation.summary_errors import SessionSummaryConflict
 
 
 class MongoSessionSummaryRepository:
@@ -44,8 +45,10 @@ class MongoSessionSummaryRepository:
             existing = self.get_by_idempotency(
                 summary.session_id, summary.owner_id, summary.idempotency_key
             )
-            if existing is not None:
+            if existing is not None and self._same_idempotent_payload(existing, summary):
                 return existing
+            if existing is not None:
+                raise SessionSummaryConflict("Summary idempotency payload mismatch")
             raise
         return summary
 
@@ -125,6 +128,14 @@ class MongoSessionSummaryRepository:
         return self._summaries.find_one({
             "summary_id": summary_id, "session_id": session_id, "owner_id": owner_id,
         }) is not None
+
+    @staticmethod
+    def _same_idempotent_payload(existing, requested):
+        fields = (
+            "coverage_start_sequence", "coverage_end_sequence",
+            "source_message_ids", "model_id", "prompt_version",
+        )
+        return all(getattr(existing, field) == getattr(requested, field) for field in fields)
 
     @staticmethod
     def _to_document(summary: SessionSummary) -> dict[str, Any]:
