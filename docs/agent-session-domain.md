@@ -490,3 +490,14 @@ Rules:
 7. A ContextSnapshot must be reconstructable from source references while the underlying records remain within retention.
 8. Summary and Memory extraction may derive from Conversation but cannot replace its authoritative records.
 
+## 13. Conversation Repository Implementation Contract
+
+- MongoDB is the source of truth for immutable Conversation Message records; RuntimeState snapshots remain separate.
+- Message uniqueness is enforced by `(session_id, sequence)` and `(session_id, idempotency_key)`; reads are always scoped by both `session_id` and authenticated `owner_id`.
+- A per-session counter document allocates sequence values with atomic `find_one_and_update($inc)`. Counter initialization handles concurrent upserts. Failed inserts may leave sequence gaps; ordering is strictly by sequence, not timestamp, and sequence values are never reused.
+- Idempotent retries return the original committed message when the payload matches. Reusing an idempotency key with a different payload is rejected. A collision with another owner does not reveal the existing message.
+- Repository reads include committed messages only. Visibility filtering is explicit; ordinary history defaults to user-visible messages. Internal and audit records remain excluded unless explicitly requested by an authorized caller.
+- Pagination uses exclusive sequence cursors: `after_sequence` means greater than the supplied sequence and `before_sequence` means less than the supplied sequence. Results are ascending by sequence. The page cursor is the last returned sequence.
+- Recent-message reads select the highest sequence values first and return the selected messages in ascending order.
+- The application service depends only on the domain repository port. MongoDB collections, indexes, and counter mechanics remain in the infrastructure adapter; AgentRuntime is not imported by the repository or service.
+- The MongoDB client is created lazily through the application container and closed during container shutdown.
