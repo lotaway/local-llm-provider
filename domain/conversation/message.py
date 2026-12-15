@@ -36,6 +36,7 @@ class ConversationMessageStatus(str, Enum):
 class ConversationMessage:
     message_id: str
     session_id: str
+    owner_id: str
     sequence: int
     role: ConversationMessageRole
     content: str
@@ -57,7 +58,7 @@ class ConversationMessage:
         object.__setattr__(self, "created_at", self.created_at.astimezone(timezone.utc))
 
     def _validate_identifiers(self) -> None:
-        values = (self.message_id, self.session_id, self.idempotency_key)
+        values = (self.message_id, self.session_id, self.owner_id, self.idempotency_key)
         if any(not isinstance(value, str) or not value.strip() or value != value.strip() for value in values):
             raise ValueError("message identifiers must be trimmed non-empty strings")
         if self.run_id is not None and (
