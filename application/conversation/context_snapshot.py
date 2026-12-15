@@ -1,4 +1,4 @@
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from datetime import datetime
 from types import MappingProxyType
 from typing import Any, Mapping
@@ -28,7 +28,6 @@ class ContextSnapshot:
             self, "conversation_history",
             tuple(MappingProxyType(dict(message)) for message in self.conversation_history),
         )
-        object.__setattr__(self, "source_token_counts", MappingProxyType(dict(self.source_token_counts)))
         object.__setattr__(self, "token_breakdown", MappingProxyType(dict(self.token_breakdown or {})))
 
     def to_runtime_context(self) -> dict[str, Any]:
@@ -54,7 +53,6 @@ class ContextSnapshot:
             "memory_ids": list(self.memory_ids),
             "truncation_reason": self.truncation_reason,
             "assembly_duration_ms": self.assembly_duration_ms,
-            "source_token_counts": dict(self.source_token_counts),
             "assembly_duration_ms": self.assembly_duration_ms,
             "token_breakdown": dict(self.token_breakdown),
             "consistency_strategy": self.consistency_strategy,
