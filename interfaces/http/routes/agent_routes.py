@@ -138,9 +138,12 @@ class AgentRunManager(AgentRunAcceptanceMixin, AgentRunStoreMixin, ClientRegistr
         session_id = self._resolve_session_id(req.session_id, client_id)
         async with self._session_start_lock_for(session_id):
             self._resolve_session_id(session_id, client_id)
-            return await self._start_run_locked(
+            record, query, context = self._prepare_run_locked(
                 req, client_id, client_identity, session_id, before_start
             )
+        if req.background:
+            return self._start_background(record, query, req.start_agent, context)
+        return await self._execute_foreground(record, query, req.start_agent, context)
 
     def _resolve_session_id(self, session_id: Optional[str], client_id: str) -> str:
         if session_id is not None and not str(session_id).strip():
