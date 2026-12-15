@@ -61,7 +61,8 @@ class AgentRunAcceptanceMixin:
         self.session_latest[session_id] = run_id
         try:
             self._bind_runtime_persistence(runtime)
-            self._save_store()
+            if self.store_enabled and not self._save_store():
+                raise HTTPException(status_code=503, detail="Run acceptance persistence is unavailable")
             self._run_acceptance_hook(before_start, run_id, session_id)
         except Exception:
             self._rollback_run_acceptance(run_id, session_id, previous_run_id, record)
