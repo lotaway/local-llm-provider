@@ -91,7 +91,7 @@ class MongoConversationMessageRepository(ConversationMessageRepository):
         )
 
     def latest_sequence(self, session_id: str, owner_id: str) -> int:
-        query = self._build_query(session_id, owner_id, None, None, "user")
+        query = self._build_query(session_id, owner_id, None, None, None)
         record = self._messages.find_one(
             query, projection={"sequence": 1}, sort=[("sequence", -1)]
         )
