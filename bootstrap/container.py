@@ -214,6 +214,25 @@ class Container:
             lambda c: ConversationSessionService(c.conversation_session_repository()),
         )
 
+    def conversation_summary_repository(self):
+        from domain.conversation.summary_ports import SessionSummaryRepository
+        from infrastructure.conversation.mongo_summary_repository import (
+            MongoSessionSummaryRepository,
+        )
+        return self._get_or_create(
+            SessionSummaryRepository,
+            lambda c: MongoSessionSummaryRepository(
+                c.mongo_client()[c.settings.rag.mongo_db_name]
+            ),
+        )
+
+    def conversation_summary_service(self):
+        from application.conversation.summary_service import SessionSummaryService
+        return self._get_or_create(
+            SessionSummaryService,
+            lambda c: SessionSummaryService(c.conversation_summary_repository()),
+        )
+
     def runtime_clock(self):
         from domain.runtime.ports import RuntimeClock
         from infrastructure.runtime.monotonic_clock import MonotonicRuntimeClock
