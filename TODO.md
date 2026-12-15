@@ -115,7 +115,7 @@
   - MCP registry、连接、transport、client/process 等运行时对象不得跨 Run 序列化复用。
   - Skill 列表、MCP 工具描述、客户端能力声明等应从当前配置和已认证客户端注册状态重新构建，并重新校验权限。
   - planning_hints 等可复用信息必须定义来源、版本和失效规则，不能将上一次 Run 的临时规划结果无条件带入下一次 Run。
-- [ ] **AGCTX-024** 为 Session Context 引入版本与快照一致性
+- [x] **AGCTX-024** 为 Session Context 引入版本与快照一致性 (`tests/test_session_context_assembly.py`, `tests/test_runtime_initialization.py`)
   - 每个 ContextSnapshot 绑定生成时的 Conversation sequence/version。
   - 若组装期间 Session 内容发生变化，按明确策略重试或继续使用已固定快照，禁止混合不同时间点的消息窗口。
   - 记录上下文装配耗时、输入 token 数、各来源 token 占比和裁剪情况。
