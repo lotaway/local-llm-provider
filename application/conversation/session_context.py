@@ -182,9 +182,12 @@ class ConversationSessionContextService:
         partial = self._truncate_history_item(item, budget - used)
         if partial is None:
             return used, True, False
+        partial_cost = self._tokens.count_messages([partial])
+        if used + partial_cost > budget:
+            return used, True, False
         selected.append(partial)
         sources.append(message.message_id)
-        return used + self._tokens.count_messages([partial]), False, True
+        return used + partial_cost, False, True
 
     def _truncate_history_item(self, message, budget):
         truncator = getattr(self._tokens, "truncate_message", None)
