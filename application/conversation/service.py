@@ -19,18 +19,22 @@ class ConversationMessageService:
         before_sequence: int | None = None,
         limit: int = 50,
         visibility: str = "user",
+        direction: str = "asc",
+        run_id: str | None = None,
     ) -> ConversationMessagePage:
         self._validate_query(
-            session_id, owner_id, after_sequence, before_sequence, limit, visibility
+            session_id, owner_id, after_sequence, before_sequence,
+            limit, visibility, direction, run_id,
         )
         return self._repository.list_messages(
-            session_id, owner_id, after_sequence, before_sequence, limit, visibility
+            session_id, owner_id, after_sequence, before_sequence,
+            limit, visibility, direction, run_id,
         )
 
     def recent_messages(
         self, session_id: str, owner_id: str, limit: int = 20
     ) -> tuple[ConversationMessage, ...]:
-        self._validate_query(session_id, owner_id, None, None, limit, "user")
+        self._validate_query(session_id, owner_id, None, None, limit, "user", "asc", None)
         return self._repository.recent_messages(session_id, owner_id, limit, "user")
 
     def messages_in_range(
@@ -43,8 +47,8 @@ class ConversationMessageService:
         ):
             raise ValueError("sequence range must be positive and ordered")
         return self.list_messages(
-            session_id, owner_id, after_sequence=start - 1, before_sequence=end + 1,
-            limit=limit,
+            session_id, owner_id, after_sequence=start - 1,
+            before_sequence=end + 1, limit=limit,
         )
 
     @classmethod
@@ -56,10 +60,14 @@ class ConversationMessageService:
         before_sequence: int | None,
         limit: int,
         visibility: str,
+        direction: str,
+        run_id: str | None,
     ) -> None:
         cls._validate_identity(session_id, owner_id)
         cls._validate_cursors(after_sequence, before_sequence)
         cls._validate_visibility(visibility)
+        cls._validate_direction(direction)
+        cls._validate_run_id(run_id)
         cls._validate_limit(limit)
 
     @staticmethod
@@ -87,6 +95,18 @@ class ConversationMessageService:
     def _validate_visibility(visibility: str) -> None:
         if not isinstance(visibility, str) or visibility not in {"user", "internal", "audit"}:
             raise ValueError("visibility is invalid")
+
+    @staticmethod
+    def _validate_direction(direction: str) -> None:
+        if direction not in {"asc", "desc"}:
+            raise ValueError("direction must be asc or desc")
+
+    @staticmethod
+    def _validate_run_id(run_id: str | None) -> None:
+        if run_id is not None and (
+            not isinstance(run_id, str) or not run_id.strip() or run_id != run_id.strip()
+        ):
+            raise ValueError("run_id must be omitted or a trimmed non-empty string")
 
     @staticmethod
     def _validate_limit(limit: int) -> None:
