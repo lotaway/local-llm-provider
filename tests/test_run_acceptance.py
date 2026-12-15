@@ -55,6 +55,24 @@ def test_same_session_acceptance_is_serialized():
     assert len(manager.runs) == 1
 
 
+
+def test_runtime_creation_failure_does_not_call_acceptance_hook():
+    manager = build_manager()
+    manager.create_runtime = lambda session_id: (_ for _ in ()).throw(RuntimeError("runtime failed"))
+    accepted = []
+
+    with pytest.raises(RuntimeError):
+        asyncio.run(
+            manager.start_run(
+                RunRequest(query="hello", session_id="session-1"),
+                before_start=lambda run_id, session_id: accepted.append(run_id),
+            )
+        )
+
+    assert accepted == []
+    assert manager.runs == {}
+
+
 def test_acceptance_failure_does_not_register_run():
     manager = build_manager()
 
