@@ -56,9 +56,13 @@ def test_same_session_acceptance_is_serialized():
 
 
 
+def fail_runtime(session_id):
+    raise RuntimeError("runtime failed")
+
+
 def test_runtime_creation_failure_does_not_call_acceptance_hook():
     manager = build_manager()
-    manager.create_runtime = lambda session_id: (_ for _ in ()).throw(RuntimeError("runtime failed"))
+    manager.create_runtime = fail_runtime
     accepted = []
 
     with pytest.raises(RuntimeError):
