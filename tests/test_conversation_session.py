@@ -45,6 +45,15 @@ def build_service():
     return ConversationSessionService(repository), repository
 
 
+
+def test_create_with_stable_id_returns_existing_session():
+    service, _ = build_service()
+
+    first = service.create("client-a", "client", "stable-session")
+    retry = service.create("client-a", "client", "stable-session")
+
+    assert retry == first
+
 def test_create_assigns_server_identity_and_active_status():
     service, _ = build_service()
 
