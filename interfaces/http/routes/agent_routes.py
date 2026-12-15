@@ -345,16 +345,8 @@ class AgentRunManager(AgentRunAcceptanceMixin, AgentRunStoreMixin, AgentRunConve
 
     def _cleanup_runtime_mcp(self, record: Dict[str, Any]) -> None:
         runtime = record.get("runtime")
-        if runtime is None:
-            return
-        try:
-            from utils.mcp_loader import stop_all
-            context = getattr(getattr(runtime, "state", None), "context", {})
-            registry = context.get("mcp_registry")
-            if registry is not None:
-                stop_all(registry)
-        except Exception:
-            logger.exception("Failed to cleanup MCP registry for run")
+        if runtime is not None:
+            runtime.close()
 
     def _cleanup_runtime_mcp_if_terminal(self, record: Dict[str, Any]) -> None:
         status = self._record_status(record)
