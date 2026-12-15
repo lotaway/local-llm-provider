@@ -1,9 +1,12 @@
 from datetime import datetime, timezone
 import json
+import logging
 import time
 from typing import Any, Protocol
 
 from application.conversation.context_snapshot import ContextSnapshot
+
+logger = logging.getLogger(__name__)
 
 
 class TokenCounter(Protocol):
@@ -23,9 +26,10 @@ class SessionContextService(Protocol):
 
 
 class ConversationSessionContextService:
-    def __init__(self, message_service: Any, token_counter: TokenCounter):
+    def __init__(self, message_service: Any, token_counter: TokenCounter, summary_service: Any = None):
         self._messages = message_service
         self._tokens = token_counter
+        self._summaries = summary_service
 
     def assemble(
         self, session_id: str, run_id: str, owner_id: str,
@@ -41,26 +45,49 @@ class ConversationSessionContextService:
     ) -> ContextSnapshot:
         started_at = time.perf_counter()
         context_window, input_tokens, budget = self._input_budget(current_input, policy)
-        history_limit = self._history_limit(policy)
         version = self._messages.latest_sequence(session_id, owner_id)
-        messages, has_more = self._read_history(session_id, owner_id, version, history_limit)
+        summary, summary_tokens, omitted_reason, budget = self._resolve_summary(
+            session_id, owner_id, version, budget
+        )
+        history_limit = self._history_limit(policy)
+        summary_end = summary.coverage_end_sequence if summary else 0
+        messages, has_more = self._read_history(
+            session_id, owner_id, version, summary_end, history_limit
+        )
         current_source = self._current_source_for_run(session_id, owner_id, version, run_id)
         history, sources, used, truncated = self._select_history(
             messages, run_id, budget, history_limit
         )
-        reason = self._truncation_reason(
-            messages, run_id, history_limit, truncated, has_more
-        )
+        reason = self._truncation_reason(messages, run_id, history_limit, truncated, has_more)
         return self._create_snapshot(
             session_id, run_id, version, policy, context_window, input_tokens,
-            history, sources, used, reason, started_at, current_source, history_limit,
+            history, sources, used, reason, started_at, current_source,
+            history_limit, summary, summary_tokens, omitted_reason,
         )
 
-    def _read_history(self, session_id: str, owner_id: str, version: int, limit: int):
+    def _resolve_summary(self, session_id, owner_id, version, budget):
+        summary, failure = self._load_summary(session_id, owner_id, version)
+        if summary is None:
+            return None, 0, failure, budget
+        tokens = self._tokens.count_messages([{"role": "assistant", "content": summary.summary_text}])
+        if tokens > budget:
+            return None, 0, "summary_exceeds_budget", budget
+        return summary, tokens, None, budget - tokens
+
+    def _load_summary(self, session_id, owner_id, version):
+        if self._summaries is None:
+            return None, None
+        try:
+            return self._summaries.get_active(session_id, owner_id, version), None
+        except Exception:
+            logger.exception("Session Summary lookup failed", extra={"session_id": session_id})
+            return None, "summary_unavailable"
+
+    def _read_history(self, session_id, owner_id, version, summary_end, limit):
         if limit == 0:
             return (), False
         page = self._messages.list_messages(
-            session_id, owner_id, None, version + 1, 100, "user", "desc", None
+            session_id, owner_id, summary_end, version + 1, 100, "user", "desc", None
         )
         return tuple(reversed(page.messages)), page.has_more
 
@@ -79,10 +106,10 @@ class ConversationSessionContextService:
 
     def _create_snapshot(
         self, session_id, run_id, version, policy, context_window,
-        input_tokens, history, sources, used, reason, started_at, current_source, history_limit,
+        input_tokens, history, sources, used, reason, started_at, current_source,
+        history_limit, summary, summary_tokens, omitted_reason,
     ) -> ContextSnapshot:
-        if current_source:
-            sources.append(current_source)
+        source_ids = self._source_ids(summary, sources, current_source)
         return ContextSnapshot(
             session_id=session_id, run_id=run_id,
             conversation_version=version,
@@ -91,20 +118,28 @@ class ConversationSessionContextService:
             context_window_tokens=context_window,
             input_tokens=input_tokens, history_tokens=used,
             conversation_history=tuple(history),
-            source_message_ids=tuple(sources),
+            source_message_ids=source_ids,
+            summary_id=summary.summary_id if summary else None,
+            session_summary=summary.summary_text if summary else None,
+            summary_omitted_reason=omitted_reason,
             truncation_reason=reason,
-            **self._snapshot_metrics(started_at, input_tokens, used),
+            **self._snapshot_metrics(started_at, input_tokens, used, summary_tokens),
             context_policy={"mode": policy.get("mode", "continue"), "history_limit": history_limit},
         )
 
     @staticmethod
-    def _snapshot_metrics(started_at: float, input_tokens: int, history_tokens: int) -> dict[str, Any]:
+    def _source_ids(summary, history_sources, current_source):
+        summary_sources = summary.source_message_ids if summary else ()
+        return tuple(dict.fromkeys((*summary_sources, *history_sources, *([current_source] if current_source else []))))
+
+    @staticmethod
+    def _snapshot_metrics(started_at, input_tokens, history_tokens, summary_tokens):
         return {
             "assembly_duration_ms": max(0.0, (time.perf_counter() - started_at) * 1000),
             "token_breakdown": {
                 "input": input_tokens,
                 "history": history_tokens,
-                "summary": 0,
+                "summary": summary_tokens,
                 "memory": 0,
             },
             "consistency_strategy": "fixed_read",
@@ -157,15 +192,6 @@ class ConversationSessionContextService:
             for item in messages
         )
         return "history_window" if has_more or available > history_limit else None
-
-    @staticmethod
-    def _current_source(messages, run_id: str) -> str | None:
-        current = next(
-            (message for message in reversed(messages)
-             if message.run_id == run_id and message.role.value == "user"),
-            None,
-        )
-        return current.message_id if current is not None else None
 
     @staticmethod
     def _history_item(message) -> dict[str, str]:
