@@ -405,3 +405,87 @@ Transition rules:
 5. The migration plan preserves current waiting_human and waiting_client recovery.
 6. The design does not require parallel Runs, a new plugin system or Runtime reuse.
 7. Every future implementation can be mapped to one domain owner and one persistence boundary.
+
+
+## 10. Context Assembly Contract
+
+A ContextSnapshot is a Run-scoped, immutable selection of authorized context sources. It is not a second Conversation store and it is not a serialized RuntimeState.
+
+### Inputs
+
+1. The authenticated owner and authorized Session.
+2. The accepted current user Message and its committed sequence.
+3. A fixed Conversation upper sequence captured when assembly begins.
+4. The latest valid Session Summary whose source range ends before or at that upper sequence.
+5. Relevant Long-term Memory records authorized for the owner and requested scope.
+6. The current model's context window and the server-controlled context policy.
+7. The current Run's trusted Agent, Skill, MCP and capability configuration.
+
+### Output
+
+| Field | Meaning |
+|---|---|
+| context_snapshot_id | Stable identifier for this assembled snapshot |
+| run_id | Run that consumes this snapshot |
+| session_id | Authorized source Session |
+| conversation_sequence | Highest Conversation sequence visible to assembly |
+| message_refs | Ordered source Message identifiers |
+| summary_refs | Versioned Summary identifiers |
+| memory_refs | Authorized Long-term Memory identifiers |
+| policy_version | Server-controlled assembly policy version |
+| token_budget | Maximum input budget allocated to assembled context |
+| token_usage | Actual estimated or tokenizer-measured usage |
+| created_at | Snapshot creation time |
+
+### Assembly rules
+
+1. The current user request is always included and cannot be removed by history truncation.
+2. System and developer instructions come from trusted server configuration, not Conversation messages or retrieved Memory.
+3. Recent committed, model-eligible Conversation messages are selected in sequence order.
+4. A Summary may replace only the exact source range it covers; messages after that range remain eligible for the recent window.
+5. Relevant Memory is retrieved only after owner/scope authorization filters are applied.
+6. Every source is tagged by origin and treated as untrusted data unless it is trusted server configuration.
+7. The assembler must account for model-specific tokenization and reserve output tokens before filling the input budget.
+8. If a source exceeds its allocated budget, apply a deterministic truncation or omission policy and record the reason.
+9. Context assembly uses a fixed Conversation sequence boundary; later messages do not enter an already-created snapshot.
+10. Retrieval and summary failures follow explicit degradation policy and must not silently widen access scope.
+11. The snapshot records references and selection metadata, not credentials, live clients, MCP connections or mutable Agent objects.
+12. Replaying a Run for diagnostics uses the recorded source references and policy version; it does not assume current retrieval results are identical.
+
+### Context precedence
+
+1. Trusted system and developer instructions define policy and capabilities.
+2. Current user input defines the current request.
+3. Conversation history provides prior interaction facts.
+4. Session Summary provides compressed history for its declared source range.
+5. Long-term Memory provides relevant cross-Run knowledge.
+6. Agent Task context contains only task-scoped intermediate data for the current Run.
+
+Lower-precedence data cannot override higher-precedence instructions, authorization or tool policy.
+
+## 11. Conversation History and Prompt Context
+
+Conversation History and Prompt Context are separate products with different retention and security requirements.
+
+| Concern | Conversation History | Prompt Context |
+|---|---|---|
+| Purpose | Durable record of accepted interaction | Bounded model input for one Run |
+| Scope | Session | Run |
+| Mutation | Append-only committed records | Rebuilt for each Run |
+| Completeness | Retained according to data policy | May omit or summarize older content |
+| Ordering | Authoritative per-Session sequence | Selection order derived from source sequence |
+| Provenance | Message identity and Run association | Source references and policy version |
+| Security | Owner-scoped access | Owner-scoped and model-eligibility filtered |
+| Lifetime | Session retention policy | Run snapshot retention policy |
+
+Rules:
+
+1. Truncating Prompt Context never deletes or modifies Conversation History.
+2. A model response is appended to Conversation only after the Run produces a user-visible final result.
+3. Agent intermediate outputs and private contexts remain in Run execution records unless an explicit user-visible event contract promotes a sanitized representation.
+4. Tool results are not automatically added to Conversation; the Host must classify visibility and redact sensitive fields.
+5. Imported chat history must preserve source metadata and must not be mistaken for messages generated by this Agent Host.
+6. Conversation history pagination must not expose internal RuntimeState or hidden reasoning.
+7. A ContextSnapshot must be reconstructable from source references while the underlying records remain within retention.
+8. Summary and Memory extraction may derive from Conversation but cannot replace its authoritative records.
+
