@@ -271,9 +271,9 @@ A waiting_human or waiting_client Run remains non-terminal and retains its Pendi
 
 
 
-## 6. State Machine Contract
+## 7. State Machine Contract
 
-### 6.1 Session states
+### 7.1 Session states
 
 | State | Accept new Run | Read history | Allowed transition |
 |---|---:|---:|---|
@@ -289,7 +289,7 @@ Session transition rules:
 4. Deletion is a coordinated operation; the deleted marker remains sufficient to prevent accidental identifier reuse.
 5. No transition is triggered merely because a Run completes or fails.
 
-### 6.2 Run states
+### 7.2 Run states
 
 The current RuntimeStatus enum contains running, completed, failed, waiting_human, waiting_client and max_iterations. The current Host cancellation path records cancellation as failed, and a server restart converts a persisted running Run to failed while preserving waiting_human and waiting_client for rehydration.
 
@@ -337,7 +337,7 @@ Transition rules:
 7. The current v1 API continues to report cancellation as failed until a versioned or backward-compatible cancelled status is implemented.
 8. max_iterations remains a terminal outcome distinct from a successful completion; clients must not interpret it as completed.
 
-### 6.3 Session concurrency invariant
+### 7.3 Session concurrency invariant
 
 1. The first implementation continues to allow at most one active Run per Session.
 2. Active means queued, running, waiting_human or waiting_client.
@@ -346,7 +346,7 @@ Transition rules:
 5. A terminal Run does not prevent a later Run from being created in the same active Session.
 6. Separate Sessions may execute independently, subject to global identity and resource quotas.
 
-## 7. Migration Plan
+## 8. Migration Plan
 
 ### Phase 0: Domain contract
 
@@ -383,7 +383,7 @@ Transition rules:
 3. Preserve pending decision/client execution recovery and idempotency during migration.
 4. Add multi-instance locking only when deployment uses multiple workers or instances.
 
-## 8. System Constraints and Invariants
+## 9. System Constraints and Invariants
 
 1. Session continuity is implemented through durable Conversation and ContextSnapshot, never by reusing AgentRuntime or mutable RuntimeState.
 2. Every persistence query is scoped by authenticated owner and authorized Session.
@@ -396,7 +396,7 @@ Transition rules:
 9. Search/vector/graph indexes are derived data and can be rebuilt from authoritative records.
 10. Deletion, retention, audit and backup policies apply to authoritative data and all derived copies.
 
-## 9. Acceptance Criteria
+## 10. Acceptance Criteria
 
 1. The terms Session, Conversation, Run, Agent Task and Long-term Memory have one consistent meaning across API, Runtime, persistence and tests.
 2. Each entity has a documented owner, identity, lifecycle and responsibility.
@@ -407,7 +407,7 @@ Transition rules:
 7. Every future implementation can be mapped to one domain owner and one persistence boundary.
 
 
-## 10. Context Assembly Contract
+## 11. Context Assembly Contract
 
 A ContextSnapshot is a Run-scoped, immutable selection of authorized context sources. It is not a second Conversation store and it is not a serialized RuntimeState.
 
@@ -463,7 +463,7 @@ A ContextSnapshot is a Run-scoped, immutable selection of authorized context sou
 
 Lower-precedence data cannot override higher-precedence instructions, authorization or tool policy.
 
-## 11. Conversation History and Prompt Context
+## 12. Conversation History and Prompt Context
 
 Conversation History and Prompt Context are separate products with different retention and security requirements.
 
