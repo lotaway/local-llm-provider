@@ -74,7 +74,7 @@
   - 返回用户可见的对话记录，不默认暴露 RuntimeState、private_contexts、模型思维过程、MCP registry、内部工具参数或凭证。
   - 明确工具调用和 Agent 执行事件的客户端展示协议；内部事件仅在授权调试接口中可见。
   - 对跨 Session 查询、伪造 session_id、越权 run_id 访问进行授权校验。
-- [ ] **AGCTX-014** 将新 Run 的输入与 Conversation 写入流程打通
+- [x] **AGCTX-014** 将新 Run 的输入与 Conversation 写入流程打通（测试：`tests/test_session_lifecycle_api.py`）
   - 在创建 Run 时校验 Session 归属和状态。
   - 用户消息仅在 Run 被正式接受后写入；请求校验失败或 Session active-run 冲突时，不得产生孤立消息。
   - 为请求引入稳定的 idempotency_key 或等价机制，避免客户端重试造成重复用户消息和重复 Run。
