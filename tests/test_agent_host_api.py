@@ -69,7 +69,7 @@ def _stub_session_service(monkeypatch):
         def create(self, owner_id, owner_type):
             return SimpleNamespace(session_id="generated-session")
 
-    monkeypatch.setattr(agent_routes, "_session_service", lambda: StubService())
+    monkeypatch.setattr(agent_routes.session_router, "_session_service", lambda: StubService())
 
 
 def _client(monkeypatch, runtime_factory):
