@@ -239,6 +239,24 @@ class AgentRunManager(AgentRunAcceptanceMixin, AgentRunStoreMixin, AgentRunConve
             self._save_store()
         return self._response(record)
 
+    def get_context_metadata(self, run_id: str, client_id: str = "") -> Dict[str, Any]:
+        record = self.runs.get(run_id)
+        if not record:
+            raise HTTPException(status_code=404, detail="Run not found")
+        self._assert_owner(record, client_id)
+        context = self._run_context(record)
+        metadata = context.get("context_snapshot")
+        return {"run_id": run_id, "context_snapshot": dict(metadata) if isinstance(metadata, dict) else {}}
+
+    @staticmethod
+    def _run_context(record: Dict[str, Any]) -> Dict[str, Any]:
+        runtime = record.get("runtime")
+        if runtime is not None:
+            return runtime.get_state().context
+        state = record.get("runtime_state") or {}
+        context = state.get("context") or {}
+        return context if isinstance(context, dict) else {}
+
     def get_session_status(self, session_id: str, client_id: str = "") -> Dict[str, Any]:
         run_id = self.session_latest.get(session_id)
         if not run_id:
@@ -462,6 +480,11 @@ async def create_run(
     if identity:
         return await create_run_with_conversation(req, identity, idempotency_key, manager)
     return await manager.start_run(req, client_identity=identity)
+
+
+@router.get("/runs/{run_id}/context")
+async def get_run_context(run_id: str, request: Request):
+    return get_manager().get_context_metadata(run_id, client_id=_client_id(request))
 
 
 @router.get("/runs/{run_id}")
