@@ -14,6 +14,7 @@ from clients.agents.runtime_factory import RuntimeFactory
 from clients.agents.runtime_state import RuntimeStatus
 from interfaces.http.routes.agent_client_registry import ClientRegistrationRequest, ClientRegistryMixin
 from interfaces.http.routes.agent_run_store import AgentRunStoreMixin
+from interfaces.http.routes.agent_run_conversation import AgentRunConversationMixin
 from interfaces.http.routes.agent_run_acceptance import AgentRunAcceptanceMixin
 from interfaces.http.routes.session_routes import router as session_router
 from interfaces.http.routes.run_conversation import create_run_with_conversation
@@ -58,7 +59,7 @@ class ClientExecutionResultRequest(BaseModel):
     error: str = ""
 
 
-class AgentRunManager(AgentRunAcceptanceMixin, AgentRunStoreMixin, ClientRegistryMixin):
+class AgentRunManager(AgentRunAcceptanceMixin, AgentRunStoreMixin, AgentRunConversationMixin, ClientRegistryMixin):
     def __init__(self) -> None:
         self.runs: Dict[str, Dict[str, Any]] = {}
         self.session_latest: Dict[str, str] = {}
@@ -180,6 +181,7 @@ class AgentRunManager(AgentRunAcceptanceMixin, AgentRunStoreMixin, ClientRegistr
             record["state"] = state
         finally:
             self._cleanup_runtime_mcp_if_terminal(record)
+            self._persist_final_message(record)
             self._save_store()
 
     def _record(self, run_id: str, session_id: str, runtime: AgentRuntime, state, client_id: str = "") -> Dict[str, Any]:
@@ -214,6 +216,8 @@ class AgentRunManager(AgentRunAcceptanceMixin, AgentRunStoreMixin, ClientRegistr
         if not record:
             raise HTTPException(status_code=404, detail="Run not found")
         self._assert_owner(record, client_id)
+        self._persist_final_message(record)
+        self._save_store()
         return self._response(record)
 
     def get_session_status(self, session_id: str, client_id: str = "") -> Dict[str, Any]:
@@ -301,6 +305,7 @@ class AgentRunManager(AgentRunAcceptanceMixin, AgentRunStoreMixin, ClientRegistr
 
     def _save_updated_record(self, record: Dict[str, Any]) -> Dict[str, Any]:
         self._cleanup_runtime_mcp_if_terminal(record)
+        self._persist_final_message(record)
         self._save_store()
         return self._response(record)
 
