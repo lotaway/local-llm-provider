@@ -14,6 +14,10 @@ class ConversationMessagePage:
 
 class ConversationMessageRepository(ABC):
     @abstractmethod
+    def latest_sequence(self, session_id: str, owner_id: str) -> int:
+        ...
+
+    @abstractmethod
     def append(self, draft: ConversationMessageDraft) -> ConversationMessage:
         ...
 
