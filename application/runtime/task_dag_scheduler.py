@@ -117,7 +117,6 @@ class TaskDAGScheduler:
             try:
                 outcomes = await self._execute_batch(active, handler, semaphore)
             except asyncio.CancelledError:
-                self._cancel_active(states, active)
                 raise
             states.update(outcomes)
         return TaskDAGExecution(AgentTaskDAG(dag.run_id, tuple(states.values())))
@@ -289,8 +288,8 @@ class TaskDAGScheduler:
 
     @staticmethod
     def _can_retry(task):
-        if task.side_effect_state in {"committed", "uncertain"} and task.input.get("effect") == "non_idempotent_write":
-            return False
+        if task.side_effect_state in {"committed", "uncertain"} and task.input.get("effect") in {"idempotent_write", "non_idempotent_write"}:
+            return task.input.get("effect") == "idempotent_write" and bool(task.input.get("idempotency_key"))
         return task.retry_count < task.retry_policy.max_attempts
 
     @staticmethod
@@ -336,7 +335,7 @@ class TaskDAGScheduler:
         if inspect.isawaitable(result):
             await result
 
-    async def cancel_run(self, run_id):
+    async def cancel_run(self, run_id, dag=None):
         task = self._run_tasks.get(run_id)
         if task and task is not asyncio.current_task():
             task.cancel()
@@ -344,14 +343,25 @@ class TaskDAGScheduler:
                 await task
             except asyncio.CancelledError:
                 return
+        if dag is not None:
+            return await self.cancel_dag(dag)
         await self._pending_registry.cancel_run(run_id)
+
+    async def cancel_dag(self, dag):
+        states = dict(dag.task_map)
+        self._cancel_states(states)
+        await self._pending_registry.cancel_run(dag.run_id)
+        await self._persist_cancelled(dag.run_id, states)
+        return TaskDAGExecution(AgentTaskDAG(dag.run_id, tuple(states.values())))
 
     def set_state_persister(self, persister):
         self._state_persister = persister
 
     @staticmethod
     def _uncertain_side_effect(task):
-        return "uncertain" if task.input.get("effect") in {"idempotent_write", "non_idempotent_write"} else task.side_effect_state
+        if task.input.get("effect") not in {"idempotent_write", "non_idempotent_write"}:
+            return task.side_effect_state
+        return "uncertain" if task.status == AgentTaskStatus.RUNNING else "not_started"
 
     @staticmethod
     def _outcome_side_effect(task, status):
