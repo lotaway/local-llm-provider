@@ -232,8 +232,6 @@ def test_credential_store_requires_encryption_key_for_persistence(monkeypatch, a
 
 
 def test_credential_store_migrates_legacy_plaintext_file_when_key_is_configured(auth_files):
-    from cryptography.fernet import Fernet
-
     path = auth_files / "credentials.json"
     path.write_text(json.dumps({
         "providers": {"github": {"access_token": "legacy-token"}},
