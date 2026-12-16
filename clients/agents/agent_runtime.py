@@ -1,5 +1,6 @@
 import logging
 import asyncio
+import math
 import os
 import time
 import uuid
@@ -341,9 +342,12 @@ class AgentRuntime:
         data = result.data if isinstance(result.data, dict) else {}
         pending_id = str(uuid.uuid4())
         try:
-            ttl = max(1.0, float(os.getenv("CLIENT_EXECUTION_PENDING_TTL_SECONDS", "900")))
+            ttl = float(os.getenv("CLIENT_EXECUTION_PENDING_TTL_SECONDS", "900"))
+            if not math.isfinite(ttl) or ttl <= 0:
+                ttl = 900.0
         except (TypeError, ValueError):
             ttl = 900.0
+        ttl = min(max(ttl, 1.0), 86400.0)
         current_task = self.state.context.get("current_task")
         task_id = (
             data.get("task_id")
