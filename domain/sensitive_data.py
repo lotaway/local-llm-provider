@@ -201,3 +201,23 @@ def redact_persisted_data(value, additional_sensitive_keys=()):
     if hasattr(value, "model_dump"):
         return redact_persisted_data(value.model_dump(), additional)
     return value
+
+
+def redact_public_data(value, additional_sensitive_keys=()):
+    additional = {
+        normalize_sensitive_key(key)
+        for key in additional_sensitive_keys
+    }
+    if isinstance(value, Mapping):
+        return {
+            str(key): redact_public_data(item, additional)
+            for key, item in value.items()
+            if not is_sensitive_key(key) and normalize_sensitive_key(key) not in additional
+        }
+    if isinstance(value, (list, tuple)):
+        return [redact_public_data(item, additional) for item in value]
+    if isinstance(value, str):
+        return redact_persisted_text(value)
+    if hasattr(value, "model_dump"):
+        return redact_public_data(value.model_dump(), additional)
+    return value
