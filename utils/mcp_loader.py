@@ -393,8 +393,9 @@ def _is_alive(conn: MCPConnection) -> bool:
 
 
 def _register_tool(mcp_agent, conn: MCPConnection, spec: MCPToolSpec) -> str:
-    permission, safety, human = permission_for(spec, conn.policies, conn.safety)
-    _register_permission(mcp_agent, spec.name, permission, safety, human)
+    base_permission, safety, human = permission_for(spec, conn.policies, conn.safety)
+    permission = f"mcp.{conn.name}.{spec.name}"
+    _register_permission(mcp_agent, spec.name, permission, safety, human, base_permission)
     callable_tool = _build_tool_callable(conn, spec)
     annotations = spec.annotations or {}
     effect = spec.effect
@@ -445,6 +446,7 @@ def _register_tool(mcp_agent, conn: MCPConnection, spec: MCPToolSpec) -> str:
             "transport": "mcp",
             "provider": conn.name,
             "auth_provider": conn.auth_provider,
+            "capability_aliases": [base_permission],
             "schema_version": schema_version,
             "approval_kind": "tool_approval" if effect == "read" else "operation_approval",
             "input_schema": copy.deepcopy(spec.input_schema),
@@ -452,7 +454,9 @@ def _register_tool(mcp_agent, conn: MCPConnection, spec: MCPToolSpec) -> str:
     return registered_name
 
 
-def _register_permission(mcp_agent, name: str, permission: str, safety: str, human: bool) -> None:
+def _register_permission(
+    mcp_agent, name: str, permission: str, safety: str, human: bool, base_permission: Optional[str] = None
+) -> None:
     manager = getattr(mcp_agent, "permission_manager", None)
     register = getattr(manager, "register_permission", None)
     if not callable(register):
@@ -461,11 +465,12 @@ def _register_permission(mcp_agent, name: str, permission: str, safety: str, hum
     from schemas.permission import SafetyLevel
 
     level = SafetyLevel[safety] if safety in SafetyLevel.__members__ else SafetyLevel.MEDIUM
-    existing = getattr(manager, "permissions", {}).get(permission)
-    if existing is not None:
-        if existing.safety_level.value > level.value:
-            level = existing.safety_level
-        human = human or existing.requires_human
+    permissions = getattr(manager, "permissions", {})
+    for existing in (permissions.get(permission), permissions.get(base_permission) if base_permission else None):
+        if existing is not None:
+            if existing.safety_level.value > level.value:
+                level = existing.safety_level
+            human = human or existing.requires_human
     register(Permission(name=permission, safety_level=level, description=name, requires_human=human))
 
 
