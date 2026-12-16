@@ -256,7 +256,7 @@ class CallableToolAgent(BaseAgent):
     def _resource_lock_key(self, name, tool, context):
         operation = self._build_operation(name, context.get("tool_arguments") or {}) or {}
         resource = operation.get("resource") or operation.get("resource_id") or operation.get("resource_key") or "global"
-        return f"{tool.get('transport')}:{tool.get('provider')}:{name}:{resource}"
+        return f"{tool.get('transport')}:{tool.get('provider')}:{resource}"
 
     async def _call_tool_callable(self, callable_obj, name, desc, context) -> Any:
         query = context.get("original_query", "")
