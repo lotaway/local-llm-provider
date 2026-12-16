@@ -119,6 +119,8 @@ class TestMilvusEsLtmIndex:
 
         assert index._document_id(first) != index._document_id(second)
         assert index._document_id(ltm_record()) == "ltm::Vector Search::v2"
+        from schemas.graph import LTMNode
+        assert index._document_id(first) == LTMNode(**first).topic_version
 
     def test_scoped_retrieval_filters_owner_visibility_and_source_type(self):
         index, _, es = build_index()

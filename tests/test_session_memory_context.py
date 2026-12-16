@@ -218,3 +218,25 @@ def test_graph_memory_candidates_are_skipped_for_ordinary_queries():
     assert retriever.retrieve_scoped(
         "ordinary memory query", MemoryRetrievalScope("owner-1", "session-1"), 8
     ) == []
+
+
+def test_token_budget_reduces_candidates_and_tiny_budget_skips_retrieval():
+    retriever = FakeRetriever([memory("memory-1")])
+    service = ScopedMemoryContextService(retriever)
+
+    service.retrieve(
+        "find relevant long term memory",
+        "owner-1",
+        "session-1",
+        token_budget=32,
+    )
+    assert retriever.scope[2] == 2
+
+    retriever.scope = None
+    assert service.retrieve(
+        "find relevant long term memory",
+        "owner-1",
+        "session-1",
+        token_budget=15,
+    ) == ()
+    assert retriever.scope is None

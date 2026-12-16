@@ -83,3 +83,14 @@ If one history message exceeds the remaining budget, the active tokenizer may re
 - Shared visibility 暂不进入 Session Context，必须在显式 ACL 完成后才允许检索。
 - ScopedMemoryContextService 在检索后再次校验 owner/session/visibility/source_type；该校验是纵深防御，不能替代底层过滤。
 - Scoped vector / keyword 检索失败时返回空结果，不允许回退到无过滤的全局检索。
+
+## Task-aware Long-term Memory Retrieval
+
+- 仅对具备检索价值的请求触发记忆检索；问候、感谢等简单交互跳过检索。用户请求、可选 task_plan 和最近两条历史消息共同构成 query。
+- 默认 top-k 为 8，底层检索候选数为 2 倍 top-k；token 预算低于 16 时跳过检索，其他情况按预算缩小候选数，最终使用当前模型 tokenizer 再次执行硬预算选择。
+- Milvus 向量检索与 Elasticsearch BM25 使用同一 owner_id、visibility=private、source_type 和 session 范围过滤，按 0.65 / 0.35 融合；底层超时默认 1.5 秒。
+- 相关度低于 0.15 的候选不进入上下文；候选超过 top-k 且已有 Reranker 时使用现有 adaptive rerank。
+- 仅当 query 涉及 graph、relationship、dependency、关联、关系、依赖、图谱或版本等主题时，才执行 Neo4j LTM 节点补充检索；该路径同样强制 owner/session/visibility 过滤，最多返回 3 条并使用事务超时。
+- 普通实体图谱 GraphRetriever 当前不接入私有记忆路径，因为其 Entity/Chunk 遍历没有完整 owner ACL；不能用全局图查询替代 scoped LTM 查询。
+- 每条注入记忆保留 memory_id、source_id、source_type、source_chunk_ids 和 score。ContextSnapshot 仅记录 memory_ids 等审计信息，不暴露记忆正文。
+- 向量、关键词、图谱或 reranker 单路失败时降级到其余可用候选；全部记忆检索失败时保留 Conversation Summary / recent history 并继续 Run。

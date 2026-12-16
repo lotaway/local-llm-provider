@@ -146,7 +146,7 @@
   - 定义 Conversation Message、Session Summary、Long-term Memory 的索引范围和 metadata schema，确保可按 owner/session/visibility/source_type 过滤。
   - 检索结果必须执行访问控制过滤后才能进入模型上下文，不能先全局检索再仅在展示层过滤。
   - 明确会话内历史检索与跨会话长期记忆检索的不同权限和默认范围。
-- [ ] **AGCTX-033** 实现与 Agent 任务相关的记忆检索
+- [x] **AGCTX-033** 实现与 Agent 任务相关的记忆检索
   - 使用当前用户请求、任务计划和必要上下文生成检索 query。
   - 通过现有 Hybrid Retriever / reranker / graph retrieval 能力组合相关记忆，不要求每个简单请求都触发完整多路检索。
   - 为检索设置 top-k、最低相关性阈值、token 预算、超时和降级策略。
