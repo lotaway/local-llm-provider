@@ -8,6 +8,7 @@ from infrastructure.conversation.mongo_session_deletion_repository import (
 
 def test_session_deletion_job_is_owner_scoped_and_idempotent():
     jobs = Mock()
+    jobs.find_one.return_value = None
     jobs.find_one_and_update.return_value = {
         "job_id": "job-1",
         "session_id": "session-1",
