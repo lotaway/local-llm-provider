@@ -129,7 +129,7 @@ class TestToolSpecPriority:
         assert list(selected) == ["configured"]
 
 
-def test_mcp_tool_calls_disable_automatic_transport_retries():
+def test_unknown_mcp_tool_calls_disable_automatic_transport_retries():
     from unittest.mock import Mock
 
     transport = object.__new__(JsonRpcTransport)
@@ -155,3 +155,44 @@ def test_non_retryable_mcp_request_attempts_only_once():
         transport.request("tools/call", {}, retryable=False)
 
     assert transport._request_once.call_count == 1
+
+
+@pytest.mark.parametrize("effect", ["read", "idempotent_write"])
+def test_explicitly_retryable_mcp_effects_keep_transport_retries(effect):
+    from unittest.mock import Mock
+
+    transport = object.__new__(JsonRpcTransport)
+    transport.request = Mock(return_value={"content": []})
+
+    transport.call_tool(
+        {"name": "safe", "inputSchema": {"type": "object"}, "effect": effect},
+        {},
+    )
+
+    transport.request.assert_called_once_with(
+        "tools/call",
+        {"name": "safe", "arguments": {}},
+        retryable=True,
+    )
+
+
+def test_non_idempotent_mcp_effect_disables_transport_retries():
+    from unittest.mock import Mock
+
+    transport = object.__new__(JsonRpcTransport)
+    transport.request = Mock(return_value={"content": []})
+
+    transport.call_tool(
+        {
+            "name": "write",
+            "inputSchema": {"type": "object"},
+            "effect": "non_idempotent_write",
+        },
+        {},
+    )
+
+    transport.request.assert_called_once_with(
+        "tools/call",
+        {"name": "write", "arguments": {}},
+        retryable=False,
+    )
