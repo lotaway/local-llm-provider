@@ -54,7 +54,10 @@ class SkillExecutionService:
             if context["owner_id"] != context["client_id"] and context.get("client_role") != "admin":
                 raise SkillExecutionError("skill_run_owner_mismatch")
         allowed = context.get("authorized_capabilities")
-        if not isinstance(allowed, list):
+        if not isinstance(allowed, list) or any(
+            not isinstance(capability, str) or not capability.strip()
+            for capability in allowed
+        ):
             raise SkillExecutionError("skill_authorization_context_missing")
         if "*" in allowed:
             return
