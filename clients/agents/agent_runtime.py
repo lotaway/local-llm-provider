@@ -649,6 +649,12 @@ class AgentRuntime:
         tool_info = tool_registry.get(tool)
         if not isinstance(tool_info, dict):
             raise ValueError("pending tool is no longer registered")
+        identity_fingerprint = str(pending.get("tool_identity_fingerprint") or "")
+        identity_builder = getattr(agent, "_tool_identity_fingerprint", None)
+        if not identity_fingerprint or not callable(identity_builder):
+            raise ValueError("pending tool identity is missing or cannot be verified")
+        if identity_builder(tool_info) != identity_fingerprint:
+            raise ValueError("registered tool identity changed while pending")
         if str(tool_info.get("effect") or "unknown") != str(pending.get("effect") or "unknown"):
             raise ValueError("registered tool effect changed while pending")
         if str(tool_info.get("schema_version") or "1") != str(pending.get("tool_schema_version") or "1"):
