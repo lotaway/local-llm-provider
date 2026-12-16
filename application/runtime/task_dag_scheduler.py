@@ -39,6 +39,10 @@ class TaskExecutionOutcome:
             required = (self.pending_id, self.agent_name, self.execution_subject, self.pending_kind)
             if any(not self._valid_text(value) for value in required) or not isinstance(self.pending_payload, dict):
                 raise ValueError("waiting task outcome requires pending identity and payload")
+            if self.status == AgentTaskStatus.WAITING_CLIENT and self.pending_kind != "client_execution_required":
+                raise ValueError("waiting client outcome requires client_execution_required pending kind")
+            if self.status == AgentTaskStatus.WAITING_HUMAN and self.pending_kind not in {"operation_approval", "tool_approval", "mcp_auth_required"}:
+                raise ValueError("waiting human outcome requires a human approval pending kind")
 
     @staticmethod
     def _valid_text(value):
@@ -306,7 +310,12 @@ class TaskDAGScheduler:
 
     async def _resume_task(self, task, pending, decision, decision_id, handler, result):
         try:
-            if task.pending_id != pending.pending_id or task.status not in {AgentTaskStatus.WAITING_HUMAN, AgentTaskStatus.WAITING_CLIENT}:
+            expected_status = (
+                AgentTaskStatus.WAITING_CLIENT
+                if pending.kind == "client_execution_required"
+                else AgentTaskStatus.WAITING_HUMAN
+            )
+            if task.pending_id != pending.pending_id or task.status != expected_status:
                 raise ValueError("pending decision does not match waiting Task")
             if decision in {"reject", "cancel"}:
                 updated = task.transition(AgentTaskStatus.CANCELLED if decision == "cancel" else AgentTaskStatus.FAILED, error=None if decision == "cancel" else "pending_rejected")
