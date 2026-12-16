@@ -222,15 +222,26 @@ class TaskDAGScheduler:
         return None if replay else claimed
 
     async def _resume_task(self, task, pending, decision, decision_id, handler, result):
-        if task.pending_id != pending.pending_id or task.status not in {AgentTaskStatus.WAITING_HUMAN, AgentTaskStatus.WAITING_CLIENT}:
-            await self._pending_registry.release(pending.pending_id, decision_id)
-            raise ValueError("pending decision does not match waiting Task")
-        if decision in {"reject", "cancel"}:
-            updated = task.transition(AgentTaskStatus.CANCELLED if decision == "cancel" else AgentTaskStatus.FAILED, error=None if decision == "cancel" else "pending_rejected")
-        else:
-            updated = await self._execute_resumed_task(task, pending, decision, decision_id, handler, result)
-        await self._pending_registry.complete(pending.pending_id, decision_id, result)
-        return updated
+        try:
+            if task.pending_id != pending.pending_id or task.status not in {AgentTaskStatus.WAITING_HUMAN, AgentTaskStatus.WAITING_CLIENT}:
+                raise ValueError("pending decision does not match waiting Task")
+            if decision in {"reject", "cancel"}:
+                updated = task.transition(AgentTaskStatus.CANCELLED if decision == "cancel" else AgentTaskStatus.FAILED, error=None if decision == "cancel" else "pending_rejected")
+            else:
+                updated = await self._execute_resumed_task(task, pending, decision, decision_id, handler, result)
+            await self._pending_registry.complete(pending.pending_id, decision_id, result)
+            return updated
+        except BaseException:
+            await self._release_claim_if_owned(pending.pending_id, decision_id)
+            raise
+
+    async def _release_claim_if_owned(self, pending_id, decision_id):
+        try:
+            current = await self._pending_registry.get(pending_id)
+            if current.status == "claimed" and current.decision_id == decision_id:
+                await self._pending_registry.release(pending_id, decision_id)
+        except Exception:
+            return
 
     async def _execute_resumed_task(self, task, pending, decision, decision_id, handler, result):
         running = task.transition(AgentTaskStatus.RUNNING)
