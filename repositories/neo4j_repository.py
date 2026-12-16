@@ -255,6 +255,10 @@ class Neo4jRepository:
             session_id = ""
         if owner_id is None and session_id is None and visibility is None:
             return "l.owner_id IS NULL AND l.visibility IS NULL"
+        if visibility == "global":
+            return "l.owner_id IS NULL AND l.visibility = 'global' AND coalesce(l.session_id, '') = ''"
+        if visibility == "shared" or visibility == "private" and not owner_id:
+            return "1 = 0"
         return (
             "($owner_id IS NULL OR l.owner_id = $owner_id) "
             "AND ($visibility IS NULL OR l.visibility = $visibility) "
@@ -394,16 +398,21 @@ class Neo4jRepository:
             return versions
 
     def search_ltm_by_conclusion(
-        self, query_text: str, limit: int = 5
+        self, query_text: str, limit: int = 5, owner_id: Optional[str] = None,
+        session_id: Optional[str] = None, visibility: Optional[str] = None,
     ) -> List[Dict[str, Any]]:
         """Search LTM nodes by conclusion content (simple substring match)"""
         with self.driver.session() as session:
+            scope_filter = self._ltm_scope_filter(owner_id, session_id, visibility)
             query = (
                 "MATCH (l:LTMNode) "
-                "WHERE l.conclusion CONTAINS $query "
+                "WHERE l.conclusion CONTAINS $query AND " + scope_filter + " "
                 "RETURN l ORDER BY l.confidence DESC LIMIT $limit"
             )
-            result = session.run(query, query=query_text, limit=limit)
+            result = session.run(
+                query, query=query_text, limit=limit, owner_id=owner_id,
+                session_id=session_id, visibility=visibility,
+            )
             return [dict(record["l"]) for record in result]
 
     def delete_ltm(self, topic: str, version: int) -> bool:
