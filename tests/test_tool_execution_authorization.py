@@ -31,7 +31,7 @@ def test_runtime_tool_execution_requires_identity_and_authorized_capability():
             "owner_id": "c1",
             "client_id": "c1",
             "client_role": "client",
-            "authorized_capabilities": ["mcp.search"],
+            "authorized_capabilities": [PermissionNames.MCP_WEB_SEARCH],
         },
     ))
 
