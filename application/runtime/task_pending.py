@@ -219,6 +219,8 @@ class TaskPendingRegistry:
 
     @staticmethod
     def _validate_decision(record, decision):
+        if not isinstance(decision, str) or not decision.strip():
+            raise TaskPendingError("decision must be a non-empty string")
         if decision not in TaskPendingRegistry.ALLOWED_DECISIONS[record.kind]:
             raise TaskPendingError("decision is not allowed for this pending kind")
 
