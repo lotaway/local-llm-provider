@@ -1,19 +1,71 @@
+import json
 from typing import Any
 
 from domain.conversation.memory import MemoryRetrievalScope, SessionMemoryRetriever
 
 
 class ScopedMemoryContextService:
-    def __init__(self, retriever: SessionMemoryRetriever):
-        self._retriever = retriever
+    SMALLTALK = frozenset({"hi", "hello", "thanks", "thank you", "ok", "okay", "你好", "谢谢", "好的", "嗯"})
+    CONTINUATION_TERMS = ("继续", "之前", "上次", "刚才", "这个", "那个", "接着", "continue", "previous")
 
-    def retrieve(self, query: str, owner_id: str, session_id: str, limit: int = 10) -> tuple[dict[str, Any], ...]:
+    def __init__(
+        self, retriever: SessionMemoryRetriever, reranker: Any = None,
+        min_relevance_score: float = 0.15, timeout_seconds: float = 1.5,
+    ):
+        self._retriever = retriever
+        self._reranker = reranker
+        self._min_relevance_score = min_relevance_score
+        self._timeout_seconds = timeout_seconds
+
+    def retrieve(
+        self, query: str, owner_id: str, session_id: str, limit: int = 8,
+        task_plan: Any = None, recent_context: Any = None, token_budget: int | None = None,
+    ) -> tuple[dict[str, Any], ...]:
+        if not self._should_retrieve(query, task_plan, recent_context):
+            return ()
         scope = MemoryRetrievalScope(owner_id=owner_id, session_id=session_id)
-        records = self._retriever.retrieve_scoped(query, scope, limit)
-        return tuple(
-            item for record in records
-            if (item := self._authorized_record(record, scope)) is not None
+        search_query = self._compose_query(query, task_plan, recent_context)
+        records = self._retriever.retrieve_scoped(
+            search_query, scope, limit * 2, timeout_seconds=self._timeout_seconds
         )
+        authorized = self._authorized_records(records, scope)
+        relevant = [item for item in authorized if item["score"] >= self._min_relevance_score]
+        reranked = self._rerank(search_query, relevant, limit)
+        return tuple(reranked[:limit])
+
+    def _should_retrieve(self, query: str, task_plan: Any, recent_context: Any) -> bool:
+        normalized = str(query or "").strip().lower()
+        if not normalized or normalized in self.SMALLTALK:
+            return False
+        if task_plan:
+            return True
+        if len(normalized) >= 12 or len(normalized.split()) >= 3:
+            return True
+        return bool(recent_context) and any(term in normalized for term in self.CONTINUATION_TERMS)
+
+    @staticmethod
+    def _compose_query(query: str, task_plan: Any, recent_context: Any) -> str:
+        parts = [str(query).strip()]
+        if task_plan:
+            plan = task_plan if isinstance(task_plan, str) else json.dumps(task_plan, ensure_ascii=False, default=str)
+            parts.append(f"Task plan: {plan[:800]}")
+        messages = recent_context if isinstance(recent_context, (list, tuple)) else ()
+        history = [
+            str(item.get("content", "")).strip()
+            for item in messages[-2:]
+            if isinstance(item, dict) and item.get("content")
+        ]
+        if history:
+            parts.append("Recent context: " + " ".join(history)[:800])
+        return "\n".join(parts)
+
+    def _authorized_records(self, records, scope):
+        authorized = []
+        for record in records:
+            item = self._authorized_record(record, scope)
+            if item is not None:
+                authorized.append(item)
+        return authorized
 
     @staticmethod
     def _authorized_record(record: dict[str, Any], scope: MemoryRetrievalScope) -> dict[str, Any] | None:
@@ -35,6 +87,27 @@ class ScopedMemoryContextService:
             "memory_id": memory_id,
             "source_id": str(record.get("source_id") or memory_id),
             "source_type": record["source_type"],
+            "source_chunk_ids": list(record.get("source_chunk_ids") or []),
             "content": content,
             "score": float(record.get("score") or 0.0),
         }
+
+    def _rerank(self, query: str, records: list[dict[str, Any]], limit: int) -> list[dict[str, Any]]:
+        if self._reranker is None or len(records) <= limit:
+            return records
+        try:
+            from langchain_core.documents import Document
+
+            documents = [
+                Document(page_content=item["content"], metadata={"memory_id": item["memory_id"]})
+                for item in records
+            ]
+            ranked = self._reranker.adaptive_rerank(query, documents, top_k=limit)
+            by_id = {item["memory_id"]: item for item in records}
+            return [
+                by_id[document.metadata["memory_id"]]
+                for document in ranked
+                if document.metadata.get("memory_id") in by_id
+            ]
+        except Exception:
+            return records
