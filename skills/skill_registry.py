@@ -92,6 +92,8 @@ class SkillRegistry:
         return cls._instance
 
     def register(self, manifest: SkillManifest, instance: Any = None, instance_factory=None):
+        if self._closed:
+            raise RuntimeError("skill registry is closed")
         self._skills[manifest.name] = manifest
         if instance is not None:
             self._skill_instances[manifest.name] = instance
@@ -172,6 +174,8 @@ class SkillRegistry:
         self._skill_instances = {}
         self._skill_factories = {}
         self._load_errors = []
+        self._closed = False
+        self._close_tasks = []
         logger.info("Skill registry cleared")
 
     def load_errors(self):
