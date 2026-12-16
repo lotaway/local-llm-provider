@@ -806,6 +806,14 @@ class AgentRunManager(AgentRunAcceptanceMixin, AgentRunStoreMixin, AgentRunConve
                 pass
         self._memory_worker_task = None
         self._save_store()
+        storage = self._shared_context_storage
+        close = getattr(storage, "close", None)
+        if callable(close):
+            try:
+                await asyncio.to_thread(close)
+            except Exception:
+                logger.exception("Failed to close shared Run ContextStorage")
+        self._shared_context_storage = None
 
 
 manager = AgentRunManager()
