@@ -124,3 +124,14 @@ def test_task_rejects_oversized_input_payload():
             input={"query": "x" * 131073},
             input_schema={"type": "object"},
         )
+
+
+def test_task_timeout_and_retry_budget_are_bounded():
+    with pytest.raises(ValueError, match="timeout_seconds must be between"):
+        task("slow", timeout_seconds=3601)
+
+    with pytest.raises(ValueError, match="max_attempts must be between"):
+        TaskRetryPolicy(max_attempts=11)
+
+    with pytest.raises(ValueError, match="retry backoff range"):
+        TaskRetryPolicy(max_attempts=2, max_backoff_seconds=301)
