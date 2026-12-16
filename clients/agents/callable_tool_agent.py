@@ -106,7 +106,24 @@ class CallableToolAgent(BaseAgent):
         permission_error = self._check_permissions(name, desc, context)
         if permission_error:
             return permission_error
+        if not self._reserve_tool_call(context):
+            return AgentResult(AgentStatus.FAILURE, None, "tool_call_budget_exhausted")
         return await self._invoke_tool(name, desc, context)
+
+    @staticmethod
+    def _reserve_tool_call(context):
+        try:
+            limit = int(os.getenv("MAX_TOOL_CALLS_PER_RUN", "100"))
+        except (TypeError, ValueError):
+            limit = 100
+        limit = min(max(limit, 1), 10000)
+        used = context.get("tool_call_count", 0)
+        if isinstance(used, bool) or not isinstance(used, int) or used < 0:
+            raise ValueError("tool call counter is invalid")
+        if used >= limit:
+            return False
+        context["tool_call_count"] = used + 1
+        return True
 
     def _handle_missing_tool(self, name, desc, context, task=None) -> AgentResult:
         return AgentResult(AgentStatus.FAILURE, None, f"Unknown callable tool: {name}")
