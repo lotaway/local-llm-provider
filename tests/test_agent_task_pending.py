@@ -113,6 +113,7 @@ def test_registry_rejects_expired_pending_and_wrong_decision_kind():
         registry = TaskPendingRegistry()
         await registry.register("run-1", "a", "task_mcp", "p-a", "client-1", "operation_approval", {}, time.time() + 0.01)
         await asyncio.sleep(0.02)
+        assert (await registry.get("p-a")).status == "expired"
         with pytest.raises(TaskPendingExpiredError):
             await registry.claim_decision("run-1", "a", "task_mcp", "p-a", "client-1", "approve", "d-1")
         await registry.register("run-1", "b", "task_mcp", "p-b", "client-1", "client_execution_required", {})
