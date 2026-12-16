@@ -14,6 +14,7 @@ from domain.conversation.memory_extraction import ConversationMemoryRepository, 
 class MongoConversationMemoryRepository(ConversationMemoryRepository):
     def __init__(self, database: Any):
         self._memories: Collection = database["conversation_memories"]
+        self._sessions: Collection = database["conversation_sessions"]
         self._create_indexes()
 
     def _create_indexes(self) -> None:
@@ -28,6 +29,13 @@ class MongoConversationMemoryRepository(ConversationMemoryRepository):
         self._memories.create_index([("owner_id", 1), ("status", 1), ("expires_at", 1)])
 
     def save_or_supersede(self, candidate: ConversationMemoryCandidate) -> dict[str, Any]:
+        if candidate.session_id:
+            session = self._sessions.find_one({
+                "_id": candidate.session_id,
+                "owner_id": candidate.owner_id,
+            })
+            if session is None or session.get("status") == "deleted":
+                raise ValueError("Cannot create memory for a missing or deleted Session")
         existing = self._memories.find_one({
             "owner_id": candidate.owner_id,
             "idempotency_key": candidate.idempotency_key,
