@@ -126,20 +126,13 @@ class SkillManifest:
 
 
 class SkillRegistry:
-    _instance: Optional["SkillRegistry"] = None
-    _skills: Dict[str, SkillManifest]
-    _skill_instances: Dict[str, Any]
-
-    def __new__(cls):
-        if cls._instance is None:
-            cls._instance = super().__new__(cls)
-            cls._instance._skills = {}
-            cls._instance._skill_instances = {}
-            cls._instance._skill_factories = {}
-            cls._instance._load_errors = []
-            cls._instance._closed = False
-            cls._instance._close_tasks = []
-        return cls._instance
+    def __init__(self):
+        self._skills: Dict[str, SkillManifest] = {}
+        self._skill_instances: Dict[str, Any] = {}
+        self._skill_factories: Dict[str, Any] = {}
+        self._load_errors: List[Dict[str, Any]] = []
+        self._closed = False
+        self._close_tasks = []
 
     def register(self, manifest: SkillManifest, instance: Any = None, instance_factory=None):
         if self._closed:
