@@ -76,6 +76,8 @@ class AgentRunManager(AgentRunAcceptanceMixin, AgentRunStoreMixin, AgentRunConve
         self.client_registry: Dict[str, Dict[str, Any]] = {}
         self._shared_context_storage = None
         self.session_context_service = None
+        self._memory_context_service = None
+        self._memory_context_service_initialized = False
         self.store_path = os.getenv("AGENT_RUN_STORE_PATH", "").strip()
         self.store_enabled = os.getenv("AGENT_RUN_STORE_ENABLED", "").lower() in {"1","true","yes"} or bool(self.store_path)
         if self.store_enabled:
@@ -113,8 +115,9 @@ class AgentRunManager(AgentRunAcceptanceMixin, AgentRunStoreMixin, AgentRunConve
             message_service, ModelTokenCounter(model), summary_service, memory_context_service
         )
 
-    @staticmethod
-    def _session_memory_context_service(rag=None):
+    def _session_memory_context_service(self, rag=None):
+        if self._memory_context_service_initialized:
+            return self._memory_context_service
         try:
             from application.conversation.memory_context import ScopedMemoryContextService
             from bootstrap.molt_dependencies import build_molt_dependencies
@@ -122,10 +125,14 @@ class AgentRunManager(AgentRunAcceptanceMixin, AgentRunStoreMixin, AgentRunConve
 
             ltm_index = build_molt_dependencies(rag).ltm_index
             if ltm_index is None:
+                self._memory_context_service_initialized = True
                 return None
-            return ScopedMemoryContextService(LtmIndexSessionMemoryRetriever(ltm_index))
+            self._memory_context_service = ScopedMemoryContextService(LtmIndexSessionMemoryRetriever(ltm_index))
+            self._memory_context_service_initialized = True
+            return self._memory_context_service
         except Exception as error:
             logger.warning("Session memory retriever initialization failed", extra={"error_type": type(error).__name__})
+            self._memory_context_service_initialized = True
             return None
 
     def _bind_runtime_persistence(self, runtime: AgentRuntime) -> None:

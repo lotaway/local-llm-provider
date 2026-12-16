@@ -1,3 +1,4 @@
+import hashlib
 import logging
 from typing import List, Optional, Dict, Any
 from constants import NEO4J_BOLT_URL, NEO4J_AUTH
@@ -32,6 +33,11 @@ _LTM_MERGE_QUERY = (
     "    l.confidence = $confidence, "
     "    l.sources = $sources, "
     "    l.source_chunk_ids = $source_chunk_ids, "
+    "    l.owner_id = $owner_id, "
+    "    l.session_id = $session_id, "
+    "    l.visibility = $visibility, "
+    "    l.source_type = $source_type, "
+    "    l.source_id = $source_id, "
     "    l.properties = $properties, "
     "    l.created_at = $created_at, "
     "    l.updated_at = $updated_at "
@@ -57,6 +63,11 @@ def _ltm_params(ltm: LTMNode, topic_version: str) -> Dict[str, Any]:
         "confidence": ltm.confidence,
         "sources": ltm.sources,
         "source_chunk_ids": ltm.source_chunk_ids,
+        "owner_id": ltm.owner_id,
+        "session_id": ltm.session_id or "",
+        "visibility": ltm.visibility,
+        "source_type": ltm.source_type,
+        "source_id": ltm.source_id,
         "properties": ltm.properties,
         "created_at": ltm.created_at.isoformat(),
         "updated_at": ltm.updated_at.isoformat(),
@@ -182,7 +193,7 @@ class Neo4jRepository:
 
     def save_ltm(self, ltm: LTMNode) -> str:
         """Save or update an LTM node, returns the topic_version key"""
-        topic_version = f"{ltm.topic}_v{ltm.version}"
+        topic_version = ltm.topic_version
         with self.driver.session() as session:
             session.execute_write(self._save_ltm_tx, ltm, topic_version)
         return topic_version
@@ -343,16 +354,19 @@ class Neo4jRepository:
                 target=target,
             )
 
-    def get_ltm_versions_chain(self, topic: str) -> List[Dict[str, Any]]:
+    def get_ltm_versions_chain(self, topic: str, owner_id: Optional[str] = None, session_id: Optional[str] = None, visibility: Optional[str] = None) -> List[Dict[str, Any]]:
         """Get version chain for a topic with supersedes relationships"""
         with self.driver.session() as session:
             query = (
                 "MATCH (l:LTMNode {topic: $topic}) "
+                "WHERE ($owner_id IS NULL OR l.owner_id = $owner_id) "
+                "AND ($visibility IS NULL OR l.visibility = $visibility) "
+                "AND ($session_id IS NULL OR coalesce(l.session_id, '') = $session_id) "
                 "OPTIONAL MATCH (l)-[:SUPERSEDED_BY]->(next:LTMNode) "
                 "RETURN l, next "
                 "ORDER BY l.version DESC"
             )
-            result = session.run(query, topic=topic)
+            result = session.run(query, topic=topic, owner_id=owner_id, session_id=session_id, visibility=visibility)
             versions = []
             for record in result:
                 node = dict(record["l"])

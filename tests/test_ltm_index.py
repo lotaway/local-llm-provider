@@ -40,9 +40,15 @@ class FakeElasticsearch:
     def __init__(self):
         self.indices = FakeIndices()
         self.documents = {}
+        self.search_args = None
+        self.search_hits = []
 
     def index(self, index, id, document):
         self.documents[id] = document
+
+    def search(self, **kwargs):
+        self.search_args = kwargs
+        return {"hits": {"hits": self.search_hits}}
 
 
 def build_index():
@@ -96,3 +102,36 @@ class TestMilvusEsLtmIndex:
         assert "vector" in document["keywords"]
         assert document["source_chunk_ids"] == ["doc-1_chunk_0001"]
         assert document["version"] == 2
+
+
+    def test_scoped_ids_are_isolated_by_owner_and_legacy_ids_remain_stable(self):
+        index, _, _ = build_index()
+        first = {**ltm_record(), "owner_id": "owner-1", "visibility": "private"}
+        second = {**ltm_record(), "owner_id": "owner-2", "visibility": "private"}
+
+        assert index._document_id(first) != index._document_id(second)
+        assert index._document_id(ltm_record()) == "ltm::Vector Search::v2"
+
+    def test_scoped_retrieval_filters_owner_visibility_and_source_type(self):
+        index, _, es = build_index()
+        es.search_hits = [{
+            "_id": "memory-1",
+            "_score": 2.5,
+            "_source": {
+                "id": "memory-1",
+                "source_id": "source-1",
+                "source_type": "long_term_memory",
+                "owner_id": "owner-1",
+                "session_id": "session-1",
+                "visibility": "private",
+                "conclusion": "private conclusion",
+            },
+        }]
+
+        result = index.retrieve_scoped("question", "owner-1", "session-1")
+
+        filters = es.search_args["query"]["bool"]["filter"]
+        assert {"term": {"owner_id": "owner-1"}} in filters
+        assert {"term": {"visibility": "private"}} in filters
+        assert result[0]["memory_id"] == "memory-1"
+        assert result[0]["content"] == "private conclusion"

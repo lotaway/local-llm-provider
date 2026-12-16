@@ -191,7 +191,7 @@ class VersionManager(IVersionManager):
         )
 
     def _topic_version(self, record: Dict[str, Any]) -> str:
-        return f"{record.get('topic', '')}_v{int(record.get('version', 1))}"
+        return LTMNode(**{key: value for key, value in record.items() if key in LTMNode.model_fields}).topic_version
 
     def _find_version(self, chain: List[Dict[str, Any]], version: Any) -> Optional[Dict[str, Any]]:
         return next((item for item in chain if int(item.get("version", 0)) == int(version)), None)
