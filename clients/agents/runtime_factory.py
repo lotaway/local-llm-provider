@@ -44,7 +44,7 @@ class RuntimeFactory:
             if trace_collector:
                 runtime.set_trace_collector(trace_collector)
             RuntimeFactory._register_agents(runtime, llm_model, rag, perm)
-            RuntimeFactory._setup_llm_runtime(runtime, llm_model, rag, model_registry, model_costs, max_cost_usd)
+            RuntimeFactory._setup_llm_runtime(runtime, llm_model, rag, model_registry, model_costs, max_cost_usd, trace_collector)
             RuntimeFactory._setup_context(runtime, perm)
             runtime.initialize()
             return runtime
@@ -176,7 +176,7 @@ class RuntimeFactory:
         runtime.state.context["available_mcp_tools"] = mcp.get_available_tools()
 
     @staticmethod
-    def _setup_llm_runtime(runtime, llm, rag, model_registry, model_costs, max_cost_usd):
+    def _setup_llm_runtime(runtime, llm, rag, model_registry, model_costs, max_cost_usd, trace_collector=None):
         from application.runtime.llm_budget import AdaptiveTokenCounter, LLMCallBudget
         from application.runtime.llm_model_router import LLMModelRouter
 
