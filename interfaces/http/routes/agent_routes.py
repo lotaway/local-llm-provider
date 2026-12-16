@@ -82,6 +82,7 @@ class AgentRunManager(AgentRunAcceptanceMixin, AgentRunStoreMixin, AgentRunConve
         self._memory_context_service_initialized = False
         self._memory_dependencies = None
         self._memory_extraction_service_instance = None
+        self._session_deletion_service_instance = None
         self._memory_worker_task = None
         self._store_lock = threading.RLock()
         self.store_path = os.getenv("AGENT_RUN_STORE_PATH", "").strip()
@@ -190,6 +191,41 @@ class AgentRunManager(AgentRunAcceptanceMixin, AgentRunStoreMixin, AgentRunConve
         )
         return self._memory_extraction_service_instance
 
+    def _session_deletion_service(self):
+        if self._session_deletion_service_instance is not None:
+            return self._session_deletion_service_instance
+        from application.conversation.session_deletion import SessionDeletionService
+        from bootstrap.container import get_container
+        from bootstrap.molt_dependencies import build_molt_dependencies
+        from infrastructure.conversation.ltm_memory_indexer import LtmMemoryIndexer
+        import globals as backend_globals
+
+        container = get_container()
+        dependencies = self._memory_dependencies or build_molt_dependencies(backend_globals.local_rag)
+        indexer = LtmMemoryIndexer(
+            getattr(dependencies, "ltm_index", None),
+            getattr(dependencies, "neo4j_repo", None),
+        )
+        self._session_deletion_service_instance = SessionDeletionService(
+            container.conversation_session_service(),
+            container.session_deletion_job_repository(),
+            container.conversation_message_repository(),
+            container.conversation_summary_repository(),
+            container.conversation_memory_repository(),
+            container.memory_extraction_job_repository(),
+            self,
+            indexer,
+        )
+        return self._session_deletion_service_instance
+
+    async def delete_session(self, session_id: str, owner_id: str) -> Dict[str, Any]:
+        result = await self._session_deletion_service().delete(session_id, owner_id)
+        self._ensure_memory_extraction_worker()
+        return result
+
+    def get_session_deletion_status(self, session_id: str, owner_id: str) -> Dict[str, Any]:
+        return self._session_deletion_service().get_status(session_id, owner_id)
+
     def _ensure_memory_extraction_worker(self) -> None:
         try:
             loop = asyncio.get_running_loop()
@@ -200,16 +236,21 @@ class AgentRunManager(AgentRunAcceptanceMixin, AgentRunStoreMixin, AgentRunConve
 
     async def _run_memory_extraction_worker(self) -> None:
         while True:
-            if self._memory_dependencies is None:
-                await asyncio.sleep(1)
-                continue
+            processed = False
+            if self._memory_dependencies is not None:
+                try:
+                    processed = await asyncio.to_thread(self._memory_extraction_service().process_next)
+                except asyncio.CancelledError:
+                    raise
+                except Exception as error:
+                    logger.warning("Memory extraction worker failed", extra={"error_type": type(error).__name__})
             try:
-                processed = await asyncio.to_thread(self._memory_extraction_service().process_next)
+                deleted = await asyncio.to_thread(self._session_deletion_service().process_next)
+                processed = bool(deleted) or processed
             except asyncio.CancelledError:
                 raise
             except Exception as error:
-                logger.warning("Memory extraction worker failed", extra={"error_type": type(error).__name__})
-                processed = False
+                logger.warning("Session deletion worker failed", extra={"error_type": type(error).__name__})
             if not processed:
                 await asyncio.sleep(1)
 
