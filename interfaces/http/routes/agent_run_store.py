@@ -247,7 +247,16 @@ class AgentRunStoreMixin:
     @staticmethod
     def _normalize_runtime_state(state: Dict[str, Any]) -> Dict[str, Any]:
         normalized = dict(state)
-        if str(normalized.get("status") or "") == "running":
+        if str(normalized.get("status") or "") != "running":
+            return normalized
+        context = normalized.get("context") or {}
+        if context.get("pending_human_tool"):
+            normalized["status"] = "waiting_human"
+            normalized["error_message"] = ""
+        elif context.get("pending_client_execution"):
+            normalized["status"] = "waiting_client"
+            normalized["error_message"] = ""
+        else:
             normalized["status"] = "failed"
             normalized["error_message"] = "Interrupted by server restart"
         return normalized
