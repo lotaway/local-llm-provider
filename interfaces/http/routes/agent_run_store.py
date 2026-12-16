@@ -3,6 +3,7 @@ import logging
 
 from clients.agents.agent_runtime import RUNTIME_ENVIRONMENT_CONTEXT_KEYS
 import os
+import tempfile
 from typing import Any, Dict, Optional
 
 logger = logging.getLogger(__name__)
@@ -18,7 +19,8 @@ class AgentRunStoreMixin:
         if not self.store_enabled:
             return False
         try:
-            self._write_store_payload(self._build_store_payload())
+            with self._store_lock:
+                self._write_store_payload(self._build_store_payload())
             return True
         except Exception:
             logger.exception("Failed to persist agent runs")
@@ -42,18 +44,26 @@ class AgentRunStoreMixin:
         path = self._store_file()
         directory = os.path.dirname(path) or "."
         os.makedirs(directory, exist_ok=True)
-        temporary_path = path + ".tmp"
-        with open(temporary_path, "w", encoding="utf-8") as stream:
-            json.dump(payload, stream, ensure_ascii=False)
-            stream.flush()
-            os.fsync(stream.fileno())
-        os.replace(temporary_path, path)
-        if os.name != "nt":
-            directory_fd = os.open(directory, os.O_RDONLY)
-            try:
-                os.fsync(directory_fd)
-            finally:
-                os.close(directory_fd)
+        descriptor, temporary_path = tempfile.mkstemp(
+            prefix=f".{os.path.basename(path)}.",
+            suffix=".tmp",
+            dir=directory,
+        )
+        try:
+            with os.fdopen(descriptor, "w", encoding="utf-8") as stream:
+                json.dump(payload, stream, ensure_ascii=False)
+                stream.flush()
+                os.fsync(stream.fileno())
+            os.replace(temporary_path, path)
+            if os.name != "nt":
+                directory_fd = os.open(directory, os.O_RDONLY)
+                try:
+                    os.fsync(directory_fd)
+                finally:
+                    os.close(directory_fd)
+        finally:
+            if os.path.exists(temporary_path):
+                os.unlink(temporary_path)
 
     def _json_safe(self, value: Any, depth: int = 0) -> Any:
         if depth > 32:
