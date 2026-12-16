@@ -1,9 +1,17 @@
 import webbrowser
 
+import pytest
+from cryptography.fernet import Fernet
+
 from infrastructure.external_auth import mcp_discovery
 from infrastructure.external_auth.credentials import CredentialStore
 from infrastructure.external_auth.oauth import OAuthFlows
 from utils.mcp_protocol import MCPAuthRequiredError
+
+
+@pytest.fixture(autouse=True)
+def credential_encryption_key(monkeypatch):
+    monkeypatch.setenv("LLP_AUTH_ENCRYPTION_KEY", Fernet.generate_key().decode("ascii"))
 
 
 class FakeResponse:
