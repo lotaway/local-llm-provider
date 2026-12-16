@@ -172,6 +172,16 @@ class RuntimeFactory:
         runtime.state.context["available_figma_tools"] = runtime.agents.get("task_figma").get_available_tools()
         runtime.state.context["capabilities"] = caps
         runtime.state.context["planning_hints"] = {"capabilities": caps}
+        runtime.state.context["planning_policy"] = {
+            "allowed_agent_types": ["llm", "rag", "mcp", "rest"],
+            "max_tasks": 12,
+            "max_dependencies": 36,
+            "max_dependency_depth": 8,
+            "max_total_timeout_seconds": 1800,
+            "max_task_timeout_seconds": 600,
+            "max_total_attempts": 24,
+            "max_repair_attempts": 1,
+        }
         runtime.state.context["runtime_environment_version"] = "1"
 
     @staticmethod
