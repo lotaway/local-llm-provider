@@ -5,6 +5,11 @@ class FakeNeo4j:
     def __init__(self):
         self.nodes = []
         self.relations = []
+        self.deleted_scopes = []
+
+    def delete_ltm_scope(self, owner_id, session_id):
+        self.deleted_scopes.append((owner_id, session_id))
+        return 2
 
     def save_ltm(self, node):
         self.nodes.append(node)
@@ -17,6 +22,11 @@ class FakeLtmIndex:
     def __init__(self):
         self.vectors = []
         self.keywords = []
+        self.deleted_scopes = []
+
+    def delete_scope(self, owner_id, session_id):
+        self.deleted_scopes.append((owner_id, session_id))
+        return {"milvus": 1, "elasticsearch": 1}
 
     def save_ltm_vector(self, record):
         self.vectors.append(record)
@@ -69,3 +79,15 @@ def test_ltm_indexer_supports_mongo_only_mode():
     indexer = LtmMemoryIndexer()
 
     indexer.index(memory_record())
+
+
+def test_ltm_indexer_deletes_all_private_index_scopes():
+    neo4j = FakeNeo4j()
+    index = FakeLtmIndex()
+    indexer = LtmMemoryIndexer(index, neo4j)
+
+    result = indexer.delete_scope("owner-1", "session-1")
+
+    assert result == {"milvus": 1, "elasticsearch": 1, "neo4j": 2}
+    assert index.deleted_scopes == [("owner-1", "session-1")]
+    assert neo4j.deleted_scopes == [("owner-1", "session-1")]
