@@ -50,6 +50,8 @@ class AgentTask:
     input_schema: Mapping[str, Any] = field(default_factory=dict)
     output_schema: Mapping[str, Any] = field(default_factory=dict)
     model_id: str | None = None
+    pending_id: str | None = None
+    execution_subject: str | None = None
     created_at: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
     started_at: datetime | None = None
     finished_at: datetime | None = None
@@ -111,6 +113,8 @@ class AgentTask:
             status=status,
             error=error if status == AgentTaskStatus.FAILED else None,
             result_ref=result_ref if status == AgentTaskStatus.SUCCEEDED else self.result_ref,
+            pending_id=self.pending_id if status in {AgentTaskStatus.WAITING_HUMAN, AgentTaskStatus.WAITING_CLIENT} else None,
+            execution_subject=self.execution_subject if status in {AgentTaskStatus.WAITING_HUMAN, AgentTaskStatus.WAITING_CLIENT} else None,
             retry_count=retry_count,
             started_at=self.started_at or (now if status == AgentTaskStatus.RUNNING else None),
             finished_at=now if status in {AgentTaskStatus.SUCCEEDED, AgentTaskStatus.FAILED, AgentTaskStatus.CANCELLED, AgentTaskStatus.SKIPPED} else None,
