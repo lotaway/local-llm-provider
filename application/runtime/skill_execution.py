@@ -8,8 +8,9 @@ class SkillExecutionError(RuntimeError):
 
 
 class SkillExecutionService:
-    def __init__(self, registry):
+    def __init__(self, registry, require_run_identity=False):
         self._registry = registry
+        self._require_run_identity = require_run_identity
 
     async def execute(self, skill_name, tool_name, arguments, context):
         manifest, tool = self._resolve_tool(skill_name, tool_name)
@@ -32,8 +33,13 @@ class SkillExecutionService:
             raise SkillExecutionError("skill_tool_not_registered")
         return manifest, tool
 
-    @staticmethod
-    def _authorize(manifest, tool, context):
+    def _authorize(self, manifest, tool, context):
+        if self._require_run_identity:
+            required = ("run_id", "session_id", "owner_id", "client_id")
+            if any(not isinstance(context.get(key), str) or not context[key].strip() for key in required):
+                raise SkillExecutionError("skill_run_identity_missing")
+            if context["owner_id"] != context["client_id"] and context.get("client_role") != "admin":
+                raise SkillExecutionError("skill_run_owner_mismatch")
         allowed = context.get("authorized_capabilities")
         if not isinstance(allowed, list):
             raise SkillExecutionError("skill_authorization_context_missing")
