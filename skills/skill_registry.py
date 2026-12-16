@@ -279,8 +279,8 @@ class SkillRegistry:
                 result = close()
                 if inspect.isawaitable(result):
                     self._schedule_close(result)
-            except Exception:
-                logger.exception("Failed to close skill instance")
+            except Exception as error:
+                logger.error("Failed to close skill instance", extra={"error_type": type(error).__name__})
 
     def _close_instance(self, instance):
         import inspect
@@ -290,8 +290,8 @@ class SkillRegistry:
                 result = close()
                 if inspect.isawaitable(result):
                     self._schedule_close(result)
-        except Exception:
-            logger.exception("Failed to close replaced skill instance")
+        except Exception as error:
+            logger.error("Failed to close replaced skill instance", extra={"error_type": type(error).__name__})
 
     def _schedule_close(self, awaitable):
         import asyncio
@@ -311,8 +311,8 @@ class SkillRegistry:
                         result = close()
                         if hasattr(result, "__await__"):
                             self._close_tasks.append(asyncio.create_task(result))
-                except Exception:
-                    logger.exception("Failed to close skill instance")
+                except Exception as error:
+                    logger.error("Failed to close skill instance", extra={"error_type": type(error).__name__})
         if self._close_tasks:
             await asyncio.gather(*self._close_tasks, return_exceptions=True)
             self._close_tasks.clear()
@@ -334,7 +334,7 @@ def parse_claude_skill(skill_path: str) -> Optional[SkillManifest]:
 
         frontmatter_match = re.match(r"^---\s*\n(.*?)\n---\s*\n", content, re.DOTALL)
         if not frontmatter_match:
-            logger.warning(f"No frontmatter found in {skill_md_path}")
+            logger.warning("No frontmatter found in skill file", extra={"file": os.path.basename(skill_md_path)})
             return None
 
         frontmatter_yaml = frontmatter_match.group(1)
@@ -345,7 +345,7 @@ def parse_claude_skill(skill_path: str) -> Optional[SkillManifest]:
         version = metadata.get("version", "1.0.0")
 
         if not name or not description:
-            logger.warning(f"Missing name or description in {skill_md_path}")
+            logger.warning("Skill manifest is missing name or description", extra={"file": os.path.basename(skill_md_path)})
             return None
 
         tool_name = _skill_slug(name)
@@ -370,7 +370,7 @@ def parse_claude_skill(skill_path: str) -> Optional[SkillManifest]:
             output_schema=dict(metadata.get("output_schema") or {}),
         )
     except Exception as e:
-        logger.error(f"Error parsing Claude skill at {skill_path}: {e}")
+        logger.error("Failed to parse Claude skill", extra={"file": os.path.basename(skill_path), "error_type": type(e).__name__})
         return None
 
 
@@ -418,7 +418,7 @@ def load_skills_from_directory(directory: str, registry_instance=None) -> List[S
     target = registry_instance or registry
     manifests = []
     if not os.path.exists(directory):
-        logger.warning(f"Skills directory not found: {directory}")
+        logger.warning("Skills directory not found", extra={"directory": os.path.basename(directory)})
         return manifests
 
     for filename in os.listdir(directory):
@@ -487,7 +487,7 @@ def load_skills_from_directory(directory: str, registry_instance=None) -> List[S
 
         except Exception as e:
             target._load_errors.append({"source": filename, "error_type": type(e).__name__})
-            logger.warning(f"Failed to load skill from {filename}: {e}")
+            logger.warning("Failed to load skill", extra={"file": os.path.basename(filename), "error_type": type(e).__name__})
             continue
 
     return manifests
