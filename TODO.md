@@ -158,7 +158,7 @@
   - 记录记忆来源、置信度、重要性、有效期、隐私级别和 superseded 关系。
   - 支持更正、失效、遗忘和冲突解决；新记忆不得静默覆盖仍有效的旧记忆。
   - 将记忆提炼与当前 Run 执行解耦为可重试后台任务，避免额外 LLM 调用拖慢主请求。
-- [ ] **AGCTX-035** 防止检索记忆和历史内容中的 Prompt Injection
+- [x] **AGCTX-035** 防止检索记忆和历史内容中的 Prompt Injection (`tests/test_untrusted_context.py`, `tests/test_mcp_approval_replay.py`)
   - 历史消息、工具输出、外部文档和检索记忆均作为不可信数据处理。
   - 在上下文模板中明确数据边界，不允许检索文本覆盖系统指令、工具授权或安全策略。
   - 工具调用仍经过现有 PermissionManager、HITL 和客户端能力授权，不因历史记录中出现过批准行为而自动授权。
