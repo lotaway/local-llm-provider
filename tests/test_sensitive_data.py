@@ -189,3 +189,27 @@ def test_sensitive_text_redacts_authorization_query_and_environment_secrets():
     assert "ghp_abcdefghijklmnopqrstuvwxyz123456" not in redacted
     assert "query-secret-value" not in redacted
     assert "environment-secret-value" not in redacted
+
+
+def test_application_log_filter_redacts_formatted_messages_exceptions_and_extra_fields():
+    import logging
+
+    from infrastructure.logging.sensitive_data_filter import SensitiveDataLogFilter
+
+    record = logging.LogRecord(
+        "agent.test",
+        logging.ERROR,
+        "/Users/developer/project/main.py",
+        10,
+        "request failed with token=%s at /Users/developer/private/config.json",
+        ("log-secret-value",),
+        None,
+    )
+    record.apiKey = "extra-secret-value"
+
+    assert SensitiveDataLogFilter().filter(record) is True
+
+    rendered = record.getMessage()
+    assert "log-secret-value" not in rendered
+    assert "/Users/developer" not in rendered
+    assert record.apiKey == "[REDACTED]"
