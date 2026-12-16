@@ -195,7 +195,11 @@ def test_auth_audit_redacts_credentials_and_oauth_secrets(auth_files):
         refresh_token="refresh-secret",
         state="state-secret",
         code="authorization-code-secret",
-        metadata={"api_key": "nested-api-secret", "safe": "visible"},
+        metadata={
+            "api_key": "nested-api-secret",
+            "local_path": "/Users/developer/private/config.json",
+            "safe": "visible",
+        },
     )
 
     record = audit.tail()[-1]
@@ -205,6 +209,7 @@ def test_auth_audit_redacts_credentials_and_oauth_secrets(auth_files):
     assert record["state"] == "[REDACTED]"
     assert record["code"] == "[REDACTED]"
     assert record["metadata"]["api_key"] == "[REDACTED]"
+    assert record["metadata"]["local_path"] == "[LOCAL_PATH]"
     assert record["metadata"]["safe"] == "visible"
     assert "access-secret" not in (auth_files / "audit.jsonl").read_text()
 
