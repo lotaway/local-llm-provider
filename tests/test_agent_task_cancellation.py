@@ -1,4 +1,5 @@
 import asyncio
+from dataclasses import replace
 
 import pytest
 
@@ -235,7 +236,7 @@ def test_run_cancellation_waits_for_cleanup_and_marks_side_effect_state():
     started = asyncio.Event()
     cleaned = asyncio.Event()
     persisted = []
-    scheduler = TaskDAGScheduler(max_concurrency=2)
+    scheduler = TaskDAGScheduler(max_concurrency=1)
 
     async def handler(item):
         started.set()
@@ -252,8 +253,8 @@ def test_run_cancellation_waits_for_cleanup_and_marks_side_effect_state():
     async def run():
         running = asyncio.create_task(scheduler.execute(
             dag(
-                __import__("dataclasses").replace(task("active"), input={"effect": "non_idempotent_write"}),
-                __import__("dataclasses").replace(task("queued"), input={"effect": "non_idempotent_write"}),
+                replace(task("active"), input={"effect": "non_idempotent_write"}),
+                replace(task("queued"), input={"effect": "non_idempotent_write"}),
             ),
             handler,
         ))
