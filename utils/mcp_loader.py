@@ -4,6 +4,7 @@ import hashlib
 import inspect
 import json
 import logging
+import math
 import os
 import subprocess
 import time
@@ -25,7 +26,31 @@ from domain.sensitive_data import is_sensitive_key, redact_sensitive_data
 logger = logging.getLogger(__name__)
 
 INITIALIZE_TIMEOUT_SECONDS = 3.0
+DEFAULT_MCP_REQUEST_TIMEOUT_SECONDS = 30.0
+DEFAULT_MCP_MAX_RESPONSE_CHARS = 1048576
 TRANSPORT_TYPES = ("stdio", "http", "sse")
+
+
+def _mcp_request_timeout() -> float:
+    try:
+        value = float(os.getenv("MCP_REQUEST_TIMEOUT_SECONDS", "30"))
+    except (TypeError, ValueError):
+        return DEFAULT_MCP_REQUEST_TIMEOUT_SECONDS
+    if not math.isfinite(value) or value <= 0:
+        return DEFAULT_MCP_REQUEST_TIMEOUT_SECONDS
+    return min(value, 300.0)
+
+
+def _mcp_max_response_chars(cfg: Dict[str, Any]) -> int:
+    value = cfg.get("max_response_chars")
+    if value is None:
+        try:
+            value = int(os.getenv("MCP_MAX_RESPONSE_CHARS", str(DEFAULT_MCP_MAX_RESPONSE_CHARS)))
+        except (TypeError, ValueError):
+            value = DEFAULT_MCP_MAX_RESPONSE_CHARS
+    if isinstance(value, bool) or not isinstance(value, int):
+        value = DEFAULT_MCP_MAX_RESPONSE_CHARS
+    return min(max(value, 1024), 10485760)
 
 
 class ConnectionStatus(Enum):
@@ -279,7 +304,11 @@ def _create_transport(cfg: Dict[str, Any], conn: MCPConnection) -> Any:
             conn.url, headers, max_response_chars=conn.max_response_chars
         )
     conn.process = _spawn_process(cfg, conn.env)
-    return JsonRpcTransport(conn.process)
+    return JsonRpcTransport(
+        conn.process,
+        timeout=_mcp_request_timeout(),
+        max_response_bytes=conn.max_response_chars * 4,
+    )
 
 
 _SAFE_ENV_KEYS = {
@@ -341,7 +370,7 @@ def _remote_values(cfg: Dict[str, Any]) -> Dict[str, Any]:
         "scopes": list(cfg.get("scopes") or []),
         "redirect_uri": str(cfg.get("redirect_uri") or ""),
         "read_only": bool(cfg.get("read_only", False)),
-        "max_response_chars": cfg.get("max_response_chars"),
+        "max_response_chars": _mcp_max_response_chars(cfg),
         "policies": parse_tool_policies(cfg.get("tools")),
     }
 
