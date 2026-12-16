@@ -27,7 +27,7 @@ class SkillTaskAgent(CallableToolAgent):
             for skill_tool in manifest.tools:
                 tool_key = f"{manifest.stable_id}.{skill_tool.name}"
                 effect = "read" if skill_tool.read_only else "non_idempotent_write"
-                permission_name = tool_key
+                permission_name = (skill_tool.required_permissions or manifest.required_permissions or [tool_key])[0]
                 safety_level = skill_tool.safety_level if skill_tool.read_only else SafetyLevel.HIGH.name
 
                 if self.permission_manager:
