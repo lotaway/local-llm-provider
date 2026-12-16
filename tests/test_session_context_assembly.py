@@ -556,3 +556,46 @@ def test_context_snapshot_fails_when_referenced_memory_is_missing():
             "session-1", "run-1", "owner-1", "current",
             {"context_snapshot": original["context_snapshot"]},
         )
+
+
+def test_conversation_store_failure_fails_context_assembly_closed():
+    class UnavailableMessages:
+        def latest_sequence(self, session_id, owner_id):
+            raise RuntimeError("conversation store unavailable")
+
+    service = ConversationSessionContextService(
+        UnavailableMessages(),
+        FakeTokenCounter(),
+    )
+
+    with pytest.raises(RuntimeError, match="conversation store unavailable"):
+        service.assemble(
+            "session-1",
+            "run-1",
+            "owner-1",
+            "current",
+            {"context_window_tokens": 100, "reserved_tokens": 10},
+        )
+
+
+def test_memory_retrieval_failure_degrades_to_conversation_history():
+    class UnavailableMemory:
+        def retrieve(self, *args, **kwargs):
+            raise RuntimeError("memory index unavailable")
+
+    service = ConversationSessionContextService(
+        MemoryMessages([message("m1", 1, "user", "previous"), message("m2", 2, "user", "current", "run-1")]),
+        FakeTokenCounter(),
+        memory_context_service=UnavailableMemory(),
+    )
+
+    result = service.assemble(
+        "session-1",
+        "run-1",
+        "owner-1",
+        "current",
+        {"context_window_tokens": 100, "reserved_tokens": 10},
+    )
+
+    assert result["relevant_memories"] == []
+    assert [item["message_id"] for item in result["conversation_history"]] == ["m1"]
