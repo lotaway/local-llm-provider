@@ -45,6 +45,8 @@ class MongoConversationSessionRepository(ConversationSessionRepository):
         query = {"owner_id": owner_id}
         if status is not None:
             query["status"] = status.value
+        else:
+            query["status"] = {"$ne": SessionStatus.DELETED.value}
         return query
 
     def update_status(
