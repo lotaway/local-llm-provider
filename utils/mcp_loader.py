@@ -1,5 +1,6 @@
 import copy
 import hashlib
+import inspect
 import json
 import logging
 import os
@@ -403,19 +404,30 @@ def _register_tool(mcp_agent, conn: MCPConnection, spec: MCPToolSpec) -> str:
     schema_version = hashlib.sha256(
         json.dumps(spec.input_schema, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
     ).hexdigest()[:16]
-    mcp_agent.register_tool(
-        registered_name,
-        callable_tool,
-        permission,
-        safety_level=safety,
-        effect=effect,
-        transport="mcp",
-        provider=conn.name,
-        schema_version=schema_version,
-    )
+    register = mcp_agent.register_tool
+    parameters = inspect.signature(register).parameters
+    accepts_kwargs = any(parameter.kind == inspect.Parameter.VAR_KEYWORD for parameter in parameters.values())
+    optional = {
+        "safety_level": safety,
+        "effect": effect,
+        "transport": "mcp",
+        "provider": conn.name,
+        "schema_version": schema_version,
+    }
+    kwargs = optional if accepts_kwargs else {
+        key: value for key, value in optional.items() if key in parameters
+    }
+    register(registered_name, callable_tool, permission, **kwargs)
     tools = getattr(mcp_agent, "tools", None)
     if isinstance(tools, dict) and registered_name in tools:
-        tools[registered_name]["input_schema"] = copy.deepcopy(spec.input_schema)
+        tools[registered_name].update({
+            "effect": effect,
+            "transport": "mcp",
+            "provider": conn.name,
+            "schema_version": schema_version,
+            "approval_kind": "operation_approval",
+            "input_schema": copy.deepcopy(spec.input_schema),
+        })
     return registered_name
 
 
