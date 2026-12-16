@@ -1,0 +1,68 @@
+import json
+
+from domain.sensitive_data import (
+    contains_sensitive_data,
+    is_sensitive_key,
+    redact_persisted_data,
+    redact_persisted_text,
+    redact_sensitive_data,
+    redact_sensitive_text,
+)
+
+
+def test_sensitive_key_detection_handles_camel_case_and_cloud_credentials():
+    for key in (
+        "accessToken",
+        "refreshToken",
+        "apiKey",
+        "clientSecret",
+        "awsAccessKeyId",
+        "AWS_SECRET_ACCESS_KEY",
+        "x-api-key",
+    ):
+        assert is_sensitive_key(key)
+
+
+def test_sensitive_text_redaction_handles_provider_tokens_and_json_values():
+    value = json.dumps({
+        "apiKey": "secret-value",
+        "accessToken": "access-value",
+        "awsAccessKeyId": "AKIA1234567890123456",
+    })
+
+    redacted = redact_sensitive_text(value)
+
+    assert "secret-value" not in redacted
+    assert "access-value" not in redacted
+    assert "AKIA1234567890123456" not in redacted
+    assert json.loads(redacted)["apiKey"] == "[REDACTED]"
+
+
+def test_sensitive_data_redaction_handles_nested_objects_and_untrusted_strings():
+    value = {
+        "headers": {"Authorization": "Bearer token-value"},
+        "mcp": {"clientSecret": "secret-value"},
+        "output": "use apiKey=raw-key-value",
+    }
+
+    redacted = redact_sensitive_data(value)
+
+    assert redacted["headers"]["Authorization"] == "[REDACTED]"
+    assert redacted["mcp"]["clientSecret"] == "[REDACTED]"
+    assert "raw-key-value" not in redacted["output"]
+    assert contains_sensitive_data(value)
+
+
+def test_persisted_data_redacts_local_home_paths_and_secrets():
+    value = {
+        "path": r"C:\Users\57669\workspace\project\secret.txt",
+        "message": "opened /home/developer/private/config.json with apiKey=secret-value",
+    }
+
+    redacted = redact_persisted_data(value)
+
+    assert "[LOCAL_PATH]" in redacted["path"]
+    assert "[LOCAL_PATH]" in redacted["message"]
+    assert "secret-value" not in redacted["message"]
+    assert "57669" not in redacted["path"]
+    assert redact_persisted_text("/Users/developer/.ssh/id_rsa") == "[LOCAL_PATH]"
