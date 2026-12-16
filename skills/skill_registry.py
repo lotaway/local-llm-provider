@@ -87,6 +87,7 @@ class SkillRegistry:
             cls._instance._skill_instances = {}
             cls._instance._skill_factories = {}
             cls._instance._load_errors = []
+            cls._instance._closed = False
         return cls._instance
 
     def register(self, manifest: SkillManifest, instance: Any = None, instance_factory=None):
@@ -100,7 +101,8 @@ class SkillRegistry:
     def create_run_scope(self, authorized_capabilities=None):
         scope = object.__new__(SkillRegistry)
         scope._skills, scope._skill_instances = {}, {}
-        scope._skill_factories, scope._load_errors = {}, []
+        scope._skill_factories, scope._load_errors = {}, list(self._load_errors)
+        scope._closed = False
         allowed = None if authorized_capabilities is None else set(authorized_capabilities)
         for manifest in self._skills.values():
             if manifest.schema_version != 1:
@@ -174,8 +176,10 @@ class SkillRegistry:
         return tuple(self._load_errors)
 
     def close(self):
-        import asyncio
         import inspect
+        if self._closed:
+            return
+        self._closed = True
         for instance in self._skill_instances.values():
             close = getattr(instance, "close", None)
             if not callable(close):
@@ -196,6 +200,9 @@ class SkillRegistry:
             asyncio.run(awaitable)
 
     async def aclose(self):
+        if self._closed:
+            return
+        self._closed = True
         for instance in self._skill_instances.values():
             close = getattr(instance, "aclose", None) or getattr(instance, "close", None)
             if callable(close):
@@ -353,6 +360,7 @@ def load_skills_from_directory(directory: str, registry_instance=None) -> List[S
                         )
 
         except Exception as e:
+            target._load_errors.append({"source": filename, "error_type": type(e).__name__})
             logger.warning(f"Failed to load skill from {filename}: {e}")
             continue
 
