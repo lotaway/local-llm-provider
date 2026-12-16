@@ -120,12 +120,12 @@ class AgentRuntime:
                     from utils.mcp_loader import stop_all
                     stop_all(registry)
         except Exception:
-            self.logger.exception("Failed to close MCP runtime resources")
+            self.logger.error("Failed to close MCP runtime resources")
         try:
             if self.skill_registry is not None:
                 self.skill_registry.close()
         except Exception:
-            self.logger.exception("Failed to close Skill runtime resources")
+            self.logger.error("Failed to close Skill runtime resources")
         finally:
             self._closed = True
 
@@ -140,12 +140,12 @@ class AgentRuntime:
                     from utils.mcp_loader import stop_all
                     await asyncio.to_thread(stop_all, registry)
         except Exception:
-            self.logger.exception("Failed to close MCP runtime resources")
+            self.logger.error("Failed to close MCP runtime resources")
         try:
             if self.skill_registry is not None:
                 await self.skill_registry.aclose()
         except Exception:
-            self.logger.exception("Failed to close Skill runtime resources")
+            self.logger.error("Failed to close Skill runtime resources")
         finally:
             self._closed = True
 
@@ -481,7 +481,7 @@ class AgentRuntime:
             data = redact_persisted_data(self._json_safe_snapshot(data))
             self.context_storage.save(run_id, data)
         except Exception:
-            self.logger.exception("Failed to save runtime state")
+            self.logger.error("Failed to save runtime state")
 
     @staticmethod
     def _json_safe_snapshot(value: Any, depth: int = 0) -> Any:
