@@ -2,7 +2,7 @@ import json
 import re
 from collections.abc import Mapping
 
-from domain.sensitive_data import redact_sensitive_data, redact_sensitive_text
+from domain.sensitive_data import is_sensitive_key, redact_sensitive_data, redact_sensitive_text
 
 
 
