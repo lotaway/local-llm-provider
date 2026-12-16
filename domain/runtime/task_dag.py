@@ -106,7 +106,7 @@ class AgentTask:
             raise ValueError("started_at cannot precede created_at")
         if self.finished_at and self.started_at and self.finished_at < self.started_at:
             raise ValueError("finished_at must follow started_at")
-        if self.finished_at and self.started_at is None and self.status != AgentTaskStatus.SKIPPED:
+        if self.finished_at and self.started_at is None and self.status not in {AgentTaskStatus.SKIPPED, AgentTaskStatus.CANCELLED}:
             raise ValueError("finished_at requires started_at for executed tasks")
 
     def transition(self, status: AgentTaskStatus, error: str | None = None, result_ref: str | None = None, side_effect_state: str | None = None):
