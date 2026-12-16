@@ -7,6 +7,7 @@ from clients.agents.callable_tool_agent import CallableToolAgent
 from infrastructure.external_auth.audit import emit
 from utils.mcp_protocol import MCPAuthRequiredError
 from schemas.evolution_trace import ToolCallTrace
+from utils.sensitive_data import redact_sensitive_data
 from schemas.permission import SafetyLevel, normalize_safety_level
 from ..execution_policy import (
     build_client_execution_payload,
