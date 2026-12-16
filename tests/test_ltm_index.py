@@ -217,6 +217,7 @@ class TestMilvusEsLtmIndex:
 def test_session_scope_deletion_filters_owner_session_and_private_ltm():
     index, milvus, es = build_index()
     milvus.collections["ltm_vectors"] = {}
+    es.indices.create(index="ltm_keywords", mappings={})
 
     result = index.delete_scope("owner-1", "session-1")
 
@@ -235,6 +236,7 @@ def test_session_scope_deletion_filters_owner_session_and_private_ltm():
 def test_memory_id_deletion_filters_owner_and_private_source_records():
     index, milvus, es = build_index()
     milvus.collections["ltm_vectors"] = {}
+    es.indices.create(index="ltm_keywords", mappings={})
 
     result = index.delete_memory_ids("owner-1", ["memory-1", "memory-2"])
 
