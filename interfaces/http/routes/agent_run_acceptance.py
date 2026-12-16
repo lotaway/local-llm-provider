@@ -1,9 +1,14 @@
 import asyncio
+import logging
 import uuid
 from typing import Any, Callable, Dict, Optional
 
 from clients.agents.runtime_state import RuntimeStatus
 from fastapi import HTTPException
+
+
+class RunStoreAcceptanceError(RuntimeError):
+    pass
 
 
 class AgentRunAcceptanceMixin:
@@ -71,9 +76,15 @@ class AgentRunAcceptanceMixin:
         self._register_run_record(record, req, session_id)
         try:
             self._persist_run_acceptance(runtime, before_start, run_id, session_id)
-        except Exception:
+        except RunStoreAcceptanceError:
             self._rollback_run_acceptance(run_id, session_id, previous_run_id, record)
             raise
+        except Exception as error:
+            self._mark_conversation_acceptance_failed(record, error)
+            raise HTTPException(
+                status_code=503,
+                detail="User Conversation message persistence failed",
+            ) from error
         return record, query, context
 
     def _create_initialized_runtime(
@@ -113,8 +124,19 @@ class AgentRunAcceptanceMixin:
     ) -> None:
         self._bind_runtime_persistence(runtime)
         if self.store_enabled and not self._save_store():
-            raise HTTPException(status_code=503, detail="Run acceptance persistence is unavailable")
+            raise RunStoreAcceptanceError("Run acceptance persistence is unavailable")
         self._run_acceptance_hook(hook, run_id, session_id)
+
+    def _mark_conversation_acceptance_failed(self, record, error: Exception) -> None:
+        runtime = record.get("runtime")
+        state = runtime.get_state() if runtime is not None else record.get("state")
+        if state is not None:
+            state.status = RuntimeStatus.FAILED
+            state.error_message = "User Conversation message persistence failed"
+            record["state"] = state
+        self._cleanup_runtime_mcp(record)
+        if self.store_enabled and not self._save_store():
+            logging.getLogger(__name__).exception("Failed to persist Run after Conversation acceptance failure")
 
     def _run_acceptance_hook(
         self, hook: Optional[Callable[[str, str], None]], run_id: str, session_id: str
@@ -144,16 +166,12 @@ class AgentRunAcceptanceMixin:
         await self._cleanup_runtime_mcp_if_terminal(record)
         message_saved = self._persist_final_message(record)
         store_saved = not self.store_enabled or self._save_store()
-        if not message_saved or not store_saved:
-            state.status = RuntimeStatus.FAILED
-            state.error_message = (
-                "Final Conversation message persistence failed"
-                if not message_saved
-                else "Run state persistence failed"
+        if not message_saved:
+            raise HTTPException(
+                status_code=503,
+                detail="Final Conversation message persistence failed",
             )
-            record["state"] = state
-            if self.store_enabled:
-                self._save_store()
-            raise HTTPException(status_code=503, detail=state.error_message)
+        if not store_saved:
+            raise HTTPException(status_code=503, detail="Run state persistence failed")
         return self._response(record)
 
