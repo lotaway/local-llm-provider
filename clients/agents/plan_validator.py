@@ -111,7 +111,8 @@ class AgentPlanValidator:
             raise PlanValidationError("execution_location is invalid")
         if is_client_only_task(task, context):
             task["execution_location"] = "client"
-        client_only = is_client_only_task(task, context)
+        task_probe = {**task, "execution_location": "server"}
+        client_only = is_client_only_task(task_probe, context)
         if client_only and task["execution_location"] != "client":
             raise PlanValidationError("local machine tasks must use client execution")
         if task["execution_location"] == "client" and not client_only:
