@@ -161,9 +161,10 @@ class CallableToolAgent(BaseAgent):
             and approval.get("session_id") == context.get("session_id", "")
             and approval.get("owner_id") == context.get("owner_id", "")
             and approval.get("client_id") == context.get("client_id", "")
-            and approval.get("agent") == context.get("approval_agent", approval.get("agent"))
+            and approval.get("agent") == self.name
             and approval.get("pending_id") == approval_id
             and approval.get("tool") == name
+            and approval.get("tool_identity_fingerprint") == self._tool_identity_fingerprint(self.tools[name])
             and approval.get("arguments_fingerprint") == arguments_fingerprint(arguments)
             and approval.get("consumed_at") is not None
             and approval.get("consumed_for_execution") is True
