@@ -6,9 +6,9 @@ from fastapi.responses import JSONResponse
 
 def max_request_body_bytes() -> int:
     try:
-        value = int(os.getenv("MAX_HTTP_REQUEST_BODY_BYTES", "2097152"))
+        value = int(os.getenv("MAX_HTTP_REQUEST_BODY_BYTES", "67108864"))
     except (TypeError, ValueError):
-        value = 2097152
+        value = 67108864
     return min(max(value, 1024), 67108864)
 
 
