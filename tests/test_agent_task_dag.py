@@ -96,3 +96,13 @@ def test_task_requires_timezone_aware_timestamps_and_schema():
         task("a", created_at=datetime.now())
     with pytest.raises(ValueError, match="input_schema"):
         AgentTask("a", "run-1", "llm", {}, input_schema={})
+
+
+
+def test_failed_and_succeeded_transitions_require_a_result_or_error_reference():
+    running = task("a").transition(AgentTaskStatus.READY).transition(AgentTaskStatus.RUNNING)
+
+    with pytest.raises(ValueError, match="require an error"):
+        running.transition(AgentTaskStatus.FAILED)
+    with pytest.raises(ValueError, match="require a result_ref"):
+        running.transition(AgentTaskStatus.SUCCEEDED)
