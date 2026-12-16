@@ -408,7 +408,7 @@ class AgentRunStoreMixin:
                 response = self._runtime_state_response(record, runtime_state)
             else:
                 response = self._stored_response(record)
-        return redact_persisted_data(response)
+        return redact_public_data(response)
 
     def _runtime_state_response(
         self, record: Dict[str, Any], state: Dict[str, Any]
