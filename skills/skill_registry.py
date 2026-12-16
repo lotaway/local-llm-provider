@@ -227,13 +227,14 @@ class SkillRegistry:
         scope.register(manifest)
 
     def get_manifest(self, skill_name: str) -> Optional[SkillManifest]:
-        return self._skills.get(skill_name)
+        manifest = self._skills.get(skill_name)
+        return copy.deepcopy(manifest) if manifest is not None else None
 
     def get_skill_instance(self, skill_name: str) -> Optional[Any]:
         return self._skill_instances.get(skill_name)
 
     def list_skills(self) -> List[SkillManifest]:
-        return list(self._skills.values())
+        return copy.deepcopy(list(self._skills.values()))
 
     def list_skill_summaries(self) -> List[Dict[str, str]]:
         return [
@@ -244,7 +245,7 @@ class SkillRegistry:
     def list_all_tools(self) -> List[SkillTool]:
         tools = []
         for skill in self._skills.values():
-            tools.extend(skill.tools)
+            tools.extend(copy.deepcopy(skill.tools))
         return tools
 
     def find_skill_for_tool(self, tool_name: str) -> Optional[str]:
