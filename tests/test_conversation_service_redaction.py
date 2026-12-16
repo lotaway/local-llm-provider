@@ -56,3 +56,16 @@ def test_message_service_redacts_structured_secret_values_without_invalidating_j
     payload = json.loads(stored.content)
 
     assert payload == {"apiKey": "[REDACTED]", "safe": "value"}
+
+
+def test_message_service_redacts_local_paths_from_persisted_text_and_metadata():
+    repository = Repository()
+    service = ConversationMessageService(repository)
+
+    stored = service.append(build_draft(
+        "opened /Users/developer/private/config.json",
+        metadata={"working_directory": r"C:\\Users\\developer\\workspace"},
+    ))
+
+    assert stored.content == "opened [LOCAL_PATH]"
+    assert stored.metadata["working_directory"] == "[LOCAL_PATH]"
