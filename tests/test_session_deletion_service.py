@@ -76,6 +76,16 @@ class Repository:
         self.deleted.append((session_id, owner_id))
         return 1
 
+    def list_message_ids_for_session(self, session_id, owner_id):
+        return ["message-1"]
+
+    def list_for_session(self, session_id, owner_id, source_message_ids=None):
+        return [{"memory_id": "memory-1"}]
+
+    def delete_by_ids(self, owner_id, memory_ids):
+        self.deleted.append((owner_id, tuple(memory_ids)))
+        return len(memory_ids)
+
 
 class Indexer:
     def __init__(self):
@@ -85,6 +95,9 @@ class Indexer:
         self.calls += 1
         if self.calls == 1:
             raise ConnectionError("index unavailable")
+        return {"milvus": 1, "elasticsearch": 1, "neo4j": 1}
+
+    def delete_memory_ids(self, owner_id, memory_ids):
         return {"milvus": 1, "elasticsearch": 1, "neo4j": 1}
 
 
