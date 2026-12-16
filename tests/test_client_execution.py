@@ -1,6 +1,7 @@
 import asyncio
 
 import pytest
+import time
 
 from clients.agents.agent_base import AgentResult, AgentStatus
 from clients.agents.agent_runtime import AgentRuntime
@@ -665,3 +666,49 @@ def test_client_execution_payload_preserves_dag_task_id():
 
     assert payload["task_id"] == "task-42"
     assert payload["required_capability"] == "filesystem"
+
+
+def test_client_owner_can_reject_pending_approval_after_disconnect(monkeypatch):
+    from interfaces.http.routes.agent_client_registry import ClientRegistrationRequest
+    from interfaces.http.routes.agent_routes import DecisionRequest, RunRequest
+
+    class HumanWaitAgent:
+        name = "task_mcp"
+
+        async def execute(self, input_data, context, private_context=None, stream_callback=None):
+            if context.get("human_decision"):
+                return AgentResult(AgentStatus.COMPLETE, "rejected")
+            return AgentResult(
+                AgentStatus.NEEDS_HUMAN,
+                {
+                    "kind": "tool_approval",
+                    "tool": "server.write",
+                    "task": "write a remote record",
+                    "arguments": {"value": "x"},
+                    "expires_at": time.time() + 600,
+                },
+                next_agent="task_mcp",
+            )
+
+    _, manager = _client(monkeypatch, lambda session_id: _runtime(HumanWaitAgent()))
+    identity = {"client_id": "client-1", "role": "client", "authorized_capabilities": ["filesystem"]}
+    manager.register_client("client-1", identity, ClientRegistrationRequest(capabilities=["filesystem"]))
+    created = asyncio.run(manager.start_run(
+        RunRequest(query="write record", session_id="s1", start_agent="task_mcp", background=False),
+        client_id="client-1",
+        client_identity=identity,
+    ))
+    manager.disconnect_client("client-1")
+
+    result = asyncio.run(manager.decide(
+        created["run_id"],
+        DecisionRequest(
+            session_id="s1",
+            pending_id=created["pending_human"]["pending_id"],
+            decision="reject",
+        ),
+        client_id="client-1",
+        client_identity=identity,
+    ))
+
+    assert result["status"] == "completed"
