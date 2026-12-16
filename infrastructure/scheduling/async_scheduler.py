@@ -4,6 +4,7 @@ Supports priority queue, concurrency control, batch processing.
 """
 import asyncio
 import logging
+import os
 import heapq
 import time
 from typing import Any, Callable, Awaitable, Dict, Optional
@@ -27,9 +28,9 @@ class PrioritizedTask:
 class AsyncTaskScheduler(TaskScheduler):
     """Async task scheduler."""
 
-    def __init__(self, max_concurrent: int = 10, max_queue_size: int = 1000):
-        self._max_concurrent = max_concurrent
-        self._max_queue_size = max_queue_size
+    def __init__(self, max_concurrent: int | None = None, max_queue_size: int | None = None):
+        self._max_concurrent = self._configured_limit(max_concurrent, "MAX_BACKGROUND_TASK_CONCURRENCY", 10, 128)
+        self._max_queue_size = self._configured_limit(max_queue_size, "MAX_BACKGROUND_TASK_QUEUE_SIZE", 1000, 100000)
         self._queue: list = []
         self._active: Dict[str, asyncio.Task] = {}
         self._results: Dict[str, asyncio.Queue] = {}
@@ -40,8 +41,20 @@ class AsyncTaskScheduler(TaskScheduler):
             "completed": 0,
             "failed": 0,
             "cancelled": 0,
+            "rejected": 0,
         }
         self._lock = asyncio.Lock()
+
+    @staticmethod
+    def _configured_limit(value, name, default, maximum):
+        if value is None:
+            try:
+                value = int(os.getenv(name, str(default)))
+            except (TypeError, ValueError):
+                value = default
+        if isinstance(value, bool) or not isinstance(value, int) or value < 1:
+            value = default
+        return min(value, maximum)
 
     async def start(self):
         """Start scheduler."""
@@ -57,7 +70,8 @@ class AsyncTaskScheduler(TaskScheduler):
     ) -> asyncio.Queue:
         async with self._lock:
             if len(self._queue) >= self._max_queue_size:
-                raise RuntimeError("Task queue is full")
+                self._stats["rejected"] += 1
+                raise RuntimeError("background_task_queue_full")
 
             if task_id in self._active or task_id in self._results:
                 raise ValueError(f"Task {task_id} already exists")
