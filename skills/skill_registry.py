@@ -88,6 +88,7 @@ class SkillRegistry:
             cls._instance._skill_factories = {}
             cls._instance._load_errors = []
             cls._instance._closed = False
+            cls._instance._close_tasks = []
         return cls._instance
 
     def register(self, manifest: SkillManifest, instance: Any = None, instance_factory=None):
@@ -103,6 +104,7 @@ class SkillRegistry:
         scope._skills, scope._skill_instances = {}, {}
         scope._skill_factories, scope._load_errors = {}, list(self._load_errors)
         scope._closed = False
+        scope._close_tasks = []
         allowed = None if authorized_capabilities is None else set(authorized_capabilities)
         for manifest in self._skills.values():
             if manifest.schema_version != 1:
@@ -191,15 +193,19 @@ class SkillRegistry:
             if inspect.isawaitable(result):
                 self._schedule_close(result)
 
-    @staticmethod
-    def _schedule_close(awaitable):
+    def _schedule_close(self, awaitable):
         import asyncio
         try:
-            asyncio.get_running_loop().create_task(awaitable)
+            self._close_tasks.append(asyncio.get_running_loop().create_task(awaitable))
         except RuntimeError:
             asyncio.run(awaitable)
 
     async def aclose(self):
+        import asyncio
+        if self._close_tasks:
+            await asyncio.gather(*self._close_tasks, return_exceptions=True)
+            self._close_tasks.clear()
+            return
         if self._closed:
             return
         self._closed = True
