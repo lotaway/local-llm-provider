@@ -242,7 +242,7 @@
   - Agent 只能调用已注册且当前身份有权使用的 Skill。
   - Skill 内容和返回值作为不可信输入处理，不能修改系统授权策略。
   - 对 Skill 加载失败、版本不兼容和依赖缺失提供明确错误及降级策略。
-- [ ] **AGRUN-003** 规范 MCP Registry 与连接资源生命周期
+- [x] **AGRUN-003** 规范 MCP Registry 与连接资源生命周期 (`tests/test_mcp_loader_auth.py`, `tests/test_mcp_protocol.py`, `tests/test_mcp_approval_replay.py`, `tests/test_agent_runtime_cleanup.py`, `tests/test_mcp_failure_injection.py`)
   - MCP Registry、transport、client、process 等非序列化对象按 Run 或明确的连接池生命周期管理。
   - 不将连接对象写入 Conversation、Session Summary 或 RuntimeState 持久化快照。
   - 对可复用连接池定义连接身份、授权范围、超时、心跳、断开和清理规则。
