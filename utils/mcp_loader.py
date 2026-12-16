@@ -301,7 +301,10 @@ def _create_transport(cfg: Dict[str, Any], conn: MCPConnection) -> Any:
             else None
         )
         return HttpMCPTransport(
-            conn.url, headers, max_response_chars=conn.max_response_chars
+            conn.url,
+            headers,
+            timeout=_mcp_request_timeout(),
+            max_response_chars=conn.max_response_chars,
         )
     conn.process = _spawn_process(cfg, conn.env)
     return JsonRpcTransport(
