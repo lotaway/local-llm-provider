@@ -156,7 +156,7 @@ def test_replay_audit_events(tmp_path, monkeypatch):
         runtime.register_agent("verification", CompleteAgent())
         runtime.state.status = RuntimeStatus.WAITING_HUMAN
         runtime.state.current_agent = "task_mcp"
-        runtime.state.context["pending_human_tool"] = {
+        pending = {
             "pending_id": "pending-1",
             "kind": "tool_approval",
             "action": "tool_approval",
@@ -167,6 +167,8 @@ def test_replay_audit_events(tmp_path, monkeypatch):
             "effect": "read",
             "tool_schema_version": "1",
         }
+        pending["tool_identity_fingerprint"] = agent._tool_identity_fingerprint(agent.tools["push"])
+        runtime.state.context["pending_human_tool"] = pending
         return runtime
 
     runtime = runtime_with(ReplayAgent())
