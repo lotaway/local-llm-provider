@@ -515,6 +515,7 @@ class TaskDAGScheduler:
         if dag is not None:
             return await self.cancel_dag(dag)
         await self._pending_registry.cancel_run(run_id)
+        self._resume_states.pop(run_id, None)
 
     async def cancel_dag(self, dag):
         states = dict(dag.task_map)
