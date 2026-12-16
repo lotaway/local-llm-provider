@@ -9,6 +9,8 @@ from utils.mcp_loader import (
     MCPConnectionRegistry,
     MCPToolSpec,
     _connection_values,
+    _mcp_max_response_chars,
+    _mcp_request_timeout,
     _build_tool_callable,
     _register_permission,
     _register_tool,
@@ -444,3 +446,16 @@ def test_mcp_secret_environment_reference_rejects_missing_variable(monkeypatch, 
 
     with pytest.raises(ValueError, match="environment secret is unavailable"):
         _resolve_env({"API_KEY": "${env:MCP_MISSING_SECRET}"}, store)
+
+
+def test_mcp_timeout_and_response_quotas_are_bounded(monkeypatch):
+    monkeypatch.setenv("MCP_REQUEST_TIMEOUT_SECONDS", "999")
+    assert _mcp_request_timeout() == 300
+
+    monkeypatch.setenv("MCP_REQUEST_TIMEOUT_SECONDS", "nan")
+    assert _mcp_request_timeout() == 30
+
+    monkeypatch.setenv("MCP_MAX_RESPONSE_CHARS", "999999999")
+    assert _mcp_max_response_chars({}) == 10485760
+
+    assert _mcp_max_response_chars({"max_response_chars": 1000}) == 1000
