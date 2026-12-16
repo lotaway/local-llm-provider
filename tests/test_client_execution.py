@@ -773,6 +773,7 @@ def test_client_result_rejects_pending_from_another_client_identity(
     field, pending_value, current_value, message
 ):
     runtime = AgentRuntime(None, max_iterations=3, session_id="session-1")
+    runtime.state.status = RuntimeStatus.WAITING_CLIENT
     runtime.state.context.update({
         "run_id": "run-1",
         "session_id": "session-1",
