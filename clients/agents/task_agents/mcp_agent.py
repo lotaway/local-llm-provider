@@ -1,5 +1,6 @@
 from typing import Any, Dict, Optional
 import time
+import uuid
 
 from clients.agents.agent_base import AgentResult, AgentStatus
 from clients.agents.callable_tool_agent import CallableToolAgent
@@ -178,4 +179,31 @@ class MCPTaskAgent(CallableToolAgent):
         except MCPAuthRequiredError as error:
             return self._auth_required(name, desc, context, error)
         except Exception as error:
+            if (
+                tool.get("effect") == "non_idempotent_write"
+                and context.pop("_approved_tool_execution", False)
+            ):
+                arguments = context.get("tool_arguments") or {}
+                operation = self._build_operation(name, arguments)
+                payload = {
+                    "kind": "write_outcome_confirmation",
+                    "action": "write_outcome_confirmation",
+                    "tool": name,
+                    "task": desc,
+                    "arguments": arguments,
+                    "effect": "non_idempotent_write",
+                    "operation": operation,
+                    "arguments_fingerprint": self._arguments_fingerprint(arguments),
+                    "tool_schema_version": tool.get("schema_version", "1"),
+                    "tool_identity_fingerprint": self._tool_identity_fingerprint(tool),
+                    "request_correlation_id": context.get("request_correlation_id") or str(uuid.uuid4()),
+                    "expires_at": time.time() + 600,
+                    "error_code": type(error).__name__,
+                }
+                return AgentResult(
+                    AgentStatus.NEEDS_HUMAN,
+                    payload,
+                    message="MCP write outcome requires confirmation",
+                    next_agent="planning",
+                )
             return AgentResult(AgentStatus.FAILURE, None, f"Execution error: {error}")
