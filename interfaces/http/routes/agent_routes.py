@@ -123,11 +123,15 @@ class AgentRunManager(AgentRunAcceptanceMixin, AgentRunStoreMixin, AgentRunConve
             from bootstrap.molt_dependencies import build_molt_dependencies
             from infrastructure.rag.session_memory_retriever import LtmIndexSessionMemoryRetriever
 
-            ltm_index = build_molt_dependencies(rag).ltm_index
+            dependencies = build_molt_dependencies(rag)
+            ltm_index = dependencies.ltm_index
             if ltm_index is None:
                 self._memory_context_service_initialized = True
                 return None
-            self._memory_context_service = ScopedMemoryContextService(LtmIndexSessionMemoryRetriever(ltm_index))
+            self._memory_context_service = ScopedMemoryContextService(
+                LtmIndexSessionMemoryRetriever(ltm_index),
+                reranker=getattr(rag, "reranker", None),
+            )
             self._memory_context_service_initialized = True
             return self._memory_context_service
         except Exception as error:
