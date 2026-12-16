@@ -13,7 +13,7 @@ AUDIT_SENSITIVE_KEYS = {"state", "code", "authorization_code", "device_code", "u
 def emit(event: str, **fields: Any) -> None:
     path = Path(os.getenv("LLP_AUTH_AUDIT_FILE", ".auth/audit.jsonl"))
     path.parent.mkdir(parents=True, exist_ok=True)
-    record = redact_sensitive_data(
+    record = redact_persisted_data(
         {
             "at": datetime.now(timezone.utc).isoformat(),
             "event": event,
@@ -40,7 +40,7 @@ def tail(limit: int = 100) -> list:
         return []
     lines = path.read_text(encoding="utf-8").splitlines()
     return [
-        redact_sensitive_data(json.loads(line), AUDIT_SENSITIVE_KEYS)
+        redact_persisted_data(json.loads(line), AUDIT_SENSITIVE_KEYS)
         for line in lines[-limit:]
         if line.strip()
     ]
