@@ -44,6 +44,7 @@ def test_scheduler_emits_task_lifecycle_and_dependency_events():
     assert result.completed
     assert any(event.event_type == "task_queued" for event in events)
     assert any(event.event_type == "task_started" for event in events)
+    assert any(event.event_type == "tool_call_started" for event in events)
     assert any(event.event_type == "dependency_wait" for event in events)
     assert sum(event.event_type == "task_completed" for event in events) == 2
 
