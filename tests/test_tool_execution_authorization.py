@@ -2,14 +2,19 @@ import asyncio
 
 from clients.agents.agent_base import AgentStatus
 from clients.agents.callable_tool_agent import CallableToolAgent
-from permission_manager import PermissionManager
-from schemas.permission import PermissionNames
+from permission_manager import Permission, PermissionManager
+from schemas.permission import PermissionNames, SafetyLevel
 
 
 def test_runtime_tool_execution_requires_identity_and_authorized_capability():
     calls = []
     agent = CallableToolAgent(None, name="task_mcp")
     agent.permission_manager = PermissionManager()
+    agent.permission_manager.register_permission(Permission(
+        name=PermissionNames.MCP_WEB_SEARCH,
+        safety_level=SafetyLevel.LOW,
+        description="search",
+    ))
     agent.require_run_identity = True
     agent.register_tool("search", lambda **kwargs: calls.append(kwargs), PermissionNames.MCP_WEB_SEARCH, effect="read")
 
