@@ -34,3 +34,13 @@ Redaction is a defense-in-depth control, not a substitute for secret management.
 - Rotate compromised credentials immediately. Re-encrypt credential files when rotating encryption keys; retain the old key only for the controlled migration window.
 - Review logs and traces for unexpected secret exposure after adding a new integration or persistence path.
 - Run the authentication, sensitive-data, snapshot-redaction, trace-redaction, Conversation-redaction, and MCP loader security tests before release.
+
+
+## Runtime resource quotas
+
+The Agent Host applies bounded defaults to Run input/context payloads, client execution results, HITL decision data, Conversation messages and metadata, Session pagination, Context Snapshots, Session Summaries, memory retrieval, task DAG size, task concurrency, LLM requests/tokens and active Runs. Limits can be tuned through the corresponding variables in `.env.example`; configured values are clamped or rejected within implementation-defined safe ranges.
+
+- Keep the active Run limits enabled in production. They are process-local admission controls and do not replace shared-store coordination in multi-instance deployments.
+- Keep per-Run LLM request/token/concurrency budgets and the global model-call concurrency limit enabled.
+- Avoid raising payload and task limits to compensate for malformed client requests. Return the stable quota validation error and correct the caller.
+- Configure reverse proxies with a request-body size limit as an outer boundary; application model validators enforce limits for the supported Agent payloads.
