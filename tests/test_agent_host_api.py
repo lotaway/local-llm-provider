@@ -633,7 +633,7 @@ def test_restarted_waiting_session_does_not_crash_new_run(monkeypatch, tmp_path)
         return await call_next(request)
     app.include_router(agent_routes.router)
     c = TestClient(app)
-    created = c.post("/v1/agents/runs", json={"query": "hello", "session_id": "s1", "start_agent": "task_mcp", "background": False}).json()
+    created = c.post("/v1/agents/runs", json={"query": "hello", "session_id": "s1", "start_agent": "task_mcp", "background": False, "idempotency_key": "restart-session-initial"}).json()
     assert created["status"] == "waiting_human"
 
     # restart
