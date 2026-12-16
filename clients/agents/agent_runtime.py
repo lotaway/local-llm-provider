@@ -115,15 +115,15 @@ class AgentRuntime:
             self._closed = True
 
     async def aclose(self):
-        if self._closed:
-            return
         registry = self.state.context.get("mcp_registry")
-        if registry is not None:
-            from utils.mcp_loader import stop_all
-            stop_all(registry)
-        if self.skill_registry is not None:
-            await self.skill_registry.aclose()
-        self._closed = True
+        try:
+            if registry is not None:
+                from utils.mcp_loader import stop_all
+                stop_all(registry)
+        finally:
+            if self.skill_registry is not None:
+                await self.skill_registry.aclose()
+            self._closed = True
 
     @staticmethod
     def _validated_initial_context(context: Dict[str, Any] = None) -> Dict[str, Any]:
