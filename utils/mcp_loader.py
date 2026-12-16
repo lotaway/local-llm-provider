@@ -599,9 +599,9 @@ def _stop_process(process: Optional[subprocess.Popen]) -> None:
     try:
         process.terminate()
         process.wait(timeout=2)
-    except (OSError, subprocess.TimeoutExpired):
+    except Exception:
         try:
             process.kill()
             process.wait(timeout=2)
-        except (OSError, subprocess.TimeoutExpired):
+        except Exception:
             logger.exception("Failed to terminate MCP process")
