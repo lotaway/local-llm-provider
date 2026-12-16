@@ -431,8 +431,31 @@ class AgentRunManager(AgentRunAcceptanceMixin, AgentRunStoreMixin, AgentRunConve
         runtime = self.create_runtime(str(record.get("session_id") or ""))
         restored = self._restore_runtime_state(runtime, state_dict)
         if restored is None:
+            runtime.close()
             return None
         runtime.state = restored
+        snapshot_ref = runtime.state.context.get("context_snapshot")
+        if isinstance(snapshot_ref, dict):
+            if runtime.session_context_service is None:
+                runtime.close()
+                raise HTTPException(
+                    status_code=409,
+                    detail="Run Conversation context cannot be restored",
+                )
+            try:
+                current_input = (
+                    runtime.state.context.get("initial_input")
+                    or runtime.state.context.get("original_query")
+                )
+                assembled = runtime._assemble_session_context(current_input, runtime.state.context)
+                runtime.state.context.update(runtime._validated_session_context(assembled))
+            except Exception as error:
+                runtime.close()
+                logger.exception("Failed to restore Run Conversation context")
+                raise HTTPException(
+                    status_code=409,
+                    detail="Run Conversation context snapshot is unavailable",
+                ) from error
         record["runtime"] = runtime
         self._bind_runtime_persistence(runtime)
         return runtime
