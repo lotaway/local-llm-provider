@@ -74,7 +74,7 @@ class TaskPendingRegistry:
         expires_at: float | None = None,
         execution_id: str | None = None,
     ) -> TaskPending:
-        self._validate_registration(run_id, task_id, agent_name, pending_id, execution_subject, kind, payload)
+        self._validate_registration(run_id, task_id, agent_name, pending_id, execution_subject, kind, payload, execution_id)
         payload = _freeze_payload(payload)
         if expires_at is None:
             expiry = time.time() + 600
@@ -88,14 +88,16 @@ class TaskPendingRegistry:
             return self._register_locked(run_id, task_id, agent_name, pending_id, execution_subject, kind, payload, expiry, execution_id)
 
     def _register_locked(self, run_id, task_id, agent_name, pending_id, subject, kind, payload, expiry, execution_id):
+        resolved_execution_id = pending_id if execution_id is None else execution_id
         existing = self._records.get(pending_id)
         if existing:
-            if self._same_registration(existing, run_id, task_id, agent_name, subject, kind, payload):
+            if self._same_registration(existing, run_id, task_id, agent_name, subject, kind, payload, resolved_execution_id):
                 return existing
             raise TaskPendingConflictError("pending_id is already bound to another task")
+        self._assert_execution_id_available(run_id, pending_id, resolved_execution_id)
         self._assert_task_has_no_pending(run_id, task_id)
         record = TaskPending(
-            run_id, task_id, agent_name, pending_id, execution_id or pending_id,
+            run_id, task_id, agent_name, pending_id, resolved_execution_id,
             subject, kind, payload, "pending", time.time(), expiry,
         )
         self._records[pending_id] = record
@@ -175,23 +177,33 @@ class TaskPendingRegistry:
                 self._records[pending_id] = replace(record, status="expired")
 
     @staticmethod
-    def _validate_registration(run_id, task_id, agent_name, pending_id, subject, kind, payload):
+    def _validate_registration(run_id, task_id, agent_name, pending_id, subject, kind, payload, execution_id):
         values = (run_id, task_id, agent_name, pending_id, subject, kind)
         if any(not isinstance(value, str) or not value.strip() for value in values):
             raise TaskPendingError("task pending identity fields are required")
+        if execution_id is not None and (not isinstance(execution_id, str) or not execution_id.strip()):
+            raise TaskPendingError("execution_id must be a non-empty string")
         if kind not in TaskPendingRegistry.ALLOWED_DECISIONS or not isinstance(payload, Mapping):
             raise TaskPendingError("task pending kind or payload is invalid")
+
+    def _assert_execution_id_available(self, run_id, pending_id, execution_id):
+        if any(
+            item.run_id == run_id and item.pending_id != pending_id and item.execution_id == execution_id
+            for item in self._records.values()
+        ):
+            raise TaskPendingConflictError("execution_id is already bound to another pending")
 
     def _assert_task_has_no_pending(self, run_id, task_id):
         if any(item.run_id == run_id and item.task_id == task_id and item.status == "pending" for item in self._records.values()):
             raise TaskPendingConflictError("task already has an active pending decision")
 
     @staticmethod
-    def _same_registration(record, run_id, task_id, agent_name, subject, kind, payload):
+    def _same_registration(record, run_id, task_id, agent_name, subject, kind, payload, execution_id):
         return (
             record.run_id == run_id and record.task_id == task_id
             and record.agent_name == agent_name and record.execution_subject == subject
-            and record.kind == kind and _thaw_payload(record.payload) == _thaw_payload(payload)
+            and record.kind == kind and record.execution_id == execution_id
+            and _thaw_payload(record.payload) == _thaw_payload(payload)
         )
 
     def _require_record(self, pending_id):
