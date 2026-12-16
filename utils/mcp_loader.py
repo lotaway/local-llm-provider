@@ -428,6 +428,7 @@ def _register_tool(mcp_agent, conn: MCPConnection, spec: MCPToolSpec) -> str:
             "effect": effect,
             "transport": "mcp",
             "provider": conn.name,
+            "auth_provider": conn.auth_provider,
             "schema_version": schema_version,
             "approval_kind": "tool_approval" if effect == "read" else "operation_approval",
             "input_schema": copy.deepcopy(spec.input_schema),
