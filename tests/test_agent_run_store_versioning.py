@@ -151,4 +151,5 @@ def test_run_snapshot_omits_nested_credentials():
     assert "refresh-secret" not in serialized
     assert "api-secret" not in serialized
     assert "password-secret" not in serialized
+    assert "secret-key-value" not in serialized
     assert sanitized["context"]["tool_result"]["nested"]["safe_value"] == "visible"
