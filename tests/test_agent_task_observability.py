@@ -207,3 +207,44 @@ def test_observability_bounds_pending_sink_tasks():
         return pending_count
 
     assert asyncio.run(run()) <= 1
+
+
+def test_llm_failure_metrics_include_latency_without_provider_error_payload():
+    observability = TaskObservability()
+    budget = LLMCallBudget(
+        Counter(),
+        allowed_model_ids=["model-a"],
+        metric_sink=observability.record_llm_metric,
+    )
+
+    async def fail():
+        raise RuntimeError("private provider response")
+
+    async def handler(item):
+        try:
+            await budget.execute(
+                [{"role": "user", "content": "private prompt"}],
+                fail,
+                "model-a",
+            )
+        except RuntimeError:
+            pass
+        return success(item)
+
+    async def run():
+        result = await TaskDAGScheduler(
+            observability=observability,
+            session_id="session-1",
+        ).execute(AgentTaskDAG("run-1", (task("a"),)), handler)
+        await observability.flush()
+        return result
+
+    result = asyncio.run(run())
+    metrics = observability.metrics("run-1")
+    event = next(event for event in observability.events("run-1") if event.event_type == "llm_call")
+
+    assert result.completed
+    assert metrics["llm_failures"] == 1
+    assert metrics["llm_average_duration_ms"] >= 0
+    assert "private provider response" not in str(event)
+    assert "private prompt" not in str(event)
