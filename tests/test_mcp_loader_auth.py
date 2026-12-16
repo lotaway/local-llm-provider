@@ -313,3 +313,25 @@ def test_mcp_destructive_hints_override_read_and_idempotent_effects():
     assert tool["effect"] == "non_idempotent_write"
     assert tool["approval_kind"] == "operation_approval"
     assert tool["safety_level"] == "HIGH"
+
+
+def test_registry_aclose_awaits_async_transport_cleanup():
+    class AsyncTransport:
+        def __init__(self):
+            self.closed = False
+
+        async def aclose(self):
+            await asyncio.sleep(0)
+            self.closed = True
+
+    transport = AsyncTransport()
+    conn = MCPConnection(name="server", transport=transport)
+    registry = MCPConnectionRegistry()
+    registry.set(conn)
+
+    asyncio.run(registry.aclose())
+
+    assert transport.closed is True
+    assert conn.transport is None
+    assert conn.status == ConnectionStatus.DEAD
+    assert registry.list() == {}
