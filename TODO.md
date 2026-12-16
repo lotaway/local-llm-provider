@@ -266,7 +266,7 @@
   - 恢复时重新构建 Runtime、Agent、Skill、MCP 和权限上下文，不恢复失效的进程/连接对象。
   - 对过期 Pending、已撤销授权、缺失 Agent/Skill、不可用模型和 schema 不兼容提供安全失败路径。
   - 防止同一 run_id 被多个进程同时恢复执行；需要分布式部署时引入带过期时间的租约/锁和 fencing token。
-- [ ] **AGRUN-007** 设计 ContextStorage 后端与数据迁移
+- [x] **AGRUN-007** 设计 ContextStorage 后端与数据迁移 (`tests/test_context_storage.py`, `tests/test_agent_runtime_cleanup.py`, `tests/test_runtime_initialization.py`, `docs/agent-session-domain.md`)
   - 保留 Memory / Redis / PostgreSQL 等现有后端配置兼容性，明确各后端适用场景和生产部署限制。
   - 将 Session Conversation 与 Run Snapshot 分离，不再以 session_id 单键覆盖全部会话事实。
   - 为现有 RuntimeState 数据制定迁移/兼容读取策略；不得在升级时静默丢弃等待中的 HITL 状态。
