@@ -5,6 +5,7 @@ from uuid import NAMESPACE_URL, uuid5
 from fastapi import APIRouter, HTTPException, Request
 
 from domain.conversation.session import SessionStatus
+from domain.sensitive_data import redact_persisted_text
 from domain.conversation.session_errors import SessionNotFound, SessionStateConflict
 
 router = APIRouter(prefix="/sessions", tags=["agents"])
@@ -60,7 +61,7 @@ def bind_run_session(
         except SessionNotFound as error:
             raise HTTPException(status_code=404, detail="Session not found") from error
         except ValueError as error:
-            raise HTTPException(status_code=400, detail=str(error)) from error
+            raise HTTPException(status_code=400, detail=redact_persisted_text(str(error))) from error
     _validate_run_session(session)
     return session_id
 
@@ -238,7 +239,7 @@ async def list_session_debug_messages(
             visibility=visibility,
         )
     except Exception as error:
-        logger.exception(
+        logger.error(
             "Failed to audit admin Conversation debug access",
             extra={"error_type": type(error).__name__},
         )
