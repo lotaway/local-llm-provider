@@ -356,11 +356,17 @@ class Neo4jRepository:
     def get_ltm_versions_chain(self, topic: str, owner_id: Optional[str] = None, session_id: Optional[str] = None, visibility: Optional[str] = None) -> List[Dict[str, Any]]:
         """Get version chain for a topic with supersedes relationships"""
         with self.driver.session() as session:
+            if owner_id is None and session_id is None and visibility is None:
+                scope_filter = "l.owner_id IS NULL AND l.visibility IS NULL"
+            else:
+                scope_filter = (
+                    "($owner_id IS NULL OR l.owner_id = $owner_id) "
+                    "AND ($visibility IS NULL OR l.visibility = $visibility) "
+                    "AND ($session_id IS NULL OR coalesce(l.session_id, '') = $session_id)"
+                )
             query = (
                 "MATCH (l:LTMNode {topic: $topic}) "
-                "WHERE ($owner_id IS NULL OR l.owner_id = $owner_id) "
-                "AND ($visibility IS NULL OR l.visibility = $visibility) "
-                "AND ($session_id IS NULL OR coalesce(l.session_id, '') = $session_id) "
+                f"WHERE {scope_filter} "
                 "OPTIONAL MATCH (l)-[:SUPERSEDED_BY]->(next:LTMNode) "
                 "RETURN l, next "
                 "ORDER BY l.version DESC"

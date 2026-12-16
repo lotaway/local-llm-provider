@@ -66,6 +66,8 @@ class MilvusEsLtmIndex(ILtmIndexRepository):
             expression += f' and owner_id == "{owner}" and visibility == "private" and source_type == "long_term_memory" and (session_id == "{session}" or session_id == "")'
         elif ltm.get("visibility") == "global":
             expression += ' and visibility == "global"'
+        elif not ltm.get("owner_id") and not ltm.get("visibility"):
+            expression += ' and owner_id == "" and visibility == ""'
         results = self._milvus.search(
             collection_name=self._collection_name,
             data=[vector],
