@@ -51,6 +51,9 @@ class MCPTaskAgent(CallableToolAgent):
         private_context: Optional[Dict[str, Any]] = None,
         stream_callback=None,
     ) -> AgentResult:
+        identity_error = self._validate_run_identity(context)
+        if identity_error:
+            return identity_error
         if context.get("last_client_execution"):
             last_exec = context.pop("last_client_execution")
             status = AgentStatus.SUCCESS if last_exec["success"] else AgentStatus.FAILURE
