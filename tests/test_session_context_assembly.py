@@ -619,3 +619,28 @@ def test_next_run_in_same_session_reads_previous_user_and_assistant_messages():
     assert [item["message_id"] for item in result["conversation_history"]] == ["m1", "m2"]
     assert result["context_snapshot"]["source_message_ids"] == ["m1", "m2", "m3"]
     assert result["context_snapshot"]["conversation_version"] == 3
+
+
+def test_context_assembly_emits_correlated_token_and_retrieval_metrics(caplog):
+    service, _ = build_service([
+        message("m1", 1, "user", "previous", "run-1"),
+        message("m2", 2, "user", "current", "run-2"),
+    ])
+
+    with caplog.at_level("INFO", logger="application.conversation.session_context"):
+        service.assemble(
+            "session-1",
+            "run-2",
+            "owner-1",
+            "current",
+            {"context_window_tokens": 100, "reserved_tokens": 10},
+        )
+
+    record = next(record for record in caplog.records if record.message == "session_context_assembled")
+
+    assert record.session_id == "session-1"
+    assert record.run_id == "run-2"
+    assert record.history_message_count == 1
+    assert record.input_tokens > 0
+    assert record.assembly_duration_ms >= 0
+    assert "current" not in record.getMessage()
