@@ -116,7 +116,10 @@ class MCPConnectionRegistry:
         self.clear()
 
     async def aclose(self) -> None:
-        await asyncio.to_thread(self.clear)
+        connections = tuple(self._connections.values())
+        self._connections.clear()
+        for conn in connections:
+            await _aclose_connection(conn)
 
     def list(self) -> Dict[str, MCPConnection]:
         return dict(self._connections)
@@ -535,6 +538,27 @@ def _close_connection(conn: MCPConnection) -> None:
     finally:
         try:
             _stop_process(conn.process)
+        except Exception:
+            logger.exception("Failed to stop MCP process", extra={"connection": conn.name})
+        conn.process = None
+        conn.status = ConnectionStatus.DEAD
+
+
+async def _aclose_connection(conn: MCPConnection) -> None:
+    transport = conn.transport
+    conn.transport = None
+    try:
+        if transport is not None:
+            close = getattr(transport, "aclose", None) or getattr(transport, "close", None)
+            if callable(close):
+                result = close()
+                if inspect.isawaitable(result):
+                    await result
+    except Exception:
+        logger.exception("Failed to asynchronously close MCP transport", extra={"connection": conn.name})
+    finally:
+        try:
+            await asyncio.to_thread(_stop_process, conn.process)
         except Exception:
             logger.exception("Failed to stop MCP process", extra={"connection": conn.name})
         conn.process = None
