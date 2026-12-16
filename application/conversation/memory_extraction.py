@@ -1,4 +1,6 @@
+import hashlib
 import logging
+from datetime import datetime, timezone
 from typing import Any
 
 from application.conversation.memory_extraction_policy import ConversationMemoryExtractionPolicy
@@ -43,6 +45,48 @@ class ConversationMemoryExtractionService:
         if not memory_id or not owner_id:
             raise ValueError("memory_id and owner_id are required")
         return self._memories.invalidate(memory_id, owner_id, reason)
+
+    def correct(
+        self, memory_id: str, owner_id: str, content: str,
+        source_message_id: str, run_id: str,
+    ) -> dict | None:
+        current = self._memories.get_by_id(memory_id, owner_id)
+        normalized = content.strip() if isinstance(content, str) else ""
+        if current is None:
+            return None
+        if not normalized or not source_message_id or not run_id:
+            raise ValueError("correction content and source references are required")
+        now = datetime.now(timezone.utc)
+        sources = tuple(dict.fromkeys([
+            *current.get("source_message_ids", []),
+            source_message_id,
+        ]))
+        key = hashlib.sha256(
+            f"{owner_id}|{memory_id}|{source_message_id}|{normalized}".encode()
+        ).hexdigest()
+        from domain.conversation.memory_candidate import ConversationMemoryCandidate
+
+        candidate = ConversationMemoryCandidate(
+            owner_id=owner_id,
+            session_id=current.get("session_id") or "",
+            run_id=run_id,
+            topic=current["topic"],
+            category=current["category"],
+            content=normalized[:1000],
+            source_message_ids=sources,
+            confidence=max(float(current.get("confidence") or 0.0), 0.95),
+            importance=max(float(current.get("importance") or 0.0), 0.95),
+            idempotency_key=key,
+            visibility="private",
+            expires_at=current.get("expires_at"),
+            feedback_signal={"type": "negative", "confidence": 1.0, "targets": "memory", "action_hint": "correct"},
+            permanent=bool(current.get("permanent", False)),
+            created_at=now,
+        )
+        corrected = self._memories.save_or_supersede(candidate)
+        if self._indexer is not None:
+            self._indexer.index(corrected)
+        return corrected
 
     def _process(self, job: dict) -> None:
         run_messages = self._messages.list_messages(
