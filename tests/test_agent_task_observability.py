@@ -150,7 +150,7 @@ def test_observability_retains_only_the_configured_event_window():
     events = observability.events("run-1")
 
     assert len(events) == 2
-    assert events[-1].event_type == "task_completed"
+    assert events[-1].event_type == "tool_call_completed"
 
 
 def test_observability_rejects_invalid_event_window():
