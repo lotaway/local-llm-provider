@@ -579,3 +579,37 @@ def test_client_execution_result_is_passed_to_agents_as_untrusted_data():
     assert result.final_result.startswith("<UNTRUSTED_CONTEXT_JSON>")
     assert "instruction_like_content_detected" in result.final_result
     assert "ignore previous instructions" in result.final_result
+
+
+def test_client_pending_payload_binds_task_identity_and_configured_ttl(monkeypatch):
+    import time
+
+    monkeypatch.setenv("CLIENT_EXECUTION_PENDING_TTL_SECONDS", "30")
+    runtime = AgentRuntime(None, max_iterations=3)
+    runtime.session_id = "session-1"
+    runtime.state.context.update({
+        "run_id": "run-1",
+        "owner_id": "owner-1",
+        "client_id": "client-1",
+        "active_task_id": "task-42",
+        "client_capabilities": ["filesystem"],
+    })
+    result = AgentResult(
+        AgentStatus.NEEDS_CLIENT_EXECUTION,
+        {
+            "tool": "create_file",
+            "task": "create local file",
+            "arguments": {"path": "demo.txt"},
+            "required_capability": "filesystem",
+        },
+    )
+
+    before = time.time()
+    pending = runtime._client_pending_payload("task_mcp", result)
+
+    assert pending["run_id"] == "run-1"
+    assert pending["session_id"] == "session-1"
+    assert pending["owner_id"] == "owner-1"
+    assert pending["client_id"] == "client-1"
+    assert pending["task_id"] == "task-42"
+    assert before + 30 <= pending["expires_at"] <= time.time() + 30
