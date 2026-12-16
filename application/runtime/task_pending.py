@@ -118,7 +118,7 @@ class TaskPendingRegistry:
             if record.expires_at <= time.time():
                 self._records[pending_id] = replace(record, status="expired")
                 raise TaskPendingExpiredError("task pending has expired")
-            if not decision_id.strip():
+            if not isinstance(decision_id, str) or not decision_id.strip():
                 raise TaskPendingError("decision_id is required")
             updated = replace(
                 record,
