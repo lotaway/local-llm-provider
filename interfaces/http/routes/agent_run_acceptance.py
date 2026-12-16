@@ -7,6 +7,8 @@ from typing import Any, Callable, Dict, Optional
 from clients.agents.runtime_state import RuntimeStatus
 from fastapi import HTTPException
 
+logger = logging.getLogger(__name__)
+
 
 class RunStoreAcceptanceError(RuntimeError):
     pass
@@ -33,6 +35,14 @@ class AgentRunAcceptanceMixin:
             raise HTTPException(status_code=503, detail="Run state persistence is unavailable") from error
         finally:
             await self._release_run_slot(reservation)
+        logger.info(
+            "agent_run_accepted",
+            extra={
+                "run_id": str(record.get("run_id") or ""),
+                "session_id": session_id,
+                "background": bool(req.background),
+            },
+        )
         if req.background:
             return self._start_background(record, query, req.start_agent, context)
         return await self._execute_foreground(record, query, req.start_agent, context)
