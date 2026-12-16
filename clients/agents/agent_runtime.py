@@ -666,7 +666,13 @@ class AgentRuntime:
             "owner_id": current.get("owner_id", ""),
             "client_id": current.get("client_id", ""),
         }
-        if any(value and pending.get(key) != value for key, value in fields.items()):
+        for key, value in fields.items():
+            if not value or pending.get(key) == value:
+                continue
+            if key == "client_id":
+                raise ValueError("pending decision identity mismatch")
+            if key == "owner_id":
+                raise ValueError("pending decision owner mismatch")
             raise ValueError("pending decision belongs to another Run identity")
 
     def _validate_operation_pending(self, pending: Dict[str, Any]) -> None:
