@@ -6,7 +6,7 @@ from domain.conversation.message import (
     ConversationMessageContentType,
     ConversationMessageDraft,
 )
-from domain.sensitive_data import redact_sensitive_data, redact_sensitive_text
+from domain.sensitive_data import redact_persisted_data, redact_persisted_text
 from domain.conversation.ports import ConversationMessagePage, ConversationMessageRepository
 
 
@@ -19,15 +19,15 @@ class ConversationMessageService:
             raise ValueError("draft must be a ConversationMessageDraft")
         content = draft.content
         if draft.content_type is ConversationMessageContentType.TEXT:
-            content = redact_sensitive_text(content)
+            content = redact_persisted_text(content)
         else:
             content = json.dumps(
-                redact_sensitive_data(json.loads(content)),
+                redact_persisted_data(json.loads(content)),
                 ensure_ascii=False,
                 sort_keys=True,
                 separators=(",", ":"),
             )
-        metadata = redact_sensitive_data(dict(draft.metadata))
+        metadata = redact_persisted_data(dict(draft.metadata))
         return self._repository.append(replace(draft, content=content, metadata=metadata))
 
     def get_by_idempotency_key(
