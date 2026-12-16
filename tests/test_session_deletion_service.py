@@ -140,7 +140,10 @@ def test_session_deletion_retries_index_failure_before_removing_source_records()
     assert jobs.job["status"] == "completed"
     assert messages.deleted == [("session-1", "owner-1")]
     assert summaries.deleted == [("session-1", "owner-1")]
-    assert memories.deleted == [("session-1", "owner-1")]
+    assert memories.deleted == [
+        ("owner-1", ("memory-1",)),
+        ("session-1", "owner-1"),
+    ]
     assert memory_jobs.deleted == [("session-1", "owner-1")]
 
 
