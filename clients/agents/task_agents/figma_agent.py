@@ -160,7 +160,7 @@ class FigmaRestAgent(CallableToolAgent):
         arguments = context.get("tool_arguments") or {}
         started = time.time()
         try:
-            observation = await self._call_tool_callable(tool_info["callable"], name, desc, context)
+            observation = await self._call_tool_with_lock(tool_info, name, desc, context)
             latency = (time.time() - started) * 1000
             trace = ToolCallTrace(tool_name=name, arguments=arguments, raw_observation=observation, latency_ms=latency)
             context["last_agent_type"] = "rest"
