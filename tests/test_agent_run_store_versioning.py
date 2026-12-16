@@ -88,3 +88,38 @@ def test_run_store_loads_legacy_waiting_run_without_losing_pending_state(tmp_pat
 def test_run_store_rejects_unknown_future_schema():
     with pytest.raises(ValueError, match="Unsupported Run Store schema version"):
         AgentRunStoreMixin._migrate_store_payload({"schema_version": 999, "runs": []})
+
+
+def test_run_snapshot_keeps_execution_state_but_excludes_conversation_context():
+    store = Store("unused")
+    store.runs["run-1"] = {
+        "run_id": "run-1",
+        "session_id": "session-1",
+        "client_id": "client-1",
+        "runtime": None,
+        "runtime_state": {
+            "status": "waiting_client",
+            "context": {
+                "run_id": "run-1",
+                "current_plan": {"plan_id": "plan-1"},
+                "pending_client_execution": {"execution_id": "exec-1"},
+                "conversation_history": [{"role": "user", "content": "hello"}],
+                "session_summary": {"summary_id": "summary-1"},
+                "relevant_memories": [{"memory_id": "memory-1"}],
+                "available_skills": [{"id": "skill.demo"}],
+                "mcp_registry": {"transport": object()},
+            },
+        },
+    }
+
+    snapshot = store._build_snapshot(store.runs["run-1"])
+    context = snapshot["runtime_state"]["context"]
+
+    assert context["current_plan"] == {"plan_id": "plan-1"}
+    assert context["pending_client_execution"]["execution_id"] == "exec-1"
+    assert context["run_id"] == "run-1"
+    assert "conversation_history" not in context
+    assert "session_summary" not in context
+    assert "relevant_memories" not in context
+    assert "available_skills" not in context
+    assert "mcp_registry" not in context
