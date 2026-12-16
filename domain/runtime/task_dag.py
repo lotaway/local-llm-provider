@@ -48,6 +48,7 @@ class AgentTask:
     retry_policy: TaskRetryPolicy = field(default_factory=TaskRetryPolicy)
     resource_tags: tuple[str, ...] = ()
     input_schema: Mapping[str, Any] = field(default_factory=dict)
+    output_schema: Mapping[str, Any] = field(default_factory=dict)
     created_at: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
     started_at: datetime | None = None
     finished_at: datetime | None = None
@@ -62,6 +63,7 @@ class AgentTask:
         object.__setattr__(self, "dependencies", tuple(self.dependencies))
         object.__setattr__(self, "resource_tags", tuple(self.resource_tags))
         object.__setattr__(self, "input_schema", MappingProxyType(dict(self.input_schema)))
+        object.__setattr__(self, "output_schema", MappingProxyType(dict(self.output_schema)))
 
     def _validate_identity(self):
         values = (self.task_id, self.run_id, self.agent_name)
