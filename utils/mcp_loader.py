@@ -402,9 +402,11 @@ def _register_tool(mcp_agent, conn: MCPConnection, spec: MCPToolSpec) -> str:
         or annotations.get("open_world_hint") is True
     )
     if effect not in {"read", "idempotent_write", "non_idempotent_write"}:
-        if destructive or is_dangerous_tool(spec):
+        if destructive:
             effect = "non_idempotent_write"
-        elif annotations.get("readOnlyHint") is True or annotations.get("read_only_hint") is True:
+        elif (
+            annotations.get("readOnlyHint") is True or annotations.get("read_only_hint") is True
+        ) and not is_dangerous_tool(spec):
             effect = "read"
         elif annotations.get("idempotentHint") is True or annotations.get("idempotent_hint") is True:
             effect = "idempotent_write"
