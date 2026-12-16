@@ -1,5 +1,6 @@
 import asyncio
 import time
+import uuid
 
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
@@ -93,7 +94,20 @@ def _client(monkeypatch, runtime_factory, message_service=None, identity=None):
         return await call_next(request)
 
     app.include_router(agent_routes.router)
-    return TestClient(app), manager
+    class IdempotentTestClient(TestClient):
+        def post(self, url, *args, **kwargs):
+            payload = kwargs.get("json")
+            headers = kwargs.get("headers") or {}
+            if (
+                url == "/v1/agents/runs"
+                and isinstance(payload, dict)
+                and "idempotency_key" not in payload
+                and not headers.get("Idempotency-Key")
+            ):
+                kwargs["json"] = {**payload, "idempotency_key": uuid.uuid4().hex}
+            return super().post(url, *args, **kwargs)
+
+    return IdempotentTestClient(app), manager
 
 
 def test_run_status_and_session_status(monkeypatch):
