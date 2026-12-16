@@ -96,7 +96,7 @@ class AgentPlanValidator:
     @staticmethod
     def _validate_task_fields(item):
         required = {"task_id", "description", "agent_type", "dependencies", "output_schema"}
-        optional = {"tool_name", "execution_location", "arguments", "priority", "timeout_seconds", "retry_policy", "resource_tags", "model_id"}
+        optional = {"tool_name", "skill_name", "execution_location", "arguments", "priority", "timeout_seconds", "retry_policy", "resource_tags", "model_id"}
         if not required.issubset(item):
             raise PlanValidationError("task is missing required fields")
         if set(item) - required - optional:
@@ -196,6 +196,12 @@ class AgentPlanValidator:
         }
         if agent_type in {"mcp", "rest"}:
             properties.update({"tool_name": {"type": "string"}, "arguments": {"type": "object"}})
+        if agent_type == "skill":
+            properties.update({
+                "skill_name": {"type": "string"},
+                "tool_name": {"type": "string"},
+                "arguments": {"type": "object"},
+            })
         return {"type": "object", "required": ["task_id", "description", "agent_type", "dependencies"], "properties": properties}
 
     @staticmethod
