@@ -90,6 +90,13 @@ class MongoConversationMessageRepository(ConversationMessageRepository):
             and dict(message.metadata) == dict(draft.metadata)
         )
 
+    def delete_for_session(self, session_id: str, owner_id: str) -> int:
+        if not session_id or not owner_id:
+            raise ValueError("session_id and owner_id are required")
+        result = self._messages.delete_many({"session_id": session_id, "owner_id": owner_id})
+        self._sequences.delete_one({"_id": session_id})
+        return int(result.deleted_count)
+
     def latest_sequence(self, session_id: str, owner_id: str) -> int:
         query = self._build_query(session_id, owner_id, None, None, None)
         record = self._messages.find_one(
