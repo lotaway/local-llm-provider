@@ -294,3 +294,26 @@ def test_memory_retriever_filters_candidates_not_active_in_mongo():
     )
 
     assert [item["source_id"] for item in result] == ["memory-1"]
+
+
+def test_memory_context_rejects_excessive_retrieval_limit():
+    service = ScopedMemoryContextService(FakeRetriever([]), max_results=4)
+
+    try:
+        service.retrieve(
+            "find relevant memory records",
+            "owner-1",
+            "session-1",
+            limit=5,
+        )
+    except ValueError as error:
+        assert "exceeds configured maximum" in str(error)
+    else:
+        raise AssertionError("excessive memory retrieval limit must be rejected")
+
+
+def test_memory_context_rejects_unbounded_timeout_configuration():
+    import pytest
+
+    with pytest.raises(ValueError, match="timeout"):
+        ScopedMemoryContextService(FakeRetriever([]), timeout_seconds=31)
