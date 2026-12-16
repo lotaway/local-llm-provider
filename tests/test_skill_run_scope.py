@@ -4,7 +4,8 @@ import pytest
 
 from application.runtime.skill_execution import SkillExecutionError, SkillExecutionService
 from clients.agents.task_agents.skill_agent import SkillTaskAgent
-from clients.agents.agent_base import AgentStatus
+from clients.agents.agent_base import AgentResult, AgentStatus, BaseAgent
+from clients.agents.agent_runtime import AgentRuntime
 from permission_manager import PermissionManager
 from skills.skill_registry import SkillManifest, SkillRegistry, SkillTool
 
@@ -228,3 +229,90 @@ def test_skill_task_agent_executes_read_only_tools_without_approval():
     assert result.status == AgentStatus.SUCCESS
     assert result.data == {"value": "ok"}
     assert len(skill.calls) == 1
+
+
+class DoneAgent(BaseAgent):
+    def __init__(self):
+        super().__init__(None, "verification")
+
+    async def execute(self, input_data, context, private_context, stream_callback=None):
+        return AgentResult(AgentStatus.COMPLETE, input_data)
+
+
+def _skill_runtime(skill_instance):
+    source = SkillRegistry()
+    source.clear()
+    source.register(manifest(), instance_factory=lambda: skill_instance)
+    scoped = source.create_run_scope(["skill.demo.echo"])
+    agent = SkillTaskAgent(None)
+    agent.permission_manager = PermissionManager()
+    agent.configure_registry(scoped)
+    runtime = AgentRuntime(None, max_iterations=5, session_id="session-1")
+    runtime.register_agent("task_skill", agent)
+    runtime.register_agent("verification", DoneAgent())
+    runtime._persist_callback = lambda: True
+    return runtime, skill_instance
+
+
+def test_skill_write_approval_executes_through_runtime_hitl():
+    skill = Skill()
+    runtime, skill = _skill_runtime(skill)
+    context = {
+        "run_id": "run-1",
+        "session_id": "session-1",
+        "owner_id": "client-1",
+        "client_id": "client-1",
+        "authorized_capabilities": ["skill.demo.echo"],
+    }
+
+    async def run():
+        state = await runtime.execute(
+            {"skill_name": "demo", "tool_name": "echo", "arguments": {"value": "ok"}},
+            start_agent="task_skill",
+            initial_context=context,
+        )
+        pending = state.context["pending_human_tool"]
+        assert pending["kind"] == "operation_approval"
+        state = await runtime.handle_decision(
+            decision="approve",
+            pending_id=pending["pending_id"],
+        )
+        return state
+
+    state = asyncio.run(run())
+
+    assert state.status.value == "completed"
+    assert len(skill.calls) == 1
+
+
+def test_failed_non_idempotent_skill_write_creates_outcome_confirmation():
+    class FailingSkill:
+        async def execute_tool(self, tool_name, arguments):
+            raise RuntimeError("provider response lost")
+
+    runtime, skill = _skill_runtime(FailingSkill())
+    context = {
+        "run_id": "run-1",
+        "session_id": "session-1",
+        "owner_id": "client-1",
+        "client_id": "client-1",
+        "authorized_capabilities": ["skill.demo.echo"],
+    }
+
+    async def run():
+        state = await runtime.execute(
+            {"skill_name": "demo", "tool_name": "echo", "arguments": {"value": "ok"}},
+            start_agent="task_skill",
+            initial_context=context,
+        )
+        approval = state.context["pending_human_tool"]
+        state = await runtime.handle_decision(
+            decision="approve",
+            pending_id=approval["pending_id"],
+        )
+        return state
+
+    state = asyncio.run(run())
+
+    assert state.status.value == "waiting_human"
+    assert state.context["pending_human_tool"]["kind"] == "write_outcome_confirmation"
