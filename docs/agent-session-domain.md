@@ -379,6 +379,11 @@ Transition rules:
 4. The concurrency check and Run reservation must eventually be atomic at the persistence boundary before multi-process deployment is enabled.
 5. A terminal Run does not prevent a later Run from being created in the same active Session.
 6. Separate Sessions may execute independently, subject to global identity and resource quotas.
+7. The current Agent Host is single-process only. Run records, Session admission locks, Run locks, idempotency reservations, client registrations and active asyncio tasks are process-local.
+8. The JSON Run snapshot file and Redis/PostgreSQL ContextStorage do not provide distributed locking, atomic Run admission, shared client registration or fencing tokens. Sharing either storage backend between workers does not make multi-worker execution safe.
+9. AgentRunManager rejects known multi-worker configurations greater than one through `WEB_CONCURRENCY`, `UVICORN_WORKERS` and `GUNICORN_WORKERS`. Deploy one Agent Host worker and one active instance until a shared coordination backend is implemented.
+10. A future multi-instance implementation must move Run records and idempotency keys to a shared repository and acquire a per-Session lease with owner, expiry and monotonically increasing fencing token. Run state transitions and lease ownership must be checked atomically. A worker that loses its lease must stop accepting callbacks and must not commit state.
+11. Lease expiry permits recovery only after the new owner has inspected the persisted Run state and unresolved side effects. Network partitions must fail closed; a stale worker must not resume merely because its local task is still alive.
 
 ## 8. Migration Plan
 
