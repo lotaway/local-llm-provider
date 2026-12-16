@@ -203,3 +203,32 @@ def test_background_final_message_failure_keeps_completed_run_retriable():
     asyncio.run(manager._run_background(record, "hello", "qa", {}))
 
     assert runtime.state.status is RuntimeStatus.COMPLETED
+
+
+def test_get_run_retries_missing_final_message_without_changing_terminal_status():
+    manager = build_manager()
+    runtime = FakeRuntime()
+    runtime.state.status = RuntimeStatus.COMPLETED
+    runtime.state.final_result = "answer"
+    manager.store_enabled = True
+    manager._save_store = lambda: True
+    manager._persist_final_message = lambda record: False
+    record = {
+        "run_id": "run-1",
+        "session_id": "session-1",
+        "client_id": "client-1",
+        "runtime": runtime,
+        "state": runtime.state,
+    }
+    manager.runs["run-1"] = record
+
+    with pytest.raises(HTTPException) as error:
+        manager.get_run("run-1", "client-1")
+
+    assert error.value.status_code == 503
+    assert runtime.state.status is RuntimeStatus.COMPLETED
+
+    manager._persist_final_message = lambda record: True
+    response = manager.get_run("run-1", "client-1")
+
+    assert response["status"] == "completed"
