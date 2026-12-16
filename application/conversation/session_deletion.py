@@ -43,8 +43,17 @@ class SessionDeletionService:
                     self._run_manager.delete_session_runs(job["session_id"], job["owner_id"])
                 )
                 self._jobs.mark_runs_cleared(job["job_id"])
+            message_ids = self._messages.list_message_ids_for_session(
+                job["session_id"], job["owner_id"]
+            )
+            memories = self._memories.list_for_session(
+                job["session_id"], job["owner_id"], message_ids
+            )
+            memory_ids = [str(item["memory_id"]) for item in memories if item.get("memory_id")]
             if self._indexer is not None:
+                self._indexer.delete_memory_ids(job["owner_id"], memory_ids)
                 self._indexer.delete_scope(job["owner_id"], job["session_id"])
+            self._memories.delete_by_ids(job["owner_id"], memory_ids)
             self._memories.delete_for_session(job["session_id"], job["owner_id"])
             self._memory_jobs.delete_for_session(job["session_id"], job["owner_id"])
             self._summaries.delete_for_session(job["session_id"], job["owner_id"])
