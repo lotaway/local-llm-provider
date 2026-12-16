@@ -401,17 +401,25 @@ class Neo4jRepository:
         self, query_text: str, limit: int = 5, owner_id: Optional[str] = None,
         session_id: Optional[str] = None, visibility: Optional[str] = None,
     ) -> List[Dict[str, Any]]:
-        """Search LTM nodes by conclusion content (simple substring match)"""
+        terms = list(dict.fromkeys(term for term in query_text.split() if len(term) >= 2))[:8]
+        if not terms:
+            return []
         with self.driver.session() as session:
             scope_filter = self._ltm_scope_filter(owner_id, session_id, visibility)
+            if owner_id and visibility == "private":
+                scope_filter = (
+                    "l.owner_id = $owner_id AND l.visibility = 'private' "
+                    "AND (coalesce(l.session_id, '') = $session_id OR coalesce(l.session_id, '') = '')"
+                )
             query = (
                 "MATCH (l:LTMNode) "
-                "WHERE l.conclusion CONTAINS $query AND " + scope_filter + " "
+                "WHERE any(term IN $terms WHERE l.conclusion CONTAINS term OR l.topic CONTAINS term) "
+                "AND " + scope_filter + " "
                 "RETURN l ORDER BY l.confidence DESC LIMIT $limit"
             )
             result = session.run(
-                query, query=query_text, limit=limit, owner_id=owner_id,
-                session_id=session_id, visibility=visibility,
+                query, terms=terms, limit=max(1, min(limit, 10)),
+                owner_id=owner_id, session_id=session_id or "", visibility=visibility,
             )
             return [dict(record["l"]) for record in result]
 

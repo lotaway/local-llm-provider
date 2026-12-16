@@ -129,7 +129,7 @@ class AgentRunManager(AgentRunAcceptanceMixin, AgentRunStoreMixin, AgentRunConve
                 self._memory_context_service_initialized = True
                 return None
             self._memory_context_service = ScopedMemoryContextService(
-                LtmIndexSessionMemoryRetriever(ltm_index),
+                LtmIndexSessionMemoryRetriever(ltm_index, dependencies.neo4j_repo),
                 reranker=getattr(rag, "reranker", None),
             )
             self._memory_context_service_initialized = True
