@@ -455,6 +455,21 @@ class Neo4jRepository:
             summary = result.consume()
             return int(summary.counters.nodes_deleted)
 
+    def delete_ltm_memory_ids(self, owner_id: str, memory_ids: List[str]) -> int:
+        ids = list(dict.fromkeys(memory_id for memory_id in memory_ids if memory_id))
+        if not owner_id or not ids:
+            return 0
+        query = (
+            "MATCH (l:LTMNode) "
+            "WHERE l.owner_id = $owner_id AND l.visibility = 'private' "
+            "AND l.source_type = 'long_term_memory' AND l.source_id IN $memory_ids "
+            "DETACH DELETE l"
+        )
+        with self.driver.session() as session:
+            result = session.run(query, owner_id=owner_id, memory_ids=ids)
+            summary = result.consume()
+            return int(summary.counters.nodes_deleted)
+
     def delete_ltm(self, topic: str, version: int) -> bool:
         """Delete a specific LTM version"""
         with self.driver.session() as session:
