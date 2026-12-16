@@ -8,7 +8,7 @@
 - Client credential files use the `llp-client-credentials` encrypted envelope and `LLP_CLIENT_CREDENTIALS_ENCRYPTION_KEY`. If the dedicated key is unset, `LLP_AUTH_ENCRYPTION_KEY` is used. POSIX credential files must have mode `0600`.
 - Plaintext client credential files are rejected by default. For a controlled migration only, set `LLP_ALLOW_PLAINTEXT_CLIENT_CREDENTIALS=true`, migrate the file to the encrypted envelope, then remove the override. Never enable this setting in production.
 - Generate a Fernet key with `python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"`. Store it in a secret manager; do not commit it or place it in logs.
-- MCP configuration should reference provider credentials with `${auth:provider}` rather than embedding tokens in `env` values. MCP configuration errors log only connection identity and transport type, not the configuration payload.
+- MCP configuration should reference provider credentials with `${auth:provider}` or secrets injected by the process environment with `${env:VARIABLE_NAME}`; do not embed tokens in `env` values. Sensitive environment variable names reject literal values. MCP configuration errors log only connection identity and transport type, not the configuration payload.
 
 ## Redaction boundaries
 
