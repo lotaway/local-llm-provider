@@ -598,3 +598,64 @@ def test_skill_tool_can_declare_idempotent_write_effect():
 
     assert agent.tools["skill.demo.write"]["effect"] == "idempotent_write"
     assert agent.tools["skill.demo.write"]["approval_kind"] == "operation_approval"
+
+
+def test_skill_schema_enforces_string_and_additional_property_constraints():
+    source = SkillRegistry()
+    source.clear()
+    source.register(
+        SkillManifest(
+            name="demo",
+            description="demo",
+            tools=[
+                SkillTool(
+                    "echo",
+                    "echo",
+                    read_only=True,
+                    input_schema={
+                        "type": "object",
+                        "properties": {"value": {"type": "string", "minLength": 3}},
+                        "additionalProperties": {"type": "integer"},
+                    },
+                )
+            ],
+        ),
+        instance_factory=Skill,
+    )
+    scoped = source.create_run_scope(["skill.demo.echo"])
+    service = SkillExecutionService(scoped)
+    context = {"authorized_capabilities": ["skill.demo.echo"]}
+
+    with pytest.raises(SkillExecutionError, match="schema_validation_failed"):
+        asyncio.run(service.execute("demo", "echo", {"value": "ab"}, context))
+    with pytest.raises(SkillExecutionError, match="schema_validation_failed"):
+        asyncio.run(service.execute("demo", "echo", {"value": "valid", "extra": "bad"}, context))
+
+
+def test_skill_schema_rejects_unsupported_validation_keywords():
+    source = SkillRegistry()
+    source.clear()
+    source.register(
+        SkillManifest(
+            name="demo",
+            description="demo",
+            tools=[
+                SkillTool(
+                    "echo",
+                    "echo",
+                    read_only=True,
+                    input_schema={"type": "object", "oneOf": [{"type": "object"}]},
+                )
+            ],
+        ),
+        instance_factory=Skill,
+    )
+    service = SkillExecutionService(source.create_run_scope(["skill.demo.echo"]))
+
+    with pytest.raises(SkillExecutionError, match="unsupported_keyword"):
+        asyncio.run(service.execute(
+            "demo",
+            "echo",
+            {},
+            {"authorized_capabilities": ["skill.demo.echo"]},
+        ))
