@@ -8,7 +8,7 @@ Planning output is untrusted model data. The Planner converts it into an AgentTa
 
 A plan contains a bounded task array. Each task declares a unique task_id, description, agent_type, explicit dependency IDs, and output_schema. MCP and REST tasks additionally declare a registered tool_name and arguments. Optional scheduling fields are priority, timeout_seconds, retry_policy, and resource_tags.
 
-Agent types map to existing runtime registrations: llm -> task_llm, rag -> task_rag, mcp -> task_mcp, rest -> task_figma. Tool capability metadata, permission, safety level, approval requirement, and input schema are resolved from the runtime's server-created capability registry, never accepted from the model.
+Agent types map to existing runtime registrations: llm -> task_llm, rag -> task_rag, mcp -> task_mcp, rest -> task_figma. Tool capability metadata, permission, safety level, approval requirement, and input schema are resolved from the runtime's server-created capability registry, never accepted from the model. Client execution is allowed only for local machine actions and requires the corresponding registered client capability. Server capabilities cannot be redirected to client execution to bypass server-side permissions.
 
 ## Server policy
 
