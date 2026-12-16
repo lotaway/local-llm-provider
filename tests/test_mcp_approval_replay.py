@@ -131,6 +131,39 @@ def test_operation_approval_replays_original_arguments_through_permission_gate()
     assert state.context["human_decision"]["approved"] is True
 
 
+
+def test_authorization_resume_requires_all_requested_scopes(monkeypatch):
+    from types import SimpleNamespace
+    from infrastructure.mcp_transport import headers
+
+    monkeypatch.setattr(
+        headers,
+        "AuthHeaders",
+        lambda provider: SimpleNamespace(
+            token_info=lambda: {"status": "connected", "scope": "repo"}
+        ),
+    )
+    runtime = AgentRuntime(None, max_iterations=5)
+
+    with pytest.raises(ValueError, match="missing required scopes: workflow"):
+        runtime._assert_authorized({"provider": "github", "scopes": ["repo", "workflow"]})
+
+
+def test_authorization_resume_accepts_scope_string(monkeypatch):
+    from types import SimpleNamespace
+    from infrastructure.mcp_transport import headers
+
+    monkeypatch.setattr(
+        headers,
+        "AuthHeaders",
+        lambda provider: SimpleNamespace(
+            token_info=lambda: {"status": "connected", "scope": "repo workflow"}
+        ),
+    )
+    runtime = AgentRuntime(None, max_iterations=5)
+
+    runtime._assert_authorized({"provider": "github", "scope": "repo workflow"})
+
 def test_auth_completion_for_read_resumes_without_business_approval(monkeypatch):
     agent, manager, calls = _agent(effect="read", safety=SafetyLevel.LOW)
     runtime, pending = _runtime_with_pending(agent, "mcp_auth_required", {"owner": "o"}, "read")
