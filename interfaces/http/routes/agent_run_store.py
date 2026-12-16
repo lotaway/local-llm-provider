@@ -7,7 +7,7 @@ import tempfile
 from typing import Any, Dict, Optional
 
 from clients.agents.agent_runtime import RUNTIME_ENVIRONMENT_CONTEXT_KEYS
-from domain.sensitive_data import is_sensitive_key, redact_sensitive_text
+from domain.sensitive_data import is_sensitive_key, redact_persisted_data, redact_persisted_text
 
 
 logger = logging.getLogger(__name__)
@@ -79,9 +79,9 @@ class AgentRunStoreMixin:
 
     def _json_safe(self, value: Any, depth: int = 0) -> Any:
         if depth > 32:
-            return redact_sensitive_text(str(value))
+            return redact_persisted_text(str(value))
         if isinstance(value, str):
-            return redact_sensitive_text(value)
+            return redact_persisted_text(value)
         if value is None or isinstance(value, (int, float, bool)):
             return value
         if isinstance(value, dict):
@@ -93,7 +93,14 @@ class AgentRunStoreMixin:
     def _json_safe_mapping(self, value: Dict[Any, Any], depth: int) -> Dict[str, Any]:
         result = {}
         for key, item in value.items():
-            if is_sensitive_key(key) or self._is_runtime_object(key, item):
+            if is_sensitive_key(key) or str(key) in {
+                "authorization_context",
+                "client_identity",
+                "credentials",
+                "headers",
+                "mcp_env",
+                "mcp_headers",
+            } or self._is_runtime_object(key, item):
                 continue
             result[str(key)] = self._json_safe(item, depth + 1)
         return result
@@ -110,7 +117,7 @@ class AgentRunStoreMixin:
             json.dumps(value)
             return value
         except (TypeError, ValueError):
-            return redact_sensitive_text(str(value))
+            return redact_persisted_text(str(value))
 
     def _sanitize_runtime_state(self, state_dict: Dict[str, Any]) -> Dict[str, Any]:
         safe = self._json_safe(state_dict)
