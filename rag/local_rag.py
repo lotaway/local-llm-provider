@@ -2,6 +2,7 @@
 
 import asyncio
 import gc
+from contextvars import ContextVar
 import logging
 import os
 from typing import Callable, Dict, List, cast
@@ -74,6 +75,9 @@ class LocalRAG(DocumentIngestionMixin, VectorStoreMixin):
         self.last_retrieved_docs = []
         self.last_retrieved_chunk_ids = []
         self._untrusted_context_formatter = UntrustedContextFormatter()
+        self.model_router = None
+        self.llm_budget = None
+        self._model_id_context = ContextVar(f"rag_model_id_{id(self)}", default=None)
 
     def _init_settings(self, llm, data_path, use_hybrid_search, use_reranking, retrieval_strategy) -> None:
         self.llm = llm
@@ -172,7 +176,15 @@ class LocalRAG(DocumentIngestionMixin, VectorStoreMixin):
     def _chat_runnable(self) -> RunnableLambda:
         async def chat_async(x):
             messages = x.messages if hasattr(x, "messages") else x
-            return await self.llm.chat_at_once(messages, temperature=0.1, top_p=0.95, top_k=40)
+            model_id = self._model_id_context.get()
+            model = self.model_router.resolve(model_id) if self.model_router else self.llm
+            resolved_id = self.model_router.resolve_id(model_id) if self.model_router else type(model).__name__
+            async def invoke():
+                options = {"temperature": 0.1, "top_p": 0.95, "top_k": 40}
+                if self.llm_budget:
+                    options["max_tokens"] = self.llm_budget.max_output_tokens
+                return await model.chat_at_once(messages, **options)
+            return await self.llm_budget.execute(messages, invoke, resolved_id) if self.llm_budget else await invoke()
 
         return RunnableLambda(chat_async)
 
@@ -214,12 +226,20 @@ class LocalRAG(DocumentIngestionMixin, VectorStoreMixin):
         }
 
     async def _stream_llm(self, messages, stream_callback) -> str:
-        full_response = ""
-        async for chunk in self.llm.chat(messages, temperature=0.1):
-            if isinstance(chunk, str) and chunk:
-                full_response += chunk
-                await self._notify_rag_stream(stream_callback, chunk)
-        return full_response
+        model_id = self._model_id_context.get()
+        model = self.model_router.resolve(model_id) if self.model_router else self.llm
+        resolved_id = self.model_router.resolve_id(model_id) if self.model_router else type(model).__name__
+        async def invoke():
+            full_response = ""
+            options = {"temperature": 0.1}
+            if self.llm_budget:
+                options["max_tokens"] = self.llm_budget.max_output_tokens
+            async for chunk in model.chat(messages, **options):
+                if isinstance(chunk, str) and chunk:
+                    full_response += chunk
+                    await self._notify_rag_stream(stream_callback, chunk)
+            return full_response
+        return await self.llm_budget.execute(messages, invoke, resolved_id) if self.llm_budget else await invoke()
 
     def _prompt_template(self):
         return ChatPromptTemplate.from_messages([
