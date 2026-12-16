@@ -403,7 +403,7 @@ def _register_tool(mcp_agent, conn: MCPConnection, spec: MCPToolSpec) -> str:
         elif annotations.get("destructiveHint") is True:
             effect = "non_idempotent_write"
         else:
-            effect = "unknown"
+            effect = "non_idempotent_write"
     registered_name = f"{conn.name}.{spec.name}"
     schema_version = hashlib.sha256(
         json.dumps(spec.input_schema, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
@@ -429,7 +429,7 @@ def _register_tool(mcp_agent, conn: MCPConnection, spec: MCPToolSpec) -> str:
             "transport": "mcp",
             "provider": conn.name,
             "schema_version": schema_version,
-            "approval_kind": "operation_approval",
+            "approval_kind": "tool_approval" if effect == "read" else "operation_approval",
             "input_schema": copy.deepcopy(spec.input_schema),
         })
     return registered_name
