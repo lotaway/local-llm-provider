@@ -485,11 +485,31 @@ class AgentRunManager(AgentRunAcceptanceMixin, AgentRunStoreMixin, AgentRunConve
         self._save_store()
         return self._response(record)
 
-    async def submit_client_result(self, run_id: str, req: ClientExecutionResultRequest, client_id: str = "") -> Dict[str, Any]:
+    async def submit_client_result(
+        self,
+        run_id: str,
+        req: ClientExecutionResultRequest,
+        client_id: str = "",
+        client_identity: Optional[Dict[str, Any]] = None,
+    ) -> Dict[str, Any]:
         record = self._get_owned_record(run_id, client_id)
         self._assert_session(record, req.session_id)
         async with self._lock_for(run_id):
             runtime = self._require_resumable_runtime(record)
+            pending = runtime.state.context.get("pending_client_execution") or {}
+            if pending:
+                pending_client_id = str(pending.get("client_id") or "")
+                if pending_client_id and pending_client_id != client_id:
+                    raise HTTPException(status_code=403, detail="Pending execution belongs to another client")
+                if client_id and client_id != "admin":
+                    current_capabilities = self._effective_client_capabilities(
+                        client_id, client_identity, []
+                    )
+                    required = str(pending.get("required_capability") or "")
+                    if required and required not in current_capabilities:
+                        raise HTTPException(status_code=403, detail="Client capability was revoked")
+                    runtime.state.context["client_capabilities"] = current_capabilities
+                    pending["client_capabilities"] = current_capabilities
             await self._apply_client_result(runtime, req)
             return await self._save_updated_record(record)
 
