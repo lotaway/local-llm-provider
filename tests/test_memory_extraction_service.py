@@ -157,3 +157,38 @@ def test_forget_invalidates_only_the_requested_owner_memory():
 
     assert service.forget("memory-1", "owner-1", "user_requested") is True
     assert memories.invalidated == [("memory-1", "owner-1", "user_requested")]
+
+
+def test_mongo_memory_record_versions_preserve_supersession_lineage():
+    from application.conversation.memory_extraction_policy import ConversationMemoryExtractionPolicy
+    from infrastructure.conversation.mongo_memory_repository import MongoConversationMemoryRepository
+    from schemas.graph import LTMNode
+
+    candidate = ConversationMemoryExtractionPolicy().extract(
+        [{"message_id": "user-2", "role": "user", "content": "以后回答请简洁一些"}],
+        [{"message_id": "user-2", "role": "user", "content": "以后回答请简洁一些"}],
+        "owner-1",
+        "session-1",
+        "run-2",
+        "completed",
+    )[0]
+    previous = {
+        "memory_id": "memory-1",
+        "topic_version": "previous-topic-version",
+        "version": 3,
+    }
+
+    record = MongoConversationMemoryRepository._record(candidate, "memory-2", previous)
+    node = LTMNode(
+        topic=record["topic"],
+        version=record["version"],
+        conclusion=record["content"],
+        owner_id=record["owner_id"],
+        session_id=record["session_id"],
+        visibility=record["visibility"],
+    )
+
+    assert record["version"] == 4
+    assert record["supersedes_id"] == "previous-topic-version"
+    assert record["supersedes_memory_id"] == "memory-1"
+    assert record["topic_version"] == node.topic_version

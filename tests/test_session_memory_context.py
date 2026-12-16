@@ -249,3 +249,48 @@ def test_token_budget_reduces_candidates_and_tiny_budget_skips_retrieval():
         token_budget=15,
     ) == ()
     assert retriever.scope is None
+
+
+def test_memory_retriever_filters_candidates_not_active_in_mongo():
+    from infrastructure.rag.session_memory_retriever import LtmIndexSessionMemoryRetriever
+
+    class FakeIndex:
+        def retrieve_scoped(self, *args, **kwargs):
+            return [
+                {
+                    "memory_id": "topic-v1",
+                    "source_id": "memory-1",
+                    "source_type": "long_term_memory",
+                    "owner_id": "owner-1",
+                    "session_id": "",
+                    "visibility": "private",
+                    "content": "active memory",
+                    "score": 0.9,
+                },
+                {
+                    "memory_id": "topic-v2",
+                    "source_id": "memory-2",
+                    "source_type": "long_term_memory",
+                    "owner_id": "owner-1",
+                    "session_id": "",
+                    "visibility": "private",
+                    "content": "invalidated memory",
+                    "score": 0.8,
+                },
+            ]
+
+    class FakeMemoryRepository:
+        def active_memory_ids(self, owner_id, memory_ids):
+            assert owner_id == "owner-1"
+            return {"memory-1"}
+
+    retriever = LtmIndexSessionMemoryRetriever(
+        FakeIndex(), memory_repository=FakeMemoryRepository()
+    )
+    result = retriever.retrieve_scoped(
+        "find memory about preferences",
+        MemoryRetrievalScope("owner-1", "session-1"),
+        8,
+    )
+
+    assert [item["source_id"] for item in result] == ["memory-1"]
