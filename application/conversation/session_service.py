@@ -57,6 +57,20 @@ class ConversationSessionService:
             return self._resolve_archive_race(session_id, owner_id)
         return updated
 
+    def set_legal_hold(
+        self, session_id: str, enabled: bool, actor_role: str
+    ) -> ConversationSession:
+        if actor_role != "admin":
+            raise PermissionError("Admin role is required to change legal hold")
+        self._validate_session_id(session_id)
+        setter = getattr(self._repository, "set_legal_hold", None)
+        if not callable(setter):
+            raise RuntimeError("Session repository does not support legal hold")
+        session = setter(session_id, bool(enabled))
+        if session is None:
+            raise SessionNotFound("Session not found")
+        return session
+
     def delete(self, session_id: str, owner_id: str) -> ConversationSession:
         session = self.get(session_id, owner_id)
         if session.status is SessionStatus.DELETED:
