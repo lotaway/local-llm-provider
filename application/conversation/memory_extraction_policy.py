@@ -36,7 +36,13 @@ class ConversationMemoryExtractionPolicy:
                 message, recent_users, assistant_text, owner_id, session_id, run_id
             ))
         candidates.extend(self._extract_confirmed_outcomes(recent_messages, owner_id, session_id))
-        candidates.extend(self._extract_evolution_preferences(recent_messages, owner_id, session_id, run_id))
+        existing_topics = {item.topic for item in candidates if item.category == "preference"}
+        candidates.extend(
+            item for item in self._extract_evolution_preferences(
+                recent_messages, owner_id, session_id, run_id
+            )
+            if item.topic not in existing_topics
+        )
         return self._deduplicate(candidates)
 
     def _extract_message(self, message, recent_users, assistant_text, owner_id, session_id, run_id):
