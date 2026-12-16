@@ -648,3 +648,20 @@ The Agent Host applies independent payload, concurrency, execution and retrieval
 | Client execution Pending | 900 seconds | `CLIENT_EXECUTION_PENDING_TTL_SECONDS` |
 
 Oversized payloads are rejected with stable validation errors rather than silently truncated. Context assembly may omit or truncate individual history items only according to its recorded token-budget policy. Memory retrieval is bounded and may degrade to Conversation context when unavailable. Per-process concurrency limits do not provide cross-instance coordination; multi-instance deployments require shared leases and admission control.
+
+
+## Fault degradation policy
+
+| Dependency | Failure behavior | Run impact |
+| --- | --- | --- |
+| Conversation Store during Run acceptance | Reject acceptance with a retryable service error; reconcile uncertain idempotent appends against the retained Run record | No Run is reported as accepted until the user message is durably associated with the Run |
+| Conversation Store during context assembly | Fail context assembly rather than silently starting with an empty Session | The Run does not execute with incomplete conversation state |
+| Session Summary service | Record an omission reason and continue with the bounded recent Conversation window | Summary-dependent context is degraded; original messages remain available |
+| Scoped Memory retrieval | Record the retrieval failure and continue with bounded Conversation context | Memory-dependent context is degraded; the Run remains usable |
+| Memory extraction worker | Keep Conversation messages as the source record; retry persisted extraction jobs with bounded backoff | Long-term Memory may be delayed but does not block Run completion |
+| MCP connection or tool | Omit unavailable tools from the Run-scoped registry; fail only tasks that require the missing tool | Unrelated Agent tasks remain executable |
+| Skill registry or skill tool | Return a stable capability-specific failure and isolate registry instances by Run | Tasks requiring the unavailable skill fail without contaminating other Runs |
+| Client execution | Keep the Run pending until a valid, unexpired result arrives; reject mismatched or revoked client identity/capabilities | Server-side tasks and unrelated Runs remain isolated |
+| LLM provider | Fail the dependent task with a typed provider error; do not fabricate a successful result | The Run follows its configured retry and failure policy |
+
+Failures are observable through structured error codes, task events and service logs. Log fields contain identifiers and error types, not prompts, tool payloads, credentials or local file contents. Side-effecting operations are not automatically retried when their outcome is unknown.
