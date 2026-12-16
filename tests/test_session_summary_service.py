@@ -167,3 +167,10 @@ def test_summary_persistence_redacts_secret_values_from_text_and_assertions():
     assert stored.summary_text == "apiKey=[REDACTED]"
     assert "assertion-secret-value" not in stored.facts[0].content
     assert repository.versions["summary-secret"] == stored
+
+
+def test_summary_version_query_limit_is_bounded():
+    service, _ = build_service()
+
+    with pytest.raises(ValueError, match="between 1 and 100"):
+        service.list_versions("session-1", "owner-1", 101)
