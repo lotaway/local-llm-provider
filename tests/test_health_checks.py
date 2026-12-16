@@ -117,3 +117,37 @@ def test_agent_metrics_endpoint_rejects_non_admin(monkeypatch):
     response = TestClient(app).get("/v1/agents/metrics")
 
     assert response.status_code == 403
+
+
+def test_run_manager_metrics_snapshot_aggregates_status_and_task_counters():
+    from types import SimpleNamespace
+    from interfaces.http.routes.agent_routes import AgentRunManager
+
+    class Runtime:
+        task_observability = SimpleNamespace(metrics=lambda run_id: {
+            "queued": 2,
+            "started": 2,
+            "completed": 1,
+            "failed": 1,
+            "llm_requests": 3,
+            "llm_tokens": 42,
+        })
+
+        def get_state(self):
+            return SimpleNamespace(status=SimpleNamespace(value="running"))
+
+    manager = object.__new__(AgentRunManager)
+    manager.runs = {
+        "run-1": {"run_id": "run-1", "runtime": Runtime()},
+        "run-2": {"stored_response": {"status": "completed"}},
+    }
+    manager.client_registry = {"client-1": {"status": "online"}}
+
+    metrics = manager.metrics_snapshot()
+
+    assert metrics["runs_total"] == 2
+    assert metrics["runs_by_status"] == {"running": 1, "completed": 1}
+    assert metrics["active_runs"] == 1
+    assert metrics["online_clients"] == 1
+    assert metrics["task_metrics"]["llm_tokens"] == 42
+    assert "private prompt" not in str(metrics)
