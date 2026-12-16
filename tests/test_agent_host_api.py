@@ -189,7 +189,11 @@ def test_client_credentials_file_authorizes_token(monkeypatch, tmp_path):
 
 
 def test_response_state_does_not_leak_internal_context(monkeypatch):
-    client, _ = _client(monkeypatch, lambda session_id: _runtime(CompleteAgent()))
+    client, _ = _client(
+        monkeypatch,
+        lambda session_id: _runtime(CompleteAgent()),
+        identity={"client_id": "client-a", "token_id": "token-a", "role": "client"},
+    )
     created = client.post("/v1/agents/runs", json={"query": "hello", "session_id": "s1", "background": False}).json()
     state = created.get("state", {})
     assert "context" not in state
