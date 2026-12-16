@@ -296,17 +296,17 @@
   - 对用户输入、工具输出和 Agent 结果定义敏感信息检测/脱敏策略。
   - 日志、Trace、错误响应和上下文快照遵循同一敏感信息规则。
   - 明确加密传输、静态数据加密、密钥配置和备份保护要求。
-- [ ] **AGSEC-004** 建立资源和配额限制
+- [x] **AGSEC-004** 建立资源和配额限制 (`tests/test_conversation_quotas.py`, `tests/test_agent_run_quotas.py`, `tests/test_agent_request_quotas.py`, `tests/test_context_snapshot_quotas.py`, `tests/test_session_summary_service.py`, `tests/test_agent_task_dag_scheduler.py`, `tests/test_async_task_scheduler_quotas.py`, `tests/test_agent_llm_budget.py`, `tests/test_mcp_protocol.py`, `tests/test_mcp_loader_auth.py`, `tests/test_tool_execution_authorization.py`, `docs/agent-session-domain.md`)
   - 限制 Session 消息大小、历史分页大小、ContextSnapshot 大小、Summary 大小和单次检索结果数量。
   - 限制每个身份的活跃 Run 数、并行 Task 数、LLM token、工具调用数和后台任务积压量。
   - 为 Conversation 查询、摘要生成、记忆检索、LLM 调用和 MCP 调用配置超时。
   - 超限返回稳定错误码，并记录限流指标；不得通过静默截断造成语义错误。
-- [ ] **AGSEC-005** 建立多进程/多实例一致性约束
+- [x] **AGSEC-005** 建立多进程/多实例一致性约束 (`tests/test_agent_host_boundaries.py`, `tests/test_agent_run_quotas.py`, `docs/agent-session-domain.md`)
   - 明确当前部署模式下 Session active-run 锁和幂等记录的作用域。
   - 若使用多 Worker/多实例，锁、租约、幂等键和 Run 状态必须由共享存储提供一致性保障。
   - 防止进程内字典作为生产环境跨实例唯一状态源。
   - 定义锁过期、进程崩溃、网络分区和恢复接管策略。
-- [ ] **AGSEC-006** 建立故障降级策略
+- [x] **AGSEC-006** 建立故障降级策略 (`tests/test_session_context_assembly.py`, `tests/test_session_memory_context.py`, `tests/test_mcp_failure_injection.py`, `tests/test_agent_task_cancellation.py`, `tests/test_runtime_initialization.py`, `tests/test_memory_extraction_service.py`, `tests/test_client_execution.py`, `docs/agent-session-domain.md`)
   - Conversation Store 不可用时，不得接受无法可靠持久化的会话请求；是否允许显式无状态请求需单独配置。
   - RAG/Milvus/ES/Neo4j 暂时不可用时，可按策略退化为近期 Conversation Context。
   - 摘要和长期记忆服务不可用时保留原始记录并延后处理。
