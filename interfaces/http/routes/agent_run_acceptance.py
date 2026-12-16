@@ -137,7 +137,7 @@ class AgentRunAcceptanceMixin:
             query, start_agent=start_agent, initial_context=context
         )
         record["state"] = state
-        self._cleanup_runtime_mcp_if_terminal(record)
+        await self._cleanup_runtime_mcp_if_terminal(record)
         self._persist_final_message(record)
         self._save_store()
         return self._response(record)
