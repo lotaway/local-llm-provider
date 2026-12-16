@@ -291,7 +291,7 @@ class TaskDAGScheduler:
     @staticmethod
     def _can_retry(task):
         if task.side_effect_state in {"committed", "uncertain"} and task.input.get("effect") in {"idempotent_write", "non_idempotent_write"}:
-            return task.input.get("effect") == "idempotent_write" and bool(task.input.get("idempotency_key"))
+            return task.input.get("effect") == "idempotent_write" and bool(task.input.get("idempotency_key")) and task.retry_count < task.retry_policy.max_attempts
         return task.retry_count < task.retry_policy.max_attempts
 
     @staticmethod
