@@ -182,7 +182,11 @@ class MongoMemoryExtractionJobRepository(MemoryExtractionJobRepository):
         self._create_indexes()
 
     def _create_indexes(self) -> None:
-        self._jobs.create_index("idempotency_key", unique=True)
+        try:
+            self._jobs.drop_index("idempotency_key_1")
+        except Exception:
+            pass
+        self._jobs.create_index([("owner_id", 1), ("idempotency_key", 1)], unique=True)
         self._jobs.create_index([("status", 1), ("next_attempt_at", 1), ("created_at", 1)])
         self._jobs.create_index([("status", 1), ("lease_expires_at", 1)])
 
@@ -191,7 +195,7 @@ class MongoMemoryExtractionJobRepository(MemoryExtractionJobRepository):
         key = f"{owner_id}:{session_id}:{run_id}:memory-extraction:v1"
         try:
             return self._jobs.find_one_and_update(
-                {"idempotency_key": key},
+                {"owner_id": owner_id, "idempotency_key": key},
                 {"$setOnInsert": {
                     "job_id": str(uuid4()),
                     "idempotency_key": key,
@@ -210,7 +214,7 @@ class MongoMemoryExtractionJobRepository(MemoryExtractionJobRepository):
                 return_document=ReturnDocument.AFTER,
             )
         except DuplicateKeyError:
-            return self._jobs.find_one({"idempotency_key": key})
+            return self._jobs.find_one({"owner_id": owner_id, "idempotency_key": key})
 
     def claim_next(self) -> dict[str, Any] | None:
         now = datetime.now(timezone.utc)
