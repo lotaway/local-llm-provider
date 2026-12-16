@@ -108,3 +108,24 @@ def test_ltm_node_rejects_private_scope_without_owner():
 
     with pytest.raises(ValidationError):
         LTMNode(topic="private", conclusion="private", visibility="private")
+
+
+def test_es_hit_preserves_scope_metadata_from_legacy_nested_metadata():
+    from retrievers.es_retriever import ESBM25Retriever
+
+    retriever = object.__new__(ESBM25Retriever)
+    document, _ = retriever._parse_hit({
+        "_score": 1.0,
+        "_source": {
+            "text": "private memory",
+            "metadata": {
+                "owner_id": "owner-1",
+                "session_id": "session-1",
+                "visibility": "private",
+                "source_type": "long_term_memory",
+            },
+        },
+    })
+
+    assert document.metadata["owner_id"] == "owner-1"
+    assert document.metadata["visibility"] == "private"
