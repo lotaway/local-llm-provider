@@ -154,3 +154,24 @@ def test_repeated_feedback_uses_evolution_signals_to_infer_preference():
     assert inferred[0].session_id == ""
     assert inferred[0].confidence >= 0.65
     assert inferred[0].source_message_ids == ("user-1", "user-2", "user-3")
+
+
+def test_cloud_credentials_and_provider_tokens_are_never_extracted_as_memory():
+    policy = ConversationMemoryExtractionPolicy()
+    secrets = [
+        "AWS_ACCESS_KEY_ID=AKIA1234567890123456",
+        "refreshToken=refresh-secret-value",
+        "github_pat_abcdefghijklmnopqrstuvwxyz123456",
+        "AIza123456789012345678901234567890123",
+    ]
+
+    for index, secret in enumerate(secrets):
+        candidates = policy.extract(
+            [message(f"user-{index}", "user", f"记住这个配置 {secret}")],
+            [message(f"user-{index}", "user", f"记住这个配置 {secret}")],
+            "owner-1",
+            "session-1",
+            f"run-{index}",
+            "completed",
+        )
+        assert candidates == ()
