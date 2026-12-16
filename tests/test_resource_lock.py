@@ -16,7 +16,7 @@ def test_same_resource_is_serialized():
             await asyncio.sleep(0.01)
             active -= 1
 
-    asyncio.run(asyncio.gather(worker(), worker())) if False else asyncio.run(_run(worker))
+    asyncio.run(_run(worker))
 
     assert peak == 1
 
