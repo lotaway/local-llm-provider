@@ -1,3 +1,4 @@
+import json
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
 from enum import Enum
@@ -75,6 +76,10 @@ class AgentTask:
             raise ValueError("task_id, run_id and agent_name are required")
         if any(not isinstance(value, str) or not value.strip() for value in self.dependencies):
             raise ValueError("task dependencies must be non-empty IDs")
+        if len(self.dependencies) > 64:
+            raise ValueError("task dependency count exceeds the limit")
+        if len(json.dumps(self.input, ensure_ascii=False, default=str).encode("utf-8")) > 131072:
+            raise ValueError("task input exceeds the size limit")
         if len(set(self.dependencies)) != len(self.dependencies) or self.task_id in self.dependencies:
             raise ValueError("task dependencies must be unique and cannot include itself")
         if any(not isinstance(tag, str) or not tag.strip() for tag in self.resource_tags):
@@ -180,6 +185,8 @@ class AgentTaskDAG:
             raise ValueError("run_id is required")
         if not self.tasks or any(not isinstance(task, AgentTask) for task in self.tasks):
             raise ValueError("DAG must contain AgentTask values")
+        if len(self.tasks) > 128:
+            raise ValueError("DAG task count exceeds the limit")
         self._validate_task_ids()
         self._validate_dependencies()
         self._validate_acyclic()
