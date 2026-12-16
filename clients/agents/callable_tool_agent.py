@@ -53,6 +53,7 @@ class CallableToolAgent(BaseAgent):
     def _tool_identity_fingerprint(tool_info: Dict[str, Any]) -> str:
         identity = {
             "permission": tool_info.get("permission", ""),
+            "capability_aliases": sorted(tool_info.get("capability_aliases") or []),
             "safety_level": tool_info.get("safety_level"),
             "effect": tool_info.get("effect", "unknown"),
             "transport": tool_info.get("transport", "callable"),
@@ -155,6 +156,7 @@ class CallableToolAgent(BaseAgent):
         authorized = context.get("authorized_capabilities")
         transport = str(tool.get("transport") or "callable")
         candidates = {name, tool.get("permission"), f"{transport}.{name}"}
+        candidates.update(tool.get("capability_aliases") or [])
         if isinstance(authorized, list) and ("*" in authorized or candidates.intersection(authorized)):
             return None
         return AgentResult(AgentStatus.FAILURE, None, "Tool capability is not authorized for this client")
