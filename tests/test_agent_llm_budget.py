@@ -116,3 +116,60 @@ async def _value(value):
 async def _slow_value():
     await asyncio.sleep(0.05)
     return "late"
+
+
+
+def test_budget_reports_cost_when_pricing_is_known_without_a_cost_cap():
+    budget = LLMCallBudget(
+        Counter(),
+        cost_per_1k_tokens={"model-a": 0.1},
+    )
+
+    asyncio.run(budget.execute(
+        [{"role": "user", "content": "hello"}],
+        lambda: _value("answer"),
+        "model-a",
+    ))
+
+    assert budget.snapshot()["estimated_cost"] > 0
+
+
+def test_base_agent_uses_task_selected_allowlisted_model_and_budget():
+    from clients.agents.agent_base import BaseAgent
+    from clients.agents.agent_base import AgentResult, AgentStatus
+
+    class Model:
+        def __init__(self, value):
+            self.value = value
+            self.calls = 0
+
+        async def chat_at_once(self, messages, **kwargs):
+            self.calls += 1
+            return self.value
+
+        def extract_after_think(self, value):
+            return value
+
+        def extract_thought(self, value):
+            return ""
+
+    class Agent(BaseAgent):
+        async def execute(self, input_data, context, private_context, stream_callback=None):
+            return AgentResult(AgentStatus.SUCCESS, None)
+
+    first = Model("first")
+    second = Model("second")
+    router = LLMModelRouter({"first": first, "second": second}, "first")
+    budget = LLMCallBudget(Counter(), allowed_model_ids=router.allowed_model_ids)
+    agent = Agent(first)
+    agent.model_router = router
+    agent.llm_budget = budget
+
+    result = asyncio.run(agent._call_llm(
+        [{"role": "user", "content": "hello"}],
+        model_id="second",
+    ))
+
+    assert result["response"] == "second"
+    assert first.calls == 0
+    assert second.calls == 1
