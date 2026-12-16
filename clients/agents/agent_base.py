@@ -68,6 +68,8 @@ class BaseAgent(ABC):
         self.name = name or self.__class__.__name__
         self.logger = logging.getLogger(f"agent.{self.name}")
         self._untrusted_context_formatter = UntrustedContextFormatter()
+        self.llm_budget = None
+        self.model_router = None
 
     @abstractmethod
     async def execute(
@@ -95,23 +97,34 @@ class BaseAgent(ABC):
             self.logger.error(f"Missing template variable: {e}")
             raise
 
-    async def _call_llm(
-        self, messages: list[dict], stream_callback=None, **kwargs
-    ) -> Dict[str, str]:
-        if stream_callback:
-            return await self._call_llm_stream(messages, stream_callback, **kwargs)
-        
-        raw_response = await self.llm.chat_at_once(messages, **kwargs)
-        thought = self.llm.extract_thought(raw_response)
-        response = self.llm.extract_after_think(raw_response)
-        
-        return {"response": response, "thought": thought}
+    async def _call_llm(self, messages: list[dict], stream_callback=None, **kwargs) -> Dict[str, str]:
+        model_id = kwargs.pop("model_id", None)
+        model = self.model_router.resolve(model_id) if self.model_router else self.llm
+        resolved_id = self.model_router.resolve_id(model_id) if self.model_router else str(model_id or type(model).__name__)
+        if self.llm_budget:
+            kwargs.setdefault("max_tokens", self.llm_budget.max_output_tokens)
+
+        async def invoke():
+            if stream_callback:
+                return await self._call_llm_stream(messages, stream_callback, model=model, **kwargs)
+            raw_response = await model.chat_at_once(messages, **kwargs)
+            return self._extract_response(raw_response)
+
+        if self.llm_budget:
+            return await self.llm_budget.execute(messages, invoke, resolved_id)
+        return await invoke()
+
+    def _extract_response(self, raw_response):
+        return {
+            "response": self.llm.extract_after_think(raw_response),
+            "thought": self.llm.extract_thought(raw_response),
+        }
 
     async def _call_llm_stream(
-        self, messages: list[dict], stream_callback, **kwargs
+        self, messages: list[dict], stream_callback, model=None, **kwargs
     ) -> Dict[str, str]:
         full_response = ""
-        async for chunk in self.llm.chat(messages, **kwargs):
+        async for chunk in (model or self.llm).chat(messages, **kwargs):
             if isinstance(chunk, str) and chunk:
                 full_response += chunk
                 await self._notify_stream(stream_callback, chunk)
