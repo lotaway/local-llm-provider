@@ -105,3 +105,15 @@ def test_run_store_serializes_concurrent_checkpoint_writes(tmp_path):
         "runs": [],
     }
     assert list(tmp_path.glob(".agent_runs.json.*.tmp")) == []
+
+
+def test_client_id_named_admin_does_not_bypass_run_owner_check():
+    manager = AgentRunManager()
+    record = build_record()
+
+    with pytest.raises(HTTPException) as error:
+        manager._assert_owner(record, "admin", {"client_id": "admin", "role": "client"})
+
+    assert error.value.status_code == 403
+
+    manager._assert_owner(record, "admin", {"client_id": "admin", "role": "admin"})
