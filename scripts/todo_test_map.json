@@ -26,6 +26,14 @@
     "tests/test_agent_host_api.py",
     "tests/test_client_execution.py",
     "tests/test_figma_oauth.py",
-    "tests/test_figma_rest.py"
+    "tests/test_figma_rest.py",
+    "tests/test_memory_extraction_policy.py",
+    "tests/test_memory_extraction_service.py",
+    "tests/test_ltm_memory_indexer.py",
+    "tests/test_session_memory_context.py",
+    "tests/test_ltm_index.py",
+    "tests/test_version_manager.py",
+    "tests/test_session_context_assembly.py",
+    "tests/test_scoped_memory_retrieval.py"
   ]
 }

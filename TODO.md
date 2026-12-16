@@ -152,7 +152,7 @@
   - 为检索设置 top-k、最低相关性阈值、token 预算、超时和降级策略。
   - 返回 memory_id/source_id、相关度、来源类型和必要的引用信息，便于 Agent 引用和审计。
   - 检索失败时允许使用 Conversation 最近窗口继续执行，不得因非关键记忆服务故障导致整个 Agent Host 不可用。
-- [ ] **AGCTX-034** 定义 Conversation 到 Long-term Memory 的提炼策略
+- [x] **AGCTX-034** 定义 Conversation 到 Long-term Memory 的提炼策略
   - 原始对话默认不全部提升为长期记忆。
   - 结合用户明确反馈、重复出现、稳定偏好、任务结果和项目已有 Evolution / FeedbackJudge 信号决定是否提炼。
   - 记录记忆来源、置信度、重要性、有效期、隐私级别和 superseded 关系。
