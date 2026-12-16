@@ -8,6 +8,16 @@ class LtmMemoryIndexer:
         self._ltm_index = ltm_index
         self._neo4j = neo4j_repository
 
+    def delete_scope(self, owner_id: str, session_id: str) -> dict[str, int]:
+        if not owner_id or not session_id:
+            raise ValueError("owner_id and session_id are required")
+        results = {}
+        if self._ltm_index is not None:
+            results.update(self._ltm_index.delete_scope(owner_id, session_id))
+        if self._neo4j is not None:
+            results["neo4j"] = self._neo4j.delete_ltm_scope(owner_id, session_id)
+        return results
+
     def index(self, memory: dict) -> None:
         node = LTMNode(
             topic=memory["topic"],
