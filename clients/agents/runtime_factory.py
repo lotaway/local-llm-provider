@@ -131,6 +131,8 @@ class RuntimeFactory:
 
         runtime.register_agent("task_llm", LLMTaskAgent(llm))
         runtime.register_agent("task_rag", RAGTaskAgent(llm, rag_instance=rag))
+        from .task_agents.skill_agent import SkillTaskAgent
+        runtime.register_agent("task_skill", SkillTaskAgent(llm))
 
         mcp = MCPTaskAgent(llm)
         mcp.permission_manager = perm
@@ -206,9 +208,12 @@ class RuntimeFactory:
         from skills import init_skills, registry
 
         init_skills()
-
-        skills = registry.list_skills()
+        run_registry = registry.create_run_scope(runtime.state.context.get("authorized_capabilities"))
+        runtime.skill_registry = run_registry
+        runtime.agents["task_skill"].configure_registry(run_registry)
+        skills = run_registry.list_skills()
         runtime.state.context["available_skills"] = [s.to_dict() for s in skills]
+        runtime.state.context["skill_load_errors"] = list(run_registry.load_errors())
 
         caps = RuntimeFactory._build_capabilities(
             skills, runtime.agents.get("task_mcp"), perm, runtime.agents.get("task_figma")
@@ -217,7 +222,7 @@ class RuntimeFactory:
         runtime.state.context["capabilities"] = caps
         runtime.state.context["planning_hints"] = {"capabilities": caps}
         runtime.state.context["planning_policy"] = {
-            "allowed_agent_types": ["llm", "rag", "mcp", "rest"],
+            "allowed_agent_types": ["llm", "rag", "mcp", "rest", "skill"],
             "max_tasks": 12,
             "max_dependencies": 36,
             "max_dependency_depth": 8,
@@ -240,8 +245,9 @@ class RuntimeFactory:
     @staticmethod
     def _build_capabilities(skills, mcp_agent, perm, rest_agent=None) -> List[Dict]:
         caps = []
-        for s in skills:
-            caps.append(RuntimeFactory._skill_to_cap(s))
+        for skill in skills:
+            for tool in skill.tools:
+                caps.append(RuntimeFactory._skill_to_cap(skill, tool))
 
         if mcp_agent:
             for t_name, t in mcp_agent.tools.items():
@@ -261,14 +267,22 @@ class RuntimeFactory:
         return caps
 
     @staticmethod
-    def _skill_to_cap(s) -> Dict:
-        return Capability(
-            id=f"skill.{s.name}",
+    def _skill_to_cap(skill, tool) -> Dict:
+        permission = (tool.required_permissions or skill.required_permissions or [skill.stable_id])[0]
+        capability = Capability(
+            id=f"{skill.stable_id}.{tool.name}",
             kind=CapabilityKind.SKILL,
-            name=s.name,
-            description=s.description,
+            name=tool.name,
+            description=tool.description,
+            input_schema=tool.input_schema or {"type": "object", "properties": tool.parameters},
+            output_schema=tool.output_schema,
             safety_level=SafetyLevel.LOW.name,
+            permission=permission,
         ).to_dict()
+        capability["skill_name"] = skill.name
+        capability["required_permissions"] = list(set(skill.required_permissions + tool.required_permissions))
+        capability["effect"] = "read" if tool.read_only else "non_idempotent_write"
+        return capability
 
     @staticmethod
     def _mcp_to_cap(name, tool, perm) -> Dict:
