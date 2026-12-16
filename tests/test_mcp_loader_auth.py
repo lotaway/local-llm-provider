@@ -1,3 +1,6 @@
+import asyncio
+import pytest
+
 from infrastructure.external_auth.credentials import CredentialStore
 from infrastructure.mcp_transport.http_transport import HttpMCPTransport
 from utils.mcp_loader import (
@@ -6,7 +9,7 @@ from utils.mcp_loader import (
     MCPToolSpec,
     _connection_values,
     _build_tool_callable,
-    _close_connection,
+    _register_permission,
     _register_tool,
     ConnectionStatus,
     _heartbeat,
