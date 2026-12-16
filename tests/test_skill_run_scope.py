@@ -469,3 +469,32 @@ def test_registry_rejects_async_skill_factories_in_synchronous_run_scopes():
 
     assert scoped.get_manifest("demo") is None
     assert scoped.load_errors()[0]["error_type"] == "async_factory_unsupported"
+
+
+def test_high_safety_skill_fails_closed_without_permission_manager():
+    source = SkillRegistry()
+    source.clear()
+    source.register(
+        SkillManifest(
+            name="demo",
+            description="demo skill",
+            tools=[SkillTool("echo", "echo", read_only=True, safety_level="HIGH")],
+        ),
+        instance_factory=Skill,
+    )
+    scoped = source.create_run_scope(["skill.demo.echo"])
+    agent = SkillTaskAgent(None)
+    agent.configure_registry(scoped)
+    result = asyncio.run(agent.execute(
+        {"skill_name": "demo", "tool_name": "echo", "arguments": {"value": "ok"}},
+        {
+            "run_id": "run-1",
+            "session_id": "session-1",
+            "owner_id": "client-1",
+            "client_id": "client-1",
+            "authorized_capabilities": ["skill.demo.echo"],
+        },
+    ))
+
+    assert result.status == AgentStatus.FAILURE
+    assert result.message == "PermissionManagerRequired"
