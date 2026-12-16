@@ -1,3 +1,5 @@
+import pytest
+
 import ast
 from pathlib import Path
 
@@ -38,3 +40,22 @@ def test_agent_host_contract_is_the_http_lifecycle_boundary():
     from interfaces.http.routes.agent_routes import AgentRunManager
 
     assert isinstance(AgentRunManager(), AgentHost)
+
+
+@pytest.mark.parametrize("name", ("WEB_CONCURRENCY", "UVICORN_WORKERS", "GUNICORN_WORKERS"))
+def test_agent_host_rejects_multi_worker_deployment(monkeypatch, name):
+    from interfaces.http.routes.agent_routes import _assert_single_process_deployment
+
+    monkeypatch.setenv(name, "2")
+
+    with pytest.raises(RuntimeError, match="multi-worker deployment is unsupported"):
+        _assert_single_process_deployment()
+
+
+def test_agent_host_allows_single_worker_deployment(monkeypatch):
+    from interfaces.http.routes.agent_routes import _assert_single_process_deployment
+
+    for name in ("WEB_CONCURRENCY", "UVICORN_WORKERS", "GUNICORN_WORKERS"):
+        monkeypatch.setenv(name, "1")
+
+    _assert_single_process_deployment()
