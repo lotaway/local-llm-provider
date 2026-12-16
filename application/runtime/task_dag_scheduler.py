@@ -7,7 +7,19 @@ from datetime import datetime
 from dataclasses import dataclass, replace
 from typing import Awaitable, Callable
 
+from application.runtime.llm_budget import AsyncGlobalLimiter
 from domain.runtime.task_dag import AgentTask, AgentTaskDAG, AgentTaskStatus
+
+
+def _global_task_concurrency() -> int:
+    try:
+        value = int(os.getenv("MAX_AGENT_TASK_CONCURRENCY_GLOBAL", "32"))
+    except (TypeError, ValueError):
+        value = 32
+    return min(max(value, 1), 512)
+
+
+GLOBAL_TASK_LIMITER = AsyncGlobalLimiter(_global_task_concurrency())
 
 
 @dataclass(frozen=True, slots=True)
@@ -92,7 +104,7 @@ class TaskDAGScheduler:
         if isinstance(max_concurrency, bool) or not isinstance(max_concurrency, int) or not 1 <= max_concurrency <= 64:
             raise ValueError("max_concurrency must be between 1 and 64")
         self._max_concurrency = max_concurrency
-        self._global_semaphore = global_semaphore
+        self._global_semaphore = global_semaphore or GLOBAL_TASK_LIMITER
         self._resource_available = resource_available
         if pending_registry is None:
             from application.runtime.task_pending import TaskPendingRegistry
