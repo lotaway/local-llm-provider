@@ -17,6 +17,7 @@ class TaskExecutionOutcome:
     pending_kind: str | None = None
     pending_payload: dict | None = None
     expires_at: float | None = None
+    side_effect_state: str | None = None
 
     def __post_init__(self):
         if self.status not in {
@@ -79,14 +80,32 @@ class TaskDAGScheduler:
             from application.runtime.task_pending import TaskPendingRegistry
             pending_registry = TaskPendingRegistry()
         self._pending_registry = pending_registry
+        self._run_tasks = {}
+        self._state_persister = None
 
     async def execute(
         self,
         dag: AgentTaskDAG,
         handler: Callable[[AgentTask], Awaitable[TaskExecutionOutcome]],
     ) -> TaskDAGExecution:
+        run_id = dag.run_id
+        current_run = asyncio.current_task()
+        if run_id in self._run_tasks:
+            raise ValueError("Run already has an active task scheduler")
+        self._run_tasks[run_id] = current_run
         states = dag.task_map.copy()
         semaphore = asyncio.Semaphore(self._max_concurrency)
+        try:
+            return await self._execute_loop(dag, states, handler, semaphore)
+        except asyncio.CancelledError:
+            self._cancel_states(states)
+            await self._pending_registry.cancel_run(run_id)
+            await self._persist_cancelled(dag.run_id, states)
+            raise
+        finally:
+            self._run_tasks.pop(run_id, None)
+
+    async def _execute_loop(self, dag, states, handler, semaphore):
         while True:
             self._skip_blocked(states)
             if self._has_waiting(states):
@@ -155,11 +174,16 @@ class TaskDAGScheduler:
                 except asyncio.CancelledError:
                     raise
                 except TimeoutError:
-                    current = current.transition(AgentTaskStatus.FAILED, error="task_timeout")
+                    current = current.transition(
+                        AgentTaskStatus.FAILED,
+                        error="task_timeout",
+                        side_effect_state=self._uncertain_side_effect(task),
+                    )
                 except Exception as error:
                     current = current.transition(
                         AgentTaskStatus.FAILED,
-                        error=f"task_execution_error:{type(error).__name__}",
+                        error=self._failure_code(error),
+                        side_effect_state=self._uncertain_side_effect(task),
                     )
                 if current.status != AgentTaskStatus.FAILED or not self._can_retry(current):
                     return current
@@ -176,7 +200,11 @@ class TaskDAGScheduler:
     async def _apply_outcome(self, task, outcome):
         if not isinstance(outcome, TaskExecutionOutcome):
             raise TypeError("task handler must return TaskExecutionOutcome")
-        updated = task.transition(outcome.status, error=outcome.error, result_ref=outcome.result_ref)
+        side_effect = outcome.side_effect_state or self._outcome_side_effect(task, outcome.status)
+        updated = task.transition(
+            outcome.status, error=outcome.error, result_ref=outcome.result_ref,
+            side_effect_state=side_effect,
+        )
         if outcome.status in {AgentTaskStatus.WAITING_HUMAN, AgentTaskStatus.WAITING_CLIENT}:
             await self._register_pending(task, outcome)
             updated = replace(updated, pending_id=outcome.pending_id, execution_subject=outcome.execution_subject)
@@ -254,6 +282,8 @@ class TaskDAGScheduler:
 
     @staticmethod
     def _can_retry(task):
+        if task.side_effect_state in {"committed", "uncertain"} and task.input.get("effect") == "non_idempotent_write":
+            return False
         return task.retry_count < task.retry_policy.max_attempts
 
     @staticmethod
@@ -283,8 +313,51 @@ class TaskDAGScheduler:
         )
 
     @staticmethod
-    def _cancel_active(states, active):
-        for task in active:
-            current = states[task.task_id]
-            if current.status == AgentTaskStatus.RUNNING:
-                states[task.task_id] = current.transition(AgentTaskStatus.CANCELLED)
+    def _cancel_states(states):
+        terminal = {AgentTaskStatus.SUCCEEDED, AgentTaskStatus.FAILED, AgentTaskStatus.CANCELLED, AgentTaskStatus.SKIPPED}
+        for task in tuple(states.values()):
+            if task.status not in terminal:
+                states[task.task_id] = task.transition(
+                    AgentTaskStatus.CANCELLED,
+                    side_effect_state=TaskDAGScheduler._uncertain_side_effect(task),
+                )
+
+    async def _persist_cancelled(self, run_id, states):
+        if not callable(self._state_persister):
+            return
+        result = self._state_persister(AgentTaskDAG(run_id, tuple(states.values())))
+        if inspect.isawaitable(result):
+            await result
+
+    async def cancel_run(self, run_id):
+        task = self._run_tasks.get(run_id)
+        if task and task is not asyncio.current_task():
+            task.cancel()
+            try:
+                await task
+            except asyncio.CancelledError:
+                return
+        await self._pending_registry.cancel_run(run_id)
+
+    def set_state_persister(self, persister):
+        self._state_persister = persister
+
+    @staticmethod
+    def _uncertain_side_effect(task):
+        return "uncertain" if task.input.get("effect") in {"idempotent_write", "non_idempotent_write"} else task.side_effect_state
+
+    @staticmethod
+    def _outcome_side_effect(task, status):
+        if status == AgentTaskStatus.SUCCEEDED and task.input.get("effect") in {"idempotent_write", "non_idempotent_write"}:
+            return "committed"
+        if status == AgentTaskStatus.FAILED and task.input.get("effect") in {"idempotent_write", "non_idempotent_write"}:
+            return "uncertain"
+        return task.side_effect_state
+
+    @staticmethod
+    def _failure_code(error):
+        if isinstance(error, (ConnectionError, OSError)) or "MCP" in type(error).__name__:
+            return f"provider_disconnected:{type(error).__name__}"
+        if "ClientOffline" in type(error).__name__:
+            return "client_offline"
+        return f"task_execution_error:{type(error).__name__}"
