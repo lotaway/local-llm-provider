@@ -1,4 +1,6 @@
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
+from threading import Lock
 from unittest.mock import MagicMock, Mock
 
 import pytest
@@ -220,3 +222,36 @@ def test_list_messages_returns_page_cursor_and_has_more():
     assert [message.sequence for message in page.messages] == [1, 2]
     assert page.has_more is True
     assert page.next_sequence == 2
+
+
+def test_concurrent_appends_allocate_unique_monotonic_sequences():
+    repository, collections = build_repository()
+    sequence_lock = Lock()
+    message_lock = Lock()
+    counter = {"sequence": 0}
+    inserted = {}
+
+    def increment(*args, **kwargs):
+        with sequence_lock:
+            counter["sequence"] += 1
+            return {"sequence": counter["sequence"]}
+
+    def insert(record):
+        with message_lock:
+            if record["sequence"] in inserted:
+                raise AssertionError("duplicate sequence")
+            inserted[record["sequence"]] = record
+
+    collections["conversation_message_sequences"].find_one_and_update.side_effect = increment
+    collections["conversation_messages"].find_one.return_value = None
+    collections["conversation_messages"].insert_one.side_effect = insert
+
+    drafts = [build_draft(idempotency_key=f"parallel-{index}", content=f"message-{index}") for index in range(50)]
+    with ThreadPoolExecutor(max_workers=10) as executor:
+        messages = list(executor.map(repository.append, drafts))
+
+    sequences = [message.sequence for message in messages]
+
+    assert len(set(sequences)) == 50
+    assert sorted(sequences) == list(range(1, 51))
+    assert sorted(inserted) == list(range(1, 51))
