@@ -116,3 +116,31 @@ def test_tool_call_quota_counts_only_executed_calls(monkeypatch):
     assert second.status == AgentStatus.SUCCESS
     assert third.status == AgentStatus.FAILURE
     assert context["tool_call_count"] == 2
+
+
+def test_tool_call_metrics_log_only_run_identity_and_execution_metadata(caplog):
+    agent = CallableToolAgent(None, name="task_mcp")
+    agent.register_tool(
+        "search",
+        lambda query, task, context: {"ok": True},
+        "mcp.search",
+        effect="read",
+        transport="mcp",
+        provider="server",
+    )
+
+    with caplog.at_level("INFO", logger="clients.agents.callable_tool_agent"):
+        result = asyncio.run(agent.execute(
+            {"tool_name": "search", "description": "private query", "arguments": {"query": "private query"}},
+            {"run_id": "run-1", "original_query": "private query"},
+        ))
+
+    record = next(record for record in caplog.records if record.message == "agent_tool_call_completed")
+
+    assert result.status == AgentStatus.SUCCESS
+    assert record.run_id == "run-1"
+    assert record.tool_name == "search"
+    assert record.transport == "mcp"
+    assert record.latency_ms >= 0
+    assert "private query" not in record.getMessage()
+    assert "private query" not in str(record.__dict__)
