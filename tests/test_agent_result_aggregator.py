@@ -51,8 +51,16 @@ def test_aggregation_validates_outputs_by_task_schema_not_completion_order():
 
 
 def test_aggregation_preserves_missing_failed_and_skipped_task_reasons():
-    failed = task("failed").transition(AgentTaskStatus.FAILED, error="provider_timeout")
-    skipped = task("skipped").transition(AgentTaskStatus.FAILED, error="dependency_failed").transition(AgentTaskStatus.SKIPPED)
+    now = datetime.now(timezone.utc)
+    failed = AgentTask(
+        "failed", "run-1", "task_llm", {}, status=AgentTaskStatus.FAILED,
+        error="provider_timeout", retry_count=1, started_at=now, finished_at=now,
+        input_schema={"type": "object"},
+    )
+    skipped = AgentTask(
+        "skipped", "run-1", "task_llm", {}, status=AgentTaskStatus.SKIPPED,
+        finished_at=now, input_schema={"type": "object"},
+    )
     dag = AgentTaskDAG("run-1", (failed, skipped))
     report = asyncio.run(TaskResultAggregator(lambda ref: None).aggregate(dag))
 
@@ -142,6 +150,30 @@ def test_finalization_is_once_per_run_and_never_writes_task_results_to_conversat
     assert first.final_answer == "done"
     assert first.idempotency_key == "run-1:final:v1"
     assert len(calls) == 1
+
+
+def test_validation_failures_can_retry_only_with_remaining_task_attempts():
+    retryable = task("retryable")
+    exhausted = AgentTask(
+        "exhausted", "run-1", "task_llm", {},
+        status=AgentTaskStatus.SUCCEEDED,
+        result_ref="result://exhausted",
+        retry_count=0,
+        retry_policy=__import__("domain.runtime.task_dag", fromlist=["TaskRetryPolicy"]).TaskRetryPolicy(max_attempts=1),
+        started_at=retryable.started_at,
+        finished_at=retryable.finished_at,
+        input_schema={"type": "object"},
+        output_schema=retryable.output_schema,
+    )
+    dag = AgentTaskDAG("run-1", (retryable, exhausted))
+    aggregator = TaskResultAggregator(
+        lambda ref: output("retryable", {"answer": "weak"}, quality=0.1),
+        min_quality=0.5,
+    )
+    report = asyncio.run(aggregator.aggregate(dag))
+
+    assert report.retryable_task_ids == ()
+    assert report.can_replan is True
 
 
 def test_finalization_rejects_incomplete_aggregation():
