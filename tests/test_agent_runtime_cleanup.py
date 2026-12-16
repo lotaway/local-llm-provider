@@ -93,6 +93,9 @@ def test_runtime_context_storage_is_run_scoped_and_excludes_conversation_data():
 
     runtime._save_current_state()
 
+    assert "conversation_history" in runtime.state.context
+    assert "session_summary" in runtime.state.context
+    assert "relevant_memories" in runtime.state.context
     assert storage.exists("run-1") is True
     assert storage.exists("session-1") is False
     snapshot = storage.load("run-1")
