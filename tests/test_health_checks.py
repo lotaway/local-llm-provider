@@ -65,3 +65,55 @@ def test_readiness_returns_stable_unavailable_error(monkeypatch):
     assert response.status_code == 503
     assert response.json()["detail"] == "conversation_store_unavailable"
     assert "private connection details" not in response.text
+
+
+def test_agent_metrics_endpoint_requires_admin_and_returns_safe_aggregates(monkeypatch):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from interfaces.http.routes import agent_routes
+
+    class Manager:
+        def metrics_snapshot(self):
+            return {
+                "runs_total": 3,
+                "runs_by_status": {"completed": 2, "running": 1},
+                "active_runs": 1,
+                "online_clients": 1,
+                "task_metrics": {"llm_requests": 2},
+            }
+
+    monkeypatch.setattr(agent_routes, "manager", Manager())
+    app = FastAPI()
+
+    @app.middleware("http")
+    async def identity(request, call_next):
+        request.state.client_identity = {"role": "admin", "client_id": "admin"}
+        return await call_next(request)
+
+    app.include_router(agent_routes.router)
+
+    response = TestClient(app).get("/v1/agents/metrics")
+
+    assert response.status_code == 200
+    assert response.json()["runs_total"] == 3
+    assert response.json()["task_metrics"]["llm_requests"] == 2
+
+
+def test_agent_metrics_endpoint_rejects_non_admin(monkeypatch):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from interfaces.http.routes import agent_routes
+
+    monkeypatch.setattr(agent_routes, "manager", type("Manager", (), {"metrics_snapshot": lambda self: {}})())
+    app = FastAPI()
+
+    @app.middleware("http")
+    async def identity(request, call_next):
+        request.state.client_identity = {"role": "client", "client_id": "client-1"}
+        return await call_next(request)
+
+    app.include_router(agent_routes.router)
+
+    response = TestClient(app).get("/v1/agents/metrics")
+
+    assert response.status_code == 403
