@@ -162,13 +162,15 @@ class AgentRunManager(AgentRunAcceptanceMixin, AgentRunStoreMixin, AgentRunConve
             logger.warning("Memory extraction enqueue failed", extra={"error_type": type(error).__name__})
 
     def _memory_extraction_service(self):
+        dependencies = self._memory_dependencies
         if self._memory_extraction_service_instance is not None:
-            return self._memory_extraction_service_instance
+            existing_index = getattr(self._memory_extraction_service_instance, "_ltm_index", None)
+            if existing_index is not None or dependencies is None or getattr(dependencies, "ltm_index", None) is None:
+                return self._memory_extraction_service_instance
         from application.conversation.memory_extraction import ConversationMemoryExtractionService
         from bootstrap.container import get_container
 
         container = get_container()
-        dependencies = self._memory_dependencies
         self._memory_extraction_service_instance = ConversationMemoryExtractionService(
             container.conversation_message_service(),
             container.conversation_memory_repository(),
@@ -567,6 +569,13 @@ class AgentRunManager(AgentRunAcceptanceMixin, AgentRunStoreMixin, AgentRunConve
         for record in list(self.runs.values()):
             self._cleanup_runtime_mcp(record)
         self.tasks.clear()
+        if self._memory_worker_task is not None and not self._memory_worker_task.done():
+            self._memory_worker_task.cancel()
+            try:
+                await self._memory_worker_task
+            except asyncio.CancelledError:
+                pass
+        self._memory_worker_task = None
         self._save_store()
 
 
@@ -649,3 +658,10 @@ async def disconnect_client(request: Request):
 async def get_client_me(request: Request):
     identity = _client_identity(request)
     return get_manager().get_client_registration(_client_id(request), identity)
+
+
+@router.delete("/memories/{memory_id}")
+async def forget_memory(memory_id: str, request: Request):
+    service = get_manager()._memory_extraction_service()
+    invalidated = service.forget(memory_id, _client_id(request))
+    return {"invalidated": invalidated}
