@@ -1,4 +1,5 @@
 import hashlib
+import json
 from datetime import datetime, timezone
 from difflib import SequenceMatcher
 from typing import Any, Dict, List, Optional
@@ -196,7 +197,6 @@ class VersionManager(IVersionManager):
     def _to_node(self, record: Dict[str, Any]) -> LTMNode:
         payload = {name: record[name] for name in LTMNode.model_fields if name in record}
         if isinstance(payload.get("properties"), str):
-            import json
             payload["properties"] = json.loads(payload["properties"])
         return LTMNode(**payload)
 
