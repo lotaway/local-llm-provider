@@ -10,6 +10,11 @@ class Sessions:
     def delete(self, session_id, owner_id):
         self.deleted.append((session_id, owner_id))
 
+    def get(self, session_id, owner_id):
+        if (session_id, owner_id) not in self.deleted:
+            raise ValueError("session not found")
+        return object()
+
 
 class Jobs:
     def __init__(self):
