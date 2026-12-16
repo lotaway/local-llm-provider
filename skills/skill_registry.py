@@ -40,6 +40,8 @@ class SkillTool:
             for permission in self.required_permissions
         ):
             raise ValueError("skill tool permissions must be non-empty strings")
+        if not isinstance(self.parameters, dict) or not isinstance(self.input_schema, dict) or not isinstance(self.output_schema, dict):
+            raise ValueError("skill tool schemas and parameters must be objects")
 
     def to_dict(self):
         return {
@@ -70,7 +72,27 @@ class SkillManifest:
     schema_version: int = 1
 
     def __post_init__(self):
+        if not isinstance(self.name, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}", self.name):
+            raise ValueError("skill name is invalid")
         self.stable_id = self.stable_id or f"skill.{self.name}"
+        if not isinstance(self.stable_id, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,191}", self.stable_id):
+            raise ValueError("skill stable_id is invalid")
+        if not isinstance(self.version, str) or not self.version.strip():
+            raise ValueError("skill version is required")
+        if isinstance(self.schema_version, bool) or not isinstance(self.schema_version, int) or self.schema_version < 1:
+            raise ValueError("skill schema_version must be a positive integer")
+        if not isinstance(self.tools, list) or any(not isinstance(tool, SkillTool) for tool in self.tools):
+            raise ValueError("skill tools must contain SkillTool values")
+        tool_names = [tool.name for tool in self.tools]
+        if len(tool_names) != len(set(tool_names)):
+            raise ValueError("skill tool names must be unique")
+        if not isinstance(self.required_permissions, list) or any(
+            not isinstance(permission, str) or not permission.strip()
+            for permission in self.required_permissions
+        ):
+            raise ValueError("skill permissions must be non-empty strings")
+        if not isinstance(self.input_schema, dict) or not isinstance(self.output_schema, dict):
+            raise ValueError("skill schemas must be objects")
         self.source = self.source or self.module_path or self.category
 
     def to_dict(self) -> Dict[str, Any]:
@@ -108,14 +130,36 @@ class SkillRegistry:
     def register(self, manifest: SkillManifest, instance: Any = None, instance_factory=None):
         if self._closed:
             raise RuntimeError("skill registry is closed")
+        if not isinstance(manifest, SkillManifest):
+            raise TypeError("manifest must be a SkillManifest")
+        if instance_factory is not None and not callable(instance_factory):
+            raise TypeError("instance_factory must be callable")
+        for existing in self._skills.values():
+            if existing.name != manifest.name and existing.stable_id == manifest.stable_id:
+                raise ValueError("skill stable_id is already registered")
+        previous = self._skill_instances.pop(manifest.name, None)
+        self._skill_factories.pop(manifest.name, None)
+        if previous is not None:
+            close = getattr(previous, "close", None) or getattr(previous, "aclose", None)
+            if callable(close):
+                result = close()
+                if hasattr(result, "__await__"):
+                    self._schedule_close(result)
         self._skills[manifest.name] = manifest
         if instance is not None:
             self._skill_instances[manifest.name] = instance
-        if callable(instance_factory):
+        if instance_factory is not None:
             self._skill_factories[manifest.name] = instance_factory
         logger.info("Registered skill: %s v%s", manifest.name, manifest.version)
 
     def create_run_scope(self, authorized_capabilities=None):
+        if self._closed:
+            raise RuntimeError("skill registry is closed")
+        if authorized_capabilities is not None and (
+            not isinstance(authorized_capabilities, (list, tuple, set))
+            or any(not isinstance(capability, str) or not capability.strip() for capability in authorized_capabilities)
+        ):
+            raise ValueError("authorized skill capabilities must be non-empty strings")
         scope = object.__new__(SkillRegistry)
         scope._skills, scope._skill_instances = {}, {}
         scope._skill_factories, scope._load_errors = {}, list(self._load_errors)
@@ -153,6 +197,9 @@ class SkillRegistry:
             return
         if manifest.name in self._skill_instances:
             scope._load_errors.append({"skill": manifest.name, "error_type": "run_factory_missing"})
+            return
+        if manifest.tools:
+            scope._load_errors.append({"skill": manifest.name, "error_type": "skill_instance_unavailable"})
             return
         scope.register(manifest)
 
