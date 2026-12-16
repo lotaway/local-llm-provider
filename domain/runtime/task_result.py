@@ -48,9 +48,18 @@ class TaskResult:
             raise ValueError("task result status is invalid")
 
     def _validate_timestamps(self):
-        values = (self.started_at, self.finished_at)
-        if any(not isinstance(value, datetime) or value.tzinfo is None for value in values if value is not None):
+        if not isinstance(self.started_at, datetime) or self.started_at.tzinfo is None:
+            raise ValueError("task result started_at must be timezone-aware")
+        if self.finished_at is not None and (
+            not isinstance(self.finished_at, datetime) or self.finished_at.tzinfo is None
+        ):
             raise ValueError("task result timestamps must be timezone-aware")
+        terminal = {
+            AgentTaskStatus.SUCCEEDED, AgentTaskStatus.FAILED,
+            AgentTaskStatus.CANCELLED, AgentTaskStatus.SKIPPED,
+        }
+        if self.status in terminal and self.finished_at is None:
+            raise ValueError("terminal task result requires finished_at")
         if self.finished_at and self.finished_at < self.started_at:
             raise ValueError("task result finished_at precedes started_at")
 
