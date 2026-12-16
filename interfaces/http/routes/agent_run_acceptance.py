@@ -13,6 +13,9 @@ class AgentRunAcceptanceMixin:
         before_start: Optional[Callable[[str, str], None]] = None,
     ) -> Dict[str, Any]:
         session_id = self._resolve_session_id(req.session_id, client_id)
+        ensure_memory_worker = getattr(self, "_ensure_memory_extraction_worker", None)
+        if callable(ensure_memory_worker):
+            ensure_memory_worker()
         async with self._session_start_lock_for(session_id):
             self._resolve_session_id(session_id, client_id)
             record, query, context = self._prepare_run_locked(

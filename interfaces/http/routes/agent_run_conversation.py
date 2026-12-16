@@ -14,6 +14,11 @@ logger = logging.getLogger(__name__)
 
 
 class AgentRunConversationMixin:
+    def _enqueue_memory_extraction_if_available(self, record: Dict[str, Any]) -> None:
+        enqueue = getattr(self, "_enqueue_memory_extraction", None)
+        if callable(enqueue):
+            enqueue(record)
+
     def _persist_final_message(self, record: Dict[str, Any]) -> None:
         state = self._final_state(record)
         if not self._is_successful_final_state(state):
