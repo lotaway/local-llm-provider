@@ -291,7 +291,7 @@
   - 支持 Session 归档和删除；删除流程覆盖原始消息、摘要、向量/全文/图谱索引和关联缓存。
   - 对异步索引删除失败提供重试和可观测状态，避免数据已删除但检索仍可见。
   - 对法律/审计保留要求与用户删除请求定义清晰的状态和权限边界。
-- [ ] **AGSEC-003** 建立敏感信息处理规则
+- [x] **AGSEC-003** 建立敏感信息处理规则 (`tests/test_sensitive_data.py`, `tests/test_auth_credentials_security.py`, `tests/test_runtime_snapshot_redaction.py`, `tests/test_trace_redaction.py`, `tests/test_conversation_service_redaction.py`, `tests/test_untrusted_context_redaction.py`, `tests/test_memory_extraction_redaction.py`, `docs/security-sensitive-data.md`)
   - 禁止持久化 access token、refresh token、API key、MCP 凭证、系统秘密和不必要的本机路径。
   - 对用户输入、工具输出和 Agent 结果定义敏感信息检测/脱敏策略。
   - 日志、Trace、错误响应和上下文快照遵循同一敏感信息规则。
