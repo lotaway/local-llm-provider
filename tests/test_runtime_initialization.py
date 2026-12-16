@@ -71,6 +71,7 @@ def test_runtime_assembles_session_context_before_agent_execution():
 
 
 def test_runtime_factory_closes_partial_runtime_after_initialization_failure(monkeypatch):
+    from types import SimpleNamespace
     from clients.agents.runtime_factory import RuntimeFactory
 
     class Registry:
@@ -84,7 +85,7 @@ def test_runtime_factory_closes_partial_runtime_after_initialization_failure(mon
 
     runtime = AgentRuntime(None, max_iterations=3)
     registry = Registry()
-    monkeypatch.setattr(RuntimeFactory, "_ensure_rag", staticmethod(lambda *args: object()))
+    monkeypatch.setattr(RuntimeFactory, "_ensure_rag", staticmethod(lambda *args: SimpleNamespace()))
     monkeypatch.setattr(RuntimeFactory, "_ensure_permission_manager", staticmethod(lambda value: object()))
     monkeypatch.setattr(RuntimeFactory, "_build_runtime_instance", staticmethod(lambda *args: runtime))
 
