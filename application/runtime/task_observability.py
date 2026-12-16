@@ -166,7 +166,9 @@ class TaskObservability:
     def _queue_wait(task):
         if task.started_at is None:
             return None
-        return max(0.0, (task.started_at - task.created_at).total_seconds() * 1000)
+        started = task.started_at.timestamp() if hasattr(task.started_at, "timestamp") else float(task.started_at)
+        created = task.created_at.timestamp() if hasattr(task.created_at, "timestamp") else float(task.created_at)
+        return max(0.0, (started - created) * 1000)
 
     @staticmethod
     def _task_snapshot(task):
