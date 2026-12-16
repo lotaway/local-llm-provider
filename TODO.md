@@ -281,7 +281,7 @@
 
 ### S7. 安全、隐私、配额与生产运行（P0/P1）
 
-- [ ] **AGSEC-001** 建立 Session / Conversation 数据访问控制
+- [x] **AGSEC-001** 建立 Session / Conversation 数据访问控制 (`tests/test_session_lifecycle_api.py`, `tests/test_mongo_session_repository.py`, `tests/test_conversation_repository.py`, `tests/test_mongo_memory_repository.py`, `tests/test_scoped_memory_retrieval.py`)
   - 所有 Session、Message、Summary、Memory 和 Run 查询均执行 owner/client identity 授权。
   - 查询过滤必须在 Repository / 数据访问层落实，不能依赖 API 返回前的过滤。
   - 对跨用户、跨客户端、跨租户访问建立负向测试。
