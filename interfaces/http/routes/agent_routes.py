@@ -534,7 +534,7 @@ class AgentRunManager(AgentRunAcceptanceMixin, AgentRunStoreMixin, AgentRunConve
         try:
             runtime = self.create_runtime(str(record.get("session_id") or ""))
         except Exception as error:
-            logger.exception(
+            logger.error(
                 "Failed to reconstruct Run Runtime",
                 extra={"run_id": record.get("run_id"), "error_type": type(error).__name__},
             )
@@ -722,7 +722,7 @@ class AgentRunManager(AgentRunAcceptanceMixin, AgentRunStoreMixin, AgentRunConve
         except ValueError as error:
             raise HTTPException(status_code=409, detail=redact_persisted_text(str(error))) from error
         except Exception as error:
-            raise HTTPException(status_code=400, detail=str(error)) from error
+            raise HTTPException(status_code=400, detail=redact_persisted_text(str(error))) from error
 
     async def _save_updated_record(self, record: Dict[str, Any]) -> Dict[str, Any]:
         await self._cleanup_runtime_mcp_if_terminal(record)
