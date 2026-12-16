@@ -201,7 +201,9 @@ class AgentRunManager(AgentRunAcceptanceMixin, AgentRunStoreMixin, AgentRunConve
         import globals as backend_globals
 
         container = get_container()
-        dependencies = self._memory_dependencies or build_molt_dependencies(backend_globals.local_rag)
+        dependencies = self._memory_dependencies or build_molt_dependencies(
+            getattr(backend_globals, "local_rag", None)
+        )
         indexer = LtmMemoryIndexer(
             getattr(dependencies, "ltm_index", None),
             getattr(dependencies, "neo4j_repo", None),
