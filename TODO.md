@@ -186,7 +186,7 @@
   - 使用配置化 max_concurrency 和全局/每 Run 限流，避免无界创建 asyncio task。
   - 不允许依赖未完成或失败的任务提前执行；失败依赖应按策略阻断、跳过或触发重规划。
   - 调度器必须支持公平性、超时、取消传播和异常回收。
-- [ ] **AGPAR-004** 建立子 Agent 执行隔离与共享上下文协议
+- [x] **AGPAR-004** 建立子 Agent 执行隔离与共享上下文协议 (`tests/test_agent_task_context.py`)
   - 子 Agent 共享当前 Run 的只读 ContextSnapshot 和必要任务输入。
   - 每个 Task 拥有独立的 task_context/private_context，不允许并发写入同一可变字典。
   - 子 Agent 输出通过结构化 TaskResult 汇总，由 Orchestrator 决定是否合并到 Run Context。
