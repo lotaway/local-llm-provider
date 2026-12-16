@@ -1,6 +1,7 @@
 import asyncio
 from collections.abc import Mapping
 import inspect
+import math
 from typing import Any
 
 
@@ -9,9 +10,12 @@ class SkillExecutionError(RuntimeError):
 
 
 class SkillExecutionService:
-    def __init__(self, registry, require_run_identity=False):
+    def __init__(self, registry, require_run_identity=False, timeout_seconds=60):
+        if isinstance(timeout_seconds, bool) or not isinstance(timeout_seconds, (int, float)) or not math.isfinite(timeout_seconds) or timeout_seconds <= 0:
+            raise ValueError("skill execution timeout must be a positive finite number")
         self._registry = registry
         self._require_run_identity = require_run_identity
+        self._timeout_seconds = float(timeout_seconds)
 
     async def execute(self, skill_name, tool_name, arguments, context):
         manifest, tool = self._resolve_tool(skill_name, tool_name)
@@ -20,7 +24,11 @@ class SkillExecutionService:
         instance = self._registry.get_skill_instance(skill_name)
         if instance is None:
             raise SkillExecutionError("skill_instance_unavailable")
-        result = await self._invoke(instance, tool_name, arguments, context)
+        try:
+            async with asyncio.timeout(self._timeout_seconds):
+                result = await self._invoke(instance, tool_name, arguments, context)
+        except TimeoutError as error:
+            raise SkillExecutionError("skill_execution_timeout") from error
         if tool.output_schema:
             self._validate_schema(result, tool.output_schema)
         return result
