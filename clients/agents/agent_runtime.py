@@ -923,10 +923,10 @@ class AgentRuntime:
         self._assert_client_session(session_id)
         if self._is_duplicate_client_result(exec_id, pending, success, result_data, error):
             return self.state
-        if self.state.status != RuntimeStatus.WAITING_CLIENT:
-            raise Exception("Agent is not waiting for client execution result")
         self._validate_pending_identity(pending)
         self._assert_client_execution(exec_id, session_id, pending)
+        if self.state.status != RuntimeStatus.WAITING_CLIENT:
+            raise Exception("Agent is not waiting for client execution result")
         self._validate_client_result(pending, success, result_data, error)
         self._store_client_result(exec_id, result_data, success, error)
         from clients.agents.untrusted_context import UntrustedContextFormatter
