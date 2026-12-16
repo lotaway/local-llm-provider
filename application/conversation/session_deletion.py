@@ -60,7 +60,7 @@ class SessionDeletionService:
             self._messages.delete_for_session(job["session_id"], job["owner_id"])
             self._jobs.complete(job["job_id"])
         except Exception as error:
-            logger.exception(
+            logger.error(
                 "Session deletion worker failed",
                 extra={
                     "job_id": job.get("job_id"),
