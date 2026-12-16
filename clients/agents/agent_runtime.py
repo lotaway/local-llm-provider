@@ -654,6 +654,7 @@ class AgentRuntime:
         return approval
 
     async def _execute_pending(self, pending: Dict[str, Any], data: Any, approval_required: bool = False) -> Any:
+        self._validate_pending_identity(pending)
         tool = str(pending.get("tool") or "")
         agent_name = str(pending.get("agent") or "")
         agent = self.agents.get(agent_name)
