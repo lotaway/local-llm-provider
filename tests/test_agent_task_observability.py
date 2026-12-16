@@ -1,4 +1,5 @@
 import asyncio
+from dataclasses import replace
 
 from application.runtime.llm_budget import LLMCallBudget
 from application.runtime.task_dag_scheduler import TaskDAGScheduler, TaskExecutionOutcome
@@ -158,3 +159,26 @@ def test_observability_rejects_invalid_event_window():
 
     with pytest.raises(ValueError, match="positive integer"):
         TaskObservability(max_events=0)
+
+
+def test_slow_observability_sink_does_not_consume_task_timeout():
+    received = []
+
+    async def slow_sink(event):
+        await asyncio.sleep(0.05)
+        received.append(event.event_type)
+
+    observability = TaskObservability(slow_sink)
+
+    async def run():
+        result = await TaskDAGScheduler(observability=observability).execute(
+            AgentTaskDAG("run-1", (replace(task("a"), timeout_seconds=0.01),)),
+            success,
+        )
+        await observability.flush()
+        return result
+
+    result = asyncio.run(run())
+
+    assert result.dag.task_map["a"].status == AgentTaskStatus.SUCCEEDED
+    assert "task_completed" in received
