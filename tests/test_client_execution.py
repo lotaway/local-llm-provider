@@ -648,3 +648,20 @@ def test_non_finite_client_heartbeat_timeout_uses_safe_default(monkeypatch):
 
     assert error.value.status_code == 409
     assert manager.client_registry["client-1"]["status"] == "offline"
+
+
+def test_client_execution_payload_preserves_dag_task_id():
+    from clients.agents.execution_policy import build_client_execution_payload
+
+    payload = build_client_execution_payload(
+        {
+            "task_id": "task-42",
+            "tool_name": "create_file",
+            "description": "create local file",
+            "arguments": {"path": "demo.txt"},
+        },
+        {"client_capabilities": ["filesystem"], "original_query": "create a file"},
+    )
+
+    assert payload["task_id"] == "task-42"
+    assert payload["required_capability"] == "filesystem"
