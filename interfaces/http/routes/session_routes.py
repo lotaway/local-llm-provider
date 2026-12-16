@@ -1,3 +1,4 @@
+import logging
 from typing import Any, Dict, Literal, Optional
 from uuid import NAMESPACE_URL, uuid5
 
@@ -7,6 +8,7 @@ from domain.conversation.session import SessionStatus
 from domain.conversation.session_errors import SessionNotFound, SessionStateConflict
 
 router = APIRouter(prefix="/sessions", tags=["agents"])
+logger = logging.getLogger(__name__)
 
 
 def _session_service():
@@ -223,6 +225,24 @@ async def list_session_debug_messages(
     run_id: Optional[str] = None,
 ):
     owner_id = _debug_owner(request)
+    identity = getattr(getattr(request, "state", None), "client_identity", {})
+    from infrastructure.external_auth import audit
+
+    try:
+        audit.emit(
+            "conversation_debug_access",
+            admin_client_id=owner_id,
+            admin_token_id=str(identity.get("token_id") or ""),
+            session_id=session_id,
+            run_id=run_id,
+            visibility=visibility,
+        )
+    except Exception as error:
+        logger.exception(
+            "Failed to audit admin Conversation debug access",
+            extra={"error_type": type(error).__name__},
+        )
+        raise HTTPException(status_code=503, detail="Conversation debug audit is unavailable") from error
     _readable_session(session_id, owner_id)
     return _history_page(session_id, owner_id, cursor, direction, limit, visibility, run_id)
 
