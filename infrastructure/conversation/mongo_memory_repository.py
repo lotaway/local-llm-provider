@@ -33,6 +33,12 @@ class MongoConversationMemoryRepository(ConversationMemoryRepository):
                 sort=[("version", -1)],
             )
             active = previous if previous and previous.get("status") == "active" else None
+            if active and self._is_expired(active):
+                self._memories.update_one(
+                    {"memory_id": active["memory_id"], "status": "active"},
+                    {"$set": {"status": "expired", "updated_at": datetime.now(timezone.utc)}},
+                )
+                active = None
             if active and active.get("content") == candidate.content:
                 return active
             memory_id = str(uuid4())
@@ -54,6 +60,17 @@ class MongoConversationMemoryRepository(ConversationMemoryRepository):
                 if existing:
                     return existing
         raise RuntimeError("conversation memory version conflict")
+
+    @staticmethod
+    def _is_expired(memory: dict) -> bool:
+        expires_at = memory.get("expires_at")
+        if expires_at is None:
+            return False
+        if isinstance(expires_at, str):
+            expires_at = datetime.fromisoformat(expires_at)
+        if expires_at.tzinfo is None:
+            expires_at = expires_at.replace(tzinfo=timezone.utc)
+        return expires_at <= datetime.now(timezone.utc)
 
     @staticmethod
     def _record(candidate: ConversationMemoryCandidate, memory_id: str, previous: dict | None) -> dict:
