@@ -138,6 +138,7 @@ Return only JSON:
             "resource_tags": list(task.resource_tags),
             "input_schema": dict(task.input_schema),
             "output_schema": dict(task.output_schema),
+            "model_id": task.model_id,
             "created_at": task.created_at.isoformat(),
         }
 
