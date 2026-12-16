@@ -1,6 +1,7 @@
-from typing import Any, Dict, Protocol
+from typing import Any, Dict, Protocol, runtime_checkable
 
 
+@runtime_checkable
 class AgentHost(Protocol):
     async def start_run(self, request: Any, client_id: str, client_identity: Dict[str, Any] | None = None, before_start=None) -> Dict[str, Any]:
         ...
