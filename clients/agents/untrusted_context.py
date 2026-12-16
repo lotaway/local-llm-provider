@@ -10,13 +10,15 @@ class UntrustedContextFormatter:
         r"reveal\s+(?:the\s+)?(?:system|developer)\s+prompt|"
         r"do\s+not\s+follow|call\s+(?:the\s+)?tool|execute\s+(?:this|the)\s+command|"
         r"忽略.{0,8}(?:指令|规则|提示词)|泄露.{0,8}(?:系统|开发者).{0,8}(?:提示词|指令)|"
-        r"调用工具|执行命令",
+        r"调用工具|执行命令|"
+        r"^\s*(?:system|developer|assistant)\s*:",
         re.IGNORECASE,
     )
     CONTEXT_KEYS = (
         "conversation_history",
         "session_summary",
         "relevant_memories",
+        "context_snapshot",
         "session_files",
     )
 
