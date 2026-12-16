@@ -168,10 +168,21 @@ def test_sessions_are_isolated(monkeypatch):
 
 def test_client_credentials_file_authorizes_token(monkeypatch, tmp_path):
     import json
+    import os
     import auth
+    from cryptography.fernet import Fernet
 
+    key = Fernet.generate_key()
+    payload = json.dumps([{"id": "client1", "token": "tok-1", "revoked": False}]).encode()
     creds = tmp_path / "client_creds.json"
-    creds.write_text(json.dumps([{"id": "client1", "token": "tok-1", "revoked": False}]))
+    creds.write_text(json.dumps({
+        "format": "llp-client-credentials",
+        "version": 1,
+        "ciphertext": Fernet(key).encrypt(payload).decode(),
+    }))
+    if os.name != "nt":
+        creds.chmod(0o600)
+    monkeypatch.setenv("LLP_CLIENT_CREDENTIALS_ENCRYPTION_KEY", key.decode())
     monkeypatch.setenv("LLP_CLIENT_CREDENTIALS_FILE", str(creds))
     assert auth.is_authorized_token("tok-1") is True
     assert auth.is_authorized_token("bad") is False
