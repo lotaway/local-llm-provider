@@ -42,9 +42,27 @@ def _client(monkeypatch, runtime_factory):
 
     stub_conversation_services(monkeypatch)
     manager = agent_routes.AgentRunManager()
+    identity = {
+        "client_id": "client-1",
+        "token_id": "token-1",
+        "role": "client",
+        "authorized_capabilities": ["filesystem", "shell", "desktop"],
+    }
+    manager.client_registry["client-1"] = {
+        "client_id": "client-1",
+        "status": "online",
+        "capabilities": ["filesystem", "shell", "desktop"],
+        "last_seen_at": time.time(),
+    }
     monkeypatch.setattr(manager, "create_runtime", runtime_factory)
     monkeypatch.setattr(agent_routes, "manager", manager)
     app = FastAPI()
+
+    @app.middleware("http")
+    async def inject_identity(request, call_next):
+        request.state.client_identity = identity
+        return await call_next(request)
+
     app.include_router(agent_routes.router)
     return TestClient(app), manager
 
