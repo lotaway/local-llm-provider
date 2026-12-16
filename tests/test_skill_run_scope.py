@@ -8,7 +8,7 @@ from clients.agents.task_agents.skill_agent import SkillTaskAgent
 from clients.agents.agent_base import AgentResult, AgentStatus, BaseAgent
 from clients.agents.agent_runtime import AgentRuntime
 from permission_manager import PermissionManager
-from skills.skill_registry import SkillManifest, SkillRegistry, SkillTool
+from skills.skill_registry import SkillManifest, SkillRegistry, SkillTool, get_registry, load_skills_from_directory
 
 
 class Skill:
@@ -498,3 +498,26 @@ def test_high_safety_skill_fails_closed_without_permission_manager():
 
     assert result.status == AgentStatus.FAILURE
     assert result.message == "PermissionManagerRequired"
+
+
+def test_module_registration_hook_receives_custom_registry(tmp_path):
+    module = tmp_path / "custom_hook_skill.py"
+    module.write_text(
+        "from skills.skill_registry import SkillManifest, SkillTool\n"
+        "class Skill:\n"
+        "    async def execute_tool(self, tool_name, arguments):\n"
+        "        return arguments\n"
+        "def register_skill(registry_instance):\n"
+        "    registry_instance.register(\n"
+        "        SkillManifest(name='custom_hook_skill', description='custom', tools=[SkillTool('run', 'run')]),\n"
+        "        instance_factory=Skill,\n"
+        "    )\n",
+        encoding="utf-8",
+    )
+    target = SkillRegistry()
+    target.clear()
+
+    load_skills_from_directory(str(tmp_path), target)
+
+    assert target.get_manifest("custom_hook_skill") is not None
+    assert get_registry().get_manifest("custom_hook_skill") is None
