@@ -113,3 +113,24 @@ def test_metrics_report_retry_failures_and_queue_wait():
 
 async def _value(value):
     return value
+
+
+def test_observability_sink_failure_does_not_fail_or_retry_task():
+    async def failing_sink(event):
+        raise RuntimeError("telemetry unavailable")
+
+    observability = TaskObservability(failing_sink)
+    calls = []
+
+    async def handler(item):
+        calls.append(item.task_id)
+        return success(item)
+
+    result = asyncio.run(TaskDAGScheduler(observability=observability).execute(
+        AgentTaskDAG("run-1", (task("a"),)),
+        handler,
+    ))
+
+    assert result.dag.task_map["a"].status == AgentTaskStatus.SUCCEEDED
+    assert calls == ["a"]
+    assert observability.metrics("run-1")["completed"] == 1
