@@ -123,3 +123,32 @@ def test_run_snapshot_keeps_execution_state_but_excludes_conversation_context():
     assert "relevant_memories" not in context
     assert "available_skills" not in context
     assert "mcp_registry" not in context
+
+
+def test_run_snapshot_omits_nested_credentials():
+    store = Store("unused")
+    state = {
+        "status": "waiting_client",
+        "context": {
+            "run_id": "run-1",
+            "tool_result": {
+                "access_token": "access-secret",
+                "nested": {
+                    "refresh_token": "refresh-secret",
+                    "api_key": "api-secret",
+                    "password": "password-secret",
+                    "safe_value": "visible",
+                },
+            },
+            "history": [{"content": "ordinary result"}],
+        },
+    }
+
+    sanitized = store._sanitize_runtime_state(state)
+    serialized = json.dumps(sanitized)
+
+    assert "access-secret" not in serialized
+    assert "refresh-secret" not in serialized
+    assert "api-secret" not in serialized
+    assert "password-secret" not in serialized
+    assert sanitized["context"]["tool_result"]["nested"]["safe_value"] == "visible"
