@@ -14,7 +14,8 @@ class LLMTaskAgent(BaseAgent):
         messages = self._build_task_messages(input_data, context)
         
         try:
-            llm_res = await self._call_llm(messages, stream_callback)
+            task = input_data if isinstance(input_data, dict) else {}
+            llm_res = await self._call_llm(messages, stream_callback, model_id=task.get("model_id"))
             return self._create_success_result(llm_res, context)
         except Exception as e:
             return AgentResult(AgentStatus.FAILURE, None, f"LLMError: {str(e)}")
