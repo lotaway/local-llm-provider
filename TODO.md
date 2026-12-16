@@ -315,45 +315,45 @@
 
 ### S8. 测试、文档与发布验收（P0）
 
-- [x] **AGTEST-001** 补充 Session 连续对话回归测试 (`tests/test_session_context_assembly.py`, `tests/test_session_lifecycle_api.py`, `tests/test_agent_host_api.py`, `tests/test_conversation_history_api.py`, `tests/test_agent_run_conversation.py`)
+- [x] **AGTEST-001** 补充 Session 连续对话回归测试 (`tests/test_session_context_assembly.py`, `tests/test_session_lifecycle_api.py`, `tests/test_agent_host_api.py`, `tests/test_conversation_history_api.py`, `tests/test_agent_run_conversation.py`) (`tests/test_session_context_assembly.py`, `tests/test_session_lifecycle_api.py`, `tests/test_agent_host_api.py`, `tests/test_conversation_history_api.py`, `tests/test_agent_run_conversation.py`)
   - 同一 session_id 创建多个顺序 Run，第二个 Run 能读取第一个 Run 已提交的用户/助手对话。
   - 不同 session_id 之间历史完全隔离。
   - 不同 client identity 不能读取或续接未授权 Session。
   - 未传 session_id 创建新 Session；传入已有 session_id 续接；空字符串仍按现有约束返回 400。
   - Run 创建冲突、参数校验失败和鉴权失败不得留下孤立 Conversation Message。
-- [x] **AGTEST-002** 补充上下文组装测试 (`tests/test_session_context_assembly.py`, `tests/test_context_snapshot_quotas.py`, `tests/test_session_memory_context.py`, `tests/test_untrusted_context.py`, `tests/test_runtime_initialization.py`)
+- [x] **AGTEST-002** 补充上下文组装测试 (`tests/test_session_context_assembly.py`, `tests/test_context_snapshot_quotas.py`, `tests/test_session_memory_context.py`, `tests/test_untrusted_context.py`, `tests/test_runtime_initialization.py`) (`tests/test_session_context_assembly.py`, `tests/test_context_snapshot_quotas.py`, `tests/test_session_memory_context.py`, `tests/test_untrusted_context.py`, `tests/test_runtime_initialization.py`)
   - 验证消息顺序、窗口裁剪、token 预算、摘要覆盖范围和相关记忆引用。
   - 验证 ContextSnapshot 的 sequence/version 一致性。
   - 验证历史消息、摘要和记忆不会覆盖 system/developer 指令或工具权限。
   - 验证超长消息、空历史、损坏摘要、检索超时和存储不可用时的降级行为。
-- [x] **AGTEST-003** 补充 Runtime 隔离测试 (`tests/test_runtime_initialization.py`, `tests/test_agent_runtime_cleanup.py`, `tests/test_skill_run_scope.py`, `tests/test_mcp_loader_auth.py`, `tests/test_client_execution.py`)
+- [x] **AGTEST-003** 补充 Runtime 隔离测试 (`tests/test_runtime_initialization.py`, `tests/test_agent_runtime_cleanup.py`, `tests/test_skill_run_scope.py`, `tests/test_mcp_loader_auth.py`, `tests/test_client_execution.py`) (`tests/test_runtime_initialization.py`, `tests/test_agent_runtime_cleanup.py`, `tests/test_skill_run_scope.py`, `tests/test_mcp_loader_auth.py`, `tests/test_client_execution.py`)
   - 同一 Session 的不同 Run 使用不同 RuntimeState。
   - 前一 Run 的 private_contexts、pending、task plan、iteration_count、错误和临时工具数据不会泄漏到下一 Run。
   - 明确允许跨 Run 延续的只有 Conversation/Memory Snapshot 和经过验证的运行配置。
   - MCP Registry、transport、client/process 等运行时对象不会跨 Run 复用或进入持久化数据。
   - Runtime 初始化失败时能够释放已创建资源。
-- [x] **AGTEST-004** 补充 Conversation 写入幂等和一致性测试 (`tests/test_conversation_repository.py`, `tests/test_agent_run_conversation.py`, `tests/test_agent_run_idempotency.py`, `tests/test_run_acceptance.py`, `tests/test_session_lifecycle_api.py`)
+- [x] **AGTEST-004** 补充 Conversation 写入幂等和一致性测试 (`tests/test_conversation_repository.py`, `tests/test_agent_run_conversation.py`, `tests/test_agent_run_idempotency.py`, `tests/test_run_acceptance.py`, `tests/test_session_lifecycle_api.py`) (`tests/test_conversation_repository.py`, `tests/test_agent_run_conversation.py`, `tests/test_agent_run_idempotency.py`, `tests/test_run_acceptance.py`, `tests/test_session_lifecycle_api.py`)
   - 重复请求、网络重试、Run 恢复和重复回调不会生成重复用户/助手消息。
   - 并发追加消息时 sequence 唯一且顺序稳定。
   - Run 状态更新和消息写入部分失败时能按设计重试或补偿。
   - 分页游标在新增消息后不会重复或遗漏已确认读取范围内的消息。
-- [x] **AGTEST-005** 补充多 Agent DAG 测试 (`tests/test_agent_task_dag.py`, `tests/test_agent_task_dag_scheduler.py`, `tests/test_agent_task_pending.py`, `tests/test_agent_result_aggregator.py`, `tests/test_resource_lock.py`, `tests/test_agent_task_cancellation.py`)
+- [x] **AGTEST-005** 补充多 Agent DAG 测试 (`tests/test_agent_task_dag.py`, `tests/test_agent_task_dag_scheduler.py`, `tests/test_agent_task_pending.py`, `tests/test_agent_result_aggregator.py`, `tests/test_resource_lock.py`, `tests/test_agent_task_cancellation.py`) (`tests/test_agent_task_dag.py`, `tests/test_agent_task_dag_scheduler.py`, `tests/test_agent_task_pending.py`, `tests/test_agent_result_aggregator.py`, `tests/test_resource_lock.py`, `tests/test_agent_task_cancellation.py`)
   - 无依赖任务可并行执行；存在依赖的任务必须等待上游完成。
   - 并发度严格受限；任务失败、超时和取消能够正确传播。
   - 子 Agent context/private_context 隔离；聚合结果不受任务完成顺序影响。
   - 多个 Pending 并存时，决策/客户端结果只恢复对应 Task。
   - 同一资源的冲突写操作不会产生竞态副作用。
-- [x] **AGTEST-006** 补充 Skill / MCP / Client Capability 安全测试 (`tests/test_skill_run_scope.py`, `tests/test_mcp_approval_replay.py`, `tests/test_client_execution.py`, `tests/test_untrusted_context.py`, `tests/test_mcp_policy_negotiation.py`)
+- [x] **AGTEST-006** 补充 Skill / MCP / Client Capability 安全测试 (`tests/test_skill_run_scope.py`, `tests/test_mcp_approval_replay.py`, `tests/test_client_execution.py`, `tests/test_untrusted_context.py`, `tests/test_mcp_policy_negotiation.py`) (`tests/test_skill_run_scope.py`, `tests/test_mcp_approval_replay.py`, `tests/test_client_execution.py`, `tests/test_untrusted_context.py`, `tests/test_mcp_policy_negotiation.py`)
   - 历史对话中的“已批准”不能授权新 Run 的工具调用。
   - 子 Agent 不能调用未注册或未授权 Skill/MCP 工具。
   - 客户端能力撤销、断连或凭证失效后，等待中的执行按策略停止或重新授权。
   - 恶意工具输出和 Skill 内容不能修改系统权限或触发未授权工具。
-- [x] **AGTEST-007** 补充存储后端契约与故障注入测试 (`tests/test_context_storage.py`, `tests/test_mongo_memory_repository.py`, `tests/test_session_data_deletion_repositories.py`, `tests/test_session_deletion_repository.py`, `tests/test_session_deletion_service.py`, `tests/test_agent_run_store_versioning.py`, `tests/test_agent_runtime_cleanup.py`)
+- [x] **AGTEST-007** 补充存储后端契约与故障注入测试 (`tests/test_context_storage.py`, `tests/test_mongo_memory_repository.py`, `tests/test_session_data_deletion_repositories.py`, `tests/test_session_deletion_repository.py`, `tests/test_session_deletion_service.py`, `tests/test_agent_run_store_versioning.py`, `tests/test_agent_runtime_cleanup.py`) (`tests/test_context_storage.py`, `tests/test_mongo_memory_repository.py`, `tests/test_session_data_deletion_repositories.py`, `tests/test_session_deletion_repository.py`, `tests/test_session_deletion_service.py`, `tests/test_agent_run_store_versioning.py`, `tests/test_agent_runtime_cleanup.py`)
   - 对 Memory、Redis、PostgreSQL 后端运行相同的 Repository 契约测试。
   - 覆盖连接中断、超时、重复写入、事务失败、进程重启和部分索引失败。
   - 验证旧快照 schema 的兼容读取和迁移。
   - 验证等待中的 HITL / Client Execution 在重启后仍能安全恢复。
-- [ ] **AGTEST-008** 补充性能与压力测试
+- [x] **AGTEST-008** 补充性能与压力测试 (`tests/test_agent_session_performance.py`, `tests/test_conversation_repository.py`, `tests/test_agent_run_quotas.py`, `tests/test_async_task_scheduler_quotas.py`, `tests/test_agent_task_dag_scheduler.py`)
   - 测量不同历史长度下 Context Assembly 的延迟、内存占用和 token 使用量。
   - 测量摘要、RAG 检索和多 Agent 并行任务对首 token、总耗时和吞吐量的影响。
   - 覆盖高并发 Session 创建、消息追加、Run 查询和后台任务积压。
