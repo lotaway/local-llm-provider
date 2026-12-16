@@ -75,3 +75,35 @@ def test_persisted_data_redacts_local_home_paths_and_secrets():
     assert "secret-value" not in redacted["message"]
     assert "57669" not in redacted["path"]
     assert redact_persisted_text("/Users/developer/.ssh/id_rsa") == "[LOCAL_PATH]"
+
+
+def test_database_connection_credentials_are_redacted_from_persisted_text():
+    for value in (
+        "mongodb+srv://app-user:db-password@cluster.example.net/app",
+        "postgresql://app-user:db-password@db.example.net:5432/app",
+        "redis://default:redis-password@cache.example.net:6379/0",
+    ):
+        redacted = redact_persisted_text(value)
+        assert "db-password" not in redacted
+        assert "redis-password" not in redacted
+        assert "[REDACTED]@" in redacted
+
+
+def test_database_connection_string_fields_are_sensitive():
+    for key in (
+        "connectionString",
+        "database_url",
+        "MONGODB_URI",
+        "postgres_url",
+        "redis_url",
+        "dsn",
+    ):
+        assert is_sensitive_key(key)
+
+    redacted = redact_persisted_data({
+        "connectionString": "postgresql://app:secret@db.example.net/app",
+        "safe": "retained",
+    })
+
+    assert redacted["connectionString"] == "[REDACTED]"
+    assert redacted["safe"] == "retained"
