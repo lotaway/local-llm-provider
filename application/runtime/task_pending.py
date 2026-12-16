@@ -44,9 +44,12 @@ class TaskPending:
     decision: str | None = None
     decision_fingerprint: str | None = None
     result_fingerprint: str | None = None
+    task_outcome: Mapping[str, Any] | None = None
 
     def __post_init__(self):
         object.__setattr__(self, "payload", _freeze_payload(self.payload))
+        if self.task_outcome is not None:
+            object.__setattr__(self, "task_outcome", _freeze_payload(self.task_outcome))
 
 
 class TaskPendingRegistry:
@@ -143,7 +146,13 @@ class TaskPendingRegistry:
             self._records[pending_id] = updated
             return updated, False
 
-    async def complete(self, pending_id: str, decision_id: str, result: Any = None) -> TaskPending:
+    async def complete(
+        self,
+        pending_id: str,
+        decision_id: str,
+        result: Any = None,
+        task_outcome: Mapping[str, Any] | None = None,
+    ) -> TaskPending:
         async with self._lock:
             record = self._require_record(pending_id)
             if record.status != "claimed" or record.decision_id != decision_id:
@@ -151,7 +160,8 @@ class TaskPendingRegistry:
             result_fingerprint = self._fingerprint("result", result)
             if record.result_fingerprint != result_fingerprint:
                 raise TaskPendingConflictError("completion result differs from claimed result")
-            updated = replace(record, status="completed")
+            frozen_outcome = _freeze_payload(task_outcome) if task_outcome is not None else None
+            updated = replace(record, status="completed", task_outcome=frozen_outcome)
             self._records[pending_id] = updated
             return updated
 
