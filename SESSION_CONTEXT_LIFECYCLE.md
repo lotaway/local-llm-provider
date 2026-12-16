@@ -70,3 +70,16 @@ Context assembly captures the current Run's accepted user-message sequence as it
 The token budget is allocated in this order: current user input, active Summary, then recent Conversation messages, while preserving the configured output reserve. A Summary that cannot fit is omitted and the recent Conversation window is used instead. Summary lookup failures are logged and fall back to Conversation history without blocking the Run.
 
 If one history message exceeds the remaining budget, the active tokenizer may retain a bounded prefix and mark `content_truncated`. The original Conversation message is never changed, and the snapshot retains its original message_id. Snapshot metadata records summary_id, summary coverage range, token breakdown, and any omission or truncation reason; it does not expose summary text.
+
+
+## RAG / Memory 数据边界与索引策略
+
+- MongoDB 是文档和 Memory 原始记录的事实源；Conversation Message 与 Session Summary 使用独立领域 Repository。
+- Milvus、Elasticsearch 和 Neo4j 是可重建检索索引，不作为 Conversation 历史或 Session Summary 的事实源。
+- Conversation Message 仅按 owner_id + session_id 查询；Session Summary 仅按 owner_id + session_id + coverage sequence 查询。
+- Long-term Memory 索引统一携带 owner_id、session_id、visibility、source_type、source_id、memory_id 和 source_chunk_ids。
+- 私有记忆必须在底层检索查询中按 owner_id、visibility=private、source_type 过滤；session_id 仅允许当前会话或明确标记为用户级的空值。
+- 缺少 owner_id 或 visibility 的 legacy 记录视为未授权记录，不得作为私有记忆注入。全局文档必须显式标记 visibility=global。
+- Shared visibility 暂不进入 Session Context，必须在显式 ACL 完成后才允许检索。
+- ScopedMemoryContextService 在检索后再次校验 owner/session/visibility/source_type；该校验是纵深防御，不能替代底层过滤。
+- Scoped vector / keyword 检索失败时返回空结果，不允许回退到无过滤的全局检索。

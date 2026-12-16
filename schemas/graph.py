@@ -37,6 +37,11 @@ class LTMNode(BaseModel):
     confidence: float = 0.5
     sources: List[str] = Field(default_factory=list)
     source_chunk_ids: List[str] = Field(default_factory=list)
+    owner_id: Optional[str] = None
+    session_id: Optional[str] = None
+    visibility: Optional[str] = None
+    source_type: str = "long_term_memory"
+    source_id: Optional[str] = None
     properties: Dict[str, Any] = Field(default_factory=dict)
     created_at: datetime = Field(default_factory=datetime.now)
     updated_at: datetime = Field(default_factory=datetime.now)

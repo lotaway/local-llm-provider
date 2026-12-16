@@ -140,7 +140,7 @@
   - 支持按 token 预算动态调整近期消息数量。
   - 对超长单条消息采用安全截断或摘要策略，并保留原始消息引用。
   - 提供摘要版本回滚和重新生成能力。
-- [ ] **AGCTX-032** 将 Session Context 与现有 RAG / Memory 能力集成
+- [x] **AGCTX-032** 将 Session Context 与现有 RAG / Memory 能力集成
   - 复用项目现有 MongoDB、Milvus、Elasticsearch、Neo4j 数据职责和 Retriever 组合，不另建重复的向量/全文/图谱体系。
   - Conversation 原始记录以 MongoDB 或项目确定的事实源为准；向量、全文和图谱索引作为可重建检索索引。
   - 定义 Conversation Message、Session Summary、Long-term Memory 的索引范围和 metadata schema，确保可按 owner/session/visibility/source_type 过滤。

@@ -69,6 +69,11 @@ class MilvusEsLtmIndex(ILtmIndexRepository):
             "id": self._document_id(ltm),
             "topic": ltm.get("topic", ""),
             "version": int(ltm.get("version", 1)),
+            "owner_id": ltm.get("owner_id"),
+            "session_id": ltm.get("session_id") or "",
+            "visibility": ltm.get("visibility"),
+            "source_type": ltm.get("source_type") or "long_term_memory",
+            "source_id": ltm.get("source_id"),
             "conclusion": ltm.get("conclusion", ""),
             "conditions": ltm.get("conditions", []),
             "confidence": float(ltm.get("confidence", 0.0)),
@@ -83,7 +88,16 @@ class MilvusEsLtmIndex(ILtmIndexRepository):
         }
 
     def _document_id(self, ltm: Dict[str, Any]) -> str:
-        return f"ltm::{ltm.get('topic', '')}::v{int(ltm.get('version', 1))}"
+        topic = ltm.get("topic", "")
+        version = int(ltm.get("version", 1))
+        owner_id = ltm.get("owner_id")
+        visibility = ltm.get("visibility")
+        if not owner_id and not visibility:
+            return f"ltm::{topic}::v{version}"
+        import hashlib
+        scope = "|".join((str(visibility or ""), str(owner_id or ""), str(ltm.get("session_id") or "")))
+        scope_id = hashlib.sha256(scope.encode()).hexdigest()[:16]
+        return f"ltm::{scope_id}::{topic}::v{version}"
 
     def _vector_text(self, ltm: Dict[str, Any]) -> str:
         return f"{ltm.get('topic', '')} {ltm.get('conclusion', '')}".strip()
@@ -123,6 +137,11 @@ class MilvusEsLtmIndex(ILtmIndexRepository):
             "properties": {
                 "topic": {"type": "keyword"},
                 "version": {"type": "integer"},
+                "owner_id": {"type": "keyword"},
+                "session_id": {"type": "keyword"},
+                "visibility": {"type": "keyword"},
+                "source_type": {"type": "keyword"},
+                "source_id": {"type": "keyword"},
                 "conclusion": {"type": "text"},
                 "conditions": {"type": "keyword"},
                 "confidence": {"type": "double"},
