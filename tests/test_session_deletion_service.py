@@ -28,12 +28,14 @@ class Jobs:
                 "session_id": session_id,
                 "owner_id": owner_id,
                 "status": "awaiting_runs",
+                "runs_cleared": False,
                 "attempts": 0,
             }
         return dict(self.job)
 
     def mark_runs_cleared(self, job_id):
-        self.job["status"] = "pending"
+        self.job["status"] = "processing"
+        self.job["runs_cleared"] = True
 
     def claim_next(self):
         if self.job and self.job["status"] in {"pending", "retry"}:
