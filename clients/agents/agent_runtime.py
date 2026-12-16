@@ -29,6 +29,7 @@ RUNTIME_ENVIRONMENT_CONTEXT_KEYS = (
     "available_skills",
     "capabilities",
     "planning_hints",
+    "planning_policy",
     "runtime_environment_version",
 )
 
