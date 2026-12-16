@@ -829,3 +829,39 @@ def test_authenticated_admin_role_is_required_for_capability_wildcard():
         "client-1",
         {"client_id": "client-1", "role": "admin", "authorized_capabilities": ["*"]},
     ) == ["*"]
+
+
+def test_client_named_admin_can_only_use_registered_client_permissions():
+    from interfaces.http.routes.agent_routes import AgentRunManager, ClientRegistrationRequest
+
+    manager = AgentRunManager()
+    identity = {
+        "client_id": "admin",
+        "role": "client",
+        "authorized_capabilities": ["filesystem"],
+    }
+    registration = manager.register_client(
+        "admin",
+        identity,
+        ClientRegistrationRequest(capabilities=["filesystem"]),
+    )
+
+    assert registration["client_id"] == "admin"
+    assert manager.get_client_registration("admin", identity)["registration"]["capabilities"] == ["filesystem"]
+    assert manager._allowed_client_capabilities("admin", identity) == ["filesystem"]
+
+
+def test_admin_role_does_not_depend_on_reserved_client_id():
+    from interfaces.http.routes.agent_routes import AgentRunManager
+
+    manager = AgentRunManager()
+    identity = {
+        "client_id": "root-operator",
+        "role": "admin",
+        "authorized_capabilities": ["*"],
+    }
+
+    registration = manager.get_client_registration("root-operator", identity)
+
+    assert registration["role"] == "admin"
+    assert registration["authorized_capabilities"] == ["*"]
