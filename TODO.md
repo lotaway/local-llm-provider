@@ -204,7 +204,7 @@
   - 子 Agent 不得继承其他 Run 的授权结果或使用历史 pending decision 作为当前授权。
   - 对有副作用的工具调用继续使用现有 HITL / operation approval / write outcome confirmation 流程。
   - 明确并行只读调用与有副作用写操作的并发策略；同一资源的冲突写入必须串行化或使用幂等/版本控制。
-- [ ] **AGPAR-007** 设计并行任务中的 HITL / Client Execution 协议
+- [x] **AGPAR-007** 设计并行任务中的 HITL / Client Execution 协议 (`tests/test_agent_task_pending.py`)
   - 明确一个 Run 内允许多个任务同时进入 waiting_human / waiting_client 时的状态表示。
   - Pending 必须关联 run_id、task_id、agent_name、pending_id 和执行主体。
   - 决策/客户端结果只恢复对应 Task，不得错误恢复整个 DAG 或其他等待中的 Task。
