@@ -327,7 +327,9 @@ class RuntimeFactory:
             kind=CapabilityKind.MCP,
             name=name,
             description=name,
+            input_schema=tool.get("input_schema") or {},
             safety_level=normalize_safety_level(safety),
             permission=p_name,
+            capability_aliases=list(tool.get("capability_aliases") or []),
             requires_approval=needs_human,
         ).to_dict()
