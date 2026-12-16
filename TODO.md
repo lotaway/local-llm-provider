@@ -358,22 +358,22 @@
   - 测量摘要、RAG 检索和多 Agent 并行任务对首 token、总耗时和吞吐量的影响。
   - 覆盖高并发 Session 创建、消息追加、Run 查询和后台任务积压。
   - 设置可配置性能基线和回归阈值，不将单机测试结果直接视为多实例生产容量。
-- [ ] **AGTEST-009** 补充生产可观测性验收
+- [x] **AGTEST-009** 补充生产可观测性验收 (`tests/test_agent_task_observability.py`, `tests/test_session_context_assembly.py`, `tests/test_tool_execution_authorization.py`, `tests/test_health_checks.py`, `tests/test_sensitive_data.py`, `docs/agent-host-operations.md`)
   - 指标覆盖 Session/Run 创建量、状态分布、Context Assembly 耗时、输入 token、历史命中、摘要命中、RAG 命中、Agent Task 并发度、LLM/MCP 耗时和错误率。
   - 日志与 Trace 使用 session_id、run_id、task_id 关联，敏感字段必须脱敏。
   - 对存储失败、恢复失败、Pending 过期、任务卡死、配额耗尽和索引滞后配置告警。
   - 提供健康检查和依赖状态检查，不在健康检查中执行高成本 LLM 推理。
-- [ ] **AGDOC-001** 更新 Agent Host API 文档
+- [x] **AGDOC-001** 更新 Agent Host API 文档 (`docs/agent-host-api.md`, `docs/agent-session-domain.md`)
   - 说明 Session 与 Run 的区别、session_id 复用规则和新建规则。
   - 补充 Conversation History 查询、消息写入时机、分页和幂等语义。
   - 说明 waiting_human / waiting_client 是 Run 中间态，不是最终对话消息。
   - 补充错误码、鉴权边界、并发限制和客户端重试建议。
-- [ ] **AGDOC-002** 更新架构与运维文档
+- [x] **AGDOC-002** 更新架构与运维文档 (`docs/agent-host-operations.md`, `docs/agent-session-domain.md`, `.env.example`)
   - 更新 RuntimeFactory、AgentRuntime、SessionContextService、Conversation Repository、Run Store、Memory/RAG 的职责图。
   - 说明数据模型、索引策略、保留/删除策略、迁移步骤和备份恢复流程。
   - 说明单实例与多实例部署的锁、存储和后台任务要求。
   - 更新 .env.example、配置 Schema 和部署文档，所有新增配置必须有默认值、类型、范围和安全说明。
-- [ ] **AGREL-001** 定义分阶段发布与兼容策略
+- [x] **AGREL-001** 定义分阶段发布与兼容策略 (`docs/agent-session-release-plan.md`, `docs/agent-session-domain.md`)
   - 先以独立 Conversation Store 和只读上下文组装能力上线，保持现有 Run API 和 HITL 协议兼容。
   - 再启用跨 Run 历史注入和摘要/记忆检索，提供配置开关和回滚路径。
   - 最后在稳定性指标达标后启用多 Agent 并行编排。
