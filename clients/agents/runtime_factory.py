@@ -191,6 +191,11 @@ class RuntimeFactory:
         budget = LLMCallBudget(
             AdaptiveTokenCounter(router),
             allowed_model_ids=router.allowed_model_ids,
+            max_requests=RuntimeFactory._bounded_env_int("MAX_LLM_REQUESTS_PER_RUN", 40, 1000),
+            max_total_tokens=RuntimeFactory._bounded_env_int("MAX_LLM_TOKENS_PER_RUN", 32768, 131072),
+            max_concurrency=RuntimeFactory._bounded_env_int("MAX_LLM_CONCURRENCY_PER_RUN", 4, 64),
+            max_output_tokens=RuntimeFactory._bounded_env_int("MAX_LLM_OUTPUT_TOKENS", 2048, 16384),
+            timeout_seconds=RuntimeFactory._bounded_env_float("LLM_CALL_TIMEOUT_SECONDS", 120.0, 600.0),
             max_cost=max_cost_usd,
             cost_per_1k_tokens=rates or None,
             metric_sink=observability.record_llm_metric,
@@ -200,6 +205,24 @@ class RuntimeFactory:
         rag.model_router = router
         rag.llm_budget = budget
         runtime.state.context["default_model_id"] = default_id
+
+    @staticmethod
+    def _bounded_env_int(name, default, maximum):
+        try:
+            value = int(os.getenv(name, str(default)))
+        except (TypeError, ValueError):
+            value = default
+        return min(max(value, 1), maximum)
+
+    @staticmethod
+    def _bounded_env_float(name, default, maximum):
+        try:
+            value = float(os.getenv(name, str(default)))
+        except (TypeError, ValueError):
+            value = default
+        if not 0 < value <= maximum:
+            value = default
+        return value
 
     @staticmethod
     def _model_id(model):
