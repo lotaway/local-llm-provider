@@ -745,7 +745,7 @@ class AgentRuntime:
     def _assert_authorized(self, pending: Dict[str, Any]) -> None:
         provider = str(pending.get("provider") or "")
         if not provider:
-            return
+            raise ValueError("provider identity is missing; authorization resume is blocked")
         from infrastructure.mcp_transport.headers import AuthHeaders
 
         token_info = AuthHeaders(provider).token_info()
