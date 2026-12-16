@@ -635,3 +635,34 @@ def test_client_capability_registration_lifecycle(monkeypatch):
     b = c.post("/v1/agents/runs", json={"query": "hello", "session_id": "s4", "background": False, "idempotency_key": "client-b-run-1"}, headers={"Authorization": "Bearer b"})
     assert b.status_code == 200
 
+
+
+def test_run_recovery_failure_is_persisted_when_runtime_factory_is_unavailable(monkeypatch):
+    manager = agent_routes.AgentRunManager()
+    monkeypatch.setattr(
+        manager,
+        "create_runtime",
+        lambda session_id: (_ for _ in ()).throw(RuntimeError("model unavailable")),
+    )
+    record = {
+        "run_id": "run-1",
+        "session_id": "session-1",
+        "client_id": "client-1",
+        "runtime": None,
+        "runtime_state": {
+            "status": "waiting_client",
+            "context": {
+                "pending_client_execution": {
+                    "execution_id": "exec-1",
+                    "expires_at": 9999999999,
+                },
+            },
+        },
+    }
+
+    assert manager._rehydrate_runtime(record) is None
+    response = manager._response(record)
+
+    assert response["status"] == "failed"
+    assert response["state"]["error_message"] == "Runtime reconstruction failed (RuntimeError)"
+    assert record["runtime_state"] is None
