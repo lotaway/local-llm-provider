@@ -406,3 +406,17 @@ def test_invalid_mcp_config_logs_do_not_include_environment_secrets(caplog):
     assert secret not in caplog.text
     assert "ACCESS_TOKEN" not in caplog.text
     assert "CUSTOM_SECRET" not in caplog.text
+
+
+def test_mcp_secret_environment_values_must_use_credential_store(tmp_path):
+    store = CredentialStore(str(tmp_path / "credentials.json"))
+
+    with pytest.raises(ValueError, match="must reference CredentialStore"):
+        _resolve_env({"API_KEY": "inline-secret-value"}, store)
+
+
+def test_mcp_auth_reference_rejects_missing_provider_credential(tmp_path):
+    store = CredentialStore(str(tmp_path / "credentials.json"))
+
+    with pytest.raises(ValueError, match="credential is unavailable"):
+        _resolve_env({"GITHUB_TOKEN": "${auth:github}"}, store)
