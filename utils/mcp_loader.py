@@ -415,7 +415,7 @@ def _register_tool(mcp_agent, conn: MCPConnection, spec: MCPToolSpec) -> str:
     if destructive or (effect == "read" and is_dangerous_tool(spec)):
         effect = "non_idempotent_write"
     if effect != "read":
-        safety = SafetyLevel.HIGH
+        safety = SafetyLevel.HIGH.name
         human = True
     registered_name = f"{conn.name}.{spec.name}"
     schema_version = hashlib.sha256(
