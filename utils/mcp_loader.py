@@ -82,6 +82,7 @@ class MCPConnection:
 class MCPConnectionRegistry:
     def __init__(self) -> None:
         self._connections: Dict[str, MCPConnection] = {}
+        self._closed = False
 
     def __getitem__(self, name: str) -> MCPConnection:
         return self._connections[name]
