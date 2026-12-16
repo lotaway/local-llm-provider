@@ -24,7 +24,10 @@ class AgentRunConversationMixin:
         if not self._is_successful_final_state(state):
             return
         content, content_type = self._serialize_final_result(state.get("final_result"))
-        if content is None or record.get("final_message_id"):
+        if content is None:
+            return
+        if record.get("final_message_id"):
+            self._enqueue_memory_extraction_if_available(record)
             return
         self._append_final_message(record, content, content_type)
 
@@ -62,6 +65,7 @@ class AgentRunConversationMixin:
             logger.exception("Failed to persist final Conversation message")
             return
         record["final_message_id"] = message.message_id
+        self._enqueue_memory_extraction_if_available(record)
 
     @staticmethod
     def _final_message_draft(

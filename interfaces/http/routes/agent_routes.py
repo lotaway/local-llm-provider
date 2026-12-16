@@ -147,12 +147,13 @@ class AgentRunManager(AgentRunAcceptanceMixin, AgentRunStoreMixin, AgentRunConve
 
 
     def _enqueue_memory_extraction(self, record: Dict[str, Any]) -> None:
-        if record.get("status") != "completed" or not record.get("final_message_id"):
+        final_state = self._final_state(record)
+        if not self._is_successful_final_state(final_state) or not record.get("final_message_id"):
             return
         try:
             service = self._memory_extraction_service()
             service.enqueue(
-                record["run_id"], record["session_id"], record["client_id"], record["status"]
+                record["run_id"], record["session_id"], record["client_id"], final_state["status"]
             )
             self._ensure_memory_extraction_worker()
         except Exception as error:
@@ -185,9 +186,6 @@ class AgentRunManager(AgentRunAcceptanceMixin, AgentRunStoreMixin, AgentRunConve
 
     async def _run_memory_extraction_worker(self) -> None:
         while True:
-            if self._memory_dependencies is None:
-                await asyncio.sleep(1)
-                continue
             try:
                 processed = await asyncio.to_thread(self._memory_extraction_service().process_next)
             except asyncio.CancelledError:
