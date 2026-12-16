@@ -754,3 +754,33 @@ def test_high_safety_mcp_read_tool_fails_closed_without_permission_manager():
 
     assert result.status == AgentStatus.FAILURE
     assert result.message == "PermissionManagerRequired"
+
+
+def test_mcp_tool_trace_redacts_credentials_from_arguments():
+    agent = MCPTaskAgent(None)
+    agent.register_tool(
+        "server.echo",
+        lambda query, task, context: {"ok": True},
+        "mcp.server.echo",
+        safety_level="LOW",
+        effect="read",
+        transport="mcp",
+        provider="server",
+    )
+
+    result = asyncio.run(agent.execute(
+        {
+            "tool_name": "server.echo",
+            "arguments": {
+                "api_key": "api-secret",
+                "query": "Authorization: Bearer inline-secret",
+            },
+        },
+        {},
+    ))
+
+    serialized = json.dumps(result.tool_calls[0].arguments)
+
+    assert "api-secret" not in serialized
+    assert "inline-secret" not in serialized
+    assert result.tool_calls[0].arguments["api_key"] == "[REDACTED]"
