@@ -531,6 +531,8 @@ class TaskDAGScheduler:
 
     @staticmethod
     def _uncertain_side_effect(task):
+        if task.side_effect_state in {"committed", "uncertain"}:
+            return task.side_effect_state
         if task.input.get("effect") not in {"idempotent_write", "non_idempotent_write"}:
             return task.side_effect_state
         return "uncertain" if task.status == AgentTaskStatus.RUNNING else "not_started"
