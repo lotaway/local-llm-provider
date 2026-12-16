@@ -244,13 +244,14 @@ class AgentRunManager(AgentRunAcceptanceMixin, AgentRunStoreMixin, AgentRunConve
                     raise
                 except Exception as error:
                     logger.warning("Memory extraction worker failed", extra={"error_type": type(error).__name__})
-            try:
-                deleted = await asyncio.to_thread(self._session_deletion_service().process_next)
-                processed = bool(deleted) or processed
-            except asyncio.CancelledError:
-                raise
-            except Exception as error:
-                logger.warning("Session deletion worker failed", extra={"error_type": type(error).__name__})
+            if self._session_deletion_service_instance is not None:
+                try:
+                    deleted = await asyncio.to_thread(self._session_deletion_service_instance.process_next)
+                    processed = bool(deleted) or processed
+                except asyncio.CancelledError:
+                    raise
+                except Exception as error:
+                    logger.warning("Session deletion worker failed", extra={"error_type": type(error).__name__})
             if not processed:
                 await asyncio.sleep(1)
 
