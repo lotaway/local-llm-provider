@@ -180,7 +180,7 @@
   - 对任务数量、嵌套深度、总预算和允许 Agent 集合设置服务端上限。
   - 对 LLM 生成的计划执行 schema 校验和权限预检查；无效计划应触发有限次数修复或安全失败。
   - 保留用户原始目标和计划版本，记录计划变更原因。
-- [ ] **AGPAR-003** 实现依赖感知 Task Scheduler
+- [x] **AGPAR-003** 实现依赖感知 Task Scheduler (`tests/test_agent_task_dag_scheduler.py`)
   - 从 DAG 中选取所有依赖已成功且资源可用的 ready tasks。
   - 通过 asyncio TaskGroup 或项目统一异步调度抽象执行可并行任务。
   - 使用配置化 max_concurrency 和全局/每 Run 限流，避免无界创建 asyncio task。
