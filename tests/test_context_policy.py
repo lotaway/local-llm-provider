@@ -87,6 +87,7 @@ def test_current_only_policy_excludes_previous_conversation_messages():
     assert result["context_snapshot"]["context_policy"] == {
         "mode": "current_only",
         "history_limit": 0,
+        "reserved_tokens": 10,
     }
 
 
