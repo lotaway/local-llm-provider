@@ -19,7 +19,11 @@ logger = logging.getLogger(__name__)
 
 
 class ContextStorage(ABC):
-    """Abstract base class for context storage backends"""
+    """Abstract base class for context snapshots keyed by an opaque Session or Run identifier.
+
+    AgentRuntime writes Run snapshots using run_id. Conversation history, summaries, and memories
+    remain in their dedicated Session services.
+    """
     
     @abstractmethod
     def save(self, session_id: str, state_data: Dict[str, Any]) -> bool:
@@ -88,12 +92,11 @@ class MemoryContextStorage(ContextStorage):
             return False
     
     def load(self, session_id: str) -> Optional[Dict[str, Any]]:
-        data = self.storage.get(session_id)
-        if data:
-            logger.debug(f"Loaded context for key {session_id} from memory")
-            return copy.deepcopy(data)
-        logger.debug(f"No context found for key {session_id} in memory")
-        return None
+        if session_id not in self.storage:
+            logger.debug(f"No context found for key {session_id} in memory")
+            return None
+        logger.debug(f"Loaded context for key {session_id} from memory")
+        return copy.deepcopy(self.storage[session_id])
     
     def delete(self, session_id: str) -> bool:
         try:

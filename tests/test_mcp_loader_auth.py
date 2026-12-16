@@ -368,3 +368,23 @@ def test_runtime_factory_creates_mcp_registry_per_run(monkeypatch):
     assert first_registry is not second_registry
     first_registry.close()
     second_registry.close()
+
+
+def test_closed_registry_cleans_incoming_connection_before_rejecting_it():
+    class Transport:
+        def __init__(self):
+            self.closed = False
+
+        def close(self):
+            self.closed = True
+
+    registry = MCPConnectionRegistry()
+    registry.close()
+    transport = Transport()
+    connection = MCPConnection(name="server", transport=transport)
+
+    with pytest.raises(RuntimeError, match="registry is closed"):
+        registry.set(connection)
+
+    assert transport.closed is True
+    assert connection.transport is None

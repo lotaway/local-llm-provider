@@ -122,3 +122,13 @@ def test_memory_context_storage_returns_independent_snapshots():
     loaded["context"]["items"].append(3)
 
     assert storage.load("run-1") == {"context": {"items": [1]}}
+
+
+def test_memory_context_storage_preserves_empty_snapshots():
+    from clients.agents.context_storage import MemoryContextStorage
+
+    storage = MemoryContextStorage()
+    storage.save("run-empty", {})
+
+    assert storage.exists("run-empty") is True
+    assert storage.load("run-empty") == {}

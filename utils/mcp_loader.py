@@ -96,6 +96,7 @@ class MCPConnectionRegistry:
 
     def set(self, conn: MCPConnection) -> None:
         if self._closed:
+            _close_connection(conn)
             raise RuntimeError("MCP connection registry is closed")
         previous = self._connections.get(conn.name)
         if previous is not None and previous is not conn:
