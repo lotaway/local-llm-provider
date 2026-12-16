@@ -133,9 +133,12 @@ class MilvusEsLtmIndex(ILtmIndexRepository):
         owner = json.dumps(owner_id)
         session = json.dumps(session_id)
         types = ", ".join(json.dumps(item) for item in source_types)
+        now = json.dumps(datetime.now(timezone.utc).isoformat())
         return (
             f"owner_id == {owner} and visibility == \"private\" "
-            f"and source_type in [{types}] and (session_id == {session} or session_id == \"\")"
+            f"and status == \"active\" and source_type in [{types}] "
+            f"and (expires_at == \"\" or expires_at > {now}) "
+            f"and (session_id == {session} or session_id == \"\")"
         )
 
     @staticmethod
@@ -157,6 +160,9 @@ class MilvusEsLtmIndex(ILtmIndexRepository):
             "visibility": record.get("visibility"),
             "content": record.get("conclusion", ""),
             "source_chunk_ids": record.get("source_chunk_ids", []),
+            "source_message_ids": record.get("source_message_ids", []),
+            "status": record.get("status", "active"),
+            "expires_at": record.get("expires_at"),
             "score": float(hit.get("distance") or hit.get("score") or 0.0),
         }
 
@@ -192,7 +198,12 @@ class MilvusEsLtmIndex(ILtmIndexRepository):
                 "filter": [
                     {"term": {"owner_id": owner_id}},
                     {"term": {"visibility": "private"}},
+                    {"term": {"status": "active"}},
                     {"terms": {"source_type": source_types}},
+                    {"bool": {"should": [
+                        {"bool": {"must_not": [{"exists": {"field": "expires_at"}}]}},
+                        {"range": {"expires_at": {"gte": "now"}}},
+                    ], "minimum_should_match": 1}},
                     {"bool": {"should": [
                         {"term": {"session_id": session_id}},
                         {"term": {"session_id": ""}},
@@ -214,6 +225,9 @@ class MilvusEsLtmIndex(ILtmIndexRepository):
             "visibility": source.get("visibility"),
             "content": source.get("conclusion", ""),
             "source_chunk_ids": source.get("source_chunk_ids", []),
+            "source_message_ids": source.get("source_message_ids", []),
+            "status": source.get("status", "active"),
+            "expires_at": source.get("expires_at"),
             "score": float(hit.get("_score") or 0.0),
         }
 
@@ -307,11 +321,16 @@ class MilvusEsLtmIndex(ILtmIndexRepository):
                 "visibility": {"type": "keyword"},
                 "source_type": {"type": "keyword"},
                 "source_id": {"type": "keyword"},
+                "status": {"type": "keyword"},
+                "supersedes_id": {"type": "keyword"},
+                "importance": {"type": "double"},
+                "permanent": {"type": "boolean"},
                 "conclusion": {"type": "text"},
                 "conditions": {"type": "keyword"},
                 "confidence": {"type": "double"},
                 "sources": {"type": "keyword"},
                 "source_chunk_ids": {"type": "keyword"},
+                "source_message_ids": {"type": "keyword"},
                 "keywords": {"type": "keyword"},
                 "created_at": {"type": "date"},
                 "updated_at": {"type": "date"},
