@@ -135,9 +135,10 @@ class MongoMemoryExtractionJobRepository(MemoryExtractionJobRepository):
     def enqueue(self, run_id: str, session_id: str, owner_id: str, run_status: str) -> dict[str, Any]:
         now = datetime.now(timezone.utc)
         key = f"{owner_id}:{session_id}:{run_id}:memory-extraction:v1"
-        return self._jobs.find_one_and_update(
-            {"idempotency_key": key},
-            {"$setOnInsert": {
+        try:
+            return self._jobs.find_one_and_update(
+                {"idempotency_key": key},
+                {"$setOnInsert": {
                 "job_id": str(uuid4()),
                 "idempotency_key": key,
                 "run_id": run_id,
@@ -150,17 +151,23 @@ class MongoMemoryExtractionJobRepository(MemoryExtractionJobRepository):
                 "next_attempt_at": now,
                 "created_at": now,
                 "updated_at": now,
-            }},
-            upsert=True,
-            return_document=ReturnDocument.AFTER,
-        )
+                }},
+                upsert=True,
+                return_document=ReturnDocument.AFTER,
+            )
+        except DuplicateKeyError:
+            return self._jobs.find_one({"idempotency_key": key})
 
     def claim_next(self) -> dict[str, Any] | None:
         now = datetime.now(timezone.utc)
+        self._jobs.update_many(
+            {"status": "processing", "lease_expires_at": {"$lte": now}, "attempts": {"$gte": self.MAX_ATTEMPTS}},
+            {"$set": {"status": "failed", "updated_at": now}, "$unset": {"lease_expires_at": ""}},
+        )
         return self._jobs.find_one_and_update(
             {"$or": [
-                {"status": {"$in": ["pending", "retry"]}, "next_attempt_at": {"$lte": now}},
-                {"status": "processing", "lease_expires_at": {"$lte": now}},
+                {"status": {"$in": ["pending", "retry"]}, "next_attempt_at": {"$lte": now}, "attempts": {"$lt": self.MAX_ATTEMPTS}},
+                {"status": "processing", "lease_expires_at": {"$lte": now}, "attempts": {"$lt": self.MAX_ATTEMPTS}},
             ]},
             {"$set": {
                 "status": "processing",
