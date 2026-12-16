@@ -3,6 +3,7 @@ Dependency injection container (lazy loading + optional dependency graceful degr
 Supports single-file testing: no forced heavy dependency loading.
 """
 import logging
+import os
 from collections.abc import Callable
 from typing import Any
 
@@ -173,7 +174,8 @@ class Container:
     def mongo_client(self):
         from pymongo import MongoClient
         return self._get_or_create(
-            MongoClient, lambda c: MongoClient(c.settings.rag.mongo_uri)
+            MongoClient,
+            lambda c: MongoClient(c.settings.rag.mongo_uri, **_mongo_timeout_options()),
         )
 
     def conversation_message_repository(self):
@@ -371,3 +373,18 @@ async def shutdown_container():
     if _container:
         await _container.shutdown()
         _container = None
+
+def _mongo_timeout_options() -> dict:
+    try:
+        timeout = float(os.getenv("CONVERSATION_STORE_TIMEOUT_SECONDS", "5"))
+    except (TypeError, ValueError):
+        timeout = 5.0
+    if not 0 < timeout <= 300:
+        timeout = 5.0
+    milliseconds = max(100, int(timeout * 1000))
+    return {
+        "serverSelectionTimeoutMS": milliseconds,
+        "connectTimeoutMS": milliseconds,
+        "socketTimeoutMS": milliseconds,
+        "waitQueueTimeoutMS": milliseconds,
+    }
