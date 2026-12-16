@@ -421,6 +421,7 @@ Transition rules:
 2. Add durable Agent Task records when structured DAG scheduling is implemented.
 3. Preserve pending decision/client execution recovery and idempotency during migration.
 4. Add multi-instance locking only when deployment uses multiple workers or instances.
+5. The current JSON Run Store restores waiting Runs only. Durable running-task recovery is deferred until the Run repository, leases, fencing and task checkpoints share a transactional backend.
 
 ## 9. System Constraints and Invariants
 
