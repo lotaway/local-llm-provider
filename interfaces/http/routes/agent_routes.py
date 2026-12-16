@@ -164,8 +164,12 @@ class AgentRunManager(AgentRunAcceptanceMixin, AgentRunStoreMixin, AgentRunConve
     def _memory_extraction_service(self):
         dependencies = self._memory_dependencies
         if self._memory_extraction_service_instance is not None:
-            existing_index = getattr(self._memory_extraction_service_instance, "_ltm_index", None)
-            if existing_index is not None or dependencies is None or getattr(dependencies, "ltm_index", None) is None:
+            indexer = getattr(self._memory_extraction_service_instance, "_indexer", None)
+            existing_index = getattr(indexer, "_ltm_index", None)
+            existing_graph = getattr(indexer, "_neo4j", None)
+            if existing_index is not None or existing_graph is not None or dependencies is None:
+                return self._memory_extraction_service_instance
+            if getattr(dependencies, "ltm_index", None) is None and getattr(dependencies, "neo4j_repo", None) is None:
                 return self._memory_extraction_service_instance
         from application.conversation.memory_extraction import ConversationMemoryExtractionService
         from bootstrap.container import get_container
