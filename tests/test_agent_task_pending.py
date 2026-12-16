@@ -638,3 +638,75 @@ def test_scheduler_rejects_pending_resume_while_batch_is_still_active():
         assert resumed.dag.task_map["b"].status == AgentTaskStatus.SUCCEEDED
 
     asyncio.run(run())
+
+
+def test_registry_cancels_all_active_pending_records_for_run():
+    async def run():
+        registry = TaskPendingRegistry()
+        for task_id in ("a", "b"):
+            await registry.register(
+                "run-1",
+                task_id,
+                "task_mcp",
+                f"pending-{task_id}",
+                "client-1",
+                "operation_approval",
+                {},
+            )
+
+        cancelled = await registry.cancel_run("run-1")
+
+        assert {item.status for item in cancelled} == {"cancelled"}
+        assert await registry.list_pending("run-1") == ()
+        with pytest.raises(TaskPendingConflictError, match="was cancelled"):
+            await registry.claim_decision(
+                "run-1",
+                "a",
+                "task_mcp",
+                "pending-a",
+                "client-1",
+                "approve",
+                "decision-a",
+            )
+
+    asyncio.run(run())
+
+
+def test_scheduler_cancels_active_pending_resume_with_run():
+    async def run():
+        registry = TaskPendingRegistry()
+        scheduler = TaskDAGScheduler(pending_registry=registry)
+        item = task("a")
+        dag = AgentTaskDAG("run-1", (item,))
+
+        async def initial(current):
+            return waiting(current.task_id)
+
+        result = await scheduler.execute(dag, initial)
+        started = asyncio.Event()
+
+        async def resume_handler(current, pending, decision, result_data):
+            started.set()
+            await asyncio.Event().wait()
+
+        resume = asyncio.create_task(
+            scheduler.resume_pending(
+                result.dag,
+                "pending-a",
+                "client-1",
+                "approve",
+                "decision-a",
+                resume_handler,
+            )
+        )
+        await started.wait()
+        cancelled = await scheduler.cancel_run("run-1", result.dag)
+
+        with pytest.raises(asyncio.CancelledError):
+            await resume
+
+        pending = await registry.get("pending-a")
+        assert pending.status == "cancelled"
+        assert cancelled.dag.task_map["a"].status == AgentTaskStatus.CANCELLED
+
+    asyncio.run(run())
