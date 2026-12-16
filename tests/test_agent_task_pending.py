@@ -389,3 +389,30 @@ def test_registry_binds_execution_ids_uniquely_to_pending_records():
             )
 
     asyncio.run(run())
+
+
+@pytest.mark.parametrize("decision", [{}, [], None, ""])
+def test_registry_rejects_non_string_or_empty_decisions(decision):
+    async def run():
+        registry = TaskPendingRegistry()
+        await registry.register(
+            "run-1",
+            "task-a",
+            "task_mcp",
+            "pending-a",
+            "client-1",
+            "operation_approval",
+            {},
+        )
+        with pytest.raises(TaskPendingError, match="non-empty string"):
+            await registry.claim_decision(
+                "run-1",
+                "task-a",
+                "task_mcp",
+                "pending-a",
+                "client-1",
+                decision,
+                "decision-a",
+            )
+
+    asyncio.run(run())
