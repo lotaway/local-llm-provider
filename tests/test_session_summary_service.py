@@ -4,7 +4,7 @@ from datetime import datetime, timezone
 import pytest
 
 from application.conversation.summary_service import SessionSummaryService
-from domain.conversation.summary import SessionSummary
+from domain.conversation.summary import SessionSummary, SummaryAssertion
 from domain.conversation.summary_errors import SessionSummaryConflict, SessionSummaryNotFound
 
 
@@ -147,3 +147,23 @@ def test_summary_replay_rejects_different_source_coverage():
 
     with pytest.raises(SessionSummaryConflict):
         service.create_version(retry)
+
+
+def test_summary_persistence_redacts_secret_values_from_text_and_assertions():
+    service, repository = build_service()
+    value = replace(
+        summary("summary-secret", 1),
+        summary_text="apiKey=summary-secret-value",
+        facts=(SummaryAssertion(
+            content="accessToken=assertion-secret-value",
+            source_message_ids=("message-1",),
+            confidence=0.9,
+        ),),
+    )
+
+    stored = service.create_version(value)
+
+    assert "summary-secret-value" not in stored.summary_text
+    assert stored.summary_text == "apiKey=[REDACTED]"
+    assert "assertion-secret-value" not in stored.facts[0].content
+    assert repository.versions["summary-secret"] == stored
