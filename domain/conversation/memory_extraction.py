@@ -40,3 +40,8 @@ class ConversationMemoryIndexer(ABC):
     @abstractmethod
     def index(self, memory: dict[str, Any]) -> None:
         ...
+
+
+    @abstractmethod
+    def get_by_id(self, memory_id: str, owner_id: str) -> dict[str, Any] | None:
+        ...

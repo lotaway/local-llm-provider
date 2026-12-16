@@ -89,6 +89,19 @@ class MongoConversationMemoryRepository(ConversationMemoryRepository):
             "updated_at": now,
         }
 
+    def get_by_id(self, memory_id: str, owner_id: str) -> dict[str, Any] | None:
+        return self._memories.find_one({
+            "memory_id": memory_id,
+            "owner_id": owner_id,
+            "visibility": "private",
+            "status": "active",
+            "$or": [
+                {"expires_at": None},
+                {"expires_at": {"$exists": False}},
+                {"expires_at": {"$gt": datetime.now(timezone.utc)}},
+            ],
+        })
+
     def invalidate(self, memory_id: str, owner_id: str, reason: str) -> bool:
         result = self._memories.update_one(
             {"memory_id": memory_id, "owner_id": owner_id, "status": "active"},
