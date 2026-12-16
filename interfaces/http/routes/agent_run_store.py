@@ -7,7 +7,7 @@ import tempfile
 from typing import Any, Dict, Optional
 
 from clients.agents.agent_runtime import RUNTIME_ENVIRONMENT_CONTEXT_KEYS
-from domain.sensitive_data import is_sensitive_key, redact_persisted_text
+from domain.sensitive_data import is_sensitive_key, redact_persisted_data, redact_persisted_text
 
 
 logger = logging.getLogger(__name__)
@@ -401,11 +401,14 @@ class AgentRunStoreMixin:
     def _response(self, record: Dict[str, Any]) -> Dict[str, Any]:
         runtime = record.get("runtime")
         if runtime is not None:
-            return self._runtime_response(record, runtime)
-        runtime_state = record.get("runtime_state")
-        if isinstance(runtime_state, dict):
-            return self._runtime_state_response(record, runtime_state)
-        return self._stored_response(record)
+            response = self._runtime_response(record, runtime)
+        else:
+            runtime_state = record.get("runtime_state")
+            if isinstance(runtime_state, dict):
+                response = self._runtime_state_response(record, runtime_state)
+            else:
+                response = self._stored_response(record)
+        return redact_persisted_data(response)
 
     def _runtime_state_response(
         self, record: Dict[str, Any], state: Dict[str, Any]
