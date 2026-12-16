@@ -124,12 +124,16 @@ class ConversationMemoryExtractionPolicy:
         return re.sub(r"[^\w\u4e00-\u9fff]+", "", content.lower())
 
     def _correction_content(self, content):
-        for marker in self.CORRECTION_MARKERS:
-            index = content.lower().find(marker.lower())
-            if index >= 0:
-                corrected = content[index + len(marker):].strip(" ，,。:：")
-                return corrected or content
-        return None
+        matches = [
+            (content.lower().find(marker.lower()), marker)
+            for marker in self.CORRECTION_MARKERS
+            if content.lower().find(marker.lower()) >= 0
+        ]
+        if not matches:
+            return None
+        index, marker = max(matches, key=lambda item: item[0])
+        corrected = content[index + len(marker):].strip(" ，,。:：")
+        return corrected or content
 
     def _preference_topic(self, content):
         if self._contains(content, ("简洁", "详细", "风格", "语气", "口吻", "concise", "verbose")):
