@@ -520,6 +520,22 @@ class AgentRunManager(AgentRunAcceptanceMixin, AgentRunStoreMixin, AgentRunConve
         try:
             RuntimeFactory._setup_context(runtime, permission_manager)
         except Exception as error:
+            new_registry = runtime.skill_registry
+            if new_registry is not None and new_registry is not old_registry:
+                try:
+                    new_registry.close()
+                except Exception:
+                    logger.exception("Failed to close incomplete Skill Run scope")
+            runtime.skill_registry = old_registry
+            skill_agent = runtime.agents.get("task_skill")
+            if skill_agent is not None and old_registry is not None:
+                try:
+                    from application.runtime.resource_lock import get_global_resource_lock_manager
+                    skill_agent.configure_registry(
+                        old_registry, permission_manager, get_global_resource_lock_manager()
+                    )
+                except Exception:
+                    logger.exception("Failed to restore previous Skill Run scope")
             logger.exception("Failed to rebuild Run authorization context")
             raise HTTPException(
                 status_code=503,
