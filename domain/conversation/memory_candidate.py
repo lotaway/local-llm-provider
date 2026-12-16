@@ -30,8 +30,11 @@ class ConversationMemoryCandidate:
             self.content, self.idempotency_key,
         )):
             raise ValueError("memory candidate identity and content are required")
-        if not self.source_message_ids:
-            raise ValueError("memory candidate requires source message IDs")
+        if not self.source_message_ids or any(
+            not isinstance(item, str) or not item.strip() or item != item.strip()
+            for item in self.source_message_ids
+        ):
+            raise ValueError("memory candidate requires valid source message IDs")
         if self.visibility != "private":
             raise ValueError("conversation memories must be private")
         if any(isinstance(value, bool) or not isinstance(value, (int, float)) for value in (self.confidence, self.importance)):

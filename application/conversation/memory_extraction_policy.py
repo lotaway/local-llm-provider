@@ -10,7 +10,7 @@ from services.feedback_judge import FeedbackJudge
 class ConversationMemoryExtractionPolicy:
     PREFERENCE_MARKERS = ("以后", "默认", "总是", "记住", "我喜欢", "我偏好", "我不喜欢", "prefer", "always", "from now on")
     CORRECTION_MARKERS = ("不对", "错误", "应该是", "正确的是", "改成", "记错了", "that's incorrect", "it should be")
-    POSITIVE_OUTCOMES = ("解决了", "有帮助", "满意", "成功", "完成了", "谢谢", "works", "that worked", "thank you")
+    POSITIVE_OUTCOMES = ("解决了", "有帮助", "满意", "成功", "完成了", "谢谢", "that worked", "thank you", "works now", "fixed it")
     SENSITIVE_PATTERN = re.compile(
         r"(password|passwd|api[_ -]?key|access[_ -]?token|bearer\s+token|token\s*[:=]|authorization\s*[:=]|secret|private key|"
         r"sk-[a-z0-9]{20,}|[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}|"
@@ -57,7 +57,11 @@ class ConversationMemoryExtractionPolicy:
                 timedelta(days=180), feedback,
             ))
         repeated = self._repeated_sources(content, recent_users)
-        if len(repeated) >= 2 and len(content) >= 20:
+        if (
+            len(repeated) >= 2
+            and len(content) >= 20
+            and not self._contains(content, self.PREFERENCE_MARKERS + self.CORRECTION_MARKERS)
+        ):
             candidates.append(self._candidate(
                 owner_id, session_id, run_id, repeated, "repeated_fact",
                 self._topic("fact", content), content, 0.72, 0.65,
