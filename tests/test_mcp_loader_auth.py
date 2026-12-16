@@ -338,3 +338,11 @@ def test_registry_aclose_awaits_async_transport_cleanup():
     assert conn.transport is None
     assert conn.status == ConnectionStatus.DEAD
     assert registry.list() == {}
+
+
+def test_closed_registry_rejects_new_connections():
+    registry = MCPConnectionRegistry()
+    registry.close()
+
+    with pytest.raises(RuntimeError, match="registry is closed"):
+        registry.set(MCPConnection(name="server"))
