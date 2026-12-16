@@ -1,3 +1,4 @@
+from dataclasses import replace
 from datetime import datetime, timezone
 from unittest.mock import Mock
 
@@ -103,7 +104,7 @@ def test_memory_repository_redacts_secret_values_and_local_paths():
         "conversation_sessions": sessions,
     })
     candidate = build_candidate()
-    candidate = __import__("dataclasses").replace(
+    candidate = replace(
         candidate,
         content="apiKey=memory-secret at /Users/developer/private/config.json",
         feedback_signal={"refreshToken": "feedback-secret"},
