@@ -1,4 +1,5 @@
 import asyncio
+import time
 
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
@@ -67,14 +68,28 @@ def _client(monkeypatch, runtime_factory, message_service=None, identity=None):
     if message_service is None:
         _stub_session_service(monkeypatch)
     manager = agent_routes.AgentRunManager()
+    client_identity = identity or {
+        "client_id": "client-1",
+        "token_id": "token-1",
+        "role": "client",
+        "authorized_capabilities": ["filesystem", "shell", "desktop"],
+    }
+    client_id = str(client_identity.get("client_id") or "")
+    if client_id and client_identity.get("role") != "admin":
+        capabilities = list(client_identity.get("authorized_capabilities") or [])
+        manager.client_registry[client_id] = {
+            "client_id": client_id,
+            "status": "online",
+            "capabilities": capabilities,
+            "last_seen_at": time.time(),
+        }
     monkeypatch.setattr(manager, "create_runtime", runtime_factory)
     monkeypatch.setattr(agent_routes, "manager", manager)
     app = FastAPI()
 
     @app.middleware("http")
     async def inject_identity(request, call_next):
-        if identity is not None:
-            request.state.client_identity = identity
+        request.state.client_identity = client_identity
         return await call_next(request)
 
     app.include_router(agent_routes.router)
