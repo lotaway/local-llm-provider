@@ -10,6 +10,18 @@ from .agent_base import BaseAgent, AgentResult, AgentStatus
 from .context_storage import ContextStorage
 from .runtime_state import RuntimeState, RuntimeStatus
 
+CLIENT_FORBIDDEN_CONTEXT_KEYS = frozenset({
+    "operation_approvals",
+    "_active_operation_approval",
+    "_approved_tool_execution",
+    "pending_human_tool",
+    "pending_client_execution",
+    "permission_grants",
+    "tool_permissions",
+    "authorization_context",
+    "approval_token",
+})
+
 RUNTIME_ENVIRONMENT_CONTEXT_KEYS = (
     "mcp_registry",
     "available_mcp_tools",
@@ -84,6 +96,13 @@ class AgentRuntime:
             self._closed = True
 
     @staticmethod
+    def _validated_initial_context(context: Dict[str, Any] = None) -> Dict[str, Any]:
+        value = AgentRuntime._validated_context(context)
+        for key in CLIENT_FORBIDDEN_CONTEXT_KEYS:
+            value.pop(key, None)
+        return value
+
+    @staticmethod
     def _validated_context(context: Dict[str, Any] = None) -> Dict[str, Any]:
         if context is None:
             return {}
@@ -109,7 +128,7 @@ class AgentRuntime:
             raise RuntimeError("Runtime is closed")
         if not self._initialized:
             self.initialize()
-        context = self._validated_context(initial_context)
+        context = self._validated_initial_context(initial_context)
         context["run_id"] = run_id
         assembled = self._assemble_session_context(current_input, context)
         self.state.context.update(context)
