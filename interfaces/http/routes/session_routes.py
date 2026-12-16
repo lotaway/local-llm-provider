@@ -278,7 +278,7 @@ async def set_session_legal_hold(session_id: str, body: LegalHoldRequest, reques
 
 
 @router.delete("/{session_id}")
-async def delete_session(session_id: str, request: Request):
+async def delete_session(session_id: str, request: Request, response: Response):
     owner_id, _ = _session_owner(request)
     from infrastructure.external_auth import audit
 
@@ -297,7 +297,9 @@ async def delete_session(session_id: str, request: Request):
     from interfaces.http.routes.agent_routes import get_manager
 
     try:
-        return await get_manager().delete_session(session_id, owner_id)
+        result = await get_manager().delete_session(session_id, owner_id)
+        response.status_code = 200 if result.get("status") == "completed" else 202
+        return result
     except SessionNotFound as error:
         raise HTTPException(status_code=404, detail="Session not found") from error
     except SessionStateConflict as error:
