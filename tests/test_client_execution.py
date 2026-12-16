@@ -251,3 +251,22 @@ def test_background_run_returns_immediately_and_completes(monkeypatch):
     run = client.get(f"/v1/agents/runs/{created['run_id']}").json()
     assert run["status"] in {"completed", "running", "failed"}
 
+
+
+def test_requested_client_capabilities_restrict_each_run_to_requested_subset():
+    from interfaces.http.routes.agent_routes import AgentRunManager
+
+    manager = AgentRunManager()
+    identity = {
+        "authorized_capabilities": ["filesystem", "shell", "desktop"],
+    }
+    manager.client_registry["client-1"] = {
+        "status": "online",
+        "capabilities": ["filesystem", "shell", "desktop"],
+    }
+
+    selected = manager._effective_client_capabilities("client-1", identity, ["filesystem"])
+    defaults = manager._effective_client_capabilities("client-1", identity, [])
+
+    assert selected == ["filesystem"]
+    assert defaults == ["filesystem", "shell", "desktop"]
