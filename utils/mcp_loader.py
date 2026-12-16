@@ -18,7 +18,7 @@ from infrastructure.external_auth.credentials import CredentialStore
 from infrastructure.mcp_transport.headers import AuthHeaders
 from infrastructure.mcp_transport.http_transport import HttpMCPTransport
 from utils.mcp_negotiation import discover_tools, negotiate
-from utils.mcp_policy import ToolPolicy, filter_specs, parse_tool_policies, permission_for
+from utils.mcp_policy import ToolPolicy, filter_specs, is_dangerous_tool, parse_tool_policies, permission_for
 from utils.mcp_protocol import JsonRpcTransport, MCPError
 
 logger = logging.getLogger(__name__)
@@ -395,15 +395,23 @@ def _register_tool(mcp_agent, conn: MCPConnection, spec: MCPToolSpec) -> str:
     callable_tool = _build_tool_callable(conn, spec)
     annotations = spec.annotations or {}
     effect = spec.effect
+    destructive = (
+        annotations.get("destructiveHint") is True
+        or annotations.get("destructive_hint") is True
+        or annotations.get("openWorldHint") is True
+        or annotations.get("open_world_hint") is True
+    )
     if effect not in {"read", "idempotent_write", "non_idempotent_write"}:
-        if annotations.get("readOnlyHint") is True:
-            effect = "read"
-        elif annotations.get("idempotentHint") is True:
-            effect = "idempotent_write"
-        elif annotations.get("destructiveHint") is True:
+        if destructive or is_dangerous_tool(spec):
             effect = "non_idempotent_write"
+        elif annotations.get("readOnlyHint") is True or annotations.get("read_only_hint") is True:
+            effect = "read"
+        elif annotations.get("idempotentHint") is True or annotations.get("idempotent_hint") is True:
+            effect = "idempotent_write"
         else:
             effect = "non_idempotent_write"
+    if destructive or (effect == "read" and is_dangerous_tool(spec)):
+        effect = "non_idempotent_write"
     if effect != "read":
         safety = SafetyLevel.HIGH
         human = True
