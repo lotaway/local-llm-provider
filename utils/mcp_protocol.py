@@ -136,10 +136,11 @@ class JsonRpcTransport:
     def call_tool(self, tool_spec: Dict[str, Any], arguments: Dict[str, Any]) -> Any:
         schema = tool_spec.get("inputSchema") or tool_spec.get("input_schema") or {}
         validate_arguments(schema, arguments)
+        effect = str(tool_spec.get("effect") or "unknown")
         result = self.request(
             "tools/call",
             {"name": tool_spec["name"], "arguments": arguments},
-            retryable=False,
+            retryable=effect in {"read", "idempotent_write"},
         )
         if isinstance(result, dict) and result.get("isError"):
             raise MCPToolExecutionError(
