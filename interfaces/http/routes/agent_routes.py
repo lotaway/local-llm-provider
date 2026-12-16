@@ -78,6 +78,9 @@ class AgentRunManager(AgentRunAcceptanceMixin, AgentRunStoreMixin, AgentRunConve
         self.session_context_service = None
         self._memory_context_service = None
         self._memory_context_service_initialized = False
+        self._memory_dependencies = None
+        self._memory_extraction_service_instance = None
+        self._memory_worker_task = None
         self.store_path = os.getenv("AGENT_RUN_STORE_PATH", "").strip()
         self.store_enabled = os.getenv("AGENT_RUN_STORE_ENABLED", "").lower() in {"1","true","yes"} or bool(self.store_path)
         if self.store_enabled:
@@ -122,14 +125,17 @@ class AgentRunManager(AgentRunAcceptanceMixin, AgentRunStoreMixin, AgentRunConve
             from application.conversation.memory_context import ScopedMemoryContextService
             from bootstrap.molt_dependencies import build_molt_dependencies
             from infrastructure.rag.session_memory_retriever import LtmIndexSessionMemoryRetriever
+            from bootstrap.container import get_container
 
             dependencies = build_molt_dependencies(rag)
+            self._memory_dependencies = dependencies
+            memory_repository = get_container().conversation_memory_repository()
             ltm_index = dependencies.ltm_index
             if ltm_index is None:
                 self._memory_context_service_initialized = True
                 return None
             self._memory_context_service = ScopedMemoryContextService(
-                LtmIndexSessionMemoryRetriever(ltm_index, dependencies.neo4j_repo),
+                LtmIndexSessionMemoryRetriever(ltm_index, dependencies.neo4j_repo, memory_repository),
                 reranker=getattr(rag, "reranker", None),
             )
             self._memory_context_service_initialized = True
