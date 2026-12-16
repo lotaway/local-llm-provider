@@ -659,3 +659,18 @@ def test_skill_schema_rejects_unsupported_validation_keywords():
             {},
             {"authorized_capabilities": ["skill.demo.echo"]},
         ))
+
+
+def test_skill_executor_rejects_string_wildcard_capabilities():
+    source = SkillRegistry()
+    source.clear()
+    source.register(manifest(read_only=True), instance_factory=Skill)
+    service = SkillExecutionService(source.create_run_scope(["skill.demo.echo"]))
+
+    with pytest.raises(SkillExecutionError, match="authorization_context_missing"):
+        asyncio.run(service.execute(
+            "demo",
+            "echo",
+            {"value": "ok"},
+            {"authorized_capabilities": "*"},
+        ))
