@@ -231,7 +231,19 @@ class TaskPendingRegistry:
 
     @staticmethod
     def _fingerprint(decision, result):
-        value = json.dumps({"decision": decision, "result": result}, sort_keys=True, separators=(",", ":"), default=str)
+        if not isinstance(decision, str) or not decision.strip():
+            raise TaskPendingError("decision must be a non-empty string")
+        try:
+            normalized_result = _thaw_payload(_freeze_payload(result))
+            value = json.dumps(
+                {"decision": decision, "result": normalized_result},
+                sort_keys=True,
+                separators=(",", ":"),
+                ensure_ascii=False,
+                allow_nan=False,
+            )
+        except (TypeError, ValueError) as error:
+            raise TaskPendingError("decision result must contain finite JSON values") from error
         return hashlib.sha256(value.encode("utf-8")).hexdigest()
 
 
