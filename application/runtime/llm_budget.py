@@ -120,6 +120,18 @@ class LLMCallBudget:
         self._metrics = []
         self._unpriced_calls = 0
 
+    def snapshot(self):
+        return {
+            "requests": self._requests,
+            "used_tokens": self._used_tokens,
+            "reserved_tokens": self._reserved_tokens,
+            "estimated_cost": self._estimated_cost,
+            "reserved_cost": self._reserved_cost,
+            "active_calls": self._active_calls,
+            "unpriced_calls": self._unpriced_calls,
+            "metrics": tuple(self._metrics),
+        }
+
     async def execute(self, messages, invoke: Callable, model_id: str):
         self._validate_model(model_id)
         prompt_tokens = self._counter.count_messages(messages, model_id)
