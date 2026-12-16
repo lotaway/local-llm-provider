@@ -159,8 +159,10 @@ class TaskObservability:
     def _duration(task):
         if task.started_at is None:
             return None
-        end = task.finished_at or time.time()
-        return max(0.0, (end - task.started_at.timestamp()) * 1000)
+        started = task.started_at.timestamp() if hasattr(task.started_at, "timestamp") else float(task.started_at)
+        finished = task.finished_at
+        end = finished.timestamp() if hasattr(finished, "timestamp") else float(finished) if finished is not None else time.time()
+        return max(0.0, (end - started) * 1000)
 
     @staticmethod
     def _queue_wait(task):
