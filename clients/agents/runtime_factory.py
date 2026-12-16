@@ -155,6 +155,7 @@ class RuntimeFactory:
 
     @staticmethod
     def _load_mcp(mcp, runtime):
+        registry = None
         try:
             from utils.mcp_loader import MCPConnectionRegistry, load_from_env
 
@@ -162,8 +163,9 @@ class RuntimeFactory:
             runtime.state.context["mcp_registry"] = registry
             load_from_env(mcp, registry)
         except MCP_LOAD_FAILURES as error:
-            from utils.mcp_loader import stop_all
-            stop_all(registry)
+            if registry is not None:
+                from utils.mcp_loader import stop_all
+                stop_all(registry)
             runtime.state.context.pop("mcp_registry", None)
             logging.getLogger(__name__).exception(
                 "Failed to load MCP tools into runtime context",
