@@ -254,6 +254,17 @@ class Container:
             ),
         )
 
+    def session_deletion_job_repository(self):
+        from infrastructure.conversation.mongo_session_deletion_repository import (
+            MongoSessionDeletionJobRepository,
+        )
+        return self._get_or_create(
+            MongoSessionDeletionJobRepository,
+            lambda c: MongoSessionDeletionJobRepository(
+                c.mongo_client()[c.settings.rag.mongo_db_name]
+            ),
+        )
+
     def runtime_clock(self):
         from domain.runtime.ports import RuntimeClock
         from infrastructure.runtime.monotonic_clock import MonotonicRuntimeClock
