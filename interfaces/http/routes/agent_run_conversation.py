@@ -9,6 +9,7 @@ from domain.conversation.message import (
     ConversationMessageVisibility,
 )
 from interfaces.http.routes import session_routes
+from domain.sensitive_data import redact_persisted_data, redact_persisted_text
 
 logger = logging.getLogger(__name__)
 
@@ -52,9 +53,11 @@ class AgentRunConversationMixin:
     @staticmethod
     def _serialize_final_result(result: Any) -> Tuple[Optional[str], ConversationMessageContentType]:
         if isinstance(result, str):
-            return (result, ConversationMessageContentType.TEXT) if result.strip() else (None, ConversationMessageContentType.TEXT)
+            value = redact_persisted_text(result)
+            return (value, ConversationMessageContentType.TEXT) if value.strip() else (None, ConversationMessageContentType.TEXT)
         if isinstance(result, (dict, list, int, float, bool)):
-            return json.dumps(result, ensure_ascii=False, sort_keys=True, separators=(",", ":")), ConversationMessageContentType.JSON
+            value = redact_persisted_data(result)
+            return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":")), ConversationMessageContentType.JSON
         return None, ConversationMessageContentType.TEXT
 
     def _append_final_message(
