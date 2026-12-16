@@ -176,3 +176,37 @@ def test_mongo_memory_record_versions_preserve_supersession_lineage():
     assert record["supersedes_id"] == "previous-topic-version"
     assert record["supersedes_memory_id"] == "memory-1"
     assert record["topic_version"] == node.topic_version
+
+
+def test_correct_creates_a_new_version_of_the_selected_memory():
+    job = {
+        "job_id": "job-1",
+        "run_id": "run-1",
+        "session_id": "session-1",
+        "owner_id": "owner-1",
+        "run_status": "completed",
+    }
+    service, memories, jobs, indexer = build_service(job)
+    memories.get_by_id = lambda memory_id, owner_id: {
+        "memory_id": "memory-1",
+        "owner_id": owner_id,
+        "session_id": "",
+        "topic": "preference:response_style",
+        "category": "preference",
+        "source_message_ids": ["message-1"],
+        "confidence": 0.9,
+        "importance": 0.85,
+        "expires_at": None,
+        "permanent": True,
+    }
+
+    corrected = service.correct(
+        "memory-1", "owner-1", "以后回答使用简洁格式", "message-2", "run-2"
+    )
+
+    candidate = memories.saved[-1]
+    assert candidate.topic == "preference:response_style"
+    assert candidate.source_message_ids == ("message-1", "message-2")
+    assert candidate.importance == 0.95
+    assert candidate.feedback_signal["action_hint"] == "correct"
+    assert indexer.memories[-1]["content"] == candidate.content
