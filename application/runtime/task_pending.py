@@ -157,11 +157,19 @@ class TaskPendingRegistry:
 
     async def get(self, pending_id: str) -> TaskPending:
         async with self._lock:
+            self._expire_due_locked()
             return self._require_record(pending_id)
 
     async def list_pending(self, run_id: str) -> tuple[TaskPending, ...]:
         async with self._lock:
+            self._expire_due_locked()
             return tuple(record for record in self._records.values() if record.run_id == run_id and record.status == "pending")
+
+    def _expire_due_locked(self):
+        now = time.time()
+        for pending_id, record in tuple(self._records.items()):
+            if record.status == "pending" and record.expires_at <= now:
+                self._records[pending_id] = replace(record, status="expired")
 
     @staticmethod
     def _validate_registration(run_id, task_id, agent_name, pending_id, subject, kind, payload):
