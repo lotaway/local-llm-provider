@@ -160,6 +160,8 @@ class TaskPendingRegistry:
             result_fingerprint = self._fingerprint("result", result)
             if record.result_fingerprint != result_fingerprint:
                 raise TaskPendingConflictError("completion result differs from claimed result")
+            if task_outcome is not None and not isinstance(task_outcome, Mapping):
+                raise TaskPendingError("completed task outcome must be an object")
             frozen_outcome = _freeze_payload(task_outcome) if task_outcome is not None else None
             updated = replace(record, status="completed", task_outcome=frozen_outcome)
             self._records[pending_id] = updated
