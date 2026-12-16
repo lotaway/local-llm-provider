@@ -695,6 +695,7 @@ class AgentRuntime:
                 "agent": agent_name,
                 "pending_id": pending["pending_id"],
                 "tool": tool,
+                "tool_identity_fingerprint": identity_fingerprint,
                 "arguments_fingerprint": self._canonical_fingerprint(arguments),
                 "issued_at": time.time(),
                 "expires_at": time.time() + 600,
