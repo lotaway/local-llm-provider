@@ -89,6 +89,7 @@ def test_runtime_context_storage_is_run_scoped_and_excludes_conversation_data():
         "relevant_memories": [{"content": "memory"}],
         "access_token": "secret-token",
         "tool_results": [{"content": "ordinary result"}],
+        "mcp_registry": object(),
     })
 
     runtime._save_current_state()
@@ -108,6 +109,7 @@ def test_runtime_context_storage_is_run_scoped_and_excludes_conversation_data():
     assert "session_summary" not in context
     assert "relevant_memories" not in context
     assert "access_token" not in context
+    assert "mcp_registry" not in context
 
 
 def test_memory_context_storage_returns_independent_snapshots():
