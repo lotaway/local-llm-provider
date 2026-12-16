@@ -145,6 +145,59 @@ class AgentRunManager(AgentRunAcceptanceMixin, AgentRunStoreMixin, AgentRunConve
             self._memory_context_service_initialized = True
             return None
 
+
+    def _enqueue_memory_extraction(self, record: Dict[str, Any]) -> None:
+        if record.get("status") != "completed" or not record.get("final_message_id"):
+            return
+        try:
+            service = self._memory_extraction_service()
+            service.enqueue(
+                record["run_id"], record["session_id"], record["client_id"], record["status"]
+            )
+            self._ensure_memory_extraction_worker()
+        except Exception as error:
+            logger.warning("Memory extraction enqueue failed", extra={"error_type": type(error).__name__})
+
+    def _memory_extraction_service(self):
+        if self._memory_extraction_service_instance is not None:
+            return self._memory_extraction_service_instance
+        from application.conversation.memory_extraction import ConversationMemoryExtractionService
+        from bootstrap.container import get_container
+
+        container = get_container()
+        dependencies = self._memory_dependencies
+        self._memory_extraction_service_instance = ConversationMemoryExtractionService(
+            container.conversation_message_service(),
+            container.conversation_memory_repository(),
+            container.memory_extraction_job_repository(),
+            ltm_index=getattr(dependencies, "ltm_index", None),
+            neo4j_repository=getattr(dependencies, "neo4j_repo", None),
+        )
+        return self._memory_extraction_service_instance
+
+    def _ensure_memory_extraction_worker(self) -> None:
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            return
+        if self._memory_worker_task is None or self._memory_worker_task.done():
+            self._memory_worker_task = loop.create_task(self._run_memory_extraction_worker())
+
+    async def _run_memory_extraction_worker(self) -> None:
+        while True:
+            if self._memory_dependencies is None:
+                await asyncio.sleep(1)
+                continue
+            try:
+                processed = await asyncio.to_thread(self._memory_extraction_service().process_next)
+            except asyncio.CancelledError:
+                raise
+            except Exception as error:
+                logger.warning("Memory extraction worker failed", extra={"error_type": type(error).__name__})
+                processed = False
+            if not processed:
+                await asyncio.sleep(1)
+
     def _bind_runtime_persistence(self, runtime: AgentRuntime) -> None:
         if self.store_enabled:
             runtime._persist_callback = self._save_store
