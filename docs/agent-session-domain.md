@@ -249,6 +249,16 @@ Relationship rules:
 
 The existing ContextStorage API stores one serialized RuntimeState by session_id. It is not the future Conversation repository and must not be expanded into an unbounded message log. The existing JSON Run Store and ContextStorage must remain separate until a deliberate migration replaces or consolidates their responsibilities.
 
+Current implementation constraints:
+
+1. The Agent Run Store persists Run identity, idempotency metadata, recovery state, pending operations and the final Conversation message reference. It does not own the Conversation message body or Long-term Memory records.
+2. Terminal Run snapshots retain a final-result availability flag and final_message_id reference rather than duplicating the final answer, execution history or private Agent contexts.
+3. Waiting Run snapshots retain only the context and private execution state needed to resume a validated Pending operation. Conversation history, summaries, retrieved memories and runtime environment objects are excluded.
+4. Runtime objects such as AgentRuntime, Skill instances, MCP registries, transports, subprocesses and active asyncio tasks are reconstructed or recreated; they are never restored from JSON.
+5. Recovery preserves valid waiting_human and waiting_client Runs. Running snapshots without a valid Pending operation, expired Pending records, malformed snapshots and incompatible runtime-state versions fail closed.
+6. The current Run Store file lock and per-Run asyncio locks are process-local. A shared Run Store must be deployed with one application worker until a durable lease and fencing-token mechanism is implemented. Multi-process or multi-instance recovery is not currently supported.
+
+
 ## 6. Lifecycle Boundaries
 
 ### Session lifecycle
