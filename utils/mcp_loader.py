@@ -1,3 +1,5 @@
+import copy
+import hashlib
 import json
 import logging
 import os
@@ -382,7 +384,7 @@ def _is_alive(conn: MCPConnection) -> bool:
     return conn.process is None or conn.process.poll() is None
 
 
-def _register_tool(mcp_agent, conn: MCPConnection, spec: MCPToolSpec) -> None:
+def _register_tool(mcp_agent, conn: MCPConnection, spec: MCPToolSpec) -> str:
     permission, safety, human = permission_for(spec, conn.policies, conn.safety)
     _register_permission(mcp_agent, spec.name, permission, safety, human)
     callable_tool = _build_tool_callable(conn, spec)
@@ -397,19 +399,24 @@ def _register_tool(mcp_agent, conn: MCPConnection, spec: MCPToolSpec) -> None:
             effect = "non_idempotent_write"
         else:
             effect = "unknown"
-    try:
-        mcp_agent.register_tool(
-            spec.name,
-            callable_tool,
-            permission,
-            safety_level=safety,
-            effect=effect,
-            transport="mcp",
-            provider=conn.auth_provider,
-        )
-    except TypeError:
-        mcp_agent.register_tool(spec.name, callable_tool, permission, safety_level=safety)
-    return spec.name
+    registered_name = f"{conn.name}.{spec.name}"
+    schema_version = hashlib.sha256(
+        json.dumps(spec.input_schema, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+    ).hexdigest()[:16]
+    mcp_agent.register_tool(
+        registered_name,
+        callable_tool,
+        permission,
+        safety_level=safety,
+        effect=effect,
+        transport="mcp",
+        provider=conn.name,
+        schema_version=schema_version,
+    )
+    tools = getattr(mcp_agent, "tools", None)
+    if isinstance(tools, dict) and registered_name in tools:
+        tools[registered_name]["input_schema"] = copy.deepcopy(spec.input_schema)
+    return registered_name
 
 
 def _register_permission(mcp_agent, name: str, permission: str, safety: str, human: bool) -> None:
@@ -421,6 +428,11 @@ def _register_permission(mcp_agent, name: str, permission: str, safety: str, hum
     from schemas.permission import SafetyLevel
 
     level = SafetyLevel[safety] if safety in SafetyLevel.__members__ else SafetyLevel.MEDIUM
+    existing = getattr(manager, "permissions", {}).get(permission)
+    if existing is not None:
+        if existing.safety_level.value > level.value:
+            level = existing.safety_level
+        human = human or existing.requires_human
     register(Permission(name=permission, safety_level=level, description=name, requires_human=human))
 
 
@@ -440,6 +452,10 @@ def get_connections(registry: MCPConnectionRegistry) -> Dict[str, MCPConnection]
 def load_from_env(mcp_agent, registry: MCPConnectionRegistry) -> List[MCPConnection]:
     connections: List[MCPConnection] = []
     for cfg in _parse_config():
+        configured_name = str(cfg.get("name") or "")
+        if configured_name and configured_name in registry:
+            logger.warning("Skipping duplicate MCP connection name", extra={"connection": configured_name})
+            continue
         conn = _start_connection(cfg, registry)
         if conn is None:
             continue
