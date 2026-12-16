@@ -1,5 +1,7 @@
 import json
 import logging
+import math
+import time
 import os
 import tempfile
 from typing import Any, Dict, Optional
@@ -164,6 +166,7 @@ class AgentRunStoreMixin:
             "idempotency_fingerprint": record.get("idempotency_fingerprint"),
             "final_message_id": record.get("final_message_id"),
             "runtime_state": self._snapshot_runtime_state(record),
+            "response": self._json_safe(record.get("stored_response") or {}),
             "decisions": self._json_safe(list(record.get("decisions") or [])),
             "client_results": self._json_safe(list(record.get("client_results") or [])),
         }
@@ -246,9 +249,26 @@ class AgentRunStoreMixin:
         ):
             return None
         runtime_state = item.get("runtime_state")
-        if isinstance(runtime_state, dict):
-            runtime_state = self._normalize_runtime_state(runtime_state)
         response = self._normalize_stored_response(item.get("response") or {})
+        if runtime_state is not None and not isinstance(runtime_state, dict):
+            runtime_state = None
+            response = self._recovery_failure_response(
+                run_id, session_id, "Invalid Run recovery snapshot"
+            )
+        elif isinstance(runtime_state, dict):
+            if runtime_state_version != AGENT_RUNTIME_STATE_SCHEMA_VERSION:
+                runtime_state = None
+                response = self._recovery_failure_response(
+                    run_id, session_id, "Unsupported Run recovery snapshot version"
+                )
+            else:
+                try:
+                    runtime_state = self._normalize_runtime_state(runtime_state)
+                except (TypeError, ValueError, AttributeError):
+                    runtime_state = None
+                    response = self._recovery_failure_response(
+                        run_id, session_id, "Invalid Run recovery state"
+                    )
         return {
             "run_id": run_id,
             "session_id": session_id,
@@ -265,20 +285,68 @@ class AgentRunStoreMixin:
         }
 
     @staticmethod
+    def _recovery_failure_response(run_id: str, session_id: str, message: str) -> Dict[str, Any]:
+        return {
+            "run_id": run_id,
+            "session_id": session_id,
+            "status": "failed",
+            "error": message,
+            "state": {"status": "failed", "error_message": message},
+        }
+
+    @staticmethod
     def _normalize_runtime_state(state: Dict[str, Any]) -> Dict[str, Any]:
+        if not isinstance(state, dict):
+            raise ValueError("Run recovery state must be an object")
         normalized = dict(state)
-        if str(normalized.get("status") or "") != "running":
-            return normalized
-        context = normalized.get("context") or {}
-        if context.get("pending_human_tool"):
-            normalized["status"] = "waiting_human"
-            normalized["error_message"] = ""
-        elif context.get("pending_client_execution"):
-            normalized["status"] = "waiting_client"
-            normalized["error_message"] = ""
+        status = str(normalized.get("status") or "")
+        context = normalized.get("context")
+        if not isinstance(context, dict):
+            raise ValueError("Run recovery context must be an object")
+        human = context.get("pending_human_tool")
+        client = context.get("pending_client_execution")
+        if human and client:
+            pending = None
+            failure = "Run recovery contains conflicting pending operations"
+        elif status == "running":
+            pending = human or client
+            failure = "Interrupted by server restart" if pending is None else ""
+            if pending is not None:
+                status = "waiting_human" if human else "waiting_client"
+        elif status == "waiting_human":
+            pending = human
+            failure = "" if isinstance(pending, dict) else "Pending human decision is missing"
+        elif status == "waiting_client":
+            pending = client
+            failure = "" if isinstance(pending, dict) else "Pending client execution is missing"
+        elif status in {"completed", "failed", "max_iterations"}:
+            pending = None
+            failure = ""
         else:
+            pending = None
+            failure = "Run recovery status is unsupported"
+        if pending is not None:
+            if not isinstance(pending, dict):
+                failure = "Pending recovery payload is invalid"
+            else:
+                expires_at = pending.get("expires_at")
+                if expires_at is not None:
+                    try:
+                        expiry = float(expires_at)
+                        if not math.isfinite(expiry) or expiry <= time.time():
+                            failure = "Pending operation expired before Run recovery"
+                    except (TypeError, ValueError):
+                        failure = "Pending operation expiry is invalid"
+        if failure:
+            context.pop("pending_human_tool", None)
+            context.pop("pending_client_execution", None)
             normalized["status"] = "failed"
-            normalized["error_message"] = "Interrupted by server restart"
+            normalized["error_message"] = failure
+            normalized["private_contexts"] = {}
+            return normalized
+        normalized["status"] = status
+        if status != "running":
+            normalized["error_message"] = ""
         return normalized
 
     @staticmethod
