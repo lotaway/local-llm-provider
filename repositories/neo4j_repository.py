@@ -442,6 +442,19 @@ class Neo4jRepository:
             )
             return [dict(record["l"]) for record in result]
 
+    def delete_ltm_scope(self, owner_id: str, session_id: str) -> int:
+        if not owner_id or not session_id:
+            raise ValueError("owner_id and session_id are required")
+        query = (
+            "MATCH (l:LTMNode {owner_id: $owner_id, session_id: $session_id, "
+            "visibility: 'private', source_type: 'long_term_memory'}) "
+            "DETACH DELETE l"
+        )
+        with self.driver.session() as session:
+            result = session.run(query, owner_id=owner_id, session_id=session_id)
+            summary = result.consume()
+            return int(summary.counters.nodes_deleted)
+
     def delete_ltm(self, topic: str, version: int) -> bool:
         """Delete a specific LTM version"""
         with self.driver.session() as session:
