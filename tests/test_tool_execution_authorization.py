@@ -135,7 +135,7 @@ def test_tool_call_metrics_log_only_run_identity_and_execution_metadata(caplog):
             {"run_id": "run-1", "original_query": "private query"},
         ))
 
-    record = next(record for record in caplog.records if record.message == "agent_tool_call_completed")
+    record = next(record for record in caplog.records if record.msg == "agent_tool_call_completed")
 
     assert result.status == AgentStatus.SUCCESS
     assert record.run_id == "run-1"
