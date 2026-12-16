@@ -948,7 +948,7 @@ def test_client_result_rejects_pending_from_another_run():
         },
     })
 
-    with pytest.raises(ValueError, match="Run identity mismatch"):
+    with pytest.raises(ValueError, match="another Run identity"):
         asyncio.run(runtime.handle_client_result(
             {"created": True},
             execution_id="execution-1",
