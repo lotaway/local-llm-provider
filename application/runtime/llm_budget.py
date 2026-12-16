@@ -37,6 +37,10 @@ class LLMCallMetric:
     status: str
     error_type: str | None
     estimated_cost: float | None
+    run_id: str | None
+    task_id: str | None
+    session_id: str | None
+    agent_name: str | None
 
 
 class AdaptiveTokenCounter:
@@ -77,11 +81,13 @@ class LLMCallBudget:
         max_cost=None,
         cost_per_1k_tokens=None,
         global_limiter=GLOBAL_LLM_LIMITER,
+        metric_sink=None,
     ):
         self._validate_limits(max_requests, max_total_tokens, max_concurrency, max_output_tokens, timeout_seconds)
         self._validate_cost(max_cost, cost_per_1k_tokens)
         self._counter = token_counter
         self._global_limiter = global_limiter
+        self._metric_sink = metric_sink
         self.max_output_tokens = max_output_tokens
         self._max_requests = max_requests
         self._max_total_tokens = max_total_tokens
@@ -173,7 +179,9 @@ class LLMCallBudget:
             self._append_metric(model_id, prompt_tokens, 0, started, "failed", type(error).__name__, None)
 
     def _append_metric(self, model_id, prompt, completion, started, status, error, cost):
-        self._metrics.append(LLMCallMetric(
+        from application.runtime.task_observability import TASK_TRACE_CONTEXT
+        context = TASK_TRACE_CONTEXT.get()
+        metric = LLMCallMetric(
             model_id=model_id,
             prompt_tokens=prompt,
             completion_tokens=completion,
@@ -182,7 +190,14 @@ class LLMCallBudget:
             status=status,
             error_type=error,
             estimated_cost=cost,
-        ))
+            run_id=context.get("run_id"),
+            task_id=context.get("task_id"),
+            session_id=context.get("session_id"),
+            agent_name=context.get("agent_name"),
+        )
+        self._metrics.append(metric)
+        if callable(self._metric_sink):
+            self._metric_sink(metric)
 
     def _cost(self, tokens, model_id):
         rate = self._cost_per_1k.get(model_id) if isinstance(self._cost_per_1k, dict) else self._cost_per_1k
