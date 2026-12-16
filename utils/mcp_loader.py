@@ -449,8 +449,18 @@ def _register_permission(mcp_agent, name: str, permission: str, safety: str, hum
 
 
 def _build_tool_callable(conn: MCPConnection, spec: MCPToolSpec):
+    schema_snapshot = copy.deepcopy(spec.input_schema)
+
     def invoke(query: str, task: str, context: Optional[Dict[str, Any]] = None):
+        if conn.status not in {ConnectionStatus.READY, ConnectionStatus.DEGRADED} or not _heartbeat(conn):
+            raise RuntimeError("mcp_connection_unavailable")
+        current = conn.tool_specs.get(spec.name)
+        if current is not spec or current.input_schema != schema_snapshot:
+            raise RuntimeError("mcp_tool_registration_changed")
         arguments = (context or {}).get("tool_arguments") or {"query": query, "task": task}
+        if schema_snapshot:
+            from application.runtime.skill_execution import SkillExecutionService
+            SkillExecutionService._validate_schema(arguments, schema_snapshot)
         emit("mcp_tool_call", connection=conn.name, tool=spec.name, arguments=arguments)
         return conn.transport.call_tool(spec.as_payload(), arguments)
 
