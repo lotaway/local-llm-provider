@@ -27,6 +27,7 @@ class UntrustedContextFormatter:
         "tool_results",
         "last_tool_result",
         "last_client_execution",
+        "skill_results",
     )
 
     def format_context(self, context: Mapping) -> str:
