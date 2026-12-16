@@ -104,11 +104,28 @@ class ConversationSessionContextService:
             expected_memories = set(snapshot_ref.get("memory_ids") or [])
             if expected_memories and expected_memories != {item["memory_id"] for item in memories}:
                 raise ValueError("Context Snapshot memory references are unavailable")
-        return self._create_snapshot(
+        snapshot = self._create_snapshot(
             session_id, run_id, version, policy, context_window, input_tokens,
             history, sources, used, reason, started_at, current_source,
             history_limit, summary, summary_tokens, omitted_reason, memories, memory_tokens,
         )
+        logger.info(
+            "session_context_assembled",
+            extra={
+                "session_id": session_id,
+                "run_id": run_id,
+                "conversation_version": version,
+                "history_message_count": len(history),
+                "summary_included": summary is not None,
+                "memory_count": len(memories),
+                "input_tokens": input_tokens,
+                "history_tokens": used,
+                "summary_tokens": summary_tokens,
+                "memory_tokens": memory_tokens,
+                "assembly_duration_ms": snapshot.assembly_duration_ms,
+            },
+        )
+        return snapshot
 
     def _resolve_summary(self, session_id, owner_id, version, budget, summary_id=None, pinned=False):
         if pinned and summary_id is None:
