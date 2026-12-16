@@ -100,7 +100,15 @@ class TaskResultAggregator:
     async def aggregate(self, dag: AgentTaskDAG, plan_version: int = 1, replan_count: int = 0):
         if isinstance(replan_count, bool) or not isinstance(replan_count, int) or replan_count < 0:
             raise ValueError("replan_count must be a non-negative integer")
-        results = tuple(self._task_result(task) for task in dag.tasks)
+        result_statuses = {
+            AgentTaskStatus.WAITING_HUMAN,
+            AgentTaskStatus.WAITING_CLIENT,
+            AgentTaskStatus.SUCCEEDED,
+            AgentTaskStatus.FAILED,
+            AgentTaskStatus.CANCELLED,
+            AgentTaskStatus.SKIPPED,
+        }
+        results = tuple(self._task_result(task) for task in dag.tasks if task.status in result_statuses)
         if not self._all_terminal(dag):
             return self._report(dag, AggregationStatus.WAITING, results, {}, {}, (), False, plan_version)
         outputs, failures = await self._collect_outputs(dag)
