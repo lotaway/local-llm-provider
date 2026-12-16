@@ -712,3 +712,34 @@ def test_client_owner_can_reject_pending_approval_after_disconnect(monkeypatch):
     ))
 
     assert result["status"] == "completed"
+
+
+def test_runtime_capability_revalidation_preserves_requested_subset():
+    import time
+    from interfaces.http.routes.agent_routes import AgentRunManager
+
+    manager = AgentRunManager()
+    manager.client_registry["client-1"] = {
+        "status": "online",
+        "capabilities": ["filesystem", "shell"],
+        "last_seen_at": time.time(),
+    }
+    runtime = AgentRuntime(None, max_iterations=3)
+    runtime.state.context.update({
+        "run_id": "run-1",
+        "session_id": "session-1",
+        "owner_id": "client-1",
+        "client_id": "client-1",
+        "client_role": "client",
+        "authorized_capabilities": ["filesystem", "shell"],
+        "client_capabilities": ["filesystem"],
+    })
+
+    current = manager._refresh_runtime_client_context(
+        runtime,
+        "client-1",
+        {"client_id": "client-1", "role": "client", "authorized_capabilities": ["filesystem", "shell"]},
+    )
+
+    assert current == ["filesystem"]
+    assert runtime.state.context["client_capabilities"] == ["filesystem"]
