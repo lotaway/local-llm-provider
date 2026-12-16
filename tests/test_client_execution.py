@@ -464,11 +464,11 @@ def test_pending_client_result_rejects_offline_client(monkeypatch):
 
 def test_expired_client_execution_pending_is_rejected(monkeypatch):
     import time
-    from interfaces.http.routes.agent_routes import ClientExecutionResultRequest
+    from interfaces.http.routes.agent_routes import ClientExecutionResultRequest, RunRequest
 
     _, manager = _client(monkeypatch, lambda session_id: _runtime(ClientWaitAgent()))
     created = asyncio.run(manager.start_run(
-        __import__("interfaces.http.routes.agent_routes", fromlist=["RunRequest"]).RunRequest(
+        RunRequest(
             query="create file",
             session_id="s1",
             start_agent="task_mcp",
