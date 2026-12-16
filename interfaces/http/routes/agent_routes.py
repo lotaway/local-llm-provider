@@ -462,13 +462,48 @@ class AgentRunManager(AgentRunAcceptanceMixin, AgentRunStoreMixin, AgentRunConve
             restored.context.pop(key, None)
         restored.context.update(preserved)
 
-    async def decide(self, run_id: str, req: DecisionRequest, client_id: str = "") -> Dict[str, Any]:
+    async def decide(
+        self,
+        run_id: str,
+        req: DecisionRequest,
+        client_id: str = "",
+        client_identity: Optional[Dict[str, Any]] = None,
+    ) -> Dict[str, Any]:
         record = self._get_owned_record(run_id, client_id)
         self._assert_session(record, req.session_id)
         async with self._lock_for(run_id):
             runtime = self._require_resumable_runtime(record)
+            self._refresh_runtime_client_context(runtime, client_id, client_identity)
             await self._apply_decision(runtime, req)
             return await self._save_updated_record(record)
+
+    def _refresh_runtime_client_context(
+        self,
+        runtime: AgentRuntime,
+        client_id: str,
+        client_identity: Optional[Dict[str, Any]],
+    ) -> list[str]:
+        if not client_id:
+            return list(runtime.state.context.get("client_capabilities") or [])
+        identity = client_identity or {}
+        if client_id == "admin" or str(identity.get("role") or "") == "admin":
+            authorized = self._authorized_client_capabilities(client_id, identity)
+            runtime.state.context.update({
+                "client_id": client_id,
+                "owner_id": client_id,
+                "client_role": "admin",
+                "authorized_capabilities": authorized,
+            })
+            return list(runtime.state.context.get("client_capabilities") or [])
+        current = self._effective_client_capabilities(client_id, identity, [])
+        runtime.state.context.update({
+            "client_id": client_id,
+            "owner_id": client_id,
+            "client_role": str(identity.get("role") or "client"),
+            "authorized_capabilities": self._authorized_client_capabilities(client_id, identity),
+            "client_capabilities": current,
+        })
+        return current
 
     def _get_owned_record(self, run_id: str, client_id: str) -> Dict[str, Any]:
         record = self.runs.get(run_id)
@@ -518,13 +553,12 @@ class AgentRunManager(AgentRunAcceptanceMixin, AgentRunStoreMixin, AgentRunConve
                 if pending_client_id and pending_client_id != client_id:
                     raise HTTPException(status_code=403, detail="Pending execution belongs to another client")
                 if client_id and client_id != "admin":
-                    current_capabilities = self._effective_client_capabilities(
-                        client_id, client_identity, []
+                    current_capabilities = self._refresh_runtime_client_context(
+                        runtime, client_id, client_identity
                     )
                     required = str(pending.get("required_capability") or "")
                     if required and required not in current_capabilities:
                         raise HTTPException(status_code=403, detail="Client capability was revoked")
-                    runtime.state.context["client_capabilities"] = current_capabilities
                     pending["client_capabilities"] = current_capabilities
             await self._apply_client_result(runtime, req)
             return await self._save_updated_record(record)
