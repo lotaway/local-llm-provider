@@ -73,6 +73,8 @@ class TaskDAGScheduler:
         global_semaphore: asyncio.Semaphore | None = None,
         resource_available: Callable[[AgentTask], bool | Awaitable[bool]] | None = None,
         pending_registry=None,
+        observability=None,
+        session_id="",
     ):
         if isinstance(max_concurrency, bool) or not isinstance(max_concurrency, int) or max_concurrency < 1:
             raise ValueError("max_concurrency must be a positive integer")
@@ -85,6 +87,8 @@ class TaskDAGScheduler:
         self._pending_registry = pending_registry
         self._run_tasks = {}
         self._state_persister = None
+        self._observability = observability
+        self._session_id = session_id
 
     async def execute(
         self,
@@ -97,12 +101,17 @@ class TaskDAGScheduler:
             raise ValueError("Run already has an active task scheduler")
         self._run_tasks[run_id] = current_run
         states = dag.task_map.copy()
+        for task in dag.tasks:
+            await self._emit("task_queued", task)
         semaphore = asyncio.Semaphore(self._max_concurrency)
         try:
             return await self._execute_loop(dag, states, handler, semaphore)
         except asyncio.CancelledError:
             self._cancel_states(states)
             await self._pending_registry.cancel_run(run_id)
+            for task in states.values():
+                if task.status == AgentTaskStatus.CANCELLED:
+                    await self._emit("task_cancelled", task, error_code="run_cancelled", side_effect_state=task.side_effect_state)
             await self._persist_cancelled(dag.run_id, states)
             raise
         finally:
@@ -113,6 +122,7 @@ class TaskDAGScheduler:
             self._skip_blocked(states)
             if self._has_waiting(states):
                 break
+            await self._emit_dependency_wait(states)
             ready = await self._ready_batch(states)
             if not ready:
                 break
@@ -123,6 +133,16 @@ class TaskDAGScheduler:
                 raise
             states.update(outcomes)
         return TaskDAGExecution(AgentTaskDAG(dag.run_id, tuple(states.values())))
+
+    async def _emit(self, event_type, task, **metadata):
+        if self._observability:
+            await self._observability.emit(event_type, task, self._session_id, **metadata)
+
+    async def _emit_dependency_wait(self, states):
+        for task in states.values():
+            if task.status == AgentTaskStatus.PENDING and task.dependencies:
+                if not all(states[item].status == AgentTaskStatus.SUCCEEDED for item in task.dependencies):
+                    await self._emit("dependency_wait", task, dependency_count=len(task.dependencies))
 
     async def _ready_batch(self, states):
         tasks = sorted(
@@ -137,6 +157,8 @@ class TaskDAGScheduler:
         for task in tasks:
             if await self._has_resources(task):
                 available.append(task)
+            else:
+                await self._emit("resource_wait", task)
             if len(available) == self._max_concurrency:
                 break
         return available
@@ -169,6 +191,20 @@ class TaskDAGScheduler:
     async def _execute_task(self, task, handler, semaphore):
         async with semaphore:
             current = task
+            await self._emit("task_started", current)
+            from application.runtime.task_observability import TASK_TRACE_CONTEXT
+            token = TASK_TRACE_CONTEXT.set({
+                "run_id": task.run_id,
+                "task_id": task.task_id,
+                "session_id": self._session_id,
+                "agent_name": task.agent_name,
+            })
+            try:
+                return await self._execute_attempts(current, handler)
+            finally:
+                TASK_TRACE_CONTEXT.reset(token)
+
+    async def _execute_attempts(self, current, handler):
             while True:
                 try:
                     outcome = await self._invoke_handler(current, handler)
@@ -177,18 +213,19 @@ class TaskDAGScheduler:
                     raise
                 except TimeoutError:
                     current = current.transition(
-                        AgentTaskStatus.FAILED,
-                        error="task_timeout",
-                        side_effect_state=self._uncertain_side_effect(task),
+                        AgentTaskStatus.FAILED, error="task_timeout",
+                        side_effect_state=self._uncertain_side_effect(current),
                     )
+                    await self._emit("task_failed", current, error_code=current.error)
                 except Exception as error:
                     current = current.transition(
-                        AgentTaskStatus.FAILED,
-                        error=self._failure_code(error),
-                        side_effect_state=self._uncertain_side_effect(task),
+                        AgentTaskStatus.FAILED, error=self._failure_code(error),
+                        side_effect_state=self._uncertain_side_effect(current),
                     )
+                    await self._emit("task_failed", current, error_code=current.error)
                 if current.status != AgentTaskStatus.FAILED or not self._can_retry(current):
                     return current
+                await self._emit("task_retry", current, error_code=current.error, attempt=current.retry_count)
                 await self._retry_delay(current)
                 current = current.transition(AgentTaskStatus.READY).transition(AgentTaskStatus.RUNNING)
 
@@ -210,6 +247,13 @@ class TaskDAGScheduler:
         if outcome.status in {AgentTaskStatus.WAITING_HUMAN, AgentTaskStatus.WAITING_CLIENT}:
             await self._register_pending(task, outcome)
             updated = replace(updated, pending_id=outcome.pending_id, execution_subject=outcome.execution_subject)
+            await self._emit("task_pending", updated, tool_name=task.input.get("tool_name"), effect=task.input.get("effect"))
+        elif outcome.status == AgentTaskStatus.SUCCEEDED:
+            await self._emit("task_completed", updated, model_id=task.model_id, tool_name=task.input.get("tool_name"), side_effect_state=updated.side_effect_state)
+        elif outcome.status == AgentTaskStatus.FAILED:
+            await self._emit("task_failed", updated, error_code=updated.error, side_effect_state=updated.side_effect_state)
+        elif outcome.status == AgentTaskStatus.CANCELLED:
+            await self._emit("task_cancelled", updated, side_effect_state=updated.side_effect_state)
         return updated
 
     async def _register_pending(self, task, outcome):
