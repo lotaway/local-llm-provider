@@ -134,3 +134,27 @@ def test_observability_sink_failure_does_not_fail_or_retry_task():
     assert result.dag.task_map["a"].status == AgentTaskStatus.SUCCEEDED
     assert calls == ["a"]
     assert observability.metrics("run-1")["completed"] == 1
+
+
+def test_observability_retains_only_the_configured_event_window():
+    observability = TaskObservability(max_events=2)
+
+    async def handler(item):
+        return success(item)
+
+    asyncio.run(TaskDAGScheduler(observability=observability).execute(
+        AgentTaskDAG("run-1", (task("a"), task("b"))),
+        handler,
+    ))
+
+    events = observability.events("run-1")
+
+    assert len(events) == 2
+    assert events[-1].event_type == "task_completed"
+
+
+def test_observability_rejects_invalid_event_window():
+    import pytest
+
+    with pytest.raises(ValueError, match="positive integer"):
+        TaskObservability(max_events=0)
