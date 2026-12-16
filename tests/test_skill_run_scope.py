@@ -355,3 +355,47 @@ def test_high_safety_read_skill_still_requires_human_approval():
     ))
 
     assert result.status == AgentStatus.NEEDS_HUMAN
+
+
+def test_registry_rejects_duplicate_stable_ids_and_clears_stale_factories():
+    source = SkillRegistry()
+    source.clear()
+    first = SkillManifest(
+        name="first",
+        stable_id="skill.shared",
+        description="first",
+        tools=[SkillTool("echo", "echo")],
+    )
+    source.register(first, instance_factory=Skill)
+
+    with pytest.raises(ValueError, match="stable_id"):
+        source.register(
+            SkillManifest(
+                name="second",
+                stable_id="skill.shared",
+                description="second",
+                tools=[SkillTool("echo", "echo")],
+            ),
+            instance_factory=Skill,
+        )
+
+    source.register(first)
+    scoped = source.create_run_scope(["skill.shared.echo"])
+
+    assert scoped.get_manifest("first") is None
+    assert scoped.load_errors()[0]["error_type"] == "skill_instance_unavailable"
+
+
+def test_registry_clear_closes_existing_instances():
+    closed = []
+
+    class ClosableSkill:
+        def close(self):
+            closed.append("closed")
+
+    source = SkillRegistry()
+    source.clear()
+    source.register(manifest(), instance=ClosableSkill())
+    source.clear()
+
+    assert closed == ["closed"]
