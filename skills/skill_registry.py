@@ -1,5 +1,6 @@
 import yaml
 import logging
+import copy
 import os
 import re
 import importlib.util
@@ -145,6 +146,7 @@ class SkillRegistry:
             raise RuntimeError("skill registry is closed")
         if not isinstance(manifest, SkillManifest):
             raise TypeError("manifest must be a SkillManifest")
+        manifest = copy.deepcopy(manifest)
         if instance_factory is not None and not callable(instance_factory):
             raise TypeError("instance_factory must be callable")
         for existing in self._skills.values():
