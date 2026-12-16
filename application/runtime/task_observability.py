@@ -5,6 +5,7 @@ import time
 import uuid
 from contextvars import ContextVar
 from dataclasses import dataclass
+from datetime import datetime
 from types import MappingProxyType
 from typing import Any, Callable, Mapping
 
@@ -159,17 +160,17 @@ class TaskObservability:
     def _duration(task):
         if task.started_at is None:
             return None
-        started = task.started_at.timestamp() if hasattr(task.started_at, "timestamp") else float(task.started_at)
+        started = task.started_at.timestamp() if isinstance(task.started_at, datetime) else float(task.started_at)
         finished = task.finished_at
-        end = finished.timestamp() if hasattr(finished, "timestamp") else float(finished) if finished is not None else time.time()
+        end = finished.timestamp() if isinstance(finished, datetime) else float(finished) if isinstance(finished, (int, float)) else time.time()
         return max(0.0, (end - started) * 1000)
 
     @staticmethod
     def _queue_wait(task):
         if task.started_at is None:
             return None
-        started = task.started_at.timestamp() if hasattr(task.started_at, "timestamp") else float(task.started_at)
-        created = task.created_at.timestamp() if hasattr(task.created_at, "timestamp") else float(task.created_at)
+        started = task.started_at.timestamp() if isinstance(task.started_at, datetime) else float(task.started_at)
+        created = task.created_at.timestamp() if isinstance(task.created_at, datetime) else float(task.created_at)
         return max(0.0, (started - created) * 1000)
 
     @staticmethod
