@@ -98,8 +98,10 @@ class AsyncTaskScheduler(TaskScheduler):
                 if task.task_id == task_id:
                     self._queue.pop(i)
                     heapq.heapify(self._queue)
-                    if task_id in self._results:
-                        del self._results[task_id]
+                    task.future.cancel()
+                    queue = self._results.pop(task_id, None)
+                    if queue is not None:
+                        queue.put_nowait(None)
                     self._stats["cancelled"] += 1
                     return True
 
@@ -124,7 +126,9 @@ class AsyncTaskScheduler(TaskScheduler):
                 active = tuple(self._active.values())
                 for item in queued:
                     item.future.cancel()
-                    self._results.pop(item.task_id, None)
+                    queue = self._results.pop(item.task_id, None)
+                    if queue is not None:
+                        queue.put_nowait(None)
                     self._stats["cancelled"] += 1
             for task in active:
                 task.cancel()
@@ -147,7 +151,7 @@ class AsyncTaskScheduler(TaskScheduler):
         while True:
             task = None
             async with self._lock:
-                if self._shutdown_event.is_set() and not self._queue:
+                if self._shutdown_event.is_set() and not self._queue and not self._active:
                     return
                 if len(self._active) < self._max_concurrent and self._queue:
                     task = heapq.heappop(self._queue)
