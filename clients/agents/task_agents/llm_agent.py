@@ -24,7 +24,8 @@ class LLMTaskAgent(BaseAgent):
         desc = task.get("description", "")
         query = context.get("original_query", "")
         
-        content = f"原始问题：{query}\n具体任务：{desc}"
+        task_data = self._format_untrusted_data("planned_task", task)
+        content = f"原始问题：{query}\n具体任务：{task_data}"
         untrusted_context = self._format_untrusted_context(context)
         if untrusted_context:
             content += f"\n\n{untrusted_context}"

@@ -48,10 +48,7 @@ class QAAgent(BaseAgent):
         ]
 
     def _format_session_files(self, files: List[Dict]) -> str:
-        lines = ["\n\n用户提供的文件上下文："]
-        for f in files:
-            lines.append(f"文件: {f['name']}\n内容:\n{f['content']}\n")
-        return "\n".join(lines)
+        return self._format_untrusted_data("session_files", files)
 
     def _process_llm_response(self, llm_res: Dict[str, str], context: Dict[str, Any]) -> AgentResult:
         parsed = self._parse_json_response(llm_res["response"])

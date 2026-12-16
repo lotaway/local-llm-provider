@@ -41,7 +41,8 @@ Output JSON format:
         if untrusted_context:
             content += f"\n\n{untrusted_context}"
         if isinstance(input_data, dict) and input_data.get("error") == "tool_not_found":
-            content += f"\nRetry Reason: {input_data.get('suggestion')}"
+            retry_data = self._format_untrusted_data("tool_error_suggestion", input_data.get("suggestion"))
+            content += f"\nRetry Reason: {retry_data}"
 
         return [
             self._system_message(self.SYSTEM_PROMPT),
