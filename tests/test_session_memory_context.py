@@ -135,7 +135,7 @@ def test_task_plan_and_recent_context_expand_retrieval_query():
         recent_context=[{"role": "user", "content": "previous retrieval requirements"}],
     )
 
-    query, _, limit = retriever.scope
+    query, _, limit, _ = retriever.scope
     assert "Task plan" in query
     assert "implement memory retrieval" in query
     assert "Recent context" in query
