@@ -1,5 +1,6 @@
 import json
 import os
+from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 from fastapi import HTTPException
@@ -86,3 +87,19 @@ def test_run_store_fsyncs_checkpoint_before_atomic_replace(monkeypatch, tmp_path
     if os.name != "nt":
         assert events[-1] == "fsync"
     assert json.loads((tmp_path / "agent_runs.json").read_text()) == {"runs": []}
+
+
+def test_run_store_serializes_concurrent_checkpoint_writes(tmp_path):
+    manager = AgentRunManager()
+    manager.store_path = str(tmp_path / "agent_runs.json")
+    manager.store_enabled = True
+
+    with ThreadPoolExecutor(max_workers=8) as executor:
+        results = list(executor.map(lambda _: manager._save_store(), range(32)))
+
+    assert all(results)
+    assert json.loads((tmp_path / "agent_runs.json").read_text()) == {
+        "session_latest": {},
+        "runs": [],
+    }
+    assert list(tmp_path.glob(".agent_runs.json.*.tmp")) == []
