@@ -301,6 +301,9 @@ class AgentRunManager(AgentRunAcceptanceMixin, AgentRunStoreMixin, AgentRunConve
             "client_registration", "system_prompt", "developer_prompt",
             "system_message", "messages", "history", "current_agent",
             "agent_config", "model_config", "max_iterations", "prompt_template",
+            "available_skills", "skill_load_errors", "available_figma_tools",
+            "planning_policy", "llm_budget_policy", "default_model_id",
+            "model_router", "model_catalog", "agent_registry", "tool_registry",
         }:
             context.pop(key, None)
         context["owner_id"] = client_id
