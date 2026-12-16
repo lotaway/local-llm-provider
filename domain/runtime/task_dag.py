@@ -52,6 +52,7 @@ class AgentTask:
     model_id: str | None = None
     pending_id: str | None = None
     execution_subject: str | None = None
+    side_effect_state: str = "none"
     created_at: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
     started_at: datetime | None = None
     finished_at: datetime | None = None
@@ -90,6 +91,8 @@ class AgentTask:
             raise ValueError("task status is invalid")
         if not isinstance(self.retry_policy, TaskRetryPolicy):
             raise ValueError("retry_policy is invalid")
+        if self.side_effect_state not in {"none", "not_started", "committed", "uncertain"}:
+            raise ValueError("side_effect_state is invalid")
         if self.model_id is not None and (not isinstance(self.model_id, str) or not self.model_id.strip()):
             raise ValueError("model_id must be non-empty when provided")
         if not self.input_schema:
@@ -106,7 +109,7 @@ class AgentTask:
         if self.finished_at and self.started_at is None and self.status != AgentTaskStatus.SKIPPED:
             raise ValueError("finished_at requires started_at for executed tasks")
 
-    def transition(self, status: AgentTaskStatus, error: str | None = None, result_ref: str | None = None):
+    def transition(self, status: AgentTaskStatus, error: str | None = None, result_ref: str | None = None, side_effect_state: str | None = None):
         self._validate_transition(status, error, result_ref)
         now = datetime.now(timezone.utc)
         retry_count = self.retry_count + 1 if status == AgentTaskStatus.FAILED else self.retry_count
@@ -115,6 +118,7 @@ class AgentTask:
             status=status,
             error=error if status == AgentTaskStatus.FAILED else None,
             result_ref=result_ref if status == AgentTaskStatus.SUCCEEDED else self.result_ref,
+            side_effect_state=side_effect_state or self.side_effect_state,
             pending_id=self.pending_id if status in {AgentTaskStatus.WAITING_HUMAN, AgentTaskStatus.WAITING_CLIENT} else None,
             execution_subject=self.execution_subject if status in {AgentTaskStatus.WAITING_HUMAN, AgentTaskStatus.WAITING_CLIENT} else None,
             retry_count=retry_count,
