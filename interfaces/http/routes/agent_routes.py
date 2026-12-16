@@ -441,6 +441,41 @@ class AgentRunManager(AgentRunAcceptanceMixin, AgentRunStoreMixin, AgentRunConve
             self._assert_owner(record, client_id, client_identity)
         return self.get_run(run_id, client_id=client_id, client_identity=client_identity)
 
+    async def delete_session_runs(self, session_id: str, owner_id: str) -> list[str]:
+        if not session_id or not owner_id:
+            raise ValueError("session_id and owner_id are required")
+        run_ids = [
+            run_id
+            for run_id, record in self.runs.items()
+            if record.get("session_id") == session_id and record.get("client_id") == owner_id
+        ]
+        storage = getattr(self, "_shared_context_storage", None)
+        for run_id in run_ids:
+            task = self.tasks.get(run_id)
+            if task is not None and not task.done():
+                task.cancel()
+                try:
+                    await asyncio.wait_for(task, timeout=5)
+                except asyncio.CancelledError:
+                    pass
+                except asyncio.TimeoutError as error:
+                    raise RuntimeError("Run task did not stop before Session deletion") from error
+            record = self.runs.get(run_id)
+            if record is not None:
+                await self._acleanup_runtime_mcp(record)
+            if storage is not None:
+                deleted = await asyncio.to_thread(storage.delete, run_id)
+                if deleted is False:
+                    raise RuntimeError("Run ContextStorage deletion failed")
+            self.tasks.pop(run_id, None)
+            self.runs.pop(run_id, None)
+            self.locks.pop(run_id, None)
+        if self.session_latest.get(session_id) in run_ids or session_id in self.session_latest:
+            self.session_latest.pop(session_id, None)
+        if self.store_enabled and not self._save_store():
+            raise RuntimeError("Run Store deletion failed")
+        return run_ids
+
     def _rehydrate_runtime(self, record: Dict[str, Any]) -> Optional[AgentRuntime]:
         runtime = record.get("runtime")
         if runtime is not None:
