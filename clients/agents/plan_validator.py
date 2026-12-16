@@ -25,12 +25,16 @@ class AgentPlanValidator:
 
     def validate(self, plan_data: Mapping[str, Any], context: Mapping[str, Any], run_id: str) -> AgentTaskDAG:
         try:
-            tasks = self._validate_plan_shape(plan_data)
-            normalized = self._normalize_tasks(tasks, context, run_id)
+            policy = self._normalize_policy({
+                **self.policy,
+                **(context.get("planning_policy") or {}),
+            })
+            tasks = self._validate_plan_shape(plan_data, policy)
+            normalized = self._normalize_tasks(tasks, context, run_id, policy)
             dag = AgentTaskDAG(run_id, tuple(normalized))
-            allowed = set(self.policy.get("allowed_agent_types") or AGENT_NAMES)
+            allowed = set(policy.get("allowed_agent_types") or AGENT_NAMES)
             dag.validate({AGENT_NAMES[item] for item in allowed if item in AGENT_NAMES}, self._validate_task_input)
-            self._validate_budgets(dag)
+            self._validate_budgets(dag, policy)
             return dag
         except PlanValidationError:
             raise
@@ -48,30 +52,30 @@ class AgentPlanValidator:
             "allowed_agent_types": tuple(policy.get("allowed_agent_types") or AGENT_NAMES),
         }
 
-    def _validate_plan_shape(self, plan_data):
+    def _validate_plan_shape(self, plan_data, policy):
         if not isinstance(plan_data, Mapping) or plan_data.get("completed") is not False:
             raise PlanValidationError("plan must be an object with completed=false")
         tasks = plan_data.get("plan")
         if not isinstance(tasks, list) or not tasks:
             raise PlanValidationError("plan must contain at least one task")
-        if len(tasks) > self.policy["max_tasks"]:
+        if len(tasks) > policy["max_tasks"]:
             raise PlanValidationError("plan exceeds the task count limit")
         return tasks
 
-    def _normalize_tasks(self, tasks, context, run_id):
+    def _normalize_tasks(self, tasks, context, run_id, policy):
         capabilities = self._capability_map(context)
         normalized = []
         for item in tasks:
-            normalized.append(self._normalize_task(item, capabilities, context, run_id))
+            normalized.append(self._normalize_task(item, capabilities, context, run_id, policy))
         return normalized
 
-    def _normalize_task(self, item, capabilities, context, run_id):
+    def _normalize_task(self, item, capabilities, context, run_id, policy):
         if not isinstance(item, Mapping):
             raise PlanValidationError("each task must be an object")
         self._validate_task_fields(item)
         agent_type = str(item.get("agent_type") or "").lower()
         agent_name = AGENT_NAMES.get(agent_type)
-        if not agent_name or agent_type not in self.policy["allowed_agent_types"]:
+        if not agent_name or agent_type not in policy["allowed_agent_types"]:
             raise PlanValidationError("task agent_type is not allowed")
         task_input = self._task_input(item, agent_type, capabilities, context)
         model_id = self._resolve_model_id(item.get("model_id"), context)
@@ -128,7 +132,7 @@ class AgentPlanValidator:
             raise PlanValidationError("client capability is not authorized")
         if agent_type in {"mcp", "rest", "skill"} and task["execution_location"] != "client":
             self._validate_tool_capability(task, agent_type, capabilities)
-        elif task.get("tool_name"):
+        elif task.get("tool_name") and task["execution_location"] != "client":
             raise PlanValidationError("tool_name is only allowed for registered tool tasks")
         return task
 
@@ -230,23 +234,23 @@ class AgentPlanValidator:
         if "enum" in schema and not isinstance(schema["enum"], list):
             raise PlanValidationError("JSON Schema enum must be an array")
 
-    def _validate_budgets(self, dag):
+    def _validate_budgets(self, dag, policy):
         tasks = dag.tasks
-        if sum(len(task.dependencies) for task in tasks) > self.policy["max_dependencies"]:
+        if sum(len(task.dependencies) for task in tasks) > policy["max_dependencies"]:
             raise PlanValidationError("plan exceeds the dependency limit")
-        if sum(task.timeout_seconds for task in tasks) > self.policy["max_total_timeout_seconds"]:
+        if sum(task.timeout_seconds for task in tasks) > policy["max_total_timeout_seconds"]:
             raise PlanValidationError("plan exceeds the total timeout budget")
-        if any(task.timeout_seconds > self.policy["max_task_timeout_seconds"] for task in tasks):
+        if any(task.timeout_seconds > policy["max_task_timeout_seconds"] for task in tasks):
             raise PlanValidationError("task timeout exceeds the per-task limit")
-        if sum(task.retry_policy.max_attempts for task in tasks) > self.policy["max_total_attempts"]:
+        if sum(task.retry_policy.max_attempts for task in tasks) > policy["max_total_attempts"]:
             raise PlanValidationError("plan exceeds the retry attempt budget")
-        self._validate_dependency_depth(dag)
+        self._validate_dependency_depth(dag, policy["max_dependency_depth"])
 
-    def _validate_dependency_depth(self, dag):
+    def _validate_dependency_depth(self, dag, max_depth):
         depths = {}
         for task in self._topological_tasks(dag):
             depths[task.task_id] = 1 + max((depths[item] for item in task.dependencies), default=0)
-        if max(depths.values(), default=0) > self.policy["max_dependency_depth"]:
+        if max(depths.values(), default=0) > max_depth:
             raise PlanValidationError("plan exceeds the dependency depth limit")
 
     @staticmethod
