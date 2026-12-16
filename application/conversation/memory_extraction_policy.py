@@ -93,6 +93,7 @@ class ConversationMemoryExtractionPolicy:
             idempotency_key=digest,
             expires_at=now + ttl if ttl else None,
             feedback_signal=signal,
+            permanent=ttl is None,
             created_at=now,
         )
 
