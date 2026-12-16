@@ -3,7 +3,8 @@ import os
 import time
 from typing import Any, Dict, Optional
 
-from clients.agents.agent_base import AgentResult, AgentStatus, BaseAgent
+from clients.agents.agent_base import AgentResult, AgentStatus
+from domain.sensitive_data import redact_persisted_text, BaseAgent
 from clients.agents.operation_fingerprint import arguments_fingerprint
 from clients.agents.tool_registry import CallableToolRegistry
 from schemas.evolution_trace import ToolCallTrace
@@ -94,7 +95,7 @@ class CallableToolAgent(BaseAgent):
         try:
             self._apply_tool_arguments(task, context, desc)
         except (TypeError, ValueError) as error:
-            return AgentResult(AgentStatus.FAILURE, None, f"Invalid tool arguments: {error}")
+            return AgentResult(AgentStatus.FAILURE, None, redact_persisted_text(f"Invalid tool arguments: {error}"))
         input_schema = self.tools[name].get("input_schema")
         if input_schema:
             try:
@@ -260,7 +261,7 @@ class CallableToolAgent(BaseAgent):
             context.setdefault("skills_used", []).append(f"{transport}:{name}")
             return AgentResult(AgentStatus.SUCCESS, observation, f"Tool {name} executed", next_agent="verification", tool_calls=[trace])
         except Exception as error:
-            return AgentResult(AgentStatus.FAILURE, None, f"Execution error: {error}")
+            return AgentResult(AgentStatus.FAILURE, None, redact_persisted_text(f"Execution error: {error}"))
 
     async def _call_tool_with_lock(self, tool, name, desc, context):
         if not self.resource_lock_manager or tool.get("effect") == "read":
