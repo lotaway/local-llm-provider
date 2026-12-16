@@ -1,5 +1,6 @@
 import time
 import uuid
+from dataclasses import replace
 from typing import Any, Dict
 
 from clients.agents.callable_tool_agent import CallableToolAgent
@@ -134,8 +135,10 @@ class SkillTaskAgent(CallableToolAgent):
         if result.status == AgentStatus.SUCCESS:
             untrusted = self._format_untrusted_data(f"skill:{name}", result.data)
             result.data = untrusted
-            for trace in result.tool_calls:
-                trace.raw_observation = untrusted
+            result.tool_calls = [
+                replace(trace, raw_observation=untrusted)
+                for trace in result.tool_calls
+            ]
         if (
             result.status == AgentStatus.FAILURE
             and tool.get("effect") == "non_idempotent_write"
