@@ -137,9 +137,11 @@ def test_run_snapshot_omits_nested_credentials():
                     "refresh_token": "refresh-secret",
                     "api_key": "api-secret",
                     "password": "password-secret",
+                    "secret_key": "secret-key-value",
                     "safe_value": "visible",
                 },
             },
+            "raw_text": "Authorization: Bearer inline-secret and api_key=second-secret",
             "history": [{"content": "ordinary result"}],
         },
     }
@@ -152,4 +154,6 @@ def test_run_snapshot_omits_nested_credentials():
     assert "api-secret" not in serialized
     assert "password-secret" not in serialized
     assert "secret-key-value" not in serialized
+    assert "inline-secret" not in serialized
+    assert "second-secret" not in serialized
     assert sanitized["context"]["tool_result"]["nested"]["safe_value"] == "visible"
