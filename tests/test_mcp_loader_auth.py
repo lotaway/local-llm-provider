@@ -1,5 +1,6 @@
 import asyncio
 import pytest
+from cryptography.fernet import Fernet
 
 from infrastructure.external_auth.credentials import CredentialStore
 from infrastructure.mcp_transport.http_transport import HttpMCPTransport
@@ -22,6 +23,11 @@ from utils.mcp_loader import (
 from utils.mcp_policy import parse_tool_policies
 from clients.agents.agent_runtime import AgentRuntime
 from clients.agents.runtime_factory import RuntimeFactory
+
+
+@pytest.fixture(autouse=True)
+def credential_encryption_key(monkeypatch):
+    monkeypatch.setenv("LLP_AUTH_ENCRYPTION_KEY", Fernet.generate_key().decode("ascii"))
 
 
 def test_auth_placeholder_is_resolved_from_store(tmp_path):
