@@ -1,0 +1,90 @@
+import json
+
+import pytest
+
+from interfaces.http.routes.agent_run_store import (
+    AGENT_RUN_STORE_SCHEMA_VERSION,
+    AGENT_RUN_STORE_SERIALIZATION_VERSION,
+    AGENT_RUNTIME_STATE_SCHEMA_VERSION,
+    AgentRunStoreMixin,
+)
+
+
+class Store(AgentRunStoreMixin):
+    def __init__(self, path):
+        self.store_enabled = True
+        self.store_path = str(path)
+        self.runs = {}
+        self.session_latest = {}
+
+
+def test_run_store_snapshot_contains_schema_and_serialization_versions(tmp_path):
+    store = Store(tmp_path / "runs.json")
+    store.runs["run-1"] = {
+        "run_id": "run-1",
+        "session_id": "session-1",
+        "client_id": "client-1",
+        "runtime": None,
+        "runtime_state": {"status": "waiting_client", "context": {}},
+        "stored_response": {
+            "run_id": "run-1",
+            "session_id": "session-1",
+            "status": "waiting_client",
+        },
+    }
+
+    payload = store._build_store_payload()
+    snapshot = payload["runs"][0]
+
+    assert payload["schema_version"] == AGENT_RUN_STORE_SCHEMA_VERSION
+    assert payload["serialization_version"] == AGENT_RUN_STORE_SERIALIZATION_VERSION
+    assert snapshot["schema_version"] == AGENT_RUN_STORE_SCHEMA_VERSION
+    assert snapshot["runtime_state_schema_version"] == AGENT_RUNTIME_STATE_SCHEMA_VERSION
+
+
+def test_legacy_run_store_payload_migrates_to_current_schema():
+    legacy = {
+        "session_latest": {"session-1": "run-1"},
+        "runs": [{
+            "run_id": "run-1",
+            "session_id": "session-1",
+            "response": {"status": "waiting_client"},
+            "runtime_state": {"status": "waiting_client", "context": {}},
+        }],
+    }
+
+    migrated = AgentRunStoreMixin._migrate_store_payload(legacy)
+
+    assert migrated["schema_version"] == AGENT_RUN_STORE_SCHEMA_VERSION
+    assert migrated["serialization_version"] == AGENT_RUN_STORE_SERIALIZATION_VERSION
+    assert migrated["runs"][0]["schema_version"] == AGENT_RUN_STORE_SCHEMA_VERSION
+    assert migrated["runs"][0]["runtime_state_schema_version"] == AGENT_RUNTIME_STATE_SCHEMA_VERSION
+
+
+def test_run_store_loads_legacy_waiting_run_without_losing_pending_state(tmp_path):
+    store = Store(tmp_path / "runs.json")
+    legacy = {
+        "session_latest": {"session-1": "run-1"},
+        "runs": [{
+            "run_id": "run-1",
+            "session_id": "session-1",
+            "client_id": "client-1",
+            "response": {"status": "waiting_client"},
+            "runtime_state": {
+                "status": "waiting_client",
+                "context": {"pending_client_execution": {"execution_id": "exec-1"}},
+            },
+        }],
+    }
+    store._write_store_payload(legacy)
+
+    store._load_store()
+
+    restored = store.runs["run-1"]
+    assert restored["stored_response"]["status"] == "waiting_client"
+    assert restored["runtime_state"]["context"]["pending_client_execution"]["execution_id"] == "exec-1"
+
+
+def test_run_store_rejects_unknown_future_schema():
+    with pytest.raises(ValueError, match="Unsupported Run Store schema version"):
+        AgentRunStoreMixin._migrate_store_payload({"schema_version": 999, "runs": []})
