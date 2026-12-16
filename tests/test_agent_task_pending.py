@@ -8,6 +8,7 @@ from application.runtime.task_pending import (
     TaskPendingAuthorizationError,
     TaskPendingConflictError,
     TaskPendingExpiredError,
+    TaskPendingError,
     TaskPendingRegistry,
 )
 from domain.runtime.task_dag import AgentTask, AgentTaskDAG, AgentTaskStatus
@@ -286,3 +287,35 @@ def test_resumed_task_can_register_a_follow_up_pending_decision():
         assert current.status == "pending"
 
     asyncio.run(inspect())
+
+
+def test_registry_deep_freezes_pending_payload_and_rejects_non_json_values():
+    async def run():
+        registry = TaskPendingRegistry()
+        payload = {"operation": {"resource_ids": ["file-1"]}}
+        pending = await registry.register(
+            "run-1",
+            "task-a",
+            "task_mcp",
+            "pending-a",
+            "client-1",
+            "operation_approval",
+            payload,
+        )
+        payload["operation"]["resource_ids"].append("file-2")
+
+        assert pending.payload["operation"]["resource_ids"] == ("file-1",)
+        with pytest.raises(TypeError):
+            pending.payload["operation"]["resource"] = "file-3"
+        with pytest.raises(TaskPendingError, match="finite JSON values"):
+            await registry.register(
+                "run-1",
+                "task-b",
+                "task_mcp",
+                "pending-b",
+                "client-1",
+                "operation_approval",
+                {"invalid": object()},
+            )
+
+    asyncio.run(run())
