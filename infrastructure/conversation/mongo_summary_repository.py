@@ -29,6 +29,14 @@ class MongoSessionSummaryRepository:
         self._states.create_index([("session_id", 1), ("owner_id", 1)], unique=True)
         self._counters.create_index([("session_id", 1), ("owner_id", 1)], unique=True)
 
+    def delete_for_session(self, session_id: str, owner_id: str) -> int:
+        if not session_id or not owner_id:
+            raise ValueError("session_id and owner_id are required")
+        deleted = self._summaries.delete_many({"session_id": session_id, "owner_id": owner_id})
+        self._states.delete_one({"session_id": session_id, "owner_id": owner_id})
+        self._counters.delete_one({"session_id": session_id, "owner_id": owner_id})
+        return int(deleted.deleted_count)
+
     def next_version(self, session_id: str, owner_id: str) -> int:
         record = self._counters.find_one_and_update(
             {"session_id": session_id, "owner_id": owner_id},
