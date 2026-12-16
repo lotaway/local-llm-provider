@@ -133,7 +133,7 @@ class MongoConversationMemoryRepository(ConversationMemoryRepository):
 
 class MongoMemoryExtractionJobRepository(MemoryExtractionJobRepository):
     MAX_ATTEMPTS = 5
-    LEASE_SECONDS = 60
+    LEASE_SECONDS = 300
 
     def __init__(self, database: Any):
         self._jobs: Collection = database["conversation_memory_extraction_jobs"]

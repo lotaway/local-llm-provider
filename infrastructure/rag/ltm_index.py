@@ -312,7 +312,7 @@ class MilvusEsLtmIndex(ILtmIndexRepository):
             if not self._index_mapping_checked:
                 update_mapping = getattr(self._es.indices, "put_mapping", None)
                 if callable(update_mapping):
-                    update_mapping(index=self._index_name, body=self._mappings())
+                    update_mapping(index=self._index_name, properties=self._mappings()["properties"])
                 self._index_mapping_checked = True
             return
         self._es.indices.create(index=self._index_name, mappings=self._mappings())
