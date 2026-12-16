@@ -2,7 +2,6 @@ import asyncio
 import time
 
 import pytest
-import time
 import uuid
 
 from clients.agents.agent_base import AgentResult, AgentStatus
