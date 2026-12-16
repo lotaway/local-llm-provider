@@ -226,12 +226,21 @@ class AgentRunStoreMixin:
         return data
 
     def _restore_run_records(self, records: list[Dict[str, Any]]) -> None:
+        if not isinstance(records, list):
+            logger.error("Run Store records must be a list")
+            return
         for item in records:
-            record = self._restore_run_record(item)
+            try:
+                record = self._restore_run_record(item)
+            except Exception:
+                logger.exception("Failed to restore an individual Run record")
+                continue
             if record is not None:
                 self.runs[record["run_id"]] = record
 
     def _restore_run_record(self, item: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+        if not isinstance(item, dict):
+            return None
         run_id = str(item.get("run_id") or "")
         session_id = str(item.get("session_id") or "")
         try:
@@ -245,7 +254,6 @@ class AgentRunStoreMixin:
             not run_id
             or not session_id
             or schema_version != AGENT_RUN_STORE_SCHEMA_VERSION
-            or runtime_state_version != AGENT_RUNTIME_STATE_SCHEMA_VERSION
         ):
             return None
         runtime_state = item.get("runtime_state")
@@ -321,7 +329,11 @@ class AgentRunStoreMixin:
             failure = "" if isinstance(pending, dict) else "Pending client execution is missing"
         elif status in {"completed", "failed", "max_iterations"}:
             pending = None
-            failure = ""
+            failure = (
+                "Terminal Run snapshot contains pending operations"
+                if human or client
+                else ""
+            )
         else:
             pending = None
             failure = "Run recovery status is unsupported"
@@ -351,6 +363,8 @@ class AgentRunStoreMixin:
 
     @staticmethod
     def _normalize_stored_response(response: Dict[str, Any]) -> Dict[str, Any]:
+        if not isinstance(response, dict):
+            return {}
         status = str(response.get("status") or "failed")
         if status == "running":
             return AgentRunStoreMixin._mark_interrupted(response)
