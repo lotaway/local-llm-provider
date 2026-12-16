@@ -286,7 +286,7 @@
   - 查询过滤必须在 Repository / 数据访问层落实，不能依赖 API 返回前的过滤。
   - 对跨用户、跨客户端、跨租户访问建立负向测试。
   - 对管理员调试能力单独授权并审计，不默认扩大普通 Client 权限。
-- [ ] **AGSEC-002** 建立数据保留与删除策略
+- [x] **AGSEC-002** 建立数据保留与删除策略 (`tests/test_session_lifecycle_api.py`, `tests/test_session_deletion_repository.py`, `tests/test_session_deletion_service.py`, `tests/test_session_data_deletion_repositories.py`, `tests/test_ltm_index.py`, `tests/test_ltm_memory_indexer.py`, `tests/test_agent_runtime_cleanup.py`, `docs/agent-session-domain.md`)
   - 明确 Conversation、Run Snapshot、Summary、Long-term Memory、审计日志的保留期限。
   - 支持 Session 归档和删除；删除流程覆盖原始消息、摘要、向量/全文/图谱索引和关联缓存。
   - 对异步索引删除失败提供重试和可观测状态，避免数据已删除但检索仍可见。
