@@ -15,6 +15,8 @@ LEGACY_SAFE_LEVEL = "SAFE"
 
 
 def normalize_safety_level(value: Any) -> str:
+    if isinstance(value, SafetyLevel):
+        return value.name
     name = str(value or "").strip().upper()
     if name in SAFETY_LEVEL_NAMES:
         return name
