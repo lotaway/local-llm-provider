@@ -75,15 +75,21 @@ class TaskDAGExecution:
 class TaskDAGScheduler:
     def __init__(
         self,
-        max_concurrency: int = 4,
+        max_concurrency: int | None = None,
         global_semaphore: asyncio.Semaphore | None = None,
         resource_available: Callable[[AgentTask], bool | Awaitable[bool]] | None = None,
         pending_registry=None,
         observability=None,
         session_id="",
     ):
-        if isinstance(max_concurrency, bool) or not isinstance(max_concurrency, int) or max_concurrency < 1:
-            raise ValueError("max_concurrency must be a positive integer")
+        if max_concurrency is None:
+            try:
+                max_concurrency = int(os.getenv("MAX_AGENT_TASK_CONCURRENCY_PER_RUN", "4"))
+            except (TypeError, ValueError):
+                max_concurrency = 4
+            max_concurrency = min(max(max_concurrency, 1), 64)
+        if isinstance(max_concurrency, bool) or not isinstance(max_concurrency, int) or not 1 <= max_concurrency <= 64:
+            raise ValueError("max_concurrency must be between 1 and 64")
         self._max_concurrency = max_concurrency
         self._global_semaphore = global_semaphore
         self._resource_available = resource_available
