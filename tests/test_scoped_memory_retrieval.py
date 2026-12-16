@@ -129,3 +129,22 @@ def test_es_hit_preserves_scope_metadata_from_legacy_nested_metadata():
 
     assert document.metadata["owner_id"] == "owner-1"
     assert document.metadata["visibility"] == "private"
+
+
+def test_graph_ltm_default_lookup_is_legacy_only_and_private_requires_owner():
+    from repositories.neo4j_repository import Neo4jRepository
+
+    assert Neo4jRepository._ltm_scope_filter(None, None, None) == "l.owner_id IS NULL AND l.visibility IS NULL"
+    assert Neo4jRepository._ltm_scope_filter(None, "", "private") == "1 = 0"
+    private_filter = Neo4jRepository._ltm_scope_filter("owner-1", "", "private")
+    assert "l.owner_id = $owner_id" in private_filter
+    assert "l.visibility = $visibility" in private_filter
+
+
+def test_ltm_topic_version_isolated_by_owner_scope():
+    from schemas.graph import LTMNode
+
+    first = LTMNode(topic="topic", conclusion="fact", owner_id="owner-1", visibility="private")
+    second = LTMNode(topic="topic", conclusion="fact", owner_id="owner-2", visibility="private")
+
+    assert first.topic_version != second.topic_version
