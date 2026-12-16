@@ -131,6 +131,20 @@ class MongoConversationMemoryRepository(ConversationMemoryRepository):
         )
         return result.modified_count == 1
 
+    def list_active(self, owner_id: str, limit: int = 100) -> list[dict[str, Any]]:
+        now = datetime.now(timezone.utc)
+        cursor = self._memories.find({
+            "owner_id": owner_id,
+            "visibility": "private",
+            "status": "active",
+            "$or": [
+                {"expires_at": None},
+                {"expires_at": {"$exists": False}},
+                {"expires_at": {"$gt": now}},
+            ],
+        }).sort("updated_at", -1).limit(max(1, min(limit, 100)))
+        return list(cursor)
+
     def active_memory_ids(self, owner_id: str, memory_ids: list[str]) -> set[str]:
         if not memory_ids:
             return set()

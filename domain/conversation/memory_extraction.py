@@ -45,3 +45,8 @@ class ConversationMemoryIndexer(ABC):
     @abstractmethod
     def get_by_id(self, memory_id: str, owner_id: str) -> dict[str, Any] | None:
         ...
+
+
+    @abstractmethod
+    def list_active(self, owner_id: str, limit: int = 100) -> list[dict[str, Any]]:
+        ...
