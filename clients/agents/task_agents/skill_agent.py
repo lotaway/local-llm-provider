@@ -60,6 +60,8 @@ class SkillTaskAgent(CallableToolAgent):
         task = input_data if isinstance(input_data, dict) else {}
         skill_name = task.get("skill_name", "")
         tool_name = task.get("tool_name", "")
+        if not skill_name and tool_name.startswith("skill."):
+            _, skill_name, tool_name = tool_name.split(".", 2)
         if not self.skill_registry or not self.skill_registry.get_manifest(skill_name):
             return self._failure("skill_not_registered")
         registered_name = f"skill.{skill_name}.{tool_name}"
