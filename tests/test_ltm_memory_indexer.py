@@ -6,6 +6,11 @@ class FakeNeo4j:
         self.nodes = []
         self.relations = []
         self.deleted_scopes = []
+        self.deleted_memory_ids = []
+
+    def delete_ltm_memory_ids(self, owner_id, memory_ids):
+        self.deleted_memory_ids.append((owner_id, memory_ids))
+        return len(memory_ids)
 
     def delete_ltm_scope(self, owner_id, session_id):
         self.deleted_scopes.append((owner_id, session_id))
@@ -23,6 +28,11 @@ class FakeLtmIndex:
         self.vectors = []
         self.keywords = []
         self.deleted_scopes = []
+        self.deleted_memory_ids = []
+
+    def delete_memory_ids(self, owner_id, memory_ids):
+        self.deleted_memory_ids.append((owner_id, memory_ids))
+        return {"milvus": len(memory_ids), "elasticsearch": len(memory_ids)}
 
     def delete_scope(self, owner_id, session_id):
         self.deleted_scopes.append((owner_id, session_id))
@@ -91,3 +101,15 @@ def test_ltm_indexer_deletes_all_private_index_scopes():
     assert result == {"milvus": 1, "elasticsearch": 1, "neo4j": 2}
     assert index.deleted_scopes == [("owner-1", "session-1")]
     assert neo4j.deleted_scopes == [("owner-1", "session-1")]
+
+
+def test_ltm_indexer_deletes_memory_ids_across_all_indexes():
+    neo4j = FakeNeo4j()
+    index = FakeLtmIndex()
+    indexer = LtmMemoryIndexer(index, neo4j)
+
+    result = indexer.delete_memory_ids("owner-1", ["memory-1", "memory-2"])
+
+    assert result == {"milvus": 2, "elasticsearch": 2, "neo4j": 2}
+    assert index.deleted_memory_ids == [("owner-1", ["memory-1", "memory-2"])]
+    assert neo4j.deleted_memory_ids == [("owner-1", ["memory-1", "memory-2"])]
