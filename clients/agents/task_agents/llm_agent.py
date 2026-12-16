@@ -25,8 +25,11 @@ class LLMTaskAgent(BaseAgent):
         query = context.get("original_query", "")
         
         content = f"原始问题：{query}\n具体任务：{desc}"
+        untrusted_context = self._format_untrusted_context(context)
+        if untrusted_context:
+            content += f"\n\n{untrusted_context}"
         return [
-            {"role": "system", "content": self.SYSTEM_PROMPT},
+            self._system_message(self.SYSTEM_PROMPT),
             {"role": "user", "content": content}
         ]
 

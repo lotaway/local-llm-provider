@@ -35,13 +35,16 @@ Output JSON format:
 
     def _prepare_messages(self, input_data: Any, context: Dict[str, Any]) -> List[Dict]:
         info = self._get_env_info(context)
-        content = f"Query: {context.get('original_query')}\n{info}"
-        
+        capability_data = self._format_untrusted_data("available_capabilities", info)
+        content = f"Query: {context.get('original_query')}\n{capability_data}"
+        untrusted_context = self._format_untrusted_context(context)
+        if untrusted_context:
+            content += f"\n\n{untrusted_context}"
         if isinstance(input_data, dict) and input_data.get("error") == "tool_not_found":
             content += f"\nRetry Reason: {input_data.get('suggestion')}"
 
         return [
-            {"role": "system", "content": self.SYSTEM_PROMPT},
+            self._system_message(self.SYSTEM_PROMPT),
             {"role": "user", "content": content}
         ]
 

@@ -38,11 +38,12 @@ class QAAgent(BaseAgent):
 
     def _build_messages(self, query: str, context: Dict[str, Any]) -> List[Dict]:
         content = f"用户问题：{query}"
-        if "session_files" in context:
-            content += self._format_session_files(context["session_files"])
-            
+        untrusted_context = self._format_untrusted_context(context)
+        if untrusted_context:
+            content += f"\n\n{untrusted_context}"
+
         return [
-            {"role": "system", "content": self.SYSTEM_PROMPT},
+            self._system_message(self.SYSTEM_PROMPT),
             {"role": "user", "content": content}
         ]
 

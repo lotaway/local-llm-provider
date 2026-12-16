@@ -44,11 +44,14 @@ class RiskAgent(BaseAgent):
             return self._handle_risk_error(e, input_data, context)
 
     def _build_risk_messages(self, data: Any, context: Dict[str, Any]) -> List[Dict]:
-        task = context.get("current_task", {})
-        content = f"类型：{task.get('agent_type')}\n描述：{task.get('description')}\n结果：{data}"
-        
+        task = self._format_untrusted_data("current_task", context.get("current_task", {}))
+        result = self._format_untrusted_data("task_result", data)
+        content = f"任务：{task}\n结果：{result}"
+        untrusted_context = self._format_untrusted_context(context)
+        if untrusted_context:
+            content += f"\n\n{untrusted_context}"
         return [
-            {"role": "system", "content": self.SYSTEM_PROMPT},
+            self._system_message(self.SYSTEM_PROMPT),
             {"role": "user", "content": content}
         ]
 
