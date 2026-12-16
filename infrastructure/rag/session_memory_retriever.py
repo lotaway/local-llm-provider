@@ -1,6 +1,9 @@
+import logging
 from typing import Any
 
 from domain.conversation.memory import MemoryRetrievalScope, SessionMemoryRetriever
+
+logger = logging.getLogger(__name__)
 
 
 class LtmIndexSessionMemoryRetriever(SessionMemoryRetriever):
@@ -33,7 +36,8 @@ class LtmIndexSessionMemoryRetriever(SessionMemoryRetriever):
                 session_id=scope.session_id,
                 visibility=scope.visibility,
             )
-        except Exception:
+        except Exception as error:
+            logger.warning("Scoped graph memory retrieval failed", extra={"error_type": type(error).__name__})
             return records
         return self._merge(records, graph_records)
 
