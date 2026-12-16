@@ -181,22 +181,31 @@ class SkillRegistry:
             if manifest.schema_version != 1:
                 scope._load_errors.append({"skill": manifest.name, "error_type": "schema_version_unsupported"})
                 continue
-            if not self._authorized(manifest, allowed):
+            authorized_tools = self._authorized_tools(manifest, allowed)
+            if not authorized_tools:
                 continue
-            self._register_run_skill(scope, manifest)
+            scoped_manifest = copy.deepcopy(manifest)
+            scoped_manifest.tools = authorized_tools
+            self._register_run_skill(scope, scoped_manifest)
         return scope
 
     @staticmethod
-    def _authorized(manifest, allowed):
+    def _authorized_tools(manifest, allowed):
         if allowed is None or "*" in allowed:
-            return True
+            return list(manifest.tools)
+        authorized = []
         for tool in manifest.tools:
             required = set(manifest.required_permissions) | set(tool.required_permissions)
-            if required and required.issubset(allowed):
-                return True
-            if not required and (manifest.stable_id in allowed or f"{manifest.stable_id}.{tool.name}" in allowed):
-                return True
-        return False
+            if required:
+                if required.issubset(allowed):
+                    authorized.append(tool)
+            elif manifest.stable_id in allowed or f"{manifest.stable_id}.{tool.name}" in allowed:
+                authorized.append(tool)
+        return authorized
+
+    @staticmethod
+    def _authorized(manifest, allowed):
+        return bool(SkillRegistry._authorized_tools(manifest, allowed))
 
     def _register_run_skill(self, scope, manifest):
         factory = self._skill_factories.get(manifest.name)
