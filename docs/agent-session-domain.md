@@ -608,3 +608,13 @@ Context assembly reads the authorized Conversation window once and treats that r
 The ContextSnapshot metadata records assembly duration, token counts by source, policy version, truncation reason and consistency strategy. Token breakdown currently reports input and history; summary and memory remain zero until their providers are integrated.
 
 The authenticated owner may retrieve metadata for a Run through GET /v1/agents/runs/{run_id}/context. The endpoint returns source/version/diagnostic metadata only and never returns conversation, summary, memory or prompt bodies. Ordinary Run status responses remain unchanged.
+
+
+Sensitive-data handling:
+
+- Conversation message and Summary persistence redacts recognized API keys, access/refresh tokens, provider tokens, cloud credentials, passwords, authorization headers and private keys before writing.
+- Long-term memory extraction rejects content containing recognized credentials. The memory repository repeats redaction at its persistence boundary.
+- Run Store, Runtime ContextStorage, tool traces, untrusted tool-result envelopes, final Run messages and API pending-action responses use the shared redaction utilities. Persisted snapshots and traces also redact local home paths.
+- MCP transport objects, credentials, authorization context and client identity are excluded from Runtime snapshots. Raw tool arguments remain in process memory only where execution requires them; public responses and persisted copies are redacted.
+- OAuth credentials are the only intentional token-persistence exception. The credential file is encrypted with Fernet using LLP_AUTH_ENCRYPTION_KEY supplied by an external secret manager or protected environment. The file is atomically written with owner-only permissions. Saving credentials without a valid key fails closed; environment-provided tokens are not copied to disk. A legacy plaintext credential file is encrypted on first access when a key is configured.
+- Do not place API keys, OAuth tokens, MCP headers or system secrets in Run context, Conversation metadata, tool descriptions or source-controlled configuration. Local paths in user messages are preserved when needed for the task; paths in traces, errors and snapshots are redacted.
