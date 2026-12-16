@@ -21,6 +21,9 @@ class SessionSummaryService:
     def get_active(self, session_id: str, owner_id: str, sequence: int):
         return self._repository.get_active(session_id, owner_id, sequence)
 
+    def get_version(self, summary_id: str, owner_id: str):
+        return self._repository.get_version(summary_id, owner_id)
+
     def activate(
         self, summary: SessionSummary, expected_active_id: str | None
     ) -> SessionSummary:
