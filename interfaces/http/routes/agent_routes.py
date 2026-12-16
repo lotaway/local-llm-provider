@@ -295,6 +295,10 @@ class AgentRunManager(AgentRunAcceptanceMixin, AgentRunStoreMixin, AgentRunConve
             "decided_client_execution_ids", "last_tool_result", "tool_results",
             "skill_results", "owner_id", "client_id", "client_role",
             "authorized_capabilities", "run_id", "session_id",
+            "tool_arguments", "tool_result", "request_correlation_id",
+            "operation", "tool_identity_fingerprint", "tool_schema_version",
+            "resource_lock_manager", "permission_manager", "client_identity",
+            "client_registration",
         }:
             context.pop(key, None)
         context["owner_id"] = client_id
