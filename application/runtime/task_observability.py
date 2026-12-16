@@ -59,7 +59,7 @@ class TaskObservability:
     async def emit(self, event_type, task, session_id="", **metadata):
         event = self._task_event(event_type, task, session_id, metadata)
         self._record(event)
-        await self._send(event)
+        self._send(event)
         return event
 
     def record_llm_metric(self, metric):
@@ -71,7 +71,9 @@ class TaskObservability:
             "total_tokens": metric.total_tokens,
             "estimated_cost": metric.estimated_cost,
         }
-        self._record(self._llm_event(metric, context, metadata))
+        event = self._llm_event(metric, context, metadata)
+        self._record(event)
+        self._send(event)
 
     def snapshot(self, dag, session_id):
         return {
@@ -93,7 +95,7 @@ class TaskObservability:
         if overflow > 0:
             del self._events[:overflow]
 
-    async def _send(self, event):
+    def _send(self, event):
         if not self._event_sink:
             return
         if len(self._sink_tasks) >= self._max_pending_sinks:
