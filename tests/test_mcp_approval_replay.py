@@ -279,6 +279,21 @@ def test_pending_payload_preserves_tool_identity_fingerprint():
     assert pending["tool_identity_fingerprint"] == fingerprint
 
 
+
+def test_execution_boundary_rechecks_tool_registration_identity():
+    agent, manager, calls = _agent()
+    arguments = {"owner": "o"}
+    operation = agent._build_operation("push_files", arguments)
+    runtime, pending = _runtime_with_pending(
+        agent, "operation_approval", arguments, "idempotent_write", operation
+    )
+    agent.tools["push_files"]["provider"] = "replacement"
+
+    with pytest.raises(ValueError, match="identity changed"):
+        asyncio.run(runtime._execute_pending(pending, None, approval_required=True))
+
+    assert calls == []
+
 def test_pending_without_tool_identity_fingerprint_fails_closed():
     agent, manager, calls = _agent()
     arguments = {"owner": "o"}
