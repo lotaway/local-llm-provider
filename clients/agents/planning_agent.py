@@ -90,6 +90,7 @@ Return only JSON:
         context["current_plan"] = {
             "plan_id": plan_id,
             "run_id": run_id,
+            "original_goal": str(context.get("original_query") or ""),
             "version": version,
             "change_reason": str(plan_data.get("change_reason") or ("initial_plan" if version == 1 else "replan")),
             "reasoning": str(plan_data.get("reasoning") or ""),
