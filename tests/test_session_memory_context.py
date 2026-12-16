@@ -73,7 +73,7 @@ def test_session_context_injects_scoped_memory_and_tracks_token_usage():
     )
 
     result = context_service.assemble(
-        "session-1", "run-1", "owner-1", "question",
+        "session-1", "run-1", "owner-1", "find private memory about retrieval architecture",
         {"context_window_tokens": 1000, "reserved_tokens": 10},
     )
 
