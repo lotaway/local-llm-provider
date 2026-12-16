@@ -19,6 +19,8 @@ class FakeNeo4jRepository:
                 and item.get("visibility") == visibility
                 and (item.get("session_id") or "") == (session_id or "")
             ]
+        else:
+            records = [item for item in records if not item.get("owner_id") and not item.get("visibility")]
         return sorted(records, key=lambda item: item["version"], reverse=True)
 
     def save_ltm(self, node):
@@ -175,3 +177,18 @@ class TestScopedVersions:
         )
 
         assert [item["owner_id"] for item in result["existing"]] == ["owner-1"]
+
+
+class TestLegacyVersionScope:
+    def test_unscoped_conflict_lookup_excludes_private_records(self):
+        repo = FakeNeo4jRepository({
+            "vector-search": [
+                version(1, "legacy"),
+                {**version(2, "private"), "owner_id": "owner-1", "visibility": "private"},
+            ]
+        })
+        manager = VersionManager(neo4j_repo=repo)
+
+        result = manager.detect_conflict("vector-search", "legacy")
+
+        assert [item["conclusion"] for item in result["existing"]] == ["legacy"]

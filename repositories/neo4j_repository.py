@@ -355,6 +355,8 @@ class Neo4jRepository:
 
     def get_ltm_versions_chain(self, topic: str, owner_id: Optional[str] = None, session_id: Optional[str] = None, visibility: Optional[str] = None) -> List[Dict[str, Any]]:
         """Get version chain for a topic with supersedes relationships"""
+        if owner_id and session_id is None:
+            session_id = ""
         with self.driver.session() as session:
             if owner_id is None and session_id is None and visibility is None:
                 scope_filter = "l.owner_id IS NULL AND l.visibility IS NULL"

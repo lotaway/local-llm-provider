@@ -70,6 +70,8 @@ class VersionManager(IVersionManager):
         getter = getattr(self._neo4j_repo, "get_ltm_versions_chain", None)
         if not callable(getter):
             return []
+        if owner_id and session_id is None:
+            session_id = ""
         if owner_id or visibility:
             try:
                 return getter(topic, owner_id=owner_id, session_id=session_id, visibility=visibility) or []
@@ -94,7 +96,11 @@ class VersionManager(IVersionManager):
 
     def _existing_versions(self, topic: str, record: Optional[Dict[str, Any]] = None) -> List[Dict[str, Any]]:
         scope = record or {}
-        return self.get_version_chain(topic, scope.get("owner_id"), scope.get("session_id"), scope.get("visibility"))
+        owner_id = scope.get("owner_id")
+        session_id = scope.get("session_id")
+        if owner_id and session_id is None:
+            session_id = ""
+        return self.get_version_chain(topic, owner_id, session_id, scope.get("visibility"))
 
     def _best_match(self, existing: List[Dict[str, Any]], conclusion: str) -> tuple:
         best = None
