@@ -97,12 +97,21 @@ class JsonRpcTransport:
     READ_CHUNK_SIZE = 65536
     RETRY_BACKOFF_SECONDS = 0.2
 
-    def __init__(self, process, timeout: float = 30.0, max_retries: int = 1):
+    def __init__(
+        self,
+        process,
+        timeout: float = 30.0,
+        max_retries: int = 1,
+        max_response_bytes: int = 4194304,
+    ):
         if process.stdin is None or process.stdout is None or process.stderr is None:
             raise MCPTransportError("mcp process pipes unavailable")
+        if isinstance(max_response_bytes, bool) or not isinstance(max_response_bytes, int) or max_response_bytes < 1024:
+            raise ValueError("MCP response size limit must be at least 1024 bytes")
         self._process = process
         self._timeout = timeout
         self._max_retries = max_retries
+        self._max_response_bytes = max_response_bytes
         self._decoder = json.JSONDecoder()
         self._buffer = b""
         self._buffer_lock = threading.Lock()
@@ -200,7 +209,23 @@ class JsonRpcTransport:
                 break
             with self._buffer_lock:
                 self._buffer += chunk
+                oversized = len(self._buffer) > self._max_response_bytes
+                if oversized:
+                    self._buffer = b""
+            if oversized:
+                self._fail_pending_requests()
+                self._running = False
+                break
             self._drain_messages()
+
+    def _fail_pending_requests(self) -> None:
+        with self._responses_lock:
+            pending = tuple(self._responses.values())
+        for response_queue in pending:
+            try:
+                response_queue.put_nowait({"error": {"message": "mcp response exceeds configured size"}})
+            except Exception:
+                logger.exception("Failed to notify pending MCP request about oversized response")
 
     def _read_available(self) -> bytes:
         # read1() returns as soon as any bytes are available instead of waiting
