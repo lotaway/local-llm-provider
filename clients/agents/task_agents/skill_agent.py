@@ -82,6 +82,8 @@ class SkillTaskAgent(CallableToolAgent):
                     operation_builder=operation_builder,
                     schema_version=str(manifest.schema_version),
                     approval_kind="tool_approval" if effect == "read" else "operation_approval",
+                    skill_version=manifest.version,
+                    skill_source=manifest.source,
                 )
                 self.tools[tool_key]["input_schema"] = (
                     skill_tool.input_schema
