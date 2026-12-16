@@ -404,6 +404,9 @@ def _register_tool(mcp_agent, conn: MCPConnection, spec: MCPToolSpec) -> str:
             effect = "non_idempotent_write"
         else:
             effect = "non_idempotent_write"
+    if effect != "read":
+        safety = SafetyLevel.HIGH
+        human = True
     registered_name = f"{conn.name}.{spec.name}"
     schema_version = hashlib.sha256(
         json.dumps(spec.input_schema, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
