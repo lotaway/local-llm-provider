@@ -47,6 +47,20 @@ class CallableToolAgent(BaseAgent):
     def get_available_tools(self) -> list:
         return list(self.tools.keys())
 
+    @staticmethod
+    def _tool_identity_fingerprint(tool_info: Dict[str, Any]) -> str:
+        identity = {
+            "permission": tool_info.get("permission", ""),
+            "safety_level": tool_info.get("safety_level"),
+            "effect": tool_info.get("effect", "unknown"),
+            "transport": tool_info.get("transport", "callable"),
+            "provider": tool_info.get("provider", ""),
+            "schema_version": tool_info.get("schema_version", "1"),
+            "approval_kind": tool_info.get("approval_kind", "tool_approval"),
+            "input_schema": tool_info.get("input_schema"),
+        }
+        return arguments_fingerprint(identity)
+
     async def execute_approved(self, tool_name: str, task: str, context: Dict[str, Any]) -> AgentResult:
         return await self.execute(
             {"tool_name": tool_name, "description": task, "arguments": context.get("tool_arguments") or {}},
@@ -173,6 +187,7 @@ class CallableToolAgent(BaseAgent):
             "effect": tool.get("effect", "unknown"),
             "arguments_fingerprint": arguments_fingerprint(arguments),
             "tool_schema_version": tool.get("schema_version", "1"),
+            "tool_identity_fingerprint": self._tool_identity_fingerprint(tool),
             "expires_at": time.time() + 600,
         }
         if operation:

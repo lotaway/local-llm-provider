@@ -67,6 +67,7 @@ def _runtime_with_pending(agent, kind, arguments, effect, operation=None):
         "effect": effect,
         "arguments_fingerprint": agent._arguments_fingerprint(arguments),
         "tool_schema_version": "1",
+        "tool_identity_fingerprint": agent._tool_identity_fingerprint(agent.tools["push_files"]),
         "expires_at": None,
     }
     if operation is not None:
@@ -199,6 +200,48 @@ def test_write_outcome_mark_completed_never_replays_tool():
     assert calls == []
     assert state.context["write_outcome_results"]["pending-1"]["status"] == "confirmed_success"
 
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("permission", "mcp.admin"),
+        ("safety_level", "LOW"),
+        ("transport", "http"),
+        ("provider", "attacker"),
+        ("approval_kind", "tool_approval"),
+    ],
+)
+def test_pending_rejects_changed_tool_registration_identity(field, value):
+    agent, manager, calls = _agent()
+    arguments = {"owner": "o"}
+    operation = agent._build_operation("push_files", arguments)
+    runtime, pending = _runtime_with_pending(
+        agent, "operation_approval", arguments, "idempotent_write", operation
+    )
+    agent.tools["push_files"][field] = value
+
+    with pytest.raises(ValueError, match="identity changed"):
+        asyncio.run(runtime.handle_decision(decision="approve", pending_id="pending-1"))
+
+    assert runtime.state.context["pending_human_tool"] == pending
+    assert calls == []
+
+
+def test_pending_without_tool_identity_fingerprint_fails_closed():
+    agent, manager, calls = _agent()
+    arguments = {"owner": "o"}
+    operation = agent._build_operation("push_files", arguments)
+    runtime, pending = _runtime_with_pending(
+        agent, "operation_approval", arguments, "idempotent_write", operation
+    )
+    pending.pop("tool_identity_fingerprint")
+
+    with pytest.raises(ValueError, match="identity is missing"):
+        asyncio.run(runtime.handle_decision(decision="approve", pending_id="pending-1"))
+
+    assert runtime.state.context["pending_human_tool"] == pending
+    assert calls == []
 
 def test_operation_snapshot_mismatch_preserves_pending():
     agent, manager, calls = _agent()

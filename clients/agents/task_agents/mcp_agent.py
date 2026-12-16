@@ -120,6 +120,7 @@ class MCPTaskAgent(CallableToolAgent):
             "effect": tool_info.get("effect", "unknown"),
             "arguments_fingerprint": self._arguments_fingerprint(arguments),
             "tool_schema_version": tool_info.get("schema_version", "1"),
+            "tool_identity_fingerprint": self._tool_identity_fingerprint(tool_info),
             "expires_at": time.time() + 600,
         }
         if operation:

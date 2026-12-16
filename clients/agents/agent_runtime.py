@@ -457,6 +457,7 @@ class AgentRuntime:
             self._validate_registered_pending(pending)
         if action == "mark_completed":
             self._validate_operation_pending(pending)
+            self._validate_registered_pending(pending)
         self._record_decision(pending, action, feedback, data)
         self.state.context.pop("pending_human_tool", None)
         self.state.status = RuntimeStatus.RUNNING
@@ -536,6 +537,12 @@ class AgentRuntime:
         schema_version = str(tool_info.get("schema_version") or "1")
         if schema_version != str(pending.get("tool_schema_version") or "1"):
             raise ValueError("registered tool schema changed while pending")
+        identity_fingerprint = str(pending.get("tool_identity_fingerprint") or "")
+        identity_builder = getattr(agent, "_tool_identity_fingerprint", None)
+        if not identity_fingerprint or not callable(identity_builder):
+            raise ValueError("pending tool identity is missing or cannot be verified")
+        if identity_builder(tool_info) != identity_fingerprint:
+            raise ValueError("registered tool identity changed while pending")
         arguments = pending.get("arguments")
         if arguments is None:
             arguments = {"description": pending.get("task", "")}
