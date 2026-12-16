@@ -214,6 +214,8 @@ def test_json_rpc_transport_stops_reading_oversized_responses():
     from types import SimpleNamespace
 
     transport = object.__new__(JsonRpcTransport)
+    import json
+    transport._decoder = json.JSONDecoder()
     transport._process = SimpleNamespace(stdout=io.BytesIO(b'{"id":1,"result":"oversized"}'))
     transport._buffer = b""
     transport._buffer_lock = threading.Lock()
