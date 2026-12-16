@@ -266,6 +266,7 @@ def test_requested_client_capabilities_restrict_each_run_to_requested_subset():
     manager.client_registry["client-1"] = {
         "status": "online",
         "capabilities": ["filesystem", "shell", "desktop"],
+        "last_seen_at": time.time(),
     }
 
     selected = manager._effective_client_capabilities("client-1", identity, ["filesystem"])
