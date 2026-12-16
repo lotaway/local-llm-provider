@@ -8,7 +8,7 @@ from clients.agents.task_agents.skill_agent import SkillTaskAgent
 from clients.agents.agent_base import AgentResult, AgentStatus, BaseAgent
 from clients.agents.agent_runtime import AgentRuntime
 from permission_manager import PermissionManager
-from skills.skill_registry import SkillManifest, SkillRegistry, SkillTool, get_registry, load_skills_from_directory
+from skills.skill_registry import SkillManifest, SkillRegistry, SkillTool, get_registry, load_skills_from_directory, parse_claude_skill
 
 
 class Skill:
@@ -545,3 +545,19 @@ def test_package_registration_hook_receives_custom_registry(tmp_path):
 
     assert target.get_manifest("custom_package_skill") is not None
     assert get_registry().get_manifest("custom_package_skill") is None
+
+
+def test_claude_skill_display_names_are_normalized_for_tool_identity(tmp_path):
+    skill_dir = tmp_path / "my-skill"
+    skill_dir.mkdir()
+    (skill_dir / "SKILL.md").write_text(
+        "---\nname: My Skill\ndescription: Example skill\n---\nInstructions",
+        encoding="utf-8",
+    )
+
+    parsed = parse_claude_skill(str(skill_dir))
+
+    assert parsed is not None
+    assert parsed.name == "My Skill"
+    assert parsed.stable_id == "skill.My-Skill"
+    assert parsed.tools[0].name == "My-Skill"
