@@ -324,7 +324,7 @@ class AgentRuntime:
             "pending_id": str(uuid.uuid4()),
             "agent": name,
             "run_id": self.state.context.get("run_id", ""),
-            "session_id": self.session_id or "",
+            "session_id": self.state.context.get("session_id") or self.session_id or "",
             "owner_id": self.state.context.get("owner_id", ""),
             "client_id": self.state.context.get("client_id", ""),
             "tool": data.get("tool", ""),
