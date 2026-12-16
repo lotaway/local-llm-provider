@@ -1,4 +1,5 @@
 from datetime import datetime, timezone
+from unittest.mock import Mock
 from uuid import uuid4
 
 from fastapi import FastAPI, HTTPException
@@ -338,3 +339,85 @@ def test_run_creation_requires_idempotency_key_and_rejects_payload_reuse(monkeyp
     assert conflict.status_code == 409
     assert len(messages.messages) == 1
     assert len(manager.runs) == 1
+
+
+def test_conversation_history_is_owner_scoped_at_the_api_boundary(monkeypatch):
+    service = ConversationSessionService(MemorySessionRepository())
+    owner_client = build_client(
+        monkeypatch,
+        service,
+        {"client_id": "client-a", "token_id": "token-a", "role": "client"},
+    )
+    session = owner_client.post("/v1/agents/sessions").json()
+    message_service = MockMessagePageService()
+    monkeypatch.setattr(session_routes, "_message_service", lambda: message_service)
+    other_client = build_client(
+        monkeypatch,
+        service,
+        {"client_id": "client-b", "token_id": "token-b", "role": "client"},
+    )
+
+    response = other_client.get(f"/v1/agents/sessions/{session['session_id']}/messages")
+
+    assert response.status_code == 404
+    assert message_service.calls == []
+
+
+class MockMessagePageService:
+    def __init__(self):
+        self.calls = []
+
+    def list_messages(self, *args, **kwargs):
+        self.calls.append((args, kwargs))
+        return type("Page", (), {"messages": (), "has_more": False, "next_sequence": None})()
+
+
+def test_admin_conversation_debug_access_is_audited_and_owner_scoped(monkeypatch):
+    service = ConversationSessionService(MemorySessionRepository())
+    owner_client = build_client(
+        monkeypatch,
+        service,
+        {"client_id": "admin", "token_id": "admin-token", "role": "admin"},
+    )
+    session = owner_client.post("/v1/agents/sessions").json()
+    message_service = MockMessagePageService()
+    monkeypatch.setattr(session_routes, "_message_service", lambda: message_service)
+    events = []
+    from infrastructure.external_auth import audit
+    monkeypatch.setattr(audit, "emit", lambda event, **fields: events.append((event, fields)))
+
+    response = owner_client.get(
+        f"/v1/agents/sessions/{session['session_id']}/messages/debug?visibility=audit"
+    )
+
+    assert response.status_code == 200
+    assert events == [(
+        "conversation_debug_access",
+        {
+            "admin_client_id": "admin",
+            "admin_token_id": "admin-token",
+            "session_id": session["session_id"],
+            "run_id": None,
+            "visibility": "audit",
+        },
+    )]
+
+
+def test_admin_conversation_debug_fails_closed_when_audit_storage_is_unavailable(monkeypatch):
+    service = ConversationSessionService(MemorySessionRepository())
+    client = build_client(
+        monkeypatch,
+        service,
+        {"client_id": "admin", "token_id": "admin-token", "role": "admin"},
+    )
+    session = client.post("/v1/agents/sessions").json()
+    from infrastructure.external_auth import audit
+    monkeypatch.setattr(
+        audit,
+        "emit",
+        lambda *args, **kwargs: (_ for _ in ()).throw(OSError("audit unavailable")),
+    )
+
+    response = client.get(f"/v1/agents/sessions/{session['session_id']}/messages/debug")
+
+    assert response.status_code == 503
