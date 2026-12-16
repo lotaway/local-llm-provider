@@ -110,3 +110,11 @@ def test_container_session_service_uses_repository_override():
     service = container.conversation_session_service()
 
     assert service.create("client-a", "client").owner_id == "client-a"
+
+
+def test_service_rejects_excessive_session_pagination_offset(monkeypatch):
+    service, _ = build_service()
+    monkeypatch.setenv("MAX_SESSION_PAGE_OFFSET", "100")
+
+    with pytest.raises(ValueError, match="pagination limit"):
+        service.list_for_owner("client-a", limit=10, offset=101)
