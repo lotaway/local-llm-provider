@@ -575,7 +575,7 @@ class AgentRuntime:
             "owner_id": self.state.context.get("owner_id", ""),
             "client_id": self.state.context.get("client_id", ""),
         }
-        if any(pending.get(key, value) != value for key, value in fields.items()):
+        if any(value and pending.get(key) != value for key, value in fields.items()):
             raise ValueError("pending decision belongs to another Run identity")
 
     def _validate_operation_pending(self, pending: Dict[str, Any]) -> None:
