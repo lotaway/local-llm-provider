@@ -420,3 +420,20 @@ def test_mcp_auth_reference_rejects_missing_provider_credential(tmp_path):
 
     with pytest.raises(ValueError, match="credential is unavailable"):
         _resolve_env({"GITHUB_TOKEN": "${auth:github}"}, store)
+
+
+def test_mcp_secret_environment_values_can_reference_process_environment(monkeypatch, tmp_path):
+    monkeypatch.setenv("MCP_TEST_API_KEY", "process-secret")
+    store = CredentialStore(str(tmp_path / "credentials.json"))
+
+    env = _resolve_env({"API_KEY": "${env:MCP_TEST_API_KEY}"}, store)
+
+    assert env == {"API_KEY": "process-secret"}
+
+
+def test_mcp_secret_environment_reference_rejects_missing_variable(monkeypatch, tmp_path):
+    monkeypatch.delenv("MCP_MISSING_SECRET", raising=False)
+    store = CredentialStore(str(tmp_path / "credentials.json"))
+
+    with pytest.raises(ValueError, match="environment secret is unavailable"):
+        _resolve_env({"API_KEY": "${env:MCP_MISSING_SECRET}"}, store)
