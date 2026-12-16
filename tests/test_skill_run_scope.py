@@ -456,3 +456,16 @@ def test_skill_execution_rejects_invalid_timeout():
     source = SkillRegistry()
     with pytest.raises(ValueError, match="positive finite"):
         SkillExecutionService(source, timeout_seconds=float("nan"))
+
+
+def test_registry_rejects_async_skill_factories_in_synchronous_run_scopes():
+    async def factory():
+        return Skill()
+
+    source = SkillRegistry()
+    source.clear()
+    source.register(manifest(), instance_factory=factory)
+    scoped = source.create_run_scope(["skill.demo.echo"])
+
+    assert scoped.get_manifest("demo") is None
+    assert scoped.load_errors()[0]["error_type"] == "async_factory_unsupported"
