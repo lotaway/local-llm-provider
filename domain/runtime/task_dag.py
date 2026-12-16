@@ -25,11 +25,11 @@ class TaskRetryPolicy:
     max_backoff_seconds: float = 60.0
 
     def __post_init__(self):
-        if isinstance(self.max_attempts, bool) or not isinstance(self.max_attempts, int) or self.max_attempts < 1:
-            raise ValueError("max_attempts must be a positive integer")
+        if isinstance(self.max_attempts, bool) or not isinstance(self.max_attempts, int) or not 1 <= self.max_attempts <= 10:
+            raise ValueError("max_attempts must be between 1 and 10")
         if any(isinstance(value, bool) or not isinstance(value, (int, float)) for value in (self.backoff_seconds, self.max_backoff_seconds)):
             raise ValueError("retry backoff values must be numeric")
-        if self.backoff_seconds < 0 or self.max_backoff_seconds < self.backoff_seconds:
+        if self.backoff_seconds < 0 or self.max_backoff_seconds < self.backoff_seconds or self.max_backoff_seconds > 300:
             raise ValueError("retry backoff range is invalid")
 
 
@@ -90,8 +90,8 @@ class AgentTask:
             raise ValueError("retry_count must be a non-negative integer")
         if isinstance(self.priority, bool) or not isinstance(self.priority, int):
             raise ValueError("priority must be an integer")
-        if isinstance(self.timeout_seconds, bool) or not isinstance(self.timeout_seconds, (int, float)) or self.timeout_seconds <= 0:
-            raise ValueError("timeout_seconds must be positive")
+        if isinstance(self.timeout_seconds, bool) or not isinstance(self.timeout_seconds, (int, float)) or not 0 < self.timeout_seconds <= 3600:
+            raise ValueError("timeout_seconds must be between 0 and 3600 seconds")
         if not isinstance(self.status, AgentTaskStatus):
             raise ValueError("task status is invalid")
         if not isinstance(self.retry_policy, TaskRetryPolicy):
