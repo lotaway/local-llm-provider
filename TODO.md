@@ -192,7 +192,7 @@
   - 子 Agent 输出通过结构化 TaskResult 汇总，由 Orchestrator 决定是否合并到 Run Context。
   - 共享的 Conversation History、Session Summary 和 Memory Snapshot 在同一 Run 内保持版本一致。
   - 禁止子 Agent 直接修改 Session Conversation 或绕过主 Run 写入助手最终消息。
-- [ ] **AGPAR-005** 统一并行任务的 LLM 调用预算
+- [x] **AGPAR-005** 统一并行任务的 LLM 调用预算 (`tests/test_agent_llm_budget.py`)
   - 定义每 Run 的最大 LLM 请求数、总 token 预算、并发请求数、单任务超时和成本上限。
   - 复用项目现有模型 Provider / LLM 接口，不让各 Agent 自行创建不受控的模型客户端。
   - 支持模型路由和任务级模型配置，但必须受服务端模型 allowlist 和预算策略约束。
