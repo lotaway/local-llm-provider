@@ -10,6 +10,7 @@ logger = logging.getLogger(__name__)
 
 _NO_MESSAGE = object()
 _RETRY_MESSAGE = object()
+_OVERSIZED_MESSAGE = object()
 
 
 class MCPErrorKind(str, Enum):
@@ -210,6 +211,8 @@ class JsonRpcTransport:
             with self._buffer_lock:
                 self._buffer += chunk
             self._drain_messages()
+            if not self._running:
+                break
             with self._buffer_lock:
                 oversized = len(self._buffer) > self._max_response_bytes
                 if oversized:
@@ -244,6 +247,10 @@ class JsonRpcTransport:
                 return
             if message is _RETRY_MESSAGE:
                 continue
+            if message is _OVERSIZED_MESSAGE:
+                self._fail_pending_requests()
+                self._running = False
+                return
             self._dispatch(message)
 
     def _pop_message(self) -> Any:
@@ -258,6 +265,10 @@ class JsonRpcTransport:
         except (UnicodeDecodeError, json.JSONDecodeError):
             return self._discard_or_wait(data, stripped)
         consumed = len(data) - len(stripped) + len(text[:end].encode("utf-8"))
+        if consumed > self._max_response_bytes:
+            with self._buffer_lock:
+                self._buffer = b""
+            return _OVERSIZED_MESSAGE
         with self._buffer_lock:
             self._buffer = data[consumed:]
         return message
