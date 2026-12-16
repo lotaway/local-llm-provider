@@ -66,9 +66,21 @@ def test_run_manager_shutdown_awaits_runtime_cleanup():
     manager._memory_worker_task = None
     manager._save_store = lambda: None
 
+    class Storage:
+        def __init__(self):
+            self.closed = False
+
+        def close(self):
+            self.closed = True
+
+    storage = Storage()
+    manager._shared_context_storage = storage
+
     asyncio.run(manager.shutdown())
 
     assert runtime.closed is True
+    assert storage.closed is True
+    assert manager._shared_context_storage is None
 
 
 def test_runtime_context_storage_is_run_scoped_and_excludes_conversation_data():
