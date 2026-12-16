@@ -89,10 +89,27 @@ class MCPConnectionRegistry:
         return self._connections.get(name)
 
     def set(self, conn: MCPConnection) -> None:
+        previous = self._connections.get(conn.name)
+        if previous is not None and previous is not conn:
+            _close_connection(previous)
         self._connections[conn.name] = conn
 
+    def remove(self, name: str) -> Optional[MCPConnection]:
+        conn = self._connections.pop(name, None)
+        if conn is not None:
+            _close_connection(conn)
+        return conn
+
     def clear(self) -> None:
-        self._connections.clear()
+        connections = tuple(self._connections.values())
+        try:
+            for conn in connections:
+                _close_connection(conn)
+        finally:
+            self._connections.clear()
+
+    def close(self) -> None:
+        self.clear()
 
     def list(self) -> Dict[str, MCPConnection]:
         return dict(self._connections)
@@ -198,12 +215,15 @@ def _start_connection(cfg: Dict[str, Any], registry: MCPConnectionRegistry) -> O
     if not _valid_config(name, transport_type, cfg):
         logger.warning("MCP connection config is invalid", extra={"config": cfg})
         return None
+    conn = None
     try:
         conn = _build_connection(cfg)
         conn.transport = _create_transport(cfg, conn)
         registry.set(conn)
         return conn
     except (OSError, MCPError, ValueError) as error:
+        if conn is not None:
+            _close_connection(conn)
         logger.error("failed to start MCP connection", extra={"connection": name, "error": str(error)})
         return None
 
@@ -420,22 +440,51 @@ def load_from_env(mcp_agent, registry: MCPConnectionRegistry) -> List[MCPConnect
     connections: List[MCPConnection] = []
     for cfg in _parse_config():
         conn = _start_connection(cfg, registry)
-        if conn is None or not _heartbeat(conn):
+        if conn is None:
+            continue
+        if not _heartbeat(conn):
+            registry.remove(conn.name)
             continue
         discovered = _discover_tools_via_mcp(conn)
         if not _prepare_specs(conn, discovered):
+            registry.remove(conn.name)
             continue
-        for spec in conn.tool_specs.values():
-            _register_tool(mcp_agent, conn, spec)
+        registered_names = []
+        try:
+            for spec in conn.tool_specs.values():
+                registered_names.append(_register_tool(mcp_agent, conn, spec))
+        except Exception:
+            tools = getattr(mcp_agent, "tools", None)
+            if isinstance(tools, dict):
+                for tool_name in registered_names:
+                    tools.pop(tool_name, None)
+            registry.remove(conn.name)
+            logger.exception("Failed to register MCP connection tools", extra={"connection": conn.name})
+            continue
         connections.append(conn)
     return connections
 
 
+def _close_connection(conn: MCPConnection) -> None:
+    transport = conn.transport
+    conn.transport = None
+    try:
+        if transport is not None:
+            close = getattr(transport, "close", None)
+            if callable(close):
+                close()
+    except Exception:
+        logger.exception("Failed to close MCP transport", extra={"connection": conn.name})
+    finally:
+        try:
+            _stop_process(conn.process)
+        except Exception:
+            logger.exception("Failed to stop MCP process", extra={"connection": conn.name})
+        conn.process = None
+        conn.status = ConnectionStatus.DEAD
+
+
 def stop_all(registry: MCPConnectionRegistry) -> None:
-    for conn in registry.list().values():
-        if conn.transport:
-            conn.transport.close()
-        _stop_process(conn.process)
     registry.clear()
 
 
