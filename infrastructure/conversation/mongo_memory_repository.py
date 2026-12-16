@@ -28,16 +28,15 @@ class MongoConversationMemoryRepository(ConversationMemoryRepository):
         if existing:
             return existing
         for _ in range(3):
-            active = self._memories.find_one({
-                "owner_id": candidate.owner_id,
-                "topic": candidate.topic,
-                "visibility": "private",
-                "status": "active",
-            })
+            previous = self._memories.find_one(
+                {"owner_id": candidate.owner_id, "topic": candidate.topic, "visibility": "private"},
+                sort=[("version", -1)],
+            )
+            active = previous if previous and previous.get("status") == "active" else None
             if active and active.get("content") == candidate.content:
                 return active
             memory_id = str(uuid4())
-            record = self._record(candidate, memory_id, active)
+            record = self._record(candidate, memory_id, previous)
             if active:
                 self._memories.update_one(
                     {"memory_id": active["memory_id"], "status": "active"},
@@ -57,11 +56,11 @@ class MongoConversationMemoryRepository(ConversationMemoryRepository):
         raise RuntimeError("conversation memory version conflict")
 
     @staticmethod
-    def _record(candidate: ConversationMemoryCandidate, memory_id: str, active: dict | None) -> dict:
+    def _record(candidate: ConversationMemoryCandidate, memory_id: str, previous: dict | None) -> dict:
         now = datetime.now(timezone.utc)
         scope = "|".join(("private", candidate.owner_id, candidate.session_id or ""))
         scope_id = hashlib.sha256(scope.encode()).hexdigest()[:16]
-        version = int(active.get("version", 1)) + 1 if active else 1
+        version = int(previous.get("version", 0)) + 1 if previous else 1
         topic_version = f"{scope_id}::{candidate.topic}_v{version}"
         return {
             "memory_id": memory_id,
@@ -78,9 +77,9 @@ class MongoConversationMemoryRepository(ConversationMemoryRepository):
             "visibility": candidate.visibility,
             "source_type": "long_term_memory",
             "status": "active",
-            "version": int(active.get("version", 1)) + 1 if active else 1,
-            "supersedes_id": active.get("topic_version") if active else None,
-            "supersedes_memory_id": active.get("memory_id") if active else None,
+            "version": version,
+            "supersedes_id": previous.get("topic_version") if previous else None,
+            "supersedes_memory_id": previous.get("memory_id") if previous else None,
             "superseded_by": None,
             "expires_at": candidate.expires_at,
             "permanent": candidate.permanent,
