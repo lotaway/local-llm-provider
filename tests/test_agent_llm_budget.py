@@ -173,3 +173,17 @@ def test_base_agent_uses_task_selected_allowlisted_model_and_budget():
     assert result["response"] == "second"
     assert first.calls == 0
     assert second.calls == 1
+
+
+def test_runtime_factory_llm_quota_environment_is_bounded(monkeypatch):
+    from clients.agents.runtime_factory import RuntimeFactory
+
+    monkeypatch.setenv("MAX_LLM_REQUESTS_PER_RUN", "0")
+    monkeypatch.setenv("MAX_LLM_TOKENS_PER_RUN", "9999999")
+    monkeypatch.setenv("MAX_LLM_CONCURRENCY_PER_RUN", "8")
+    monkeypatch.setenv("LLM_CALL_TIMEOUT_SECONDS", "9999")
+
+    assert RuntimeFactory._bounded_env_int("MAX_LLM_REQUESTS_PER_RUN", 40, 1000) == 1
+    assert RuntimeFactory._bounded_env_int("MAX_LLM_TOKENS_PER_RUN", 32768, 131072) == 131072
+    assert RuntimeFactory._bounded_env_int("MAX_LLM_CONCURRENCY_PER_RUN", 4, 64) == 8
+    assert RuntimeFactory._bounded_env_float("LLM_CALL_TIMEOUT_SECONDS", 120.0, 600.0) == 120.0
