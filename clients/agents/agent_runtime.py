@@ -277,6 +277,10 @@ class AgentRuntime:
         payload = {
             "pending_id": str(uuid.uuid4()),
             "agent": name,
+            "run_id": self.state.context.get("run_id", ""),
+            "session_id": self.session_id or "",
+            "owner_id": self.state.context.get("owner_id", ""),
+            "client_id": self.state.context.get("client_id", ""),
             "tool": data.get("tool", ""),
             "task": data.get("task", ""),
             "arguments": data.get("arguments", {}),
@@ -300,6 +304,10 @@ class AgentRuntime:
         pending_id = str(uuid.uuid4())
         payload = {
             "pending_id": pending_id, "execution_id": pending_id, "agent": name,
+            "run_id": self.state.context.get("run_id", ""),
+            "session_id": self.session_id or "",
+            "owner_id": self.state.context.get("owner_id", ""),
+            "client_id": self.state.context.get("client_id", ""),
             "tool": data.get("tool") or data.get("tool_name") or "",
             "task": data.get("task") or data.get("description") or "",
             "arguments": data.get("arguments") or {"description": data.get("description", "")},
@@ -526,6 +534,7 @@ class AgentRuntime:
         return arguments_fingerprint(value)
 
     def _validate_registered_pending(self, pending: Dict[str, Any]) -> None:
+        self._validate_pending_identity(pending)
         agent_name = str(pending.get("agent") or "")
         tool_name = str(pending.get("tool") or "")
         agent = self.agents.get(agent_name)
@@ -558,6 +567,16 @@ class AgentRuntime:
                 raise ValueError("pending operation cannot be verified by the registered tool")
             if builder(tool_name, arguments) != saved_operation:
                 raise ValueError("pending operation does not match registered tool definition")
+
+    def _validate_pending_identity(self, pending):
+        fields = {
+            "run_id": self.state.context.get("run_id", ""),
+            "session_id": self.session_id or "",
+            "owner_id": self.state.context.get("owner_id", ""),
+            "client_id": self.state.context.get("client_id", ""),
+        }
+        if any(pending.get(key, value) != value for key, value in fields.items()):
+            raise ValueError("pending decision belongs to another Run identity")
 
     def _validate_operation_pending(self, pending: Dict[str, Any]) -> None:
         arguments = pending.get("arguments")
@@ -670,6 +689,9 @@ class AgentRuntime:
             approvals[pending["pending_id"]] = {
                 "run_id": self.state.context.get("run_id", ""),
                 "session_id": self.session_id or "",
+                "owner_id": self.state.context.get("owner_id", ""),
+                "client_id": self.state.context.get("client_id", ""),
+                "agent": agent_name,
                 "pending_id": pending["pending_id"],
                 "tool": tool,
                 "arguments_fingerprint": self._canonical_fingerprint(arguments),
@@ -771,6 +793,7 @@ class AgentRuntime:
         arguments = pending.get("arguments")
         context["tool_arguments"] = arguments if arguments is not None else {"description": pending.get("task", "")}
         context["original_query"] = pending.get("original_query", "")
+        context["approval_agent"] = pending.get("agent", "")
         return context
 
     def _after_replay(self, result, data: Any, replay_context: Optional[Dict[str, Any]] = None) -> Any:
