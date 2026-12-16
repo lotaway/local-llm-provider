@@ -2,7 +2,7 @@ import logging
 from typing import Any, Dict, Literal, Optional
 from uuid import NAMESPACE_URL, uuid5
 
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, HTTPException, Request, Response
 
 from domain.conversation.session import SessionStatus
 from domain.sensitive_data import redact_persisted_text
