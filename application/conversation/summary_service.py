@@ -1,8 +1,7 @@
-import json
 from dataclasses import replace
 
 from domain.conversation.summary import SessionSummary
-from domain.sensitive_data import redact_sensitive_data, redact_sensitive_text
+from domain.sensitive_data import redact_sensitive_text
 from domain.conversation.summary_errors import SessionSummaryConflict, SessionSummaryNotFound
 from domain.conversation.summary_ports import SessionSummaryRepository
 
@@ -65,10 +64,17 @@ class SessionSummaryService:
 
     @staticmethod
     def _redacted(summary: SessionSummary) -> SessionSummary:
+        redact_assertions = lambda values: tuple(
+            replace(item, content=redact_sensitive_text(item.content))
+            for item in values
+        )
         return replace(
             summary,
-            content=redact_sensitive_text(summary.content),
-            metadata=redact_sensitive_data(dict(summary.metadata)),
+            summary_text=redact_sensitive_text(summary.summary_text),
+            facts=redact_assertions(summary.facts),
+            preferences=redact_assertions(summary.preferences),
+            open_tasks=redact_assertions(summary.open_tasks),
+            uncertainties=redact_assertions(summary.uncertainties),
         )
 
     @staticmethod
