@@ -23,12 +23,18 @@ class AgentPlanValidator:
         self.policy = self._normalize_policy(policy or {})
 
     def validate(self, plan_data: Mapping[str, Any], context: Mapping[str, Any], run_id: str) -> AgentTaskDAG:
-        tasks = self._validate_plan_shape(plan_data)
-        normalized = self._normalize_tasks(tasks, context, run_id)
-        dag = AgentTaskDAG(run_id, tuple(normalized))
-        dag.validate(set(AGENT_NAMES.values()), self._validate_task_input)
-        self._validate_budgets(dag)
-        return dag
+        try:
+            tasks = self._validate_plan_shape(plan_data)
+            normalized = self._normalize_tasks(tasks, context, run_id)
+            dag = AgentTaskDAG(run_id, tuple(normalized))
+            allowed = set(self.policy.get("allowed_agent_types") or AGENT_NAMES)
+            dag.validate({AGENT_NAMES[item] for item in allowed if item in AGENT_NAMES}, self._validate_task_input)
+            self._validate_budgets(dag)
+            return dag
+        except PlanValidationError:
+            raise
+        except (TypeError, ValueError, KeyError) as error:
+            raise PlanValidationError(str(error)) from error
 
     def _normalize_policy(self, policy):
         return {
@@ -38,6 +44,7 @@ class AgentPlanValidator:
             "max_total_timeout_seconds": float(policy.get("max_total_timeout_seconds", 1800)),
             "max_total_attempts": int(policy.get("max_total_attempts", 24)),
             "max_task_timeout_seconds": float(policy.get("max_task_timeout_seconds", 600)),
+            "allowed_agent_types": tuple(policy.get("allowed_agent_types") or AGENT_NAMES),
         }
 
     def _validate_plan_shape(self, plan_data):
@@ -63,7 +70,7 @@ class AgentPlanValidator:
         self._validate_task_fields(item)
         agent_type = str(item.get("agent_type") or "").lower()
         agent_name = AGENT_NAMES.get(agent_type)
-        if not agent_name:
+        if not agent_name or agent_type not in self.policy["allowed_agent_types"]:
             raise PlanValidationError("task agent_type is not allowed")
         task_input = self._task_input(item, agent_type, capabilities, context)
         retry = self._retry_policy(item.get("retry_policy") or {})
@@ -104,9 +111,14 @@ class AgentPlanValidator:
             raise PlanValidationError("execution_location is invalid")
         if is_client_only_task(task, context):
             task["execution_location"] = "client"
+        client_only = is_client_only_task(task, context)
+        if client_only and task["execution_location"] != "client":
+            raise PlanValidationError("local machine tasks must use client execution")
+        if task["execution_location"] == "client" and not client_only:
+            raise PlanValidationError("client execution is only allowed for local machine tasks")
         if task["execution_location"] == "client" and not client_capability_allowed(task, context):
             raise PlanValidationError("client capability is not authorized")
-        if agent_type in {"mcp", "rest"}:
+        if agent_type in {"mcp", "rest"} and task["execution_location"] != "client":
             self._validate_tool_capability(task, agent_type, capabilities)
         elif task.get("tool_name"):
             raise PlanValidationError("tool_name is only allowed for mcp and rest tasks")
@@ -167,9 +179,27 @@ class AgentPlanValidator:
     def _output_schema(schema):
         if not isinstance(schema, Mapping) or schema.get("type") not in SCHEMA_TYPES:
             raise PlanValidationError("output_schema must declare a supported JSON Schema type")
-        if schema.get("type") == "object" and not isinstance(schema.get("properties", {}), Mapping):
-            raise PlanValidationError("output_schema properties must be an object")
+        cls = AgentPlanValidator
+        cls._validate_schema_definition(schema)
         return dict(schema)
+
+    @classmethod
+    def _validate_schema_definition(cls, schema):
+        if not isinstance(schema, Mapping) or schema.get("type") not in SCHEMA_TYPES:
+            raise PlanValidationError("JSON Schema definition is invalid")
+        if schema.get("type") == "object":
+            properties = schema.get("properties") or {}
+            if not isinstance(properties, Mapping):
+                raise PlanValidationError("JSON Schema properties must be an object")
+            required = schema.get("required") or []
+            if not isinstance(required, list) or any(item not in properties for item in required):
+                raise PlanValidationError("JSON Schema required fields must exist in properties")
+            for item in properties.values():
+                cls._validate_schema_definition(item)
+        if schema.get("type") == "array" and schema.get("items"):
+            cls._validate_schema_definition(schema["items"])
+        if "enum" in schema and not isinstance(schema["enum"], list):
+            raise PlanValidationError("JSON Schema enum must be an array")
 
     def _validate_budgets(self, dag):
         tasks = dag.tasks
