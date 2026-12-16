@@ -216,7 +216,8 @@ class RuntimeFactory:
         runtime.state.context["skill_load_errors"] = list(run_registry.load_errors())
 
         caps = RuntimeFactory._build_capabilities(
-            skills, runtime.agents.get("task_mcp"), perm, runtime.agents.get("task_figma")
+            skills, runtime.agents.get("task_mcp"), perm, runtime.agents.get("task_figma"),
+            runtime.state.context.get("authorized_capabilities"),
         )
         runtime.state.context["available_figma_tools"] = runtime.agents.get("task_figma").get_available_tools()
         runtime.state.context["capabilities"] = caps
@@ -243,11 +244,13 @@ class RuntimeFactory:
         runtime.state.context["runtime_environment_version"] = "1"
 
     @staticmethod
-    def _build_capabilities(skills, mcp_agent, perm, rest_agent=None) -> List[Dict]:
+    def _build_capabilities(skills, mcp_agent, perm, rest_agent=None, authorized_capabilities=None) -> List[Dict]:
         caps = []
         for skill in skills:
             for tool in skill.tools:
-                caps.append(RuntimeFactory._skill_to_cap(skill, tool))
+                capability = RuntimeFactory._skill_to_cap(skill, tool, authorized_capabilities)
+                if capability:
+                    caps.append(capability)
 
         if mcp_agent:
             for t_name, t in mcp_agent.tools.items():
@@ -267,7 +270,14 @@ class RuntimeFactory:
         return caps
 
     @staticmethod
-    def _skill_to_cap(skill, tool) -> Dict:
+    def _skill_to_cap(skill, tool, authorized_capabilities=None) -> Dict | None:
+        required = set(skill.required_permissions) | set(tool.required_permissions)
+        authorized = None if authorized_capabilities is None else set(authorized_capabilities)
+        if authorized is not None and "*" not in authorized and required and not required.issubset(authorized):
+            return None
+        if authorized is not None and "*" not in authorized and not required:
+            if skill.stable_id not in authorized and f"{skill.stable_id}.{tool.name}" not in authorized:
+                return None
         permission = (tool.required_permissions or skill.required_permissions or [skill.stable_id])[0]
         capability = Capability(
             id=f"{skill.stable_id}.{tool.name}",
