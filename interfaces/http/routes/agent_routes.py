@@ -522,7 +522,8 @@ class AgentRunManager(AgentRunAcceptanceMixin, AgentRunStoreMixin, AgentRunConve
             })
             self._rebuild_runtime_authorization_context(runtime)
             return list(runtime.state.context.get("client_capabilities") or [])
-        current = self._effective_client_capabilities(client_id, identity, [])
+        requested = list(runtime.state.context.get("client_capabilities") or [])
+        current = self._effective_client_capabilities(client_id, identity, requested)
         runtime.state.context.update({
             "client_id": client_id,
             "owner_id": client_id,
