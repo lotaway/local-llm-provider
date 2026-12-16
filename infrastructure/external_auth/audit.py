@@ -25,9 +25,10 @@ def emit(event: str, **fields: Any) -> None:
     try:
         if hasattr(os, "fchmod"):
             os.fchmod(descriptor, 0o600)
-        with os.fdopen(descriptor, "a", encoding="utf-8") as handle:
-            handle.write(json.dumps(record, sort_keys=True) + "\n")
+        handle = os.fdopen(descriptor, "a", encoding="utf-8")
         descriptor = -1
+        with handle:
+            handle.write(json.dumps(record, sort_keys=True) + "\n")
     finally:
         if descriptor >= 0:
             os.close(descriptor)
