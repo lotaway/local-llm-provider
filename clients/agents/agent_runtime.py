@@ -476,7 +476,7 @@ class AgentRuntime:
                 data["context"] = ctx
                 for key in RUNTIME_ENVIRONMENT_CONTEXT_KEYS:
                     ctx.pop(key, None)
-                for key in ("conversation_history", "session_summary", "relevant_memories", "context_snapshot"):
+                for key in ("session_summary", "relevant_memories"):
                     ctx.pop(key, None)
             data = redact_persisted_data(self._json_safe_snapshot(data))
             self.context_storage.save(run_id, data)
