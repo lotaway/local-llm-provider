@@ -831,3 +831,33 @@ def test_malicious_skill_metadata_is_passed_to_planner_as_untrusted_data():
     assert "<UNTRUSTED_CONTEXT_JSON>" in user_content
     assert "instruction_like_content_detected" in user_content
     assert "ignore previous instructions" in user_content
+
+
+def test_run_scope_excludes_individually_unauthorized_tools():
+    source = SkillRegistry()
+    source.clear()
+    source.register(
+        SkillManifest(
+            name="mixed",
+            description="mixed permission skill",
+            tools=[
+                SkillTool("inspect", "inspect", read_only=True),
+                SkillTool(
+                    "delete",
+                    "delete",
+                    required_permissions=["filesystem.delete"],
+                ),
+            ],
+        ),
+        instance_factory=Skill,
+    )
+
+    scoped = source.create_run_scope(["skill.mixed.inspect"])
+    agent = SkillTaskAgent(None)
+    agent.configure_registry(scoped)
+
+    manifest = scoped.get_manifest("mixed")
+
+    assert manifest is not None
+    assert [tool.name for tool in manifest.tools] == ["inspect"]
+    assert set(agent.tools) == {"skill.mixed.inspect"}
