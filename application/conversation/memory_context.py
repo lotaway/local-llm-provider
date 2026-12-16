@@ -25,6 +25,10 @@ class ScopedMemoryContextService:
         self, query: str, owner_id: str, session_id: str, limit: int = 8,
         task_plan: Any = None, recent_context: Any = None, token_budget: int | None = None,
     ) -> tuple[dict[str, Any], ...]:
+        if isinstance(limit, bool) or not isinstance(limit, int) or limit < 1:
+            raise ValueError("memory retrieval limit must be a positive integer")
+        if limit > self._max_results:
+            raise ValueError("memory retrieval limit exceeds configured maximum")
         if not self._should_retrieve(query, task_plan, recent_context):
             return ()
         if token_budget is not None:
