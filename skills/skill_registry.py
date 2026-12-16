@@ -382,6 +382,17 @@ def register_skill(manifest: SkillManifest, instance: Any = None, registry_insta
     target.register(manifest, instance, instance_factory)
 
 
+def _invoke_registration_hook(hook, target, default_registry):
+    parameters = inspect.signature(hook).parameters
+    if "registry_instance" in parameters:
+        return hook(registry_instance=target)
+    if len(parameters) == 1:
+        return hook(target)
+    if target is default_registry:
+        return hook()
+    raise TypeError("custom register_skill hook must accept a registry instance")
+
+
 def load_skills_from_directory(directory: str, registry_instance=None) -> List[SkillManifest]:
     target = registry_instance or registry
     manifests = []
@@ -421,16 +432,7 @@ def load_skills_from_directory(directory: str, registry_instance=None) -> List[S
                         logger.info(f"Loaded skill: {manifest.name}")
 
                     elif hasattr(module, "register_skill"):
-                        hook = module.register_skill
-                        parameters = inspect.signature(hook).parameters
-                        if "registry_instance" in parameters:
-                            hook(registry_instance=target)
-                        elif len(parameters) == 1:
-                            hook(target)
-                        elif target is registry:
-                            hook()
-                        else:
-                            raise TypeError("custom register_skill hook must accept a registry instance")
+                        _invoke_registration_hook(module.register_skill, target, registry)
                         logger.info(f"Registered skill from: {module_name}")
 
             elif os.path.isdir(module_path):
@@ -454,6 +456,9 @@ def load_skills_from_directory(directory: str, registry_instance=None) -> List[S
                                 register_skill(manifest, registry_instance=target, instance_factory=factory)
                                 manifests.append(manifest)
                                 logger.info(f"Loaded directory skill: {manifest.name}")
+                            elif hasattr(module, "register_skill"):
+                                _invoke_registration_hook(module.register_skill, target, registry)
+                                logger.info(f"Registered skill from directory: {module_name}")
                     except Exception as e:
                         logger.debug(
                             f"Failed to load directory {module_name} as module: {e}"
