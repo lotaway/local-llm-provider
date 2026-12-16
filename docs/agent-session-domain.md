@@ -644,6 +644,10 @@ The Agent Host applies independent payload, concurrency, execution and retrieval
 | Concurrent DAG tasks | 4 per Run, 32 across Runs in one process | `MAX_AGENT_TASK_CONCURRENCY_PER_RUN`, `MAX_AGENT_TASK_CONCURRENCY_GLOBAL` |
 | LLM calls | 40 requests, 32,768 tokens, 4 concurrent per Run, 16 per process | `MAX_LLM_REQUESTS_PER_RUN`, `MAX_LLM_TOKENS_PER_RUN`, `MAX_LLM_CONCURRENCY_PER_RUN`, `MAX_LLM_CONCURRENCY_GLOBAL` |
 | LLM output / call timeout | 2,048 tokens / 120 seconds | `MAX_LLM_OUTPUT_TOKENS`, `LLM_CALL_TIMEOUT_SECONDS` |
+| External tool calls | 100 per Run | `MAX_TOOL_CALLS_PER_RUN`, capped at 10,000 |
+| MCP request / response | 30 seconds / 1 MiB characters | `MCP_REQUEST_TIMEOUT_SECONDS` (max 300), `MCP_MAX_RESPONSE_CHARS` (max 10 MiB) |
+| Conversation persistence | 5-second MongoDB selection, connect, socket and wait-queue timeouts | `CONVERSATION_STORE_TIMEOUT_SECONDS` (0.1–300) |
+| Background jobs | 10 workers, 1,000 queued jobs | `MAX_BACKGROUND_TASK_CONCURRENCY` (max 128), `MAX_BACKGROUND_TASK_QUEUE_SIZE` (max 100,000) |
 | Agent iterations | 100 per Run | `MAX_ITERATIONS`, capped at 1,000 |
 | Client execution Pending | 900 seconds | `CLIENT_EXECUTION_PENDING_TTL_SECONDS` |
 
