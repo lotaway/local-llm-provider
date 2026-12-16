@@ -613,3 +613,38 @@ def test_client_pending_payload_binds_task_identity_and_configured_ttl(monkeypat
     assert pending["client_id"] == "client-1"
     assert pending["task_id"] == "task-42"
     assert before + 30 <= pending["expires_at"] <= time.time() + 30
+
+
+def test_client_pending_ttl_rejects_non_finite_configuration(monkeypatch):
+    import time
+
+    monkeypatch.setenv("CLIENT_EXECUTION_PENDING_TTL_SECONDS", "inf")
+    runtime = AgentRuntime(None, max_iterations=3)
+    result = AgentResult(
+        AgentStatus.NEEDS_CLIENT_EXECUTION,
+        {"tool": "read_file", "task": "read local file", "arguments": {}},
+    )
+
+    before = time.time()
+    pending = runtime._client_pending_payload("task_mcp", result)
+
+    assert before + 899 <= pending["expires_at"] <= time.time() + 900
+
+
+def test_non_finite_client_heartbeat_timeout_uses_safe_default(monkeypatch):
+    import time
+    from fastapi import HTTPException
+    from interfaces.http.routes.agent_client_registry import ClientRegistrationRequest
+    from interfaces.http.routes.agent_routes import AgentRunManager
+
+    monkeypatch.setenv("CLIENT_HEARTBEAT_TIMEOUT_SECONDS", "nan")
+    manager = AgentRunManager()
+    identity = {"client_id": "client-1", "role": "client", "authorized_capabilities": ["filesystem"]}
+    manager.register_client("client-1", identity, ClientRegistrationRequest(capabilities=["filesystem"]))
+    manager.client_registry["client-1"]["last_seen_at"] = time.time() - 100
+
+    with pytest.raises(HTTPException) as error:
+        manager.heartbeat_client("client-1")
+
+    assert error.value.status_code == 409
+    assert manager.client_registry["client-1"]["status"] == "offline"
