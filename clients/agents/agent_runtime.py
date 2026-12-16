@@ -740,7 +740,7 @@ class AgentRuntime:
         if approval_required:
             context["_active_operation_approval"] = pending["pending_id"]
         recovery_pending = None
-        if approval_required and tool_info.get("transport") in {"rest", "skill"} and tool_info.get("effect") == "non_idempotent_write":
+        if approval_required and tool_info.get("transport") in {"rest", "skill", "mcp"} and tool_info.get("effect") == "non_idempotent_write":
             if not callable(self._persist_callback):
                 self.state.status = RuntimeStatus.FAILED
                 self.state.error_message = "Unable to persist non-idempotent write recovery checkpoint"
