@@ -52,7 +52,7 @@ def test_run_scope_creates_fresh_skill_instance_and_filters_unauthorized_skills(
 def test_skill_execution_checks_authorization_and_input_output_schemas():
     source = SkillRegistry()
     source.clear()
-    source.register(manifest(), instance_factory=Skill)
+    source.register(manifest(read_only=True), instance_factory=Skill)
     scoped = source.create_run_scope(["skill.demo"])
     service = SkillExecutionService(scoped)
 
