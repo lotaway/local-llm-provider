@@ -24,7 +24,15 @@ class AsyncGlobalLimiter:
         self._semaphore.release()
 
 
-GLOBAL_LLM_LIMITER = AsyncGlobalLimiter()
+def _global_llm_concurrency() -> int:
+    try:
+        value = int(os.getenv("MAX_LLM_CONCURRENCY_GLOBAL", "16"))
+    except (TypeError, ValueError):
+        value = 16
+    return min(max(value, 1), 256)
+
+
+GLOBAL_LLM_LIMITER = AsyncGlobalLimiter(_global_llm_concurrency())
 
 
 @dataclass(frozen=True, slots=True)
