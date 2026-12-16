@@ -153,7 +153,8 @@ class TaskPendingRegistry:
             record = self._require_record(pending_id)
             if record.status != "claimed" or record.decision_id != decision_id:
                 raise TaskPendingConflictError("task pending claim does not match")
-            updated = replace(record, status="pending", decision_id=None, decision=None, decision_fingerprint=None)
+            status = "expired" if record.expires_at <= time.time() else "pending"
+            updated = replace(record, status=status, decision_id=None, decision=None, decision_fingerprint=None)
             self._records[pending_id] = updated
             return updated
 
