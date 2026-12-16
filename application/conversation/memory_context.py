@@ -15,11 +15,17 @@ class ScopedMemoryContextService:
     def __init__(
         self, retriever: SessionMemoryRetriever, reranker: Any = None,
         min_relevance_score: float = 0.15, timeout_seconds: float = 1.5,
+        max_results: int = 32,
     ):
+        if isinstance(timeout_seconds, bool) or not isinstance(timeout_seconds, (int, float)) or not 0 < timeout_seconds <= 30:
+            raise ValueError("memory retrieval timeout must be between 0 and 30 seconds")
+        if isinstance(max_results, bool) or not isinstance(max_results, int) or not 1 <= max_results <= 128:
+            raise ValueError("memory retrieval result limit must be between 1 and 128")
         self._retriever = retriever
         self._reranker = reranker
         self._min_relevance_score = min_relevance_score
         self._timeout_seconds = timeout_seconds
+        self._max_results = max_results
 
     def retrieve(
         self, query: str, owner_id: str, session_id: str, limit: int = 8,
