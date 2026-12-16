@@ -1,4 +1,12 @@
-from domain.conversation.message import ConversationMessage, ConversationMessageDraft
+import json
+from dataclasses import replace
+
+from domain.conversation.message import (
+    ConversationMessage,
+    ConversationMessageContentType,
+    ConversationMessageDraft,
+)
+from domain.sensitive_data import redact_sensitive_data, redact_sensitive_text
 from domain.conversation.ports import ConversationMessagePage, ConversationMessageRepository
 
 
@@ -9,7 +17,18 @@ class ConversationMessageService:
     def append(self, draft: ConversationMessageDraft) -> ConversationMessage:
         if not isinstance(draft, ConversationMessageDraft):
             raise ValueError("draft must be a ConversationMessageDraft")
-        return self._repository.append(draft)
+        content = draft.content
+        if draft.content_type is ConversationMessageContentType.TEXT:
+            content = redact_sensitive_text(content)
+        else:
+            content = json.dumps(
+                redact_sensitive_data(json.loads(content)),
+                ensure_ascii=False,
+                sort_keys=True,
+                separators=(",", ":"),
+            )
+        metadata = redact_sensitive_data(dict(draft.metadata))
+        return self._repository.append(replace(draft, content=content, metadata=metadata))
 
     def get_by_idempotency_key(
         self, session_id: str, owner_id: str, idempotency_key: str
