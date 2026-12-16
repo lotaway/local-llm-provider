@@ -116,6 +116,25 @@ class MongoConversationMemoryRepository(ConversationMemoryRepository):
             "updated_at": now,
         }
 
+    def list_for_session(self, session_id: str, owner_id: str) -> list[dict[str, Any]]:
+        if not session_id or not owner_id:
+            raise ValueError("session_id and owner_id are required")
+        return list(self._memories.find({
+            "session_id": session_id,
+            "owner_id": owner_id,
+            "visibility": "private",
+        }))
+
+    def delete_for_session(self, session_id: str, owner_id: str) -> int:
+        if not session_id or not owner_id:
+            raise ValueError("session_id and owner_id are required")
+        result = self._memories.delete_many({
+            "session_id": session_id,
+            "owner_id": owner_id,
+            "visibility": "private",
+        })
+        return int(result.deleted_count)
+
     def get_by_id(self, memory_id: str, owner_id: str) -> dict[str, Any] | None:
         return self._memories.find_one({
             "memory_id": memory_id,
@@ -215,6 +234,12 @@ class MongoMemoryExtractionJobRepository(MemoryExtractionJobRepository):
             )
         except DuplicateKeyError:
             return self._jobs.find_one({"owner_id": owner_id, "idempotency_key": key})
+
+    def delete_for_session(self, session_id: str, owner_id: str) -> int:
+        if not session_id or not owner_id:
+            raise ValueError("session_id and owner_id are required")
+        result = self._jobs.delete_many({"session_id": session_id, "owner_id": owner_id})
+        return int(result.deleted_count)
 
     def claim_next(self) -> dict[str, Any] | None:
         now = datetime.now(timezone.utc)
