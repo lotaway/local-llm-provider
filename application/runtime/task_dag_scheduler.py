@@ -11,6 +11,12 @@ class TaskExecutionOutcome:
     status: AgentTaskStatus
     result_ref: str | None = None
     error: str | None = None
+    pending_id: str | None = None
+    agent_name: str | None = None
+    execution_subject: str | None = None
+    pending_kind: str | None = None
+    pending_payload: dict | None = None
+    expires_at: float | None = None
 
     def __post_init__(self):
         if self.status not in {
@@ -25,6 +31,10 @@ class TaskExecutionOutcome:
             raise ValueError("successful task outcome requires result_ref")
         if self.status == AgentTaskStatus.FAILED and not self._valid_text(self.error):
             raise ValueError("failed task outcome requires error")
+        if self.status in {AgentTaskStatus.WAITING_HUMAN, AgentTaskStatus.WAITING_CLIENT}:
+            required = (self.pending_id, self.agent_name, self.execution_subject, self.pending_kind)
+            if any(not self._valid_text(value) for value in required) or not isinstance(self.pending_payload, dict):
+                raise ValueError("waiting task outcome requires pending identity and payload")
 
     @staticmethod
     def _valid_text(value):
@@ -58,12 +68,17 @@ class TaskDAGScheduler:
         max_concurrency: int = 4,
         global_semaphore: asyncio.Semaphore | None = None,
         resource_available: Callable[[AgentTask], bool | Awaitable[bool]] | None = None,
+        pending_registry=None,
     ):
         if isinstance(max_concurrency, bool) or not isinstance(max_concurrency, int) or max_concurrency < 1:
             raise ValueError("max_concurrency must be a positive integer")
         self._max_concurrency = max_concurrency
         self._global_semaphore = global_semaphore
         self._resource_available = resource_available
+        if pending_registry is None:
+            from application.runtime.task_pending import TaskPendingRegistry
+            pending_registry = TaskPendingRegistry()
+        self._pending_registry = pending_registry
 
     async def execute(
         self,
@@ -136,7 +151,7 @@ class TaskDAGScheduler:
             while True:
                 try:
                     outcome = await self._invoke_handler(current, handler)
-                    current = self._apply_outcome(current, outcome)
+                    current = await self._apply_outcome(current, outcome)
                 except asyncio.CancelledError:
                     raise
                 except TimeoutError:
@@ -158,11 +173,61 @@ class TaskDAGScheduler:
             async with self._global_semaphore:
                 return await handler(task)
 
-    @staticmethod
-    def _apply_outcome(task, outcome):
+    async def _apply_outcome(self, task, outcome):
         if not isinstance(outcome, TaskExecutionOutcome):
             raise TypeError("task handler must return TaskExecutionOutcome")
-        return task.transition(outcome.status, error=outcome.error, result_ref=outcome.result_ref)
+        updated = task.transition(outcome.status, error=outcome.error, result_ref=outcome.result_ref)
+        if outcome.status in {AgentTaskStatus.WAITING_HUMAN, AgentTaskStatus.WAITING_CLIENT}:
+            await self._register_pending(task, outcome)
+            updated = replace(updated, pending_id=outcome.pending_id, execution_subject=outcome.execution_subject)
+        return updated
+
+    async def _register_pending(self, task, outcome):
+        await self._pending_registry.register(
+            task.run_id, task.task_id, outcome.agent_name, outcome.pending_id,
+            outcome.execution_subject, outcome.pending_kind, outcome.pending_payload,
+            outcome.expires_at,
+        )
+
+    async def resume_pending(self, dag, pending_id, subject, decision, decision_id, handler, result=None):
+        pending = await self._pending_for_resume(dag, pending_id, subject, decision, decision_id, result)
+        if pending is None:
+            return TaskDAGExecution(dag)
+        task = dag.task_map[pending.task_id]
+        updated = await self._resume_task(task, pending, decision, decision_id, handler, result)
+        states = dict(dag.task_map)
+        states[task.task_id] = updated
+        return TaskDAGExecution(AgentTaskDAG(dag.run_id, tuple(states.values())))
+
+    async def _pending_for_resume(self, dag, pending_id, subject, decision, decision_id, result):
+        pending = await self._pending_registry.get(pending_id)
+        if pending.run_id != dag.run_id:
+            raise ValueError("pending decision belongs to another Run")
+        claimed, replay = await self._pending_registry.claim_decision(
+            dag.run_id, pending.task_id, pending.agent_name, pending_id,
+            subject, decision, decision_id, result,
+        )
+        return None if replay else claimed
+
+    async def _resume_task(self, task, pending, decision, decision_id, handler, result):
+        if task.pending_id != pending.pending_id or task.status not in {AgentTaskStatus.WAITING_HUMAN, AgentTaskStatus.WAITING_CLIENT}:
+            await self._pending_registry.release(pending.pending_id, decision_id)
+            raise ValueError("pending decision does not match waiting Task")
+        if decision in {"reject", "cancel"}:
+            updated = task.transition(AgentTaskStatus.CANCELLED if decision == "cancel" else AgentTaskStatus.FAILED, error=None if decision == "cancel" else "pending_rejected")
+        else:
+            updated = await self._execute_resumed_task(task, pending, decision, decision_id, handler, result)
+        await self._pending_registry.complete(pending.pending_id, decision_id, result)
+        return updated
+
+    async def _execute_resumed_task(self, task, pending, decision, decision_id, handler, result):
+        running = task.transition(AgentTaskStatus.RUNNING)
+        try:
+            outcome = await handler(running, pending, decision, result)
+            return await self._apply_outcome(running, outcome)
+        except BaseException:
+            await self._pending_registry.release(pending.pending_id, decision_id)
+            raise
 
     @staticmethod
     def _can_retry(task):
