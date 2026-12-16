@@ -283,7 +283,7 @@ class RuntimeFactory:
         if authorized is not None and "*" not in authorized and not required:
             if skill.stable_id not in authorized and f"{skill.stable_id}.{tool.name}" not in authorized:
                 return None
-        permission = f"{skill.stable_id}.{tool.name}"
+        permission = (tool.required_permissions or skill.required_permissions or [f"{skill.stable_id}.{tool.name}"])[0]
         capability = Capability(
             id=f"{skill.stable_id}.{tool.name}",
             kind=CapabilityKind.SKILL,
