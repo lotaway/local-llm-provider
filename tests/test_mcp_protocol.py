@@ -196,3 +196,34 @@ def test_non_idempotent_mcp_effect_disables_transport_retries():
         {"name": "write", "arguments": {}},
         retryable=False,
     )
+
+
+def test_json_rpc_transport_rejects_invalid_response_size_limit():
+    from types import SimpleNamespace
+
+    process = SimpleNamespace(stdin=object(), stdout=object(), stderr=object())
+
+    with pytest.raises(ValueError, match="response size limit"):
+        JsonRpcTransport(process, max_response_bytes=100)
+
+
+def test_json_rpc_transport_stops_reading_oversized_responses():
+    import io
+    import threading
+    from queue import Queue
+    from types import SimpleNamespace
+
+    transport = object.__new__(JsonRpcTransport)
+    transport._process = SimpleNamespace(stdout=io.BytesIO(b'{"id":1,"result":"oversized"}'))
+    transport._buffer = b""
+    transport._buffer_lock = threading.Lock()
+    transport._responses = {1: Queue(maxsize=1)}
+    transport._responses_lock = threading.Lock()
+    transport._running = True
+    transport._max_response_bytes = 8
+
+    transport._read_loop()
+
+    response = transport._responses[1].get_nowait()
+    assert response["error"]["message"] == "mcp response exceeds configured size"
+    assert transport._running is False
