@@ -431,6 +431,7 @@ class TaskDAGScheduler:
             "retry_count": task.retry_count,
             "pending_id": task.pending_id,
             "execution_subject": task.execution_subject,
+            "side_effect_state": task.side_effect_state,
             "started_at": task.started_at.isoformat() if task.started_at else None,
             "finished_at": task.finished_at.isoformat() if task.finished_at else None,
         }
@@ -447,6 +448,7 @@ class TaskDAGScheduler:
             retry_count=int(outcome.get("retry_count", task.retry_count)),
             pending_id=outcome.get("pending_id"),
             execution_subject=outcome.get("execution_subject"),
+            side_effect_state=outcome.get("side_effect_state"),
             started_at=started_at,
             finished_at=finished_at,
         )
