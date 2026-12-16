@@ -1,7 +1,7 @@
 """Base Agent Class for Multi-Agent System"""
 
 from abc import ABC, abstractmethod
-from clients.agents.untrusted_context import UntrustedContextFormatter
+from .untrusted_context import UntrustedContextFormatter
 from typing import Any, Dict, Optional
 from dataclasses import dataclass
 from enum import Enum
@@ -77,7 +77,7 @@ class BaseAgent(ABC):
         pass
 
     def _system_message(self, prompt: str) -> Dict[str, str]:
-        return {"role": "system", "content": f"{prompt}\\n\\n{self.UNTRUSTED_CONTEXT_POLICY}"}
+        return {"role": "system", "content": f"{prompt}\n\n{self.UNTRUSTED_CONTEXT_POLICY}"}
 
     def _format_untrusted_context(self, context: Dict[str, Any]) -> str:
         return self._untrusted_context_formatter.format_context(context)
