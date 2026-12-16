@@ -201,9 +201,11 @@ class LocalRAG(DocumentIngestionMixin, VectorStoreMixin):
             await self.init_rag_chain()
         if stream_callback is None:
             full_response = await cast(RunnableSequence, self.rag_chain).ainvoke(question)
+            model_id = self._model_id_context.get()
+            model = self.model_router.resolve(model_id) if self.model_router else self.llm
             return {
-                "answer": self.llm.extract_after_think(full_response),
-                "thought": self.llm.extract_thought(full_response),
+                "answer": model.extract_after_think(full_response),
+                "thought": model.extract_thought(full_response),
             }
         return await self._generate_stream(question, stream_callback)
 
