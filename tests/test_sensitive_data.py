@@ -107,3 +107,25 @@ def test_database_connection_string_fields_are_sensitive():
 
     assert redacted["connectionString"] == "[REDACTED]"
     assert redacted["safe"] == "retained"
+
+
+def test_auth_audit_events_redact_credentials_and_local_paths(tmp_path, monkeypatch):
+    from infrastructure.external_auth import audit
+
+    audit_file = tmp_path / "audit.jsonl"
+    monkeypatch.setenv("LLP_AUTH_AUDIT_FILE", str(audit_file))
+
+    audit.emit(
+        "provider.authorized",
+        accessToken="access-secret",
+        details="connected to mongodb+srv://app:db-secret@cluster.example.net/app",
+        config_path="/Users/developer/.config/provider.json",
+    )
+
+    records = audit.tail()
+
+    assert len(records) == 1
+    assert records[0]["accessToken"] == "[REDACTED]"
+    assert "access-secret" not in str(records)
+    assert "db-secret" not in str(records)
+    assert "[LOCAL_PATH]" in records[0]["config_path"]
