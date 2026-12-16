@@ -34,8 +34,8 @@ class AgentRunStoreMixin:
             with self._store_lock:
                 self._write_store_payload(self._build_store_payload())
             return True
-        except Exception:
-            logger.exception("Failed to persist agent runs")
+        except Exception as error:
+            logger.error("Failed to persist agent runs", extra={"error_type": type(error).__name__})
             return False
 
     def _build_store_payload(self) -> Dict[str, Any]:
@@ -208,8 +208,8 @@ class AgentRunStoreMixin:
             data = self._migrate_store_payload(data)
             self.session_latest = data.get("session_latest") or {}
             self._restore_run_records(data.get("runs") or [])
-        except Exception:
-            logger.exception("Failed to load agent run store")
+        except Exception as error:
+            logger.error("Failed to load agent run store", extra={"error_type": type(error).__name__})
 
     @staticmethod
     def _migrate_store_payload(data: Dict[str, Any]) -> Dict[str, Any]:
@@ -246,8 +246,8 @@ class AgentRunStoreMixin:
         for item in records:
             try:
                 record = self._restore_run_record(item)
-            except Exception:
-                logger.exception("Failed to restore an individual Run record")
+            except Exception as error:
+                logger.error("Failed to restore an individual Run record", extra={"error_type": type(error).__name__})
                 continue
             if record is not None:
                 self.runs[record["run_id"]] = record
