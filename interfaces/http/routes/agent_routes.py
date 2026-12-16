@@ -462,8 +462,25 @@ class AgentRunManager(AgentRunAcceptanceMixin, AgentRunStoreMixin, AgentRunConve
             if not store_saved:
                 logger.error("Completed Run state could not be persisted")
 
-    def _record(self, run_id: str, session_id: str, runtime: AgentRuntime, state, client_id: str = "") -> Dict[str, Any]:
-        return {"run_id": run_id, "session_id": session_id, "runtime": runtime, "state": state, "client_id": client_id, "decisions": [], "client_results": []}
+    def _record(
+        self,
+        run_id: str,
+        session_id: str,
+        runtime: AgentRuntime,
+        state,
+        client_id: str = "",
+        owner_id: str = "",
+    ) -> Dict[str, Any]:
+        return {
+            "run_id": run_id,
+            "session_id": session_id,
+            "runtime": runtime,
+            "state": state,
+            "client_id": client_id,
+            "owner_id": owner_id or client_id,
+            "decisions": [],
+            "client_results": [],
+        }
 
     def _record_status(self, record: Dict[str, Any]) -> str:
         runtime = record.get("runtime")
@@ -604,6 +621,15 @@ class AgentRunManager(AgentRunAcceptanceMixin, AgentRunStoreMixin, AgentRunConve
             self._mark_recovery_failed(record, "Run recovery state could not be restored")
             return None
         runtime.state = restored
+        runtime.state.context.update({
+            "run_id": str(record.get("run_id") or ""),
+            "session_id": str(record.get("session_id") or runtime.session_id or ""),
+            "owner_id": str(record.get("owner_id") or record.get("client_id") or ""),
+            "client_id": str(record.get("client_id") or ""),
+        })
+        client_entry = self.client_registry.get(str(record.get("client_id") or ""))
+        if isinstance(client_entry, dict):
+            runtime.state.context["client_capabilities"] = list(client_entry.get("capabilities") or [])
         snapshot_ref = runtime.state.context.get("context_snapshot")
         if isinstance(snapshot_ref, dict):
             if runtime.session_context_service is None:
