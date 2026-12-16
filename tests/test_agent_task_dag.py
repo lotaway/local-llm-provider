@@ -106,3 +106,21 @@ def test_failed_and_succeeded_transitions_require_a_result_or_error_reference():
         running.transition(AgentTaskStatus.FAILED)
     with pytest.raises(ValueError, match="require a result_ref"):
         running.transition(AgentTaskStatus.SUCCEEDED)
+
+
+def test_dag_rejects_more_than_128_tasks():
+    tasks = tuple(task(f"task-{index}") for index in range(129))
+
+    with pytest.raises(ValueError, match="task count exceeds"):
+        AgentTaskDAG("run-1", tasks)
+
+
+def test_task_rejects_oversized_input_payload():
+    with pytest.raises(ValueError, match="task input exceeds"):
+        AgentTask(
+            task_id="large",
+            run_id="run-1",
+            agent_name="llm",
+            input={"query": "x" * 131073},
+            input_schema={"type": "object"},
+        )
