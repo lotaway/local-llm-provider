@@ -44,11 +44,15 @@ class TaskObservability:
         self,
         event_sink: Callable[[TaskTraceEvent], Any] | None = None,
         max_events: int = 10000,
+        max_pending_sinks: int = 128,
     ):
         if isinstance(max_events, bool) or not isinstance(max_events, int) or max_events < 1:
             raise ValueError("max_events must be a positive integer")
+        if isinstance(max_pending_sinks, bool) or not isinstance(max_pending_sinks, int) or max_pending_sinks < 1:
+            raise ValueError("max_pending_sinks must be a positive integer")
         self._event_sink = event_sink
         self._max_events = max_events
+        self._max_pending_sinks = max_pending_sinks
         self._events = []
         self._sink_tasks = set()
 
@@ -92,6 +96,12 @@ class TaskObservability:
     async def _send(self, event):
         if not self._event_sink:
             return
+        if len(self._sink_tasks) >= self._max_pending_sinks:
+            logger.warning(
+                "Task observability sink backlog is full",
+                extra={"event_type": event.event_type},
+            )
+            return
 
         async def dispatch():
             result = await asyncio.to_thread(self._event_sink, event)
@@ -106,6 +116,13 @@ class TaskObservability:
     async def flush(self):
         if self._sink_tasks:
             await asyncio.gather(*tuple(self._sink_tasks), return_exceptions=True)
+
+    async def close(self):
+        tasks = tuple(self._sink_tasks)
+        for task in tasks:
+            task.cancel()
+        if tasks:
+            await asyncio.gather(*tasks, return_exceptions=True)
 
     @staticmethod
     def _log_sink_failure(task, event_type):
