@@ -80,7 +80,11 @@ class MCPTaskAgent(CallableToolAgent):
         tool = self.tools[name]
         if (
             self.permission_manager is None
-            and normalize_safety_level(tool.get("safety_level", "LOW")) in {"HIGH", "CRITICAL", "UNKNOWN"}
+            and normalize_safety_level(
+                tool.get("safety_level") or (
+                    "LOW" if tool.get("effect") == "read" else "HIGH"
+                )
+            ) in {"HIGH", "CRITICAL", "UNKNOWN"}
         ):
             return AgentResult(AgentStatus.FAILURE, None, "PermissionManagerRequired")
         return await super().execute(input_data, context, private_context, stream_callback)
