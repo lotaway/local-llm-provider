@@ -78,7 +78,7 @@ class AgentRunStoreMixin:
 
     def _json_safe(self, value: Any, depth: int = 0) -> Any:
         if depth > 32:
-            return str(value)
+            return redact_sensitive_text(str(value))
         if isinstance(value, str):
             return redact_sensitive_text(value)
         if value is None or isinstance(value, (int, float, bool)):
@@ -109,7 +109,7 @@ class AgentRunStoreMixin:
             json.dumps(value)
             return value
         except (TypeError, ValueError):
-            return str(value)
+            return redact_sensitive_text(str(value))
 
     def _sanitize_runtime_state(self, state_dict: Dict[str, Any]) -> Dict[str, Any]:
         safe = self._json_safe(state_dict)
