@@ -1,11 +1,30 @@
 import asyncio
 import time
+import threading
 from dataclasses import dataclass
 from typing import Callable
 
 
 class LLMBudgetExceededError(RuntimeError):
     pass
+
+
+class AsyncGlobalLimiter:
+    def __init__(self, max_concurrency=16):
+        if isinstance(max_concurrency, bool) or not isinstance(max_concurrency, int) or max_concurrency < 1:
+            raise ValueError("global concurrency must be a positive integer")
+        self._semaphore = threading.BoundedSemaphore(max_concurrency)
+
+    async def __aenter__(self):
+        while not self._semaphore.acquire(blocking=False):
+            await asyncio.sleep(0.01)
+        return self
+
+    async def __aexit__(self, exc_type, exc_value, traceback):
+        self._semaphore.release()
+
+
+GLOBAL_LLM_LIMITER = AsyncGlobalLimiter()
 
 
 @dataclass(frozen=True, slots=True)
@@ -57,10 +76,12 @@ class LLMCallBudget:
         allowed_model_ids=(),
         max_cost=None,
         cost_per_1k_tokens=None,
+        global_limiter=GLOBAL_LLM_LIMITER,
     ):
         self._validate_limits(max_requests, max_total_tokens, max_concurrency, max_output_tokens, timeout_seconds)
         self._validate_cost(max_cost, cost_per_1k_tokens)
         self._counter = token_counter
+        self._global_limiter = global_limiter
         self.max_output_tokens = max_output_tokens
         self._max_requests = max_requests
         self._max_total_tokens = max_total_tokens
@@ -100,8 +121,9 @@ class LLMCallBudget:
 
     async def _invoke(self, invoke):
         async with self._semaphore:
-            async with asyncio.timeout(self._timeout_seconds):
-                return await invoke()
+            async with self._global_limiter:
+                async with asyncio.timeout(self._timeout_seconds):
+                    return await invoke()
 
     async def _reserve(self, tokens, model_id):
         async with self._lock:
@@ -190,7 +212,7 @@ class LLMCallBudget:
     def _validate_cost(max_cost, rate):
         if (max_cost is None) != (rate is None):
             raise ValueError("max_cost and cost_per_1k_tokens must be configured together")
-        if max_cost is not None and (
-            max_cost <= 0 or not isinstance(rate, (dict, int, float))
-        ):
-            raise ValueError("LLM cost limits must be positive")
+        if max_cost is not None:
+            rates = rate.values() if isinstance(rate, dict) else (rate,)
+            if max_cost <= 0 or any(isinstance(item, bool) or not isinstance(item, (int, float)) or item <= 0 for item in rates):
+                raise ValueError("LLM cost limits must be positive")
