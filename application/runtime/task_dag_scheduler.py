@@ -1,5 +1,6 @@
 import asyncio
 import inspect
+from datetime import datetime
 from dataclasses import dataclass, replace
 from typing import Awaitable, Callable
 
@@ -231,11 +232,15 @@ class TaskDAGScheduler:
         return AgentTaskDAG(dag.run_id, tuple(states.values()))
 
     async def resume_pending(self, dag, pending_id, subject, decision, decision_id, handler, result=None):
-        pending = await self._pending_for_resume(dag, pending_id, subject, decision, decision_id, result)
-        if pending is None:
+        pending, replay = await self._pending_for_resume(dag, pending_id, subject, decision, decision_id, result)
+        if replay and pending.task_outcome is None:
             return TaskDAGExecution(dag)
         task = dag.task_map[pending.task_id]
-        updated = await self._resume_task(task, pending, decision, decision_id, handler, result)
+        updated = (
+            self._restore_task_outcome(task, pending.task_outcome)
+            if replay
+            else await self._resume_task(task, pending, decision, decision_id, handler, result)
+        )
         states = dict(dag.task_map)
         states[task.task_id] = updated
         return TaskDAGExecution(AgentTaskDAG(dag.run_id, tuple(states.values())))
@@ -248,7 +253,7 @@ class TaskDAGScheduler:
             dag.run_id, pending.task_id, pending.agent_name, pending_id,
             subject, decision, decision_id, result,
         )
-        return None if replay else claimed
+        return claimed, replay
 
     async def _resume_task(self, task, pending, decision, decision_id, handler, result):
         try:
@@ -258,7 +263,12 @@ class TaskDAGScheduler:
                 updated = task.transition(AgentTaskStatus.CANCELLED if decision == "cancel" else AgentTaskStatus.FAILED, error=None if decision == "cancel" else "pending_rejected")
             else:
                 updated = await self._execute_resumed_task(task, pending, decision, decision_id, handler, result)
-            await self._pending_registry.complete(pending.pending_id, decision_id, result)
+            await self._pending_registry.complete(
+                pending.pending_id,
+                decision_id,
+                result,
+                task_outcome=self._task_outcome_snapshot(updated),
+            )
             return updated
         except BaseException:
             await self._release_claim_if_owned(pending.pending_id, decision_id)
@@ -280,6 +290,35 @@ class TaskDAGScheduler:
         except BaseException:
             await self._pending_registry.release(pending.pending_id, decision_id)
             raise
+
+    @staticmethod
+    def _task_outcome_snapshot(task):
+        return {
+            "status": task.status.value,
+            "result_ref": task.result_ref,
+            "error": task.error,
+            "retry_count": task.retry_count,
+            "pending_id": task.pending_id,
+            "execution_subject": task.execution_subject,
+            "started_at": task.started_at.isoformat() if task.started_at else None,
+            "finished_at": task.finished_at.isoformat() if task.finished_at else None,
+        }
+
+    @staticmethod
+    def _restore_task_outcome(task, outcome):
+        started_at = datetime.fromisoformat(outcome["started_at"]) if outcome.get("started_at") else None
+        finished_at = datetime.fromisoformat(outcome["finished_at"]) if outcome.get("finished_at") else None
+        return replace(
+            task,
+            status=AgentTaskStatus(outcome["status"]),
+            result_ref=outcome.get("result_ref"),
+            error=outcome.get("error"),
+            retry_count=int(outcome.get("retry_count", task.retry_count)),
+            pending_id=outcome.get("pending_id"),
+            execution_subject=outcome.get("execution_subject"),
+            started_at=started_at,
+            finished_at=finished_at,
+        )
 
     async def _invoke_resume_handler(self, task, pending, decision, handler, result):
         async with asyncio.timeout(task.timeout_seconds):
