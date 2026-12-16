@@ -33,6 +33,7 @@ def context():
             "max_repair_attempts": 1,
         },
         "client_capabilities": ["filesystem"],
+        "authorized_capabilities": ["filesystem"],
         "capabilities": [
             {
                 "id": "mcp.list_files",
@@ -109,7 +110,7 @@ def test_planner_requires_client_capability_for_local_actions():
 
     local = plan_task(
         agent_type="mcp",
-        tool_name="list_files",
+        tool_name="read_file",
         execution_location="client",
         arguments={"path": "/tmp"},
     )
