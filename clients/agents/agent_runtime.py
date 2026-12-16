@@ -747,7 +747,7 @@ class AgentRuntime:
                 return AgentResult(AgentStatus.FAILURE, None, self.state.error_message)
             if not isinstance(saved_operation, dict):
                 self.state.status = RuntimeStatus.FAILED
-                self.state.error_message = "Non-idempotent REST operation cannot be checkpointed without an operation snapshot"
+                self.state.error_message = "Non-idempotent operation cannot be checkpointed without an operation snapshot"
                 return AgentResult(AgentStatus.FAILURE, None, self.state.error_message)
             now = time.time()
             correlation_id = str(uuid.uuid4())
