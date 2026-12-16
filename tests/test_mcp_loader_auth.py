@@ -266,3 +266,27 @@ def test_start_connection_cleans_process_when_transport_creation_fails(monkeypat
     assert _start_connection({"name": "server", "command": "mcp"}, MCPConnectionRegistry()) is None
     assert process.terminated == 1
     assert conn.status == ConnectionStatus.DEAD
+
+
+def test_mcp_permission_registration_never_downgrades_existing_policy():
+    from clients.agents.task_agents.mcp_agent import MCPTaskAgent
+    from permission_manager import Permission, PermissionManager
+    from schemas.permission import SafetyLevel
+
+    agent = MCPTaskAgent(None)
+    manager = PermissionManager()
+    agent.permission_manager = manager
+    manager.register_permission(
+        Permission(
+            "shared.permission",
+            SafetyLevel.HIGH,
+            "existing high-risk permission",
+            requires_human=True,
+        )
+    )
+
+    _register_permission(agent, "read_tool", "shared.permission", SafetyLevel.LOW, False)
+
+    permission = manager.permissions["shared.permission"]
+    assert permission.safety_level == SafetyLevel.HIGH
+    assert permission.requires_human is True
