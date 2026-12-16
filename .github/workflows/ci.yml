@@ -72,6 +72,7 @@ jobs:
             tests/test_conversation_quotas.py \
             tests/test_agent_run_quotas.py \
             tests/test_agent_request_quotas.py \
+            tests/test_context_snapshot_quotas.py \
             tests/test_mcp_auth_transport.py \
             tests/test_mcp_policy_negotiation.py \
             tests/test_auth_routes.py \
