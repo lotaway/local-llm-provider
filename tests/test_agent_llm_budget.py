@@ -1,0 +1,118 @@
+import asyncio
+
+import pytest
+
+from application.runtime.llm_budget import LLMBudgetExceededError, LLMCallBudget
+from application.runtime.llm_model_router import LLMModelRouter
+
+
+class Counter:
+    def count_messages(self, messages, model_id=None):
+        return sum(len(item["content"]) for item in messages)
+
+    def count_text(self, value, model_id=None):
+        return len(value)
+
+
+def test_budget_enforces_request_and_token_limits():
+    budget = LLMCallBudget(Counter(), max_requests=1, max_total_tokens=20, max_output_tokens=5)
+    messages = [{"role": "user", "content": "hello"}]
+
+    result = asyncio.run(budget.execute(messages, lambda: _value("answer"), "model-a"))
+
+    assert result == "answer"
+    assert budget.snapshot()["used_tokens"] == 11
+    with pytest.raises(LLMBudgetExceededError, match="request budget"):
+        asyncio.run(budget.execute(messages, lambda: _value("answer"), "model-a"))
+
+
+def test_budget_reserves_output_tokens_before_concurrent_calls():
+    budget = LLMCallBudget(Counter(), max_total_tokens=15, max_output_tokens=10)
+    messages = [{"role": "user", "content": "hello"}]
+
+    async def run():
+        await budget.execute(messages, lambda: _value("a"), "model-a")
+        with pytest.raises(LLMBudgetExceededError, match="token budget"):
+            await budget.execute(messages, lambda: _value("b"), "model-a")
+
+    asyncio.run(run())
+
+
+def test_budget_enforces_model_allowlist_and_timeout():
+    budget = LLMCallBudget(Counter(), allowed_model_ids=["model-a"], timeout_seconds=0.01)
+    messages = [{"role": "user", "content": "hello"}]
+
+    with pytest.raises(LLMBudgetExceededError, match="allowlist"):
+        asyncio.run(budget.execute(messages, lambda: _value("answer"), "model-b"))
+    with pytest.raises(TimeoutError):
+        asyncio.run(budget.execute(messages, _slow_value, "model-a"))
+
+    assert budget.snapshot()["metrics"][-1].error_type == "TimeoutError"
+
+
+def test_budget_records_failure_without_prompt_content():
+    budget = LLMCallBudget(Counter())
+    messages = [{"role": "user", "content": "private prompt"}]
+
+    async def fail():
+        raise RuntimeError("provider unavailable")
+
+    with pytest.raises(RuntimeError):
+        asyncio.run(budget.execute(messages, fail, "model-a"))
+
+    snapshot = budget.snapshot()
+    assert snapshot["requests"] == 1
+    assert snapshot["metrics"][0].status == "failed"
+    assert snapshot["metrics"][0].error_type == "RuntimeError"
+    assert not hasattr(snapshot["metrics"][0], "prompt")
+
+
+def test_budget_applies_concurrency_limit():
+    budget = LLMCallBudget(Counter(), max_concurrency=1)
+    active = 0
+    peak = 0
+
+    async def invoke():
+        nonlocal active, peak
+        active += 1
+        peak = max(peak, active)
+        await asyncio.sleep(0.01)
+        active -= 1
+        return "ok"
+
+    async def run():
+        messages = [{"role": "user", "content": "x"}]
+        await asyncio.gather(
+            budget.execute(messages, invoke, "model-a"),
+            budget.execute(messages, invoke, "model-a"),
+        )
+
+    asyncio.run(run())
+
+    assert peak == 1
+
+
+def test_cost_budget_requires_provider_pricing_and_is_enforced():
+    budget = LLMCallBudget(Counter(), max_cost=0.001, cost_per_1k_tokens={"model-a": 0.1})
+    messages = [{"role": "user", "content": "hello"}]
+
+    with pytest.raises(LLMBudgetExceededError, match="cost budget"):
+        asyncio.run(budget.execute(messages, lambda: _value("answer"), "model-a"))
+
+
+def test_model_router_only_resolves_registered_models():
+    router = LLMModelRouter({"model-a": object(), "model-b": object()}, "model-a")
+
+    assert router.resolve_id() == "model-a"
+    assert router.resolve_id("model-b") == "model-b"
+    with pytest.raises(ValueError, match="allowlist"):
+        router.resolve("model-c")
+
+
+async def _value(value):
+    return value
+
+
+async def _slow_value():
+    await asyncio.sleep(0.05)
+    return "late"
