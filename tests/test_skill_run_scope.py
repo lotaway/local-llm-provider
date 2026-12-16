@@ -316,3 +316,42 @@ def test_failed_non_idempotent_skill_write_creates_outcome_confirmation():
 
     assert state.status.value == "waiting_human"
     assert state.context["pending_human_tool"]["kind"] == "write_outcome_confirmation"
+
+
+def test_high_safety_read_skill_still_requires_human_approval():
+    source = SkillRegistry()
+    source.clear()
+    source.register(
+        SkillManifest(
+            name="demo",
+            description="demo skill",
+            tools=[
+                SkillTool(
+                    "echo",
+                    "echo a value",
+                    read_only=True,
+                    safety_level="HIGH",
+                    input_schema={"type": "object", "properties": {"value": {"type": "string"}}},
+                )
+            ],
+        ),
+        instance_factory=Skill,
+    )
+    scoped = source.create_run_scope(["skill.demo.echo"])
+    agent = SkillTaskAgent(None)
+    agent.permission_manager = PermissionManager()
+    agent.configure_registry(scoped)
+    context = {
+        "run_id": "run-1",
+        "session_id": "session-1",
+        "owner_id": "client-1",
+        "client_id": "client-1",
+        "authorized_capabilities": ["skill.demo.echo"],
+    }
+
+    result = asyncio.run(agent.execute(
+        {"skill_name": "demo", "tool_name": "echo", "arguments": {"value": "ok"}},
+        context,
+    ))
+
+    assert result.status == AgentStatus.NEEDS_HUMAN
