@@ -5,6 +5,7 @@ from domain.sensitive_data import (
     is_sensitive_key,
     redact_persisted_data,
     redact_persisted_text,
+    redact_public_data,
     redact_sensitive_data,
     redact_sensitive_text,
 )
@@ -129,3 +130,14 @@ def test_auth_audit_events_redact_credentials_and_local_paths(tmp_path, monkeypa
     assert "access-secret" not in str(records)
     assert "db-secret" not in str(records)
     assert "[LOCAL_PATH]" in records[0]["config_path"]
+
+
+def test_public_data_redaction_omits_sensitive_field_names():
+    result = redact_public_data({
+        "apiKey": "secret-value",
+        "nested": {"refreshToken": "refresh-value", "safe": "kept"},
+    })
+
+    assert "apiKey" not in result
+    assert "refreshToken" not in result["nested"]
+    assert result["nested"]["safe"] == "kept"
