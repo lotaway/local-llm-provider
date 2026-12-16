@@ -6,7 +6,6 @@ import importlib.util
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional, Type
 from schemas.permission import normalize_safety_level
-import os
 from constants import (
     LLP_SKILLS_DIRS,
     LLP_ENABLE_CLAUDE_GLOBAL,
@@ -52,7 +51,6 @@ class SkillTool:
             "input_schema": self.input_schema or {"type": "object", "properties": self.parameters},
             "output_schema": self.output_schema,
             "required_permissions": list(self.required_permissions),
-            "safety_level": self.safety_level,
         }
 
 
