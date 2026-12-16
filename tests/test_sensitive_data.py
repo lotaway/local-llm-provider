@@ -50,14 +50,14 @@ def test_sensitive_text_redaction_handles_provider_tokens_and_json_values():
 
 def test_sensitive_data_redaction_handles_nested_objects_and_untrusted_strings():
     value = {
-        "headers": {"Authorization": "Bearer token-value"},
+        "headers": {"Authorization": "Bearer token-value", "X-Internal-Auth": "custom-secret"},
         "mcp": {"clientSecret": "secret-value"},
         "output": "use apiKey=raw-key-value",
     }
 
     redacted = redact_sensitive_data(value)
 
-    assert redacted["headers"]["Authorization"] == "[REDACTED]"
+    assert redacted["headers"] == "[REDACTED]"
     assert redacted["mcp"]["clientSecret"] == "[REDACTED]"
     assert "raw-key-value" not in redacted["output"]
     assert contains_sensitive_data(value)
@@ -141,3 +141,14 @@ def test_public_data_redaction_omits_sensitive_field_names():
     assert "apiKey" not in result
     assert "refreshToken" not in result["nested"]
     assert result["nested"]["safe"] == "kept"
+
+
+def test_persisted_text_redacts_common_system_and_temporary_paths():
+    for value in (
+        "/tmp/private/provider-config.json",
+        "/root/.ssh/id_rsa",
+        "/workspace/project/.env",
+        "/mnt/data/private/input.json",
+    ):
+        redacted = redact_persisted_text(value)
+        assert redacted == "[LOCAL_PATH]"
