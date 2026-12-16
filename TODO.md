@@ -198,7 +198,7 @@
   - 支持模型路由和任务级模型配置，但必须受服务端模型 allowlist 和预算策略约束。
   - 对限流、超时、上下文过长和 Provider 故障提供明确重试/降级策略。
   - 记录模型、耗时、token 使用量和失败原因，避免记录敏感 Prompt 正文。
-- [ ] **AGPAR-006** 统一子 Agent 工具调用、Skill 和 MCP 权限
+- [x] **AGPAR-006** 统一子 Agent 工具调用、Skill 和 MCP 权限 (`tests/test_tool_execution_authorization.py`, `tests/test_resource_lock.py`)
   - 所有子 Agent 通过现有工具注册/调用入口访问 Skill、MCP 和客户端能力。
   - 工具授权以当前 Run 身份、Session owner、client identity、authorized_capabilities 和服务端权限策略为准。
   - 子 Agent 不得继承其他 Run 的授权结果或使用历史 pending decision 作为当前授权。
