@@ -101,18 +101,21 @@ skill_name = registry.find_skill_for_tool("navigate_page")
 ```python
 from skills import registry
 
-class PlanningAgent:
-    async def plan(self, user_query: str) -> Dict:
-        # Get available skills info for LLM
-        skills_info = []
-        for skill in registry.list_skills():
-            skills_info.append(f"- {skill.name}: {skill.description}")
-            for tool in skill.tools:
-                skills_info.append(f"  - {tool.name}: {tool.description}")
-        
-        # Use with LLM for intelligent planning...
-        pass
+run_registry = registry.create_run_scope(authorized_capabilities)
+skills_info = [
+    {
+        "id": skill.stable_id,
+        "name": skill.name,
+        "version": skill.version,
+        "source": skill.source,
+        "description": skill.description,
+        "tools": [tool.to_dict() for tool in skill.tools],
+    }
+    for skill in run_registry.list_skills()
+]
 ```
+
+Only the Run-scoped registry may be used for execution. The global registry is used to discover definitions and create isolated scopes.
 
 ## Adding a New Skill
 
