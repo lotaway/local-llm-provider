@@ -136,6 +136,7 @@ class AgentRunManager(AgentRunAcceptanceMixin, AgentRunStoreMixin, AgentRunConve
         storage = self._context_storage()
         runtime = RuntimeFactory.create_with_all_agents(
             model, rag_instance=rag, session_id=session_id, context_storage=storage,
+            max_iterations=RuntimeFactory._bounded_env_int("MAX_ITERATIONS", 100, 1000),
             session_context_service=self._session_context_service(model, rag),
         )
         return runtime
