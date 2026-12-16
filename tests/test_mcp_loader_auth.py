@@ -20,6 +20,8 @@ from utils.mcp_loader import (
     stop_all,
 )
 from utils.mcp_policy import parse_tool_policies
+from clients.agents.agent_runtime import AgentRuntime
+from clients.agents.runtime_factory import RuntimeFactory
 
 
 def test_auth_placeholder_is_resolved_from_store(tmp_path):
@@ -346,3 +348,23 @@ def test_closed_registry_rejects_new_connections():
 
     with pytest.raises(RuntimeError, match="registry is closed"):
         registry.set(MCPConnection(name="server"))
+
+
+def test_runtime_factory_creates_mcp_registry_per_run(monkeypatch):
+    class Agent:
+        def get_available_tools(self):
+            return []
+
+    monkeypatch.setattr("utils.mcp_loader.load_from_env", lambda agent, registry: [])
+    first = AgentRuntime(None, max_iterations=2)
+    second = AgentRuntime(None, max_iterations=2)
+
+    RuntimeFactory._load_mcp(Agent(), first)
+    RuntimeFactory._load_mcp(Agent(), second)
+
+    first_registry = first.state.context["mcp_registry"]
+    second_registry = second.state.context["mcp_registry"]
+
+    assert first_registry is not second_registry
+    first_registry.close()
+    second_registry.close()
