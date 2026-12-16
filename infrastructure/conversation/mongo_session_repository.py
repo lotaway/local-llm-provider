@@ -49,6 +49,15 @@ class MongoConversationSessionRepository(ConversationSessionRepository):
             query["status"] = {"$ne": SessionStatus.DELETED.value}
         return query
 
+    def set_legal_hold(self, session_id: str, enabled: bool):
+        now = datetime.now(timezone.utc)
+        self._sessions.update_one(
+            {"_id": session_id},
+            {"$set": {"legal_hold": bool(enabled), "updated_at": now}},
+        )
+        record = self._sessions.find_one({"_id": session_id})
+        return self._to_session(record) if record else None
+
     def update_status(
         self, session_id: str, owner_id: str, expected: SessionStatus,
         status: SessionStatus, updated_at: datetime
