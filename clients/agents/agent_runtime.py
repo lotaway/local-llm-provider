@@ -344,6 +344,7 @@ class AgentRuntime:
         task_id = (
             data.get("task_id")
             or self.state.context.get("active_task_id")
+            or self.state.context.get("current_task_id")
             or self.state.context.get("task_id")
             or (current_task.get("task_id") if isinstance(current_task, dict) else None)
             or name
@@ -943,15 +944,15 @@ class AgentRuntime:
             raise ValueError("execution_id does not match current pending client execution")
         pending_run = str(pending.get("run_id") or "")
         current_run = str(self.state.context.get("run_id") or "")
-        if pending_run and current_run and pending_run != current_run:
+        if pending_run and pending_run != current_run:
             raise ValueError("pending client execution Run identity mismatch")
         pending_client = str(pending.get("client_id") or "")
         current_client = str(self.state.context.get("client_id") or "")
-        if pending_client and current_client and pending_client != current_client:
+        if pending_client and pending_client != current_client:
             raise ValueError("pending client execution identity mismatch")
         pending_owner = str(pending.get("owner_id") or "")
         current_owner = str(self.state.context.get("owner_id") or "")
-        if pending_owner and current_owner and pending_owner != current_owner:
+        if pending_owner and pending_owner != current_owner:
             raise ValueError("pending client execution owner mismatch")
         expires_at = pending.get("expires_at")
         if expires_at is not None:
