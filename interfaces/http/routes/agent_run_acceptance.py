@@ -1,5 +1,6 @@
 import asyncio
 import logging
+import os
 import uuid
 from typing import Any, Callable, Dict, Optional
 
@@ -21,15 +22,65 @@ class AgentRunAcceptanceMixin:
         ensure_memory_worker = getattr(self, "_ensure_memory_extraction_worker", None)
         if callable(ensure_memory_worker):
             ensure_memory_worker()
-        async with self._session_start_lock_for(session_id):
-            self._resolve_session_id(session_id, client_id)
-            record, query, context = self._prepare_run_locked(
-                req, client_id, client_identity, session_id, before_start
-            )
+        reservation = await self._reserve_run_slot(client_id or "anonymous")
+        try:
+            async with self._session_start_lock_for(session_id):
+                self._resolve_session_id(session_id, client_id)
+                record, query, context = self._prepare_run_locked(
+                    req, client_id, client_identity, session_id, before_start
+                )
+        finally:
+            await self._release_run_slot(reservation)
         if req.background:
             return self._start_background(record, query, req.start_agent, context)
         return await self._execute_foreground(record, query, req.start_agent, context)
 
+
+    async def _reserve_run_slot(self, owner_id: str) -> str:
+        lock = getattr(self, "run_admission_lock", None)
+        if lock is None:
+            self.run_admission_lock = asyncio.Lock()
+            lock = self.run_admission_lock
+        async with lock:
+            def configured(name: str, default: int, maximum: int) -> int:
+                try:
+                    value = int(os.getenv(name, str(default)))
+                except (TypeError, ValueError):
+                    value = default
+                return min(max(value, 1), maximum)
+
+            per_owner_limit = configured("MAX_ACTIVE_RUNS_PER_CLIENT", 4, 256)
+            global_limit = configured("MAX_ACTIVE_RUNS_GLOBAL", 64, 4096)
+            active_records = [
+                record for record in self.runs.values()
+                if self._record_status(record) in {"running", "waiting_human", "waiting_client"}
+            ]
+            active_owner = sum(
+                1 for record in active_records
+                if str(record.get("client_id") or "anonymous") == owner_id
+            )
+            reservations = getattr(self, "run_reservations", {})
+            reserved_owner = reservations.get(owner_id, 0)
+            reserved_total = sum(reservations.values())
+            if active_owner + reserved_owner >= per_owner_limit:
+                raise HTTPException(status_code=429, detail="active_run_client_limit_exceeded")
+            if len(active_records) + reserved_total >= global_limit:
+                raise HTTPException(status_code=429, detail="active_run_global_limit_exceeded")
+            reservations[owner_id] = reserved_owner + 1
+            self.run_reservations = reservations
+            return owner_id
+
+    async def _release_run_slot(self, owner_id: str) -> None:
+        lock = getattr(self, "run_admission_lock", None)
+        if lock is None:
+            return
+        async with lock:
+            reservations = getattr(self, "run_reservations", {})
+            remaining = reservations.get(owner_id, 0) - 1
+            if remaining > 0:
+                reservations[owner_id] = remaining
+            else:
+                reservations.pop(owner_id, None)
 
     def get_run_by_idempotency_key(
         self, session_id: str, client_id: str, key: str, fingerprint: str
