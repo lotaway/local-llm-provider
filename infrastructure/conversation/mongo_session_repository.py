@@ -68,6 +68,7 @@ class MongoConversationSessionRepository(ConversationSessionRepository):
             "status": session.status.value,
             "created_at": session.created_at,
             "updated_at": session.updated_at,
+            "legal_hold": session.legal_hold,
         }
 
     @staticmethod
@@ -78,6 +79,7 @@ class MongoConversationSessionRepository(ConversationSessionRepository):
             session_id=record["_id"], owner_id=record["owner_id"],
             owner_type=record["owner_type"], status=SessionStatus(record["status"]),
             created_at=created_at, updated_at=updated_at,
+            legal_hold=bool(record.get("legal_hold", False)),
         )
 
     @staticmethod
