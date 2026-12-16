@@ -447,3 +447,54 @@ def test_registry_rejects_non_json_decision_results(result):
         assert (await registry.get("pending-a")).status == "pending"
 
     asyncio.run(run())
+
+
+def test_replaying_completed_decision_returns_stored_task_outcome():
+    registry = TaskPendingRegistry()
+    scheduler = TaskDAGScheduler(pending_registry=registry)
+
+    async def initial(item):
+        return waiting(item.task_id)
+
+    result = asyncio.run(scheduler.execute(
+        AgentTaskDAG("run-1", (task("a"),)),
+        initial,
+    ))
+    calls = []
+
+    async def resume():
+        async def resume_handler(item, pending, decision, result_data):
+            calls.append(item.task_id)
+            return TaskExecutionOutcome(
+                AgentTaskStatus.SUCCEEDED,
+                result_ref="result://a",
+            )
+
+        first = await scheduler.resume_pending(
+            result.dag,
+            "pending-a",
+            "client-1",
+            "approve",
+            "decision-a",
+            resume_handler,
+        )
+
+        async def duplicate_handler(*args):
+            raise AssertionError("completed decisions must not execute again")
+
+        replay = await scheduler.resume_pending(
+            result.dag,
+            "pending-a",
+            "client-1",
+            "approve",
+            "decision-a",
+            duplicate_handler,
+        )
+        return first, replay
+
+    first, replay = asyncio.run(resume())
+
+    assert calls == ["a"]
+    assert first.dag.task_map["a"].status == AgentTaskStatus.SUCCEEDED
+    assert replay.dag.task_map["a"].status == AgentTaskStatus.SUCCEEDED
+    assert replay.dag.task_map["a"].result_ref == "result://a"
