@@ -1,12 +1,22 @@
+import hmac
 import json
 import os
 import secrets
+import stat
 import logging
 from typing import Any, Dict, List
 
 logger = logging.getLogger(__name__)
 
 ADMIN_TOKEN = None
+
+
+def _assert_private_file(path: str) -> None:
+    if os.name == "nt":
+        return
+    mode = stat.S_IMODE(os.stat(path).st_mode)
+    if mode & 0o077:
+        raise PermissionError(f"Credential file permissions must be 0600 or stricter: {path}")
 
 
 def ensure_admin_token():
@@ -20,16 +30,19 @@ def ensure_admin_token():
         return
     token_file = ".admin"
     if os.path.exists(token_file):
-        with open(token_file, "r") as f:
+        _assert_private_file(token_file)
+        with open(token_file, "r", encoding="utf-8") as f:
             token = f.read().strip()
             if token and token.startswith("sk-") and len(token) >= 32:
                 ADMIN_TOKEN = token
-                logger.info(f"Loaded admin token from {token_file}")
+                logger.info("Loaded admin token from protected token file")
                 return
     token = f"sk-{secrets.token_hex(16)}"
-    with open(token_file, "w") as f:
+    descriptor = os.open(token_file, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(descriptor, "w", encoding="utf-8") as f:
         f.write(token)
-    os.chmod(token_file, 0o600)
+    if os.name != "nt":
+        os.chmod(token_file, 0o600)
     ADMIN_TOKEN = token
     logger.info(f"Generated new admin token and saved to {token_file}")
 
@@ -48,6 +61,7 @@ def load_client_credentials() -> List[Dict[str, Any]]:
     path = os.getenv("LLP_CLIENT_CREDENTIALS_FILE", "").strip()
     if not path or not os.path.exists(path):
         return []
+    _assert_private_file(path)
     with open(path, "r", encoding="utf-8") as f:
         data = json.load(f)
     if isinstance(data, list):
@@ -75,7 +89,8 @@ def resolve_token(token: str):
     for item in load_client_credentials():
         if item.get("revoked") is True:
             continue
-        if token and token == str(item.get("token") or ""):
+        stored_token = str(item.get("token") or "")
+        if token and stored_token and hmac.compare_digest(token, stored_token):
             return {
                 "client_id": str(item.get("id") or item.get("client_id") or "client"),
                 "role": str(item.get("role") or "client"),
