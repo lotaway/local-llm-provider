@@ -18,6 +18,17 @@ class LtmMemoryIndexer:
             results["neo4j"] = self._neo4j.delete_ltm_scope(owner_id, session_id)
         return results
 
+    def delete_memory_ids(self, owner_id: str, memory_ids: list[str]) -> dict[str, int]:
+        ids = list(dict.fromkeys(memory_id for memory_id in memory_ids if memory_id))
+        if not owner_id or not ids:
+            return {"milvus": 0, "elasticsearch": 0, "neo4j": 0}
+        results = {}
+        if self._ltm_index is not None:
+            results.update(self._ltm_index.delete_memory_ids(owner_id, ids))
+        if self._neo4j is not None:
+            results["neo4j"] = self._neo4j.delete_ltm_memory_ids(owner_id, ids)
+        return results
+
     def index(self, memory: dict) -> None:
         node = LTMNode(
             topic=memory["topic"],
