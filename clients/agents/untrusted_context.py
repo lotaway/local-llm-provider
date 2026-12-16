@@ -2,6 +2,8 @@ import json
 import re
 from collections.abc import Mapping
 
+from domain.sensitive_data import redact_sensitive_data, redact_sensitive_text
+
 from domain.sensitive_data import is_sensitive_key, redact_sensitive_text
 
 
@@ -41,10 +43,10 @@ class UntrustedContextFormatter:
         }
         if not payload:
             return ""
-        return self._render(self._envelope("session_context", payload))
+        return self._render(self._envelope("session_context", redact_sensitive_data(payload)))
 
     def format_data(self, source: str, data) -> str:
-        return self._render(self._envelope(source, data))
+        return self._render(self._envelope(source, redact_sensitive_data(data)))
 
     def format_documents(self, documents) -> str:
         records = []
@@ -53,7 +55,7 @@ class UntrustedContextFormatter:
                 "content": getattr(document, "page_content", str(document)),
                 "metadata": dict(getattr(document, "metadata", {}) or {}),
             })
-        return self._render(self._envelope("retrieved_documents", records))
+        return self._render(self._envelope("retrieved_documents", redact_sensitive_data(records)))
 
     @staticmethod
     def _envelope(source: str, data) -> dict:
@@ -61,7 +63,9 @@ class UntrustedContextFormatter:
 
     def _render(self, payload: Mapping) -> str:
         normalized = self._normalize(payload)
-        serialized = json.dumps(normalized, ensure_ascii=False, separators=(",", ":"))
+        serialized = redact_sensitive_text(
+            json.dumps(normalized, ensure_ascii=False, separators=(",", ":"))
+        )
         serialized = (
             serialized.replace("&", "\\u0026")
             .replace("<", "\\u003c")
@@ -86,4 +90,4 @@ class UntrustedContextFormatter:
             return value
         if hasattr(value, "model_dump"):
             return self._normalize(value.model_dump())
-        return str(value)
+        return redact_sensitive_text(str(value))
