@@ -1,7 +1,7 @@
 from unittest.mock import Mock
 
 from infrastructure.conversation.mongo_message_repository import MongoConversationMessageRepository
-from infrastructure.conversation.mongo_summary_repository import MongoConversationSummaryRepository
+from infrastructure.conversation.mongo_summary_repository import MongoSessionSummaryRepository
 from infrastructure.conversation.mongo_memory_repository import (
     MongoConversationMemoryRepository,
     MongoMemoryExtractionJobRepository,
@@ -23,7 +23,7 @@ def test_message_deletion_filters_session_and_owner():
 
 
 def test_summary_deletion_filters_session_and_owner_for_all_summary_state():
-    repository = object.__new__(MongoConversationSummaryRepository)
+    repository = object.__new__(MongoSessionSummaryRepository)
     repository._summaries = Mock()
     repository._summaries.delete_many.return_value.deleted_count = 2
     repository._states = Mock()
