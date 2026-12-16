@@ -196,13 +196,20 @@ class LocalRAG(DocumentIngestionMixin, VectorStoreMixin):
             if d.metadata and d.metadata.get("chunk_id")
         ]
 
-    async def generate_answer(self, question, stream_callback=None) -> Dict[str, str]:
+    async def generate_answer(self, question, stream_callback=None, model_id=None) -> Dict[str, str]:
+        token = self._model_id_context.set(model_id)
+        try:
+            return await self._generate_answer(question, stream_callback)
+        finally:
+            self._model_id_context.reset(token)
+
+    async def _generate_answer(self, question, stream_callback) -> Dict[str, str]:
         if self.rag_chain is None:
             await self.init_rag_chain()
+        model_id = self._model_id_context.get()
+        model = self.model_router.resolve(model_id) if self.model_router else self.llm
         if stream_callback is None:
             full_response = await cast(RunnableSequence, self.rag_chain).ainvoke(question)
-            model_id = self._model_id_context.get()
-            model = self.model_router.resolve(model_id) if self.model_router else self.llm
             return {
                 "answer": model.extract_after_think(full_response),
                 "thought": model.extract_thought(full_response),
@@ -219,12 +226,14 @@ class LocalRAG(DocumentIngestionMixin, VectorStoreMixin):
         prompt_value = self._prompt_template().invoke(
             {"context": context, "question": question}
         )
-        messages = self.llm.format_messages(prompt_value)
+        model_id = self._model_id_context.get()
+        model = self.model_router.resolve(model_id) if self.model_router else self.llm
+        messages = model.format_messages(prompt_value)
         full_response = await self._stream_llm(messages, stream_callback)
 
         return {
-            "answer": self.llm.extract_after_think(full_response),
-            "thought": self.llm.extract_thought(full_response),
+            "answer": model.extract_after_think(full_response),
+            "thought": model.extract_thought(full_response),
         }
 
     async def _stream_llm(self, messages, stream_callback) -> str:
