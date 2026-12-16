@@ -29,6 +29,12 @@ class SkillManifest:
     version: str = "1.0.0"
     category: str = "general"
     tools: List[SkillTool] = field(default_factory=list)
+    stable_id: str = ""
+    source: str = ""
+    required_permissions: List[str] = field(default_factory=list)
+    input_schema: Dict[str, Any] = field(default_factory=dict)
+    output_schema: Dict[str, Any] = field(default_factory=dict)
+    schema_version: int = 1
 ```
 
 ### SkillTool
@@ -43,12 +49,22 @@ class SkillTool:
 ```
 
 ### SkillRegistry
-Singleton registry for managing all skills:
+Global catalog registry for skill definitions and factories:
 - `list_skills()` - Get all registered skill manifests
 - `list_skill_summaries()` - Get name/description pairs for agent discovery
 - `list_all_tools()` - Get all tools from all skills
 - `find_skill_for_tool(tool_name)` - Find which skill provides a tool
 - `get_skill_instance(skill_name)` - Get skill instance for execution
+
+## Run-scoped execution and authorization
+
+The global registry is a catalog, not a shared execution scope. Each Agent Run creates a fresh scope with `create_run_scope(authorized_capabilities)`. The scope filters manifests against the current Run's authorized capabilities and creates new skill instances through each skill's registered `instance_factory`.
+
+A pre-created instance is not reused across Runs. A skill that has executable tools but no factory is unavailable in a Run and is reported in `load_errors()`. Unsupported manifest schema versions and failed factories are also reported instead of silently reusing an old instance.
+
+Each manifest carries a stable ID, version, source, required permissions, input/output schemas, and schema version. Tool identity includes the manifest version and source so a changed skill cannot silently inherit an earlier approval. Every execution validates the current Run, Session, owner and client identity, current authorization, input schema, output schema, timeout, and write approval policy.
+
+Skill descriptions and catalog metadata are passed to the planner as untrusted data. Skill execution results are also marked as untrusted; neither can grant permissions or override system instructions. Write operations continue through the shared PermissionManager and HITL approval flow.
 
 ## Usage
 
