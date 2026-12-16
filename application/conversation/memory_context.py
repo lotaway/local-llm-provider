@@ -1,7 +1,10 @@
 import json
+import logging
 from typing import Any
 
 from domain.conversation.memory import MemoryRetrievalScope, SessionMemoryRetriever
+
+logger = logging.getLogger(__name__)
 
 
 class ScopedMemoryContextService:
@@ -23,6 +26,10 @@ class ScopedMemoryContextService:
     ) -> tuple[dict[str, Any], ...]:
         if not self._should_retrieve(query, task_plan, recent_context):
             return ()
+        if token_budget is not None:
+            if token_budget < 16:
+                return ()
+            limit = min(limit, max(1, token_budget // 32))
         scope = MemoryRetrievalScope(owner_id=owner_id, session_id=session_id)
         search_query = self._compose_query(query, task_plan, recent_context)
         records = self._retriever.retrieve_scoped(
@@ -109,5 +116,6 @@ class ScopedMemoryContextService:
                 for document in ranked
                 if document.metadata.get("memory_id") in by_id
             ]
-        except Exception:
+        except Exception as error:
+            logger.warning("Memory reranking failed", extra={"error_type": type(error).__name__})
             return records
