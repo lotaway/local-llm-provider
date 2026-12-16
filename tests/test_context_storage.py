@@ -204,3 +204,79 @@ def test_postgres_context_storage_rejects_invalid_pool_bounds(monkeypatch):
 
     with pytest.raises(ValueError, match="cannot exceed"):
         PostgreSQLContextStorage("postgresql://test")
+
+
+def test_redis_context_storage_retries_idempotent_snapshot_write(monkeypatch):
+    class Redis:
+        def __init__(self):
+            self.attempts = 0
+            self.values = {}
+
+        def ping(self):
+            return True
+
+        def set(self, key, value):
+            self.attempts += 1
+            if self.attempts == 1:
+                raise ConnectionError("temporary Redis failure")
+            self.values[key] = value
+
+    client = Redis()
+    monkeypatch.setenv("REDIS_CONTEXT_RETRY_ATTEMPTS", "2")
+    monkeypatch.setenv("CONTEXT_STORAGE_RETRY_ATTEMPTS", "2")
+    monkeypatch.setenv("CONTEXT_STORAGE_RETRY_BACKOFF_SECONDS", "0")
+    monkeypatch.setitem(
+        sys.modules,
+        "redis",
+        types.SimpleNamespace(from_url=lambda *args, **kwargs: client),
+    )
+    storage = RedisContextStorage("redis://test", "runs:")
+
+    assert storage.save("run-1", {"status": "running"})
+    assert client.attempts == 2
+    assert json.loads(client.values["runs:run-1"]) == {"status": "running"}
+
+
+def test_postgres_context_storage_retries_idempotent_upsert():
+    from contextlib import contextmanager
+
+    class Cursor:
+        def __init__(self):
+            self.calls = 0
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def execute(self, query, params=None):
+            self.calls += 1
+
+    class Connection:
+        def __init__(self):
+            self.cursor_instance = Cursor()
+
+        def cursor(self):
+            return self.cursor_instance
+
+    storage = object.__new__(PostgreSQLContextStorage)
+    storage.retry_attempts = 2
+    storage.retry_backoff = 0
+    storage._json_adapter = lambda value: value
+    connection = Connection()
+    attempts = 0
+
+    @contextmanager
+    def get_connection():
+        nonlocal attempts
+        attempts += 1
+        if attempts == 1:
+            raise ConnectionError("temporary database failure")
+        yield connection
+
+    storage._connection = get_connection
+
+    assert storage.save("run-1", {"status": "waiting_client"})
+    assert attempts == 2
+    assert connection.cursor_instance.calls == 1
