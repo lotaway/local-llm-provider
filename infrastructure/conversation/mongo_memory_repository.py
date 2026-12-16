@@ -1,3 +1,4 @@
+import hashlib
 from datetime import datetime, timedelta, timezone
 from typing import Any
 from uuid import uuid4
@@ -42,7 +43,7 @@ class MongoConversationMemoryRepository(ConversationMemoryRepository):
                     {"memory_id": active["memory_id"], "status": "active"},
                     {"$set": {
                         "status": "superseded",
-                        "superseded_by": memory_id,
+                        "superseded_by": record["topic_version"],
                         "updated_at": datetime.now(timezone.utc),
                     }},
                 )
@@ -58,8 +59,13 @@ class MongoConversationMemoryRepository(ConversationMemoryRepository):
     @staticmethod
     def _record(candidate: ConversationMemoryCandidate, memory_id: str, active: dict | None) -> dict:
         now = datetime.now(timezone.utc)
+        scope = "|".join(("private", candidate.owner_id, candidate.session_id or ""))
+        scope_id = hashlib.sha256(scope.encode()).hexdigest()[:16]
+        version = int(active.get("version", 1)) + 1 if active else 1
+        topic_version = f"{scope_id}::{candidate.topic}_v{version}"
         return {
             "memory_id": memory_id,
+            "topic_version": topic_version,
             "owner_id": candidate.owner_id,
             "session_id": candidate.session_id,
             "run_id": candidate.run_id,
@@ -73,7 +79,8 @@ class MongoConversationMemoryRepository(ConversationMemoryRepository):
             "source_type": "long_term_memory",
             "status": "active",
             "version": int(active.get("version", 1)) + 1 if active else 1,
-            "supersedes_id": active.get("memory_id") if active else None,
+            "supersedes_id": active.get("topic_version") if active else None,
+            "supersedes_memory_id": active.get("memory_id") if active else None,
             "superseded_by": None,
             "expires_at": candidate.expires_at,
             "permanent": candidate.permanent,

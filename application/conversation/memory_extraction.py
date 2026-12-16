@@ -90,6 +90,11 @@ class ConversationMemoryExtractionService:
         record = node.model_dump()
         if self._neo4j is not None:
             self._neo4j.save_ltm(node)
+            if memory.get("supersedes_id"):
+                self._neo4j.create_ltm_version_relation(
+                    memory["supersedes_id"], node.topic_version,
+                    ("SUPERSEDED_BY", "SUPERSEDES", "NEXT_VERSION", "PREV_VERSION"),
+                )
         if self._ltm_index is not None:
             self._ltm_index.save_ltm_vector(record)
             self._ltm_index.index_ltm_keywords(record)
