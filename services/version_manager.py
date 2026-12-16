@@ -1,3 +1,4 @@
+import hashlib
 from datetime import datetime, timezone
 from difflib import SequenceMatcher
 from typing import Any, Dict, List, Optional
@@ -194,6 +195,9 @@ class VersionManager(IVersionManager):
 
     def _to_node(self, record: Dict[str, Any]) -> LTMNode:
         payload = {name: record[name] for name in LTMNode.model_fields if name in record}
+        if isinstance(payload.get("properties"), str):
+            import json
+            payload["properties"] = json.loads(payload["properties"])
         return LTMNode(**payload)
 
     def _link_versions(self, previous: Dict[str, Any], current: Dict[str, Any]) -> None:
@@ -206,7 +210,15 @@ class VersionManager(IVersionManager):
         )
 
     def _topic_version(self, record: Dict[str, Any]) -> str:
-        return LTMNode(**{key: value for key, value in record.items() if key in LTMNode.model_fields}).topic_version
+        topic = record.get("topic", "")
+        version = int(record.get("version", 1))
+        owner_id = record.get("owner_id")
+        visibility = record.get("visibility")
+        if not owner_id and not visibility:
+            return f"{topic}_v{version}"
+        scope = "|".join((str(visibility or ""), str(owner_id or ""), str(record.get("session_id") or "")))
+        scope_id = hashlib.sha256(scope.encode()).hexdigest()[:16]
+        return f"{scope_id}::{topic}_v{version}"
 
     def _find_version(self, chain: List[Dict[str, Any]], version: Any) -> Optional[Dict[str, Any]]:
         return next((item for item in chain if int(item.get("version", 0)) == int(version)), None)
