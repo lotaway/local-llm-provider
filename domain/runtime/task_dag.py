@@ -24,10 +24,10 @@ class TaskRetryPolicy:
     max_backoff_seconds: float = 60.0
 
     def __post_init__(self):
-        if isinstance(self.max_attempts, bool) or self.max_attempts < 1:
+        if isinstance(self.max_attempts, bool) or not isinstance(self.max_attempts, int) or self.max_attempts < 1:
             raise ValueError("max_attempts must be a positive integer")
-        if not isinstance(self.max_attempts, int):
-            raise ValueError("max_attempts must be a positive integer")
+        if any(isinstance(value, bool) or not isinstance(value, (int, float)) for value in (self.backoff_seconds, self.max_backoff_seconds)):
+            raise ValueError("retry backoff values must be numeric")
         if self.backoff_seconds < 0 or self.max_backoff_seconds < self.backoff_seconds:
             raise ValueError("retry backoff range is invalid")
 
@@ -79,7 +79,7 @@ class AgentTask:
             raise ValueError("retry_count must be a non-negative integer")
         if isinstance(self.priority, bool) or not isinstance(self.priority, int):
             raise ValueError("priority must be an integer")
-        if self.timeout_seconds <= 0:
+        if isinstance(self.timeout_seconds, bool) or not isinstance(self.timeout_seconds, (int, float)) or self.timeout_seconds <= 0:
             raise ValueError("timeout_seconds must be positive")
         if not isinstance(self.status, AgentTaskStatus):
             raise ValueError("task status is invalid")
@@ -98,7 +98,7 @@ class AgentTask:
             raise ValueError("finished_at must follow started_at")
 
     def transition(self, status: AgentTaskStatus, error: str | None = None, result_ref: str | None = None):
-        self._validate_transition(status)
+        self._validate_transition(status, error, result_ref)
         now = datetime.now(timezone.utc)
         retry_count = self.retry_count + 1 if status == AgentTaskStatus.FAILED else self.retry_count
         return replace(
@@ -111,13 +111,15 @@ class AgentTask:
             finished_at=now if status in {AgentTaskStatus.SUCCEEDED, AgentTaskStatus.FAILED, AgentTaskStatus.CANCELLED, AgentTaskStatus.SKIPPED} else None,
         )
 
-    def _validate_transition(self, status):
+    def _validate_transition(self, status, error, result_ref):
         if not isinstance(status, AgentTaskStatus):
             raise ValueError("task status is invalid")
         if status not in _ALLOWED_TRANSITIONS[self.status]:
             raise ValueError(f"invalid task status transition: {self.status.value} -> {status.value}")
-        if status == AgentTaskStatus.FAILED and not (error := True):
+        if status == AgentTaskStatus.FAILED and (not isinstance(error, str) or not error.strip()):
             raise ValueError("failed tasks require an error")
+        if status == AgentTaskStatus.SUCCEEDED and (not isinstance(result_ref, str) or not result_ref.strip()):
+            raise ValueError("successful tasks require a result_ref")
         if self.status == AgentTaskStatus.FAILED and self.retry_count >= self.retry_policy.max_attempts:
             raise ValueError("task retry limit has been reached")
 
