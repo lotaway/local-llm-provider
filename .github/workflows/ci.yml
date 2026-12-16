@@ -69,6 +69,7 @@ jobs:
             tests/test_session_memory_context.py \
             tests/test_memory_extraction_policy.py \
             tests/test_memory_extraction_service.py \
+            tests/test_ltm_memory_indexer.py \
             tests/test_scoped_memory_retrieval.py \
             tests/test_ltm_index.py \
             tests/test_runtime_context_boundaries.py \
