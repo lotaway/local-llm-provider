@@ -1,4 +1,3 @@
-from datetime import datetime, timezone
 from unittest.mock import Mock
 
 from schemas.evolution_trace import AgentExecutionTrace, ToolCallTrace, TraceStatus
