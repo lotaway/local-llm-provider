@@ -13,6 +13,8 @@ class SummaryAssertion:
         object.__setattr__(self, "source_message_ids", tuple(self.source_message_ids))
         if not isinstance(self.content, str) or not self.content.strip():
             raise ValueError("summary assertion content is required")
+        if len(self.content.encode("utf-8")) > 4096:
+            raise ValueError("summary assertion content exceeds the size limit")
         if not self.source_message_ids or any(not isinstance(value, str) or not value.strip() for value in self.source_message_ids):
             raise ValueError("summary assertion requires unique source message IDs")
         if len(set(self.source_message_ids)) != len(self.source_message_ids):
@@ -62,6 +64,8 @@ class SessionSummary:
         )
         if any(not isinstance(value, str) or not value.strip() for value in values):
             raise ValueError("summary identity and provenance fields are required")
+        if len(self.summary_text.encode("utf-8")) > 65536:
+            raise ValueError("summary text exceeds the size limit")
         versions = (self.version, self.schema_version)
         if any(isinstance(value, bool) or not isinstance(value, int) or value < 1 for value in versions):
             raise ValueError("summary versions must be positive integers")
@@ -82,6 +86,10 @@ class SessionSummary:
     def _validate_sources(self) -> None:
         if not self.source_message_ids or any(not isinstance(value, str) or not value.strip() for value in self.source_message_ids):
             raise ValueError("summary requires unique source message IDs")
+        if len(self.source_message_ids) > 200:
+            raise ValueError("summary source message count exceeds the limit")
+        if sum(len(section) for section in (self.facts, self.preferences, self.open_tasks, self.uncertainties)) > 100:
+            raise ValueError("summary assertion count exceeds the limit")
         if len(set(self.source_message_ids)) != len(self.source_message_ids):
             raise ValueError("summary requires unique source message IDs")
         sections: Sequence[tuple[SummaryAssertion, ...]] = (
