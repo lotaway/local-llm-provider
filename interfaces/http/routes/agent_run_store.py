@@ -97,12 +97,12 @@ class AgentRunStoreMixin:
         normalized = str(key).strip().lower().replace("-", "_")
         sensitive = {
             "access_token", "refresh_token", "id_token", "client_secret",
-            "api_key", "authorization", "proxy_authorization", "password",
+            "token", "api_key", "authorization", "proxy_authorization", "password",
             "passwd", "secret", "credentials", "credential", "private_key",
             "cookie", "set_cookie",
         }
         return normalized in sensitive or normalized.endswith(
-            ("_access_token", "_refresh_token", "_client_secret", "_api_key", "_password", "_secret")
+            ("_token", "_client_secret", "_api_key", "_password", "_secret")
         )
 
     @staticmethod
