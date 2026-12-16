@@ -7,6 +7,10 @@
 - `POST /v1/agents/runs/{run_id}/decisions`
 - `POST /v1/agents/runs/{run_id}/client-results`
 - `GET /v1/agents/sessions/{session_id}/status`
+- `POST /v1/agents/clients/register`
+- `POST /v1/agents/clients/heartbeat`
+- `POST /v1/agents/clients/disconnect`
+- `GET /v1/agents/clients/registration`
 
 ## Run Response
 
@@ -34,7 +38,7 @@ Capabilities may use `SKILL`, `MCP`, or `REST`. REST capabilities are server-sid
 
 ## Pending Client Execution
 
-Required fields: `pending_id`, `execution_id`, `session_id`, `run_id`, `kind`, `action`, `tool`, `task`, `arguments`, `execution_location`, `status`, `expires_at`, `resume_strategy`.
+Required fields: `pending_id`, `execution_id`, `session_id`, `run_id`, `task_id`, `kind`, `action`, `tool`, `task`, `arguments`, `execution_location`, `status`, `expires_at`, `resume_strategy`. Identity metadata includes `client_id` and `owner_id`; capability metadata includes `required_capability` and the current `client_capabilities` where applicable.
 `kind/action`: `client_execution_required`.
 
 ## Decision Request
@@ -95,7 +99,19 @@ Pending operation metadata is a validation snapshot, not an HTTP execution instr
 
 - `waiting_human` and `waiting_client` are mutually exclusive.
 - Decision/result submission is idempotent for the same pending/execution id.
-- Mismatched session or pending/execution id is rejected.
+- Mismatched session, Run, owner, client, or pending/execution id is rejected.
+- Pending client execution is bound to a task and expires after the configured client execution TTL.
+- The client must register its declared capabilities and maintain a heartbeat. Expired or disconnected clients cannot resume pending execution; current credential authorization and registered capabilities are checked again before accepting a result.
+
+## Client Capability Lifecycle
+
+Client identity comes from the authenticated request context, not the Run request body. Registration can declare only capabilities authorized for that identity; wildcard declarations are rejected. The registry records online status and last heartbeat. `CLIENT_HEARTBEAT_TIMEOUT_SECONDS` defaults to 90 seconds and is bounded to 1–3600 seconds.
+
+Each Run resolves the client's current authorized capabilities and registered online capabilities. Pending client execution snapshots `client_id`, `owner_id`, `run_id`, `task_id`, and `execution_id`. Before a result is accepted, the server checks the authenticated owner/client, online status, current credential grants, required capability, pending identity, and expiry. `CLIENT_EXECUTION_PENDING_TTL_SECONDS` defaults to 900 seconds and is bounded to 1–86400 seconds.
+
+## MCP Resource Lifecycle
+
+MCP registries and transports are created per Run. Registered tool names are Server-namespaced. A tool call rechecks connection status, registration identity, input schema, current authorization, and PermissionManager policy. MCP transports and child processes are not serialized into Run snapshots or Conversation data. Terminal Run states, cancellation, initialization rollback, and host shutdown trigger resource cleanup. Non-idempotent tool calls are not automatically retried after uncertain transport failures.
 
 ## Session Context Assembly
 
