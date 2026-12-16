@@ -28,6 +28,7 @@ Return only JSON:
     "timeout_seconds": 300,
     "retry_policy": {"max_attempts": 1, "backoff_seconds": 0, "max_backoff_seconds": 60},
     "resource_tags": [],
+    "model_id": "optional server-allowlisted model ID",
     "output_schema": {"type": "string"}
   }],
   "reasoning": "Short rationale",
