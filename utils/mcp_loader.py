@@ -586,8 +586,8 @@ async def _aclose_connection(conn: MCPConnection) -> None:
     finally:
         try:
             await asyncio.to_thread(_stop_process, conn.process)
-        except Exception:
-            logger.exception("Failed to stop MCP process", extra={"connection": conn.name})
+        except Exception as error:
+            logger.error("Failed to stop MCP process", extra={"connection": conn.name, "error_type": type(error).__name__})
         conn.process = None
         conn.status = ConnectionStatus.DEAD
 
