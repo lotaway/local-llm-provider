@@ -114,6 +114,7 @@ class ClientRegistryMixin:
             unknown = [c for c in requested if c not in set(allowed)]
             if unknown:
                 raise HTTPException(status_code=403, detail=f"client capabilities not registered: {unknown}")
+            return list(dict.fromkeys(requested))
         return list(allowed)
 
     def _assert_client_online(self, client_id: str, identity: Optional[Dict[str, Any]]) -> None:
