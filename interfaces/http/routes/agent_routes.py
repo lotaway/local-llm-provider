@@ -354,17 +354,10 @@ class AgentRunManager(AgentRunAcceptanceMixin, AgentRunStoreMixin, AgentRunConve
             await self._cleanup_runtime_mcp_if_terminal(record)
             message_saved = self._persist_final_message(record)
             store_saved = not self.store_enabled or self._save_store()
-            if not message_saved or not store_saved:
-                state = runtime.get_state()
-                state.status = RuntimeStatus.FAILED
-                state.error_message = (
-                    "Final Conversation message persistence failed"
-                    if not message_saved
-                    else "Run state persistence failed"
-                )
-                record["state"] = state
-                if self.store_enabled:
-                    self._save_store()
+            if not message_saved:
+                logger.error("Completed Run is awaiting final Conversation message persistence")
+            if not store_saved:
+                logger.error("Completed Run state could not be persisted")
 
     def _record(self, run_id: str, session_id: str, runtime: AgentRuntime, state, client_id: str = "") -> Dict[str, Any]:
         return {"run_id": run_id, "session_id": session_id, "runtime": runtime, "state": state, "client_id": client_id, "decisions": [], "client_results": []}
@@ -399,9 +392,15 @@ class AgentRunManager(AgentRunAcceptanceMixin, AgentRunStoreMixin, AgentRunConve
             raise HTTPException(status_code=404, detail="Run not found")
         self._assert_owner(record, client_id)
         previous_message_id = record.get("final_message_id")
-        self._persist_final_message(record)
-        if record.get("final_message_id") != previous_message_id:
-            self._save_store()
+        message_saved = self._persist_final_message(record)
+        store_saved = not self.store_enabled or self._save_store()
+        if not message_saved:
+            raise HTTPException(status_code=503, detail="Final Conversation message persistence failed")
+        if not store_saved:
+            raise HTTPException(status_code=503, detail="Run state persistence failed")
+        if record.get("final_message_id") != previous_message_id and self.store_enabled:
+            if not self._save_store():
+                raise HTTPException(status_code=503, detail="Run state persistence failed")
         return self._response(record)
 
     def get_context_metadata(self, run_id: str, client_id: str = "") -> Dict[str, Any]:
@@ -630,9 +629,11 @@ class AgentRunManager(AgentRunAcceptanceMixin, AgentRunStoreMixin, AgentRunConve
 
     async def _save_updated_record(self, record: Dict[str, Any]) -> Dict[str, Any]:
         await self._cleanup_runtime_mcp_if_terminal(record)
-        if not self._persist_final_message(record):
+        message_saved = self._persist_final_message(record)
+        store_saved = not self.store_enabled or self._save_store()
+        if not message_saved:
             raise HTTPException(status_code=503, detail="Final Conversation message persistence failed")
-        if self.store_enabled and not self._save_store():
+        if not store_saved:
             raise HTTPException(status_code=503, detail="Run state persistence failed")
         return self._response(record)
 
