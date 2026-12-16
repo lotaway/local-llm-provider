@@ -124,6 +124,10 @@ class AgentRunStoreMixin:
         if not isinstance(safe, dict):
             return {}
         self._remove_runtime_context(safe)
+        context = safe.get("context")
+        if isinstance(context, dict):
+            for key in ("session_summary", "relevant_memories"):
+                context.pop(key, None)
         final_result = safe.pop("final_result", None)
         safe["final_result_available"] = (
             final_result is not None or bool(safe.get("final_result_available"))
@@ -146,8 +150,6 @@ class AgentRunStoreMixin:
         context = state.get("context")
         if isinstance(context, dict):
             for key in RUNTIME_ENVIRONMENT_CONTEXT_KEYS:
-                context.pop(key, None)
-            for key in ("conversation_history", "session_summary", "relevant_memories"):
                 context.pop(key, None)
 
     @staticmethod
