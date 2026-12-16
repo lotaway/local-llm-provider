@@ -221,10 +221,13 @@ class AgentRuntime:
         if self.session_context_service is None:
             return {}
         context = initial_context or {}
+        policy = dict(context.get("runtime_policy") or {})
+        snapshot_ref = context.get("context_snapshot")
+        if isinstance(snapshot_ref, dict):
+            policy["context_snapshot"] = snapshot_ref
         assembled = self.session_context_service.assemble(
             self.session_id, str(context.get("run_id") or ""),
-            str(context.get("owner_id") or ""), current_input,
-            context.get("runtime_policy") or {},
+            str(context.get("owner_id") or ""), current_input, policy,
         )
         return self._validated_context(assembled)
 
