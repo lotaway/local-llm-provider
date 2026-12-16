@@ -484,7 +484,9 @@ class AgentRunManager(AgentRunAcceptanceMixin, AgentRunStoreMixin, AgentRunConve
         client_identity: Optional[Dict[str, Any]],
     ) -> list[str]:
         if not client_id:
-            return list(runtime.state.context.get("client_capabilities") or [])
+            current = list(runtime.state.context.get("client_capabilities") or [])
+            self._rebuild_runtime_authorization_context(runtime)
+            return current
         identity = client_identity or {}
         if client_id == "admin" or str(identity.get("role") or "") == "admin":
             authorized = self._authorized_client_capabilities(client_id, identity)
@@ -494,6 +496,7 @@ class AgentRunManager(AgentRunAcceptanceMixin, AgentRunStoreMixin, AgentRunConve
                 "client_role": "admin",
                 "authorized_capabilities": authorized,
             })
+            self._rebuild_runtime_authorization_context(runtime)
             return list(runtime.state.context.get("client_capabilities") or [])
         current = self._effective_client_capabilities(client_id, identity, [])
         runtime.state.context.update({
@@ -503,7 +506,30 @@ class AgentRunManager(AgentRunAcceptanceMixin, AgentRunStoreMixin, AgentRunConve
             "authorized_capabilities": self._authorized_client_capabilities(client_id, identity),
             "client_capabilities": current,
         })
+        self._rebuild_runtime_authorization_context(runtime)
         return current
+
+    def _rebuild_runtime_authorization_context(self, runtime: AgentRuntime) -> None:
+        if getattr(runtime, "model_router", None) is None:
+            return
+        from clients.agents.runtime_factory import RuntimeFactory
+
+        old_registry = runtime.skill_registry
+        task_agent = runtime.agents.get("task_mcp") or runtime.agents.get("task_figma")
+        permission_manager = getattr(task_agent, "permission_manager", None)
+        try:
+            RuntimeFactory._setup_context(runtime, permission_manager)
+        except Exception as error:
+            logger.exception("Failed to rebuild Run authorization context")
+            raise HTTPException(
+                status_code=503,
+                detail="Run authorization context could not be refreshed",
+            ) from error
+        if old_registry is not None and old_registry is not runtime.skill_registry:
+            try:
+                old_registry.close()
+            except Exception:
+                logger.exception("Failed to close previous Skill Run scope")
 
     def _get_owned_record(self, run_id: str, client_id: str) -> Dict[str, Any]:
         record = self.runs.get(run_id)
