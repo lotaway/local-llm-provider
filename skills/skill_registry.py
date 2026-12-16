@@ -63,8 +63,8 @@ class SkillTool:
             "read_only": self.read_only,
             "safety_level": self.safety_level,
             "effect": self.effect,
-            "input_schema": self.input_schema or {"type": "object", "properties": self.parameters},
-            "output_schema": self.output_schema,
+            "input_schema": copy.deepcopy(self.input_schema or {"type": "object", "properties": self.parameters}),
+            "output_schema": copy.deepcopy(self.output_schema),
             "required_permissions": list(self.required_permissions),
         }
 
@@ -118,8 +118,8 @@ class SkillManifest:
             "category": self.category,
             "source": self.source,
             "required_permissions": list(self.required_permissions),
-            "input_schema": self.input_schema,
-            "output_schema": self.output_schema,
+            "input_schema": copy.deepcopy(self.input_schema),
+            "output_schema": copy.deepcopy(self.output_schema),
             "schema_version": self.schema_version,
             "tools": [tool.to_dict() for tool in self.tools],
         }
