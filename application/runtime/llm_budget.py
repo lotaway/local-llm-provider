@@ -1,0 +1,196 @@
+import asyncio
+import time
+from dataclasses import dataclass
+from typing import Callable
+
+
+class LLMBudgetExceededError(RuntimeError):
+    pass
+
+
+@dataclass(frozen=True, slots=True)
+class LLMCallMetric:
+    model_id: str
+    prompt_tokens: int
+    completion_tokens: int
+    total_tokens: int
+    duration_ms: float
+    status: str
+    error_type: str | None
+    estimated_cost: float | None
+
+
+class AdaptiveTokenCounter:
+    def __init__(self, model_router):
+        self._router = model_router
+        self._counters = {}
+
+    def count_messages(self, messages, model_id=None):
+        try:
+            return self._counter(model_id).count_messages(messages)
+        except Exception:
+            return sum(len(str(item.get("content") or "")) + 4 for item in messages)
+
+    def count_text(self, value, model_id=None):
+        try:
+            return self._counter(model_id).count_text(value)
+        except Exception:
+            return len(value)
+
+    def _counter(self, model_id):
+        from application.conversation.token_counter import ModelTokenCounter
+        selected = self._router.resolve_id(model_id)
+        if selected not in self._counters:
+            self._counters[selected] = ModelTokenCounter(self._router.resolve(selected))
+        return self._counters[selected]
+
+
+class LLMCallBudget:
+    def __init__(
+        self,
+        token_counter,
+        max_requests=40,
+        max_total_tokens=32768,
+        max_concurrency=4,
+        max_output_tokens=2048,
+        timeout_seconds=120,
+        allowed_model_ids=(),
+        max_cost=None,
+        cost_per_1k_tokens=None,
+    ):
+        self._validate_limits(max_requests, max_total_tokens, max_concurrency, max_output_tokens, timeout_seconds)
+        self._validate_cost(max_cost, cost_per_1k_tokens)
+        self._counter = token_counter
+        self.max_output_tokens = max_output_tokens
+        self._max_requests = max_requests
+        self._max_total_tokens = max_total_tokens
+        self._timeout_seconds = timeout_seconds
+        self._allowed_models = frozenset(allowed_model_ids)
+        self._max_cost = max_cost
+        self._cost_per_1k = cost_per_1k_tokens
+        self._lock = asyncio.Lock()
+        self._semaphore = asyncio.Semaphore(max_concurrency)
+        self.reset()
+
+    def reset(self):
+        if getattr(self, "_active_calls", 0):
+            raise RuntimeError("Cannot reset an active LLM budget")
+        self._requests = 0
+        self._used_tokens = 0
+        self._reserved_tokens = 0
+        self._estimated_cost = 0.0
+        self._reserved_cost = 0.0
+        self._active_calls = 0
+        self._metrics = []
+
+    async def execute(self, messages, invoke: Callable, model_id: str):
+        self._validate_model(model_id)
+        prompt_tokens = self._counter.count_messages(messages, model_id)
+        reservation = prompt_tokens + self.max_output_tokens
+        await self._reserve(reservation, model_id)
+        started = time.perf_counter()
+        try:
+            result = await self._invoke(invoke)
+            completion_tokens = self._counter.count_text(self._response_text(result), model_id)
+            await self._settle(reservation, prompt_tokens, completion_tokens, model_id, started)
+            return result
+        except BaseException as error:
+            await self._release(reservation, model_id, prompt_tokens, started, error)
+            raise
+
+    async def _invoke(self, invoke):
+        async with self._semaphore:
+            async with asyncio.timeout(self._timeout_seconds):
+                return await invoke()
+
+    async def _reserve(self, tokens, model_id):
+        async with self._lock:
+            self._assert_request_budget()
+            self._assert_token_budget(tokens)
+            self._assert_cost_budget(tokens, model_id)
+            self._requests += 1
+            self._reserved_tokens += tokens
+            self._active_calls += 1
+            self._reserved_cost += self._cost(tokens, model_id)
+
+    def _assert_request_budget(self):
+        if self._requests >= self._max_requests:
+            raise LLMBudgetExceededError("Run LLM request budget exhausted")
+
+    def _assert_token_budget(self, tokens):
+        if self._used_tokens + self._reserved_tokens + tokens > self._max_total_tokens:
+            raise LLMBudgetExceededError("Run LLM token budget exhausted")
+
+    def _assert_cost_budget(self, tokens, model_id):
+        if self._max_cost is None:
+            return
+        if not self._has_pricing(model_id):
+            raise LLMBudgetExceededError("Provider token pricing is required for a cost-capped Run")
+        if self._estimated_cost + self._reserved_cost + self._cost(tokens, model_id) > self._max_cost:
+            raise LLMBudgetExceededError("Run LLM cost budget exhausted")
+
+    async def _settle(self, reservation, prompt_tokens, completion_tokens, model_id, started):
+        total = prompt_tokens + completion_tokens
+        async with self._lock:
+            self._reserved_tokens -= reservation
+            self._used_tokens += total
+            self._reserved_cost -= self._cost(reservation, model_id)
+            cost = self._cost(total, model_id)
+            self._estimated_cost += cost
+            self._active_calls -= 1
+            self._append_metric(model_id, prompt_tokens, completion_tokens, started, "success", None, cost if self._has_pricing(model_id) else None)
+
+    async def _release(self, reservation, model_id, prompt_tokens, started, error):
+        async with self._lock:
+            self._reserved_tokens -= reservation
+            self._reserved_cost -= self._cost(reservation, model_id)
+            self._active_calls -= 1
+            self._append_metric(model_id, prompt_tokens, 0, started, "failed", type(error).__name__, None)
+
+    def _append_metric(self, model_id, prompt, completion, started, status, error, cost):
+        self._metrics.append(LLMCallMetric(
+            model_id=model_id,
+            prompt_tokens=prompt,
+            completion_tokens=completion,
+            total_tokens=prompt + completion,
+            duration_ms=(time.perf_counter() - started) * 1000,
+            status=status,
+            error_type=error,
+            estimated_cost=cost,
+        ))
+
+    def _cost(self, tokens, model_id):
+        rate = self._cost_per_1k.get(model_id) if isinstance(self._cost_per_1k, dict) else self._cost_per_1k
+        return tokens * rate / 1000 if rate is not None else 0.0
+
+    def _has_pricing(self, model_id):
+        if isinstance(self._cost_per_1k, dict):
+            return model_id in self._cost_per_1k
+        return self._cost_per_1k is not None
+
+    def _validate_model(self, model_id):
+        if self._allowed_models and model_id not in self._allowed_models:
+            raise LLMBudgetExceededError("Model is not in the Run allowlist")
+
+    @staticmethod
+    def _response_text(result):
+        if isinstance(result, dict):
+            return str(result.get("response") or result.get("answer") or "")
+        return str(result or "")
+
+    @staticmethod
+    def _validate_limits(requests, tokens, concurrency, output_tokens, timeout):
+        values = (requests, tokens, concurrency, output_tokens)
+        if any(isinstance(value, bool) or not isinstance(value, int) or value < 1 for value in values):
+            raise ValueError("LLM budget limits must be positive integers")
+        if isinstance(timeout, bool) or not isinstance(timeout, (int, float)) or timeout <= 0:
+            raise ValueError("LLM timeout must be positive")
+
+    @staticmethod
+    def _validate_cost(max_cost, rate):
+        if (max_cost is None) != (rate is None):
+            raise ValueError("max_cost and cost_per_1k_tokens must be configured together")
+        if max_cost is not None and (
+            max_cost <= 0 or not isinstance(rate, (dict, int, float))
+        ):
+            raise ValueError("LLM cost limits must be positive")
