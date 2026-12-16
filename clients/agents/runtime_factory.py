@@ -177,13 +177,17 @@ class RuntimeFactory:
         models.setdefault(default_id, llm)
         router = LLMModelRouter(models, default_id)
         rates = {key: value for key, value in (model_costs or {}).items() if key in models}
+        from application.runtime.task_observability import TaskObservability
+        observability = TaskObservability()
         budget = LLMCallBudget(
             AdaptiveTokenCounter(router),
             allowed_model_ids=router.allowed_model_ids,
             max_cost=max_cost_usd,
             cost_per_1k_tokens=rates or None,
+            metric_sink=observability.record_llm_metric,
         )
         runtime.set_llm_budget(budget, router)
+        runtime.task_observability = observability
         rag.model_router = router
         rag.llm_budget = budget
         runtime.state.context["default_model_id"] = default_id
