@@ -152,3 +152,40 @@ def test_persisted_text_redacts_common_system_and_temporary_paths():
     ):
         redacted = redact_persisted_text(value)
         assert redacted == "[LOCAL_PATH]"
+
+
+def test_signing_encryption_and_encrypted_pem_secrets_are_redacted():
+    for key in (
+        "privateKeyPem",
+        "sshKey",
+        "signingKey",
+        "encryptionKey",
+        "fernetKey",
+        "jwtSecret",
+        "webhookSecret",
+    ):
+        assert is_sensitive_key(key)
+
+    private_key = (
+        "-----BEGIN ENCRYPTED PRIVATE KEY-----\\n"
+        "MIIEvQIBADANBgkqhkiG9w0BAQEFAASC\\n"
+        "-----END ENCRYPTED PRIVATE KEY-----"
+    )
+    redacted = redact_persisted_text(private_key)
+
+    assert "MIIEvQIB" not in redacted
+    assert redacted == "[REDACTED PRIVATE KEY]"
+
+
+def test_sensitive_text_redacts_authorization_query_and_environment_secrets():
+    value = (
+        "Authorization: Bearer ghp_abcdefghijklmnopqrstuvwxyz123456 "
+        "https://example.test/callback?api_key=query-secret-value "
+        "MCP_CLIENT_SECRET=environment-secret-value"
+    )
+
+    redacted = redact_persisted_text(value)
+
+    assert "ghp_abcdefghijklmnopqrstuvwxyz123456" not in redacted
+    assert "query-secret-value" not in redacted
+    assert "environment-secret-value" not in redacted
