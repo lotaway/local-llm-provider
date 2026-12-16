@@ -25,6 +25,7 @@ class MilvusEsLtmIndex(ILtmIndexRepository):
         self._es = es_client
         self._collection_name = collection_name
         self._index_name = index_name
+        self._index_mapping_checked = False
         self._ttl_days = ttl_days
 
     def save_ltm_vector(self, ltm: Dict[str, Any]) -> str:
@@ -308,8 +309,14 @@ class MilvusEsLtmIndex(ILtmIndexRepository):
 
     def _ensure_index(self) -> None:
         if self._es.indices.exists(index=self._index_name):
+            if not self._index_mapping_checked:
+                update_mapping = getattr(self._es.indices, "put_mapping", None)
+                if callable(update_mapping):
+                    update_mapping(index=self._index_name, body=self._mappings())
+                self._index_mapping_checked = True
             return
         self._es.indices.create(index=self._index_name, mappings=self._mappings())
+        self._index_mapping_checked = True
 
     def _mappings(self) -> Dict[str, Any]:
         return {
