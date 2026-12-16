@@ -29,16 +29,6 @@ class SessionDeletionService:
     async def delete(self, session_id: str, owner_id: str) -> dict[str, Any]:
         self._sessions.delete(session_id, owner_id)
         job = self._jobs.enqueue(session_id, owner_id)
-        if job.get("status") == "awaiting_runs":
-            try:
-                await self._run_manager.delete_session_runs(session_id, owner_id)
-                self._jobs.mark_runs_cleared(job["job_id"])
-            except Exception as error:
-                logger.exception(
-                    "Failed to clear Session Runs before data deletion",
-                    extra={"session_id": session_id, "error_type": type(error).__name__},
-                )
-                raise RuntimeError("Session Run cleanup is pending") from error
         await asyncio.to_thread(self.process_next)
         current = self._jobs.get_for_session(session_id, owner_id) or job
         return self._public_status(current)
@@ -48,6 +38,11 @@ class SessionDeletionService:
         if job is None:
             return False
         try:
+            if not job.get("runs_cleared"):
+                asyncio.run(
+                    self._run_manager.delete_session_runs(job["session_id"], job["owner_id"])
+                )
+                self._jobs.mark_runs_cleared(job["job_id"])
             if self._indexer is not None:
                 self._indexer.delete_scope(job["owner_id"], job["session_id"])
             self._memories.delete_for_session(job["session_id"], job["owner_id"])
