@@ -60,6 +60,8 @@ class AgentRuntime:
         self.model_router = None
         from application.runtime.task_pending import TaskPendingRegistry
         self.task_pending_registry = TaskPendingRegistry()
+        from application.runtime.task_observability import TaskObservability
+        self.task_observability = TaskObservability()
         self._initialized = False
         self._run_prepared = False
         self._closed = False
