@@ -123,3 +123,34 @@ def test_generic_messages_and_sensitive_content_are_not_extracted():
     )
 
     assert candidates == ()
+
+
+def test_repeated_feedback_uses_evolution_signals_to_infer_preference():
+    policy = ConversationMemoryExtractionPolicy()
+    recent = [
+        {"message_id": "user-1", "role": "user", "content": "请解释数据库连接", "run_id": "run-1", "sequence": 1},
+        {"message_id": "assistant-1", "role": "assistant", "content": "数据库连接配置说明", "run_id": "run-1", "sequence": 2},
+        {"message_id": "user-2", "role": "user", "content": "回答太长了", "run_id": "run-2", "sequence": 3},
+        {"message_id": "assistant-2", "role": "assistant", "content": "收到，我会调整", "run_id": "run-2", "sequence": 4},
+        {"message_id": "user-3", "role": "user", "content": "回答还是太长了", "run_id": "run-3", "sequence": 5},
+        {"message_id": "assistant-3", "role": "assistant", "content": "收到", "run_id": "run-3", "sequence": 6},
+    ]
+
+    candidates = policy.extract(
+        recent[4:],
+        recent,
+        "owner-1",
+        "session-1",
+        "run-3",
+        "completed",
+    )
+
+    inferred = [
+        item for item in candidates
+        if item.category == "preference" and item.feedback_signal["evolution_dominant"] == "negative"
+    ]
+    assert len(inferred) == 1
+    assert inferred[0].topic == "preference:response_style"
+    assert inferred[0].session_id == ""
+    assert inferred[0].confidence >= 0.65
+    assert inferred[0].source_message_ids == ("user-1", "user-2", "user-3")

@@ -76,7 +76,7 @@ class ConversationMemoryExtractionPolicy:
             enumerate(messages),
             key=lambda item: self._field(item[1], "sequence") or item[0],
         )
-        dispatcher = EvolutionDispatcher(config=EvolutionConfig(min_signals_m2=2, min_signals_m3=3))
+        dispatcher = EvolutionDispatcher(config=EvolutionConfig(confidence_threshold=0.3, min_signals_m2=2, min_signals_m3=3))
         signals_by_target = {}
         for index, (_, message) in enumerate(ordered):
             if self._field(message, "role") != "user":
@@ -115,6 +115,8 @@ class ConversationMemoryExtractionPolicy:
         aggregated = dispatcher.aggregate_and_apply()["aggregated"]["summary"]
         candidates = []
         for target, summary in aggregated.items():
+            if target not in {"style", "tool_choice", "reasoning"}:
+                continue
             counts = summary["counts"]
             dominant = summary["dominant"]
             if dominant not in {"positive", "negative"} or sum(counts.values()) < 2:
@@ -130,7 +132,7 @@ class ConversationMemoryExtractionPolicy:
                 for source_id in (signal["source_message_id"], signal["message_id"])
                 if source_id
             )
-            confidence = sum(item["confidence"] for item in signals) / len(signals)
+            confidence = max(0.65, sum(item["confidence"] for item in signals) / len(signals))
             feedback = {
                 "type": dominant,
                 "confidence": confidence,

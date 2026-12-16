@@ -26,6 +26,8 @@ class FeedbackJudge(IFeedbackJudge):
         "不行",
         "不合理",
         "不靠谱",
+        "太长",
+        "太短",
     ]
     POSITIVE_HINTS = [
         "谢谢",
