@@ -40,9 +40,11 @@ class AgentRunAcceptanceMixin:
             self._assert_owner(record, client_id)
             if record.get("idempotency_fingerprint") != fingerprint:
                 raise HTTPException(status_code=409, detail="Idempotency payload mismatch")
-            if not self._persist_final_message(record):
+            message_saved = self._persist_final_message(record)
+            store_saved = not self.store_enabled or self._save_store()
+            if not message_saved:
                 raise HTTPException(status_code=503, detail="Final Conversation message persistence failed")
-            if self.store_enabled and not self._save_store():
+            if not store_saved:
                 raise HTTPException(status_code=503, detail="Run state persistence failed")
             return self._response(record)
         return None
