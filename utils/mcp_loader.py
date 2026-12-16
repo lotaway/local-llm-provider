@@ -221,7 +221,7 @@ def _start_connection(cfg: Dict[str, Any], registry: MCPConnectionRegistry) -> O
         conn.transport = _create_transport(cfg, conn)
         registry.set(conn)
         return conn
-    except (OSError, MCPError, ValueError) as error:
+    except Exception as error:
         if conn is not None:
             _close_connection(conn)
         logger.error("failed to start MCP connection", extra={"connection": name, "error": str(error)})
@@ -409,6 +409,7 @@ def _register_tool(mcp_agent, conn: MCPConnection, spec: MCPToolSpec) -> None:
         )
     except TypeError:
         mcp_agent.register_tool(spec.name, callable_tool, permission, safety_level=safety)
+    return spec.name
 
 
 def _register_permission(mcp_agent, name: str, permission: str, safety: str, human: bool) -> None:
@@ -495,4 +496,8 @@ def _stop_process(process: Optional[subprocess.Popen]) -> None:
         process.terminate()
         process.wait(timeout=2)
     except (OSError, subprocess.TimeoutExpired):
-        process.kill()
+        try:
+            process.kill()
+            process.wait(timeout=2)
+        except (OSError, subprocess.TimeoutExpired):
+            logger.exception("Failed to terminate MCP process")
