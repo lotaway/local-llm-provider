@@ -360,3 +360,23 @@ def test_cancelling_approval_pending_write_marks_side_effect_not_started():
         assert cancelled.dag.task_map["write"].side_effect_state == "not_started"
 
     asyncio.run(run())
+
+
+@pytest.mark.parametrize("side_effect_state", ["uncertain", "committed"])
+def test_cancellation_preserves_known_side_effect_state(side_effect_state):
+    async def run():
+        scheduler = TaskDAGScheduler()
+        item = replace(
+            task("write"),
+            status=AgentTaskStatus.WAITING_HUMAN,
+            pending_id="pending-write",
+            side_effect_state=side_effect_state,
+            input={"effect": "non_idempotent_write"},
+        )
+        cancelled = await scheduler.cancel_dag(dag(item))
+        return cancelled.dag.task_map["write"]
+
+    updated = asyncio.run(run())
+
+    assert updated.status == AgentTaskStatus.CANCELLED
+    assert updated.side_effect_state == side_effect_state
