@@ -117,7 +117,7 @@ def client_capability_allowed(task: Dict[str, Any], context: Dict[str, Any]) -> 
 
 
 def build_client_execution_payload(task: Dict[str, Any], context: Dict[str, Any]) -> Dict[str, Any]:
-    return {
+    payload = {
         "kind": "client_execution_required",
         "action": "client_execution_required",
         "tool": str(task.get("tool_name") or "local_action"),
@@ -128,3 +128,7 @@ def build_client_execution_payload(task: Dict[str, Any], context: Dict[str, Any]
         "client_capabilities": list(context.get("client_capabilities") or []),
         "original_query": str(context.get("original_query") or ""),
     }
+    task_id = task.get("task_id") or context.get("active_task_id") or context.get("current_task_id")
+    if task_id:
+        payload["task_id"] = str(task_id)
+    return payload
