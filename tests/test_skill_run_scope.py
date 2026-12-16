@@ -578,3 +578,23 @@ def test_claude_skill_non_latin_name_gets_stable_tool_identity(tmp_path):
     assert parsed.stable_id.startswith("skill.")
     assert parsed.tools[0].name
     assert re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}", parsed.tools[0].name)
+
+
+def test_skill_tool_can_declare_idempotent_write_effect():
+    source = SkillRegistry()
+    source.clear()
+    source.register(
+        SkillManifest(
+            name="demo",
+            description="demo skill",
+            tools=[SkillTool("write", "write", effect="idempotent_write")],
+        ),
+        instance_factory=Skill,
+    )
+    scoped = source.create_run_scope(["skill.demo.write"])
+    agent = SkillTaskAgent(None)
+    agent.permission_manager = PermissionManager()
+    agent.configure_registry(scoped)
+
+    assert agent.tools["skill.demo.write"]["effect"] == "idempotent_write"
+    assert agent.tools["skill.demo.write"]["approval_kind"] == "operation_approval"
