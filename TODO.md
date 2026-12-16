@@ -236,7 +236,7 @@
   - AgentRuntime 负责单次 Run 的执行循环和状态转换，不承担跨 Run Conversation Repository 职责。
   - Planner/Orchestrator 负责 Agent Task 计划和调度，不由 HTTP Route 直接编排 Agent。
   - 保持现有 Agent / LLM / Skill / MCP 的扩展方式，不引入与现有 Registry 重复的平行插件体系。
-- [ ] **AGRUN-002** 规范 Skill 加载和执行上下文
+- [x] **AGRUN-002** 规范 Skill 加载和执行上下文 (`tests/test_skill_run_scope.py`)
   - 每个 Run 根据当前配置和权限重新解析可用 Skill，不能从旧 RuntimeState 恢复 Skill 实例。
   - Skill 元数据包含稳定标识、版本、来源、权限需求和输入/输出 schema。
   - Agent 只能调用已注册且当前身份有权使用的 Skill。
