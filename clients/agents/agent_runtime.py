@@ -105,12 +105,19 @@ class AgentRuntime:
         registry = self.state.context.get("mcp_registry")
         try:
             if registry is not None:
-                from utils.mcp_loader import stop_all
-                stop_all(registry)
+                close = getattr(registry, "close", None)
+                if callable(close):
+                    close()
+                else:
+                    from utils.mcp_loader import stop_all
+                    stop_all(registry)
+        except Exception:
+            self.logger.exception("Failed to close MCP runtime resources")
+        try:
             if self.skill_registry is not None:
                 self.skill_registry.close()
         except Exception:
-            self.logger.exception("Failed to close runtime resources")
+            self.logger.exception("Failed to close Skill runtime resources")
         finally:
             self._closed = True
 
@@ -118,11 +125,20 @@ class AgentRuntime:
         registry = self.state.context.get("mcp_registry")
         try:
             if registry is not None:
-                from utils.mcp_loader import stop_all
-                stop_all(registry)
-        finally:
+                aclose = getattr(registry, "aclose", None)
+                if callable(aclose):
+                    await aclose()
+                else:
+                    from utils.mcp_loader import stop_all
+                    await asyncio.to_thread(stop_all, registry)
+        except Exception:
+            self.logger.exception("Failed to close MCP runtime resources")
+        try:
             if self.skill_registry is not None:
                 await self.skill_registry.aclose()
+        except Exception:
+            self.logger.exception("Failed to close Skill runtime resources")
+        finally:
             self._closed = True
 
     @staticmethod
