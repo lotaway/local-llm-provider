@@ -21,6 +21,9 @@ class RuntimeFactory:
         session_id: Optional[str] = None,
         trace_collector: Any = None,
         session_context_service: Optional[SessionContextService] = None,
+        model_registry: Dict[str, Any] = None,
+        model_costs: Dict[str, float] = None,
+        max_cost_usd: float = None,
     ) -> AgentRuntime:
         rag = RuntimeFactory._ensure_rag(llm_model, rag_instance)
         perm = RuntimeFactory._ensure_permission_manager(permission_manager)
@@ -31,15 +34,17 @@ class RuntimeFactory:
         )
 
         return RuntimeFactory._initialize_runtime(
-            runtime, trace_collector, llm_model, rag, perm
+            runtime, trace_collector, llm_model, rag, perm,
+            model_registry, model_costs, max_cost_usd,
         )
 
     @staticmethod
-    def _initialize_runtime(runtime, trace_collector, llm_model, rag, perm):
+    def _initialize_runtime(runtime, trace_collector, llm_model, rag, perm, model_registry=None, model_costs=None, max_cost_usd=None):
         try:
             if trace_collector:
                 runtime.set_trace_collector(trace_collector)
             RuntimeFactory._register_agents(runtime, llm_model, rag, perm)
+            RuntimeFactory._setup_llm_runtime(runtime, llm_model, rag, model_registry, model_costs, max_cost_usd)
             RuntimeFactory._setup_context(runtime, perm)
             runtime.initialize()
             return runtime
@@ -158,6 +163,35 @@ class RuntimeFactory:
         runtime.state.context["available_mcp_tools"] = mcp.get_available_tools()
 
     @staticmethod
+    def _setup_llm_runtime(runtime, llm, rag, model_registry, model_costs, max_cost_usd):
+        from application.runtime.llm_budget import AdaptiveTokenCounter, LLMCallBudget
+        from application.runtime.llm_model_router import LLMModelRouter
+
+        default_id = RuntimeFactory._model_id(llm)
+        models = dict(model_registry or {})
+        models.setdefault(default_id, llm)
+        router = LLMModelRouter(models, default_id)
+        rates = {key: value for key, value in (model_costs or {}).items() if key in models}
+        budget = LLMCallBudget(
+            AdaptiveTokenCounter(router),
+            allowed_model_ids=router.allowed_model_ids,
+            max_cost=max_cost_usd,
+            cost_per_1k_tokens=rates or None,
+        )
+        runtime.set_llm_budget(budget, router)
+        rag.model_router = router
+        rag.llm_budget = budget
+        runtime.state.context["default_model_id"] = default_id
+
+    @staticmethod
+    def _model_id(model):
+        for name in ("model_id", "model_name", "model"):
+            value = getattr(model, name, None)
+            if isinstance(value, str) and value.strip():
+                return value
+        return type(model).__name__
+
+    @staticmethod
     def _setup_context(runtime, perm):
         from skills import init_skills, registry
 
@@ -181,6 +215,15 @@ class RuntimeFactory:
             "max_task_timeout_seconds": 600,
             "max_total_attempts": 24,
             "max_repair_attempts": 1,
+            "allowed_model_ids": list(runtime.model_router.allowed_model_ids),
+        }
+        runtime.state.context["llm_budget_policy"] = {
+            "max_requests": 40,
+            "max_total_tokens": 32768,
+            "max_concurrency": 4,
+            "max_output_tokens": 2048,
+            "timeout_seconds": 120,
+            "max_cost_usd": None,
         }
         runtime.state.context["runtime_environment_version"] = "1"
 
