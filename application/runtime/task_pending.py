@@ -165,7 +165,7 @@ class TaskPendingRegistry:
             raise TaskPendingError("task pending kind or payload is invalid")
 
     def _assert_task_has_no_pending(self, run_id, task_id):
-        if any(item.run_id == run_id and item.task_id == task_id and item.status in {"pending", "claimed"} for item in self._records.values()):
+        if any(item.run_id == run_id and item.task_id == task_id and item.status == "pending" for item in self._records.values()):
             raise TaskPendingConflictError("task already has an active pending decision")
 
     @staticmethod
