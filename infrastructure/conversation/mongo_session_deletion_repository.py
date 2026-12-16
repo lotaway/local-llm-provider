@@ -20,6 +20,21 @@ class MongoSessionDeletionJobRepository:
         if not session_id or not owner_id:
             raise ValueError("session_id and owner_id are required")
         now = datetime.now(timezone.utc)
+        existing = self._jobs.find_one({"owner_id": owner_id, "session_id": session_id})
+        if existing is not None:
+            if existing.get("status") == "failed":
+                self._jobs.update_one(
+                    {"job_id": existing["job_id"], "status": "failed"},
+                    {"$set": {
+                        "status": "pending",
+                        "attempts": 0,
+                        "next_attempt_at": now,
+                        "updated_at": now,
+                        "last_error_type": None,
+                    }},
+                )
+                return self.get_for_session(session_id, owner_id)
+            return existing
         return self._jobs.find_one_and_update(
             {"owner_id": owner_id, "session_id": session_id},
             {
