@@ -636,7 +636,7 @@ def test_context_assembly_emits_correlated_token_and_retrieval_metrics(caplog):
             {"context_window_tokens": 100, "reserved_tokens": 10},
         )
 
-    record = next(record for record in caplog.records if record.message == "session_context_assembled")
+    record = next(record for record in caplog.records if record.msg == "session_context_assembled")
 
     assert record.session_id == "session-1"
     assert record.run_id == "run-2"
