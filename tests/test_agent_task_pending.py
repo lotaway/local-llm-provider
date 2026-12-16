@@ -456,8 +456,12 @@ def test_replaying_completed_decision_returns_stored_task_outcome():
     async def initial(item):
         return waiting(item.task_id)
 
+    item = replace(
+        task("a"),
+        input={"effect": "idempotent_write", "idempotency_key": "key-a"},
+    )
     result = asyncio.run(scheduler.execute(
-        AgentTaskDAG("run-1", (task("a"),)),
+        AgentTaskDAG("run-1", (item,)),
         initial,
     ))
     calls = []
@@ -498,6 +502,7 @@ def test_replaying_completed_decision_returns_stored_task_outcome():
     assert first.dag.task_map["a"].status == AgentTaskStatus.SUCCEEDED
     assert replay.dag.task_map["a"].status == AgentTaskStatus.SUCCEEDED
     assert replay.dag.task_map["a"].result_ref == "result://a"
+    assert replay.dag.task_map["a"].side_effect_state == "committed"
 
 
 def test_scheduler_rejects_pending_task_or_agent_mismatch():
