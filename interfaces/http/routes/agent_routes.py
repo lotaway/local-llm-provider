@@ -662,6 +662,9 @@ async def get_client_me(request: Request):
 
 @router.delete("/memories/{memory_id}")
 async def forget_memory(memory_id: str, request: Request):
+    owner_id = _client_id(request)
+    if not owner_id:
+        raise HTTPException(status_code=401, detail="Authenticated owner is required")
     service = get_manager()._memory_extraction_service()
-    invalidated = service.forget(memory_id, _client_id(request))
+    invalidated = service.forget(memory_id, owner_id)
     return {"invalidated": invalidated}
