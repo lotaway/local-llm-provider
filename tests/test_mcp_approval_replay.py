@@ -214,6 +214,70 @@ def test_decision_kind_mismatch_preserves_pending():
     assert calls == []
 
 
+
+def _rest_write_runtime():
+    from clients.agents.callable_tool_agent import CallableToolAgent
+
+    calls = []
+    manager = PermissionManager(human_approval_threshold=SafetyLevel.HIGH)
+    permission = "figma.comments.write"
+    manager.register_permission(
+        Permission(
+            name=permission,
+            safety_level=SafetyLevel.HIGH,
+            description="create a comment",
+            requires_human=True,
+        )
+    )
+    agent = CallableToolAgent(None, name="task_rest")
+    agent.permission_manager = manager
+    agent.register_tool(
+        "push_files",
+        lambda query, task, context: calls.append("invoke") or {"ok": True},
+        permission,
+        safety_level="HIGH",
+        effect="non_idempotent_write",
+        transport="rest",
+        provider="figma",
+        operation_builder=lambda arguments: {"path": arguments["path"]},
+        approval_kind="operation_approval",
+    )
+    arguments = {"path": "/files"}
+    operation = agent._build_operation("push_files", arguments)
+    runtime, pending = _runtime_with_pending(
+        agent, "operation_approval", arguments, "non_idempotent_write", operation
+    )
+    return runtime, pending, calls
+
+
+def test_non_idempotent_rest_write_fails_closed_without_persistence():
+    runtime, pending, calls = _rest_write_runtime()
+
+    state = asyncio.run(runtime.handle_decision(decision="approve", pending_id="pending-1"))
+
+    assert state.status == RuntimeStatus.FAILED
+    assert "Unable to persist" in state.error_message
+    assert calls == []
+
+
+def test_non_idempotent_rest_write_persists_identity_before_execution():
+    runtime, pending, calls = _rest_write_runtime()
+    events = []
+
+    def persist():
+        checkpoint = runtime.state.context["pending_human_tool"]
+        events.append(("persist", checkpoint["tool_identity_fingerprint"]))
+        return True
+
+    runtime._persist_callback = persist
+
+    state = asyncio.run(runtime.handle_decision(decision="approve", pending_id="pending-1"))
+
+    assert state.status == RuntimeStatus.COMPLETED
+    assert events[0][0] == "persist"
+    assert events[0][1] == pending["tool_identity_fingerprint"]
+    assert calls == ["invoke"]
+
 def test_write_outcome_confirmation_uses_specific_decisions():
     agent, manager, calls = _agent(effect="non_idempotent_write")
     arguments = {"owner": "o"}
