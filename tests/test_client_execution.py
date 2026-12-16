@@ -2,6 +2,7 @@ import asyncio
 
 import pytest
 import time
+import uuid
 
 from clients.agents.agent_base import AgentResult, AgentStatus
 from clients.agents.agent_runtime import AgentRuntime
@@ -64,7 +65,20 @@ def _client(monkeypatch, runtime_factory):
         return await call_next(request)
 
     app.include_router(agent_routes.router)
-    return TestClient(app), manager
+    class IdempotentTestClient(TestClient):
+        def post(self, url, *args, **kwargs):
+            payload = kwargs.get("json")
+            headers = kwargs.get("headers") or {}
+            if (
+                url == "/v1/agents/runs"
+                and isinstance(payload, dict)
+                and "idempotency_key" not in payload
+                and not headers.get("Idempotency-Key")
+            ):
+                kwargs["json"] = {**payload, "idempotency_key": uuid.uuid4().hex}
+            return super().post(url, *args, **kwargs)
+
+    return IdempotentTestClient(app), manager
 
 
 def test_run_returns_structured_client_execution_pending(monkeypatch):
