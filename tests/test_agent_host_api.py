@@ -463,6 +463,11 @@ def test_waiting_client_run_rehydrated_after_restart(monkeypatch, tmp_path):
         return runtime
 
     manager = agent_routes.AgentRunManager()
+    manager.client_registry["admin"] = {
+        "status": "online",
+        "capabilities": ["filesystem"],
+        "last_seen_at": 1e12,
+    }
     monkeypatch.setattr(manager, "create_runtime", factory)
     monkeypatch.setattr(agent_routes, "manager", manager)
     app = FastAPI()
@@ -478,6 +483,11 @@ def test_waiting_client_run_rehydrated_after_restart(monkeypatch, tmp_path):
     exec_id = created["pending"]["execution_id"]
 
     manager2 = agent_routes.AgentRunManager()
+    manager2.client_registry["admin"] = {
+        "status": "online",
+        "capabilities": ["filesystem"],
+        "last_seen_at": 1e12,
+    }
     monkeypatch.setattr(manager2, "create_runtime", factory)
     monkeypatch.setattr(agent_routes, "manager", manager2)
     app2 = FastAPI()
