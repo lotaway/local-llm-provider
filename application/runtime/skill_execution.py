@@ -1,3 +1,4 @@
+import asyncio
 from collections.abc import Mapping
 import inspect
 from typing import Any
@@ -59,9 +60,14 @@ class SkillExecutionService:
             method = getattr(instance, tool_name, None)
             if not callable(method):
                 raise SkillExecutionError("skill_executor_missing")
-            result = method(**arguments)
+            if inspect.iscoroutinefunction(method):
+                result = await method(**arguments)
+            else:
+                result = await asyncio.to_thread(method, **arguments)
+        elif inspect.iscoroutinefunction(method):
+            result = await method(tool_name, arguments)
         else:
-            result = method(tool_name, arguments)
+            result = await asyncio.to_thread(method, tool_name, arguments)
         if inspect.isawaitable(result):
             result = await result
         return result
