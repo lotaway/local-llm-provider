@@ -14,6 +14,12 @@ class FakeMilvus:
     def __init__(self):
         self.collections = {}
         self.rows = []
+        self.search_args = None
+        self.search_hits = []
+
+    def search(self, **kwargs):
+        self.search_args = kwargs
+        return [self.search_hits]
 
     def has_collection(self, name):
         return name in self.collections
@@ -151,3 +157,46 @@ class TestMilvusEsLtmIndex:
         document = next(iter(es.documents.values()))
         assert document["owner_id"] == "owner-1"
         assert document["source_type"] == "long_term_memory"
+
+
+    def test_scoped_retrieval_combines_vector_and_keyword_candidates(self):
+        index, milvus, es = build_index()
+        index.save_ltm_vector({**ltm_record(), "owner_id": "owner-1", "session_id": "session-1", "visibility": "private"})
+        milvus.search_hits = [{
+            "id": "memory-1",
+            "distance": 0.8,
+            "entity": {
+                "id": "memory-1",
+                "owner_id": "owner-1",
+                "session_id": "session-1",
+                "visibility": "private",
+                "source_type": "long_term_memory",
+                "source_id": "source-1",
+                "conclusion": "private memory",
+                "source_chunk_ids": ["chunk-1"],
+            },
+        }]
+        es.search_hits = [{
+            "_id": "memory-1",
+            "_score": 2.5,
+            "_source": {
+                "id": "memory-1",
+                "source_id": "source-1",
+                "source_type": "long_term_memory",
+                "owner_id": "owner-1",
+                "session_id": "session-1",
+                "visibility": "private",
+                "conclusion": "private memory",
+                "source_chunk_ids": ["chunk-1"],
+            },
+        }]
+
+        records = index.retrieve_scoped("private memory", "owner-1", "session-1", timeout_seconds=0.7)
+
+        assert len(records) == 1
+        assert records[0]["memory_id"] == "memory-1"
+        assert records[0]["score"] == 1.0
+        assert records[0]["source_chunk_ids"] == ["chunk-1"]
+        assert 'owner_id == "owner-1"' in milvus.search_args["filter"]
+        assert milvus.search_args["timeout"] == 0.7
+        assert es.search_args["request_timeout"] == 0.7
