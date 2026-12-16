@@ -58,12 +58,19 @@ SENSITIVE_TEXT_PATTERNS = (
         r"\1\2\3\4\5[REDACTED]\7",
     ),
     (
-        re.compile(r"(?i)\b(?:gh[pousr]_[A-Za-z0-9_]{20,}|github_pat_[A-Za-z0-9_]{20,})\b"),
+        re.compile(r"(?i)\b(?:gh[pousr]_[A-Za-z0-9_]{20,}|github_pat_[A-Za-z0-9_]{20,}|xox[baprs]-[A-Za-z0-9-]{20,})\b"),
         "[REDACTED TOKEN]",
     ),
     (
-        re.compile(r"(?i)\b(?:sk-(?:proj-|ant-)?[A-Za-z0-9_-]{20,}|AIza[0-9A-Za-z_-]{30,}|AKIA[0-9A-Z]{16})\b"),
+        re.compile(
+            r"(?i)\b(?:sk-(?:proj-|ant-)?[A-Za-z0-9_-]{20,}|sk_(?:live|test)_[A-Za-z0-9]{16,}|"
+            r"AIza[0-9A-Za-z_-]{30,}|AKIA[0-9A-Z]{16}|ya29\.[0-9A-Za-z_-]{20,})\b"
+        ),
         "[REDACTED TOKEN]",
+    ),
+    (
+        re.compile(r"\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b"),
+        "[REDACTED JWT]",
     ),
     (
         re.compile(r"(?i)(https?://)[^:/\s]+:[^@/\s]+@"),
