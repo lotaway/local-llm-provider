@@ -61,6 +61,12 @@ jobs:
             tests/test_tts_regression_scheduler.py \
             tests/test_tts_regression_wiring.py \
             tests/test_external_auth.py \
+            tests/test_auth_credentials_security.py \
+            tests/test_sensitive_data.py \
+            tests/test_runtime_snapshot_redaction.py \
+            tests/test_trace_redaction.py \
+            tests/test_conversation_service_redaction.py \
+            tests/test_untrusted_context_redaction.py \
             tests/test_mcp_auth_transport.py \
             tests/test_mcp_policy_negotiation.py \
             tests/test_auth_routes.py \
