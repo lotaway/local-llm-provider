@@ -120,6 +120,8 @@ class AgentRunStoreMixin:
         if isinstance(context, dict):
             for key in RUNTIME_ENVIRONMENT_CONTEXT_KEYS:
                 context.pop(key, None)
+            for key in ("conversation_history", "session_summary", "relevant_memories"):
+                context.pop(key, None)
 
     @staticmethod
     def _bound_history(state: Dict[str, Any]) -> None:
