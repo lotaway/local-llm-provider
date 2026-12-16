@@ -34,6 +34,23 @@ class ContextPolicyRequest(BaseModel):
     history_limit: int = Field(default=100, ge=1, le=100, strict=True)
 
 
+def _assert_single_process_deployment() -> None:
+    for name in ("WEB_CONCURRENCY", "UVICORN_WORKERS", "GUNICORN_WORKERS"):
+        configured = os.getenv(name, "").strip()
+        if not configured:
+            continue
+        try:
+            workers = int(configured)
+        except ValueError as error:
+            raise RuntimeError(f"{name} must be a positive integer") from error
+        if workers < 1:
+            raise RuntimeError(f"{name} must be a positive integer")
+        if workers > 1:
+            raise RuntimeError(
+                "Agent Host coordination is process-local; multi-worker deployment is unsupported"
+            )
+
+
 def _quota_bytes(value: Any, name: str, default: int) -> None:
     try:
         maximum = int(os.getenv(name, str(default)))
@@ -108,6 +125,7 @@ class ClientExecutionResultRequest(BaseModel):
 
 class AgentRunManager(AgentRunAcceptanceMixin, AgentRunStoreMixin, AgentRunConversationMixin, ClientRegistryMixin):
     def __init__(self) -> None:
+        _assert_single_process_deployment()
         self.runs: Dict[str, Dict[str, Any]] = {}
         self.session_latest: Dict[str, str] = {}
         self.tasks: Dict[str, asyncio.Task] = {}
