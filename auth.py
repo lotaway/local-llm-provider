@@ -13,6 +13,12 @@ logger = logging.getLogger(__name__)
 ADMIN_TOKEN = None
 
 
+def _secure_compare(left: str, right: str) -> bool:
+    return bool(left and right and hmac.compare_digest(
+        str(left).encode("utf-8"), str(right).encode("utf-8")
+    ))
+
+
 def _assert_private_file(path: str) -> None:
     if os.name == "nt":
         return
@@ -99,7 +105,7 @@ def _authorized_capabilities(item: Dict[str, Any]) -> List[str]:
 
 
 def resolve_token(token: str):
-    if token and token == ADMIN_TOKEN:
+    if _secure_compare(token, ADMIN_TOKEN):
         return {
             "client_id": "admin",
             "role": "admin",
@@ -110,7 +116,7 @@ def resolve_token(token: str):
         if item.get("revoked") is True:
             continue
         stored_token = str(item.get("token") or "")
-        if token and stored_token and hmac.compare_digest(token, stored_token):
+        if _secure_compare(token, stored_token):
             return {
                 "client_id": str(item.get("id") or item.get("client_id") or "client"),
                 "role": str(item.get("role") or "client"),
