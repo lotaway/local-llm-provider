@@ -368,3 +368,127 @@ def test_client_registration_rejects_wildcard_capabilities():
         manager.register_client("client-1", identity, ClientRegistrationRequest(capabilities=["*"]))
 
     assert error.value.status_code == 400
+
+
+def test_pending_client_result_rejects_revoked_capability(monkeypatch):
+    from interfaces.http.routes.agent_client_registry import ClientRegistrationRequest
+    from interfaces.http.routes.agent_routes import ClientExecutionResultRequest, RunRequest
+
+    class FsWaitAgent(ClientWaitAgent):
+        async def execute(self, *args, **kwargs):
+            return AgentResult(
+                AgentStatus.NEEDS_CLIENT_EXECUTION,
+                {
+                    "kind": "client_execution_required",
+                    "tool": "create_file",
+                    "task": "create local file",
+                    "arguments": {"path": "demo.txt"},
+                    "required_capability": "filesystem",
+                },
+                next_agent="task_mcp",
+            )
+
+    _, manager = _client(monkeypatch, lambda session_id: _runtime(FsWaitAgent()))
+    identity = {"client_id": "client-1", "role": "client", "authorized_capabilities": ["filesystem"]}
+    manager.register_client("client-1", identity, ClientRegistrationRequest(capabilities=["filesystem"]))
+    request = RunRequest(
+        query="create file",
+        session_id="s1",
+        start_agent="task_mcp",
+        background=False,
+        client_capabilities=["filesystem"],
+    )
+    created = asyncio.run(manager.start_run(request, client_id="client-1", client_identity=identity))
+    revoked = {"client_id": "client-1", "role": "client", "authorized_capabilities": []}
+    result = ClientExecutionResultRequest(
+        session_id="s1",
+        execution_id=created["pending_client_execution"]["execution_id"],
+        success=True,
+        data={"created": True},
+    )
+
+    from fastapi import HTTPException
+    with pytest.raises(HTTPException) as error:
+        asyncio.run(manager.submit_client_result(
+            created["run_id"], result, client_id="client-1", client_identity=revoked
+        ))
+
+    assert error.value.status_code == 403
+
+
+def test_pending_client_result_rejects_offline_client(monkeypatch):
+    from interfaces.http.routes.agent_client_registry import ClientRegistrationRequest
+    from interfaces.http.routes.agent_routes import ClientExecutionResultRequest, RunRequest
+    from fastapi import HTTPException
+
+    class FsWaitAgent(ClientWaitAgent):
+        async def execute(self, *args, **kwargs):
+            return AgentResult(
+                AgentStatus.NEEDS_CLIENT_EXECUTION,
+                {
+                    "kind": "client_execution_required",
+                    "tool": "create_file",
+                    "task": "create local file",
+                    "arguments": {"path": "demo.txt"},
+                    "required_capability": "filesystem",
+                },
+                next_agent="task_mcp",
+            )
+
+    _, manager = _client(monkeypatch, lambda session_id: _runtime(FsWaitAgent()))
+    identity = {"client_id": "client-1", "role": "client", "authorized_capabilities": ["filesystem"]}
+    manager.register_client("client-1", identity, ClientRegistrationRequest(capabilities=["filesystem"]))
+    request = RunRequest(
+        query="create file",
+        session_id="s1",
+        start_agent="task_mcp",
+        background=False,
+        client_capabilities=["filesystem"],
+    )
+    created = asyncio.run(manager.start_run(request, client_id="client-1", client_identity=identity))
+    manager.disconnect_client("client-1")
+    result = ClientExecutionResultRequest(
+        session_id="s1",
+        execution_id=created["pending_client_execution"]["execution_id"],
+        success=True,
+        data={"created": True},
+    )
+
+    with pytest.raises(HTTPException) as error:
+        asyncio.run(manager.submit_client_result(
+            created["run_id"], result, client_id="client-1", client_identity=identity
+        ))
+
+    assert error.value.status_code == 409
+
+
+def test_expired_client_execution_pending_is_rejected(monkeypatch):
+    import time
+    from interfaces.http.routes.agent_routes import ClientExecutionResultRequest
+
+    _, manager = _client(monkeypatch, lambda session_id: _runtime(ClientWaitAgent()))
+    created = asyncio.run(manager.start_run(
+        __import__("interfaces.http.routes.agent_routes", fromlist=["RunRequest"]).RunRequest(
+            query="create file",
+            session_id="s1",
+            start_agent="task_mcp",
+            background=False,
+            client_capabilities=["filesystem"],
+        ),
+        client_id="admin",
+        client_identity={"client_id": "admin", "role": "admin", "authorized_capabilities": ["*"]},
+    ))
+    record = manager.runs[created["run_id"]]
+    record["runtime"].state.context["pending_client_execution"]["expires_at"] = time.time() - 1
+    result = ClientExecutionResultRequest(
+        session_id="s1",
+        execution_id=created["pending_client_execution"]["execution_id"],
+        success=True,
+        data={"created": True},
+    )
+
+    from fastapi import HTTPException
+    with pytest.raises(HTTPException) as error:
+        asyncio.run(manager.submit_client_result(created["run_id"], result, client_id="admin"))
+
+    assert error.value.status_code == 409
