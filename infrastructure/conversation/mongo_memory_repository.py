@@ -7,6 +7,8 @@ from pymongo import ReturnDocument
 from pymongo.collection import Collection
 from pymongo.errors import DuplicateKeyError
 
+from domain.sensitive_data import redact_persisted_data, redact_persisted_text
+
 from domain.conversation.memory_candidate import ConversationMemoryCandidate
 from domain.conversation.memory_extraction import ConversationMemoryRepository, MemoryExtractionJobRepository
 
@@ -29,6 +31,11 @@ class MongoConversationMemoryRepository(ConversationMemoryRepository):
         self._memories.create_index([("owner_id", 1), ("status", 1), ("expires_at", 1)])
 
     def save_or_supersede(self, candidate: ConversationMemoryCandidate) -> dict[str, Any]:
+        candidate = replace(
+            candidate,
+            content=redact_persisted_text(candidate.content),
+            feedback_signal=redact_persisted_data(dict(candidate.feedback_signal)),
+        )
         if candidate.session_id:
             session = self._sessions.find_one({
                 "_id": candidate.session_id,
