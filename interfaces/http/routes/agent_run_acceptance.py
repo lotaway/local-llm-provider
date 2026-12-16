@@ -29,6 +29,8 @@ class AgentRunAcceptanceMixin:
                 record, query, context = self._prepare_run_locked(
                     req, client_id, client_identity, session_id, before_start
                 )
+        except RunStoreAcceptanceError as error:
+            raise HTTPException(status_code=503, detail="Run state persistence is unavailable") from error
         finally:
             await self._release_run_slot(reservation)
         if req.background:
