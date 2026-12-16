@@ -356,6 +356,7 @@ def test_high_safety_read_skill_still_requires_human_approval():
     ))
 
     assert result.status == AgentStatus.NEEDS_HUMAN
+    assert result.data["kind"] == "tool_approval"
 
 
 def test_registry_rejects_duplicate_stable_ids_and_clears_stale_factories():
