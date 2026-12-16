@@ -1,6 +1,8 @@
 import hashlib
 
-from pydantic import BaseModel, Field, model_validator
+import hashlib
+
+from pydantic import BaseModel, Field, model_validator, model_validator
 from typing import Dict, Any, List, Optional
 from datetime import datetime
 
@@ -47,6 +49,24 @@ class LTMNode(BaseModel):
     properties: Dict[str, Any] = Field(default_factory=dict)
     created_at: datetime = Field(default_factory=datetime.now)
     updated_at: datetime = Field(default_factory=datetime.now)
+
+    @model_validator(mode="after")
+    def validate_scope(self):
+        if self.visibility not in (None, "private", "shared", "global"):
+            raise ValueError("visibility must be private, shared, global or omitted")
+        if self.visibility == "private" and not self.owner_id:
+            raise ValueError("private LTM records require owner_id")
+        if self.owner_id and self.visibility is None:
+            raise ValueError("scoped LTM records require visibility")
+        return self
+
+    @property
+    def topic_version(self) -> str:
+        if not self.owner_id and not self.visibility:
+            return f"{self.topic}_v{self.version}"
+        scope = "|".join((self.visibility or "", self.owner_id or "", self.session_id or ""))
+        scope_id = hashlib.sha256(scope.encode()).hexdigest()[:16]
+        return f"{scope_id}::{self.topic}_v{self.version}"
 
     @model_validator(mode="after")
     def validate_scope(self):
