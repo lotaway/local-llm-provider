@@ -10,10 +10,11 @@ from application.runtime.task_result_aggregator import (
     RunFinalResultRegistry,
     TaskResultAggregator,
 )
-from domain.runtime.task_dag import AgentTask, AgentTaskDAG, AgentTaskStatus
+from domain.runtime.task_dag import AgentTask, AgentTaskDAG, AgentTaskStatus, TaskRetryPolicy
 
 
 def task(task_id, schema=None):
+    now = datetime.now(timezone.utc)
     return AgentTask(
         task_id=task_id,
         run_id="run-1",
@@ -21,8 +22,9 @@ def task(task_id, schema=None):
         input={"description": task_id},
         status=AgentTaskStatus.SUCCEEDED,
         result_ref=f"result://{task_id}",
-        started_at=datetime.now(timezone.utc),
-        finished_at=datetime.now(timezone.utc),
+        created_at=now,
+        started_at=now,
+        finished_at=now,
         input_schema={"type": "object"},
         output_schema=schema or {"type": "object", "required": ["answer"], "properties": {"answer": {"type": "string"}}},
     )
@@ -54,12 +56,12 @@ def test_aggregation_preserves_missing_failed_and_skipped_task_reasons():
     now = datetime.now(timezone.utc)
     failed = AgentTask(
         "failed", "run-1", "task_llm", {}, status=AgentTaskStatus.FAILED,
-        error="provider_timeout", retry_count=1, started_at=now, finished_at=now,
+        error="provider_timeout", retry_count=1, created_at=now, started_at=now, finished_at=now,
         input_schema={"type": "object"},
     )
     skipped = AgentTask(
         "skipped", "run-1", "task_llm", {}, status=AgentTaskStatus.SKIPPED,
-        finished_at=now, input_schema={"type": "object"},
+        created_at=now, finished_at=now, input_schema={"type": "object"},
     )
     dag = AgentTaskDAG("run-1", (failed, skipped))
     report = asyncio.run(TaskResultAggregator(lambda ref: None).aggregate(dag))
@@ -154,12 +156,13 @@ def test_finalization_is_once_per_run_and_never_writes_task_results_to_conversat
 
 def test_validation_failures_can_retry_only_with_remaining_task_attempts():
     retryable = task("retryable")
+    retryable = __import__("dataclasses").replace(retryable, retry_policy=TaskRetryPolicy(max_attempts=2))
     exhausted = AgentTask(
         "exhausted", "run-1", "task_llm", {},
         status=AgentTaskStatus.SUCCEEDED,
         result_ref="result://exhausted",
         retry_count=0,
-        retry_policy=__import__("domain.runtime.task_dag", fromlist=["TaskRetryPolicy"]).TaskRetryPolicy(max_attempts=1),
+        retry_policy=TaskRetryPolicy(max_attempts=1),
         started_at=retryable.started_at,
         finished_at=retryable.finished_at,
         input_schema={"type": "object"},
