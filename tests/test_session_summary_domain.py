@@ -83,3 +83,18 @@ def test_session_summary_freezes_section_inputs():
 def test_later_summary_version_must_link_the_previous_version():
     with pytest.raises(ValueError, match="superseded version"):
         summary(version=2)
+
+
+def test_session_summary_rejects_oversized_summary_text():
+    with pytest.raises(ValueError, match="summary text exceeds"):
+        summary(summary_text="x" * 65537)
+
+
+def test_session_summary_rejects_excessive_assertion_count():
+    with pytest.raises(ValueError, match="assertion count exceeds"):
+        summary(facts=tuple(assertion() for _ in range(101)))
+
+
+def test_session_summary_rejects_oversized_assertion_content():
+    with pytest.raises(ValueError, match="assertion content exceeds"):
+        assertion_value = SummaryAssertion("x" * 4097, ("message-1",), 0.9)
