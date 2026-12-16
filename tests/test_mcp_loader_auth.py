@@ -72,6 +72,7 @@ def test_connection_values_capture_remote_auth_fields(monkeypatch, tmp_path):
 
 
 def test_http_connection_is_created_without_a_process(monkeypatch, tmp_path):
+    monkeypatch.setenv("MCP_REQUEST_TIMEOUT_SECONDS", "7")
     monkeypatch.setenv(
         "LLP_AUTH_CREDENTIALS_FILE", str(tmp_path / "credentials.json")
     )
@@ -93,6 +94,7 @@ def test_http_connection_is_created_without_a_process(monkeypatch, tmp_path):
         assert isinstance(conn.transport, HttpMCPTransport)
         assert conn.process is None
         assert conn.url == cfg["url"]
+        assert conn.transport._client.timeout.connect == 7
         assert conn.auth_provider == "github"
         assert _heartbeat(conn) is True
     finally:
