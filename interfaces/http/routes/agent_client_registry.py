@@ -1,3 +1,4 @@
+import math
 import os
 import time
 from typing import Any, Dict, Optional
@@ -135,8 +136,9 @@ class ClientRegistryMixin:
         except (TypeError, ValueError):
             last_seen = 0
             timeout = 90
-        if timeout <= 0:
+        if not math.isfinite(timeout) or timeout <= 0:
             timeout = 90
+        timeout = min(timeout, 3600)
         if time.time() - last_seen > timeout:
             entry["status"] = "offline"
             entry["updated_at"] = time.time()
