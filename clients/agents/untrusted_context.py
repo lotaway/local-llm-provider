@@ -2,6 +2,8 @@ import json
 import re
 from collections.abc import Mapping
 
+from utils.sensitive_data import is_sensitive_key, redact_sensitive_text
+
 
 class UntrustedContextFormatter:
     MARKER = "UNTRUSTED_CONTEXT_JSON"
@@ -72,10 +74,15 @@ class UntrustedContextFormatter:
 
     def _normalize(self, value):
         if isinstance(value, Mapping):
-            return {str(key): self._normalize(item) for key, item in value.items()}
+            return {
+                str(key): "[REDACTED]" if is_sensitive_key(key) else self._normalize(item)
+                for key, item in value.items()
+            }
         if isinstance(value, (list, tuple)):
             return [self._normalize(item) for item in value]
-        if value is None or isinstance(value, (str, int, float, bool)):
+        if isinstance(value, str):
+            return redact_sensitive_text(value)
+        if value is None or isinstance(value, (int, float, bool)):
             return value
         if hasattr(value, "model_dump"):
             return self._normalize(value.model_dump())
