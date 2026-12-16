@@ -39,11 +39,17 @@ class LTMNode(BaseModel):
     confidence: float = 0.5
     sources: List[str] = Field(default_factory=list)
     source_chunk_ids: List[str] = Field(default_factory=list)
+    source_message_ids: List[str] = Field(default_factory=list)
     owner_id: Optional[str] = None
     session_id: Optional[str] = None
     visibility: Optional[str] = None
     source_type: str = "long_term_memory"
     source_id: Optional[str] = None
+    status: str = "active"
+    supersedes_id: Optional[str] = None
+    importance: float = 0.5
+    expires_at: Optional[datetime] = None
+    permanent: bool = False
     properties: Dict[str, Any] = Field(default_factory=dict)
     created_at: datetime = Field(default_factory=datetime.now)
     updated_at: datetime = Field(default_factory=datetime.now)
@@ -56,6 +62,10 @@ class LTMNode(BaseModel):
             raise ValueError("private LTM records require owner_id")
         if self.owner_id and self.visibility is None:
             raise ValueError("scoped LTM records require visibility")
+        if self.status not in {"active", "superseded", "invalidated", "expired"}:
+            raise ValueError("LTM status is invalid")
+        if not 0.0 <= self.importance <= 1.0:
+            raise ValueError("LTM importance must be between zero and one")
         return self
 
     @property
