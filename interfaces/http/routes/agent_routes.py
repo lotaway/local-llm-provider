@@ -379,18 +379,27 @@ class AgentRunManager(AgentRunAcceptanceMixin, AgentRunStoreMixin, AgentRunConve
             self.locks[run_id] = lock
         return lock
 
-    def _assert_owner(self, record: Dict[str, Any], client_id: str) -> None:
+    def _assert_owner(
+        self,
+        record: Dict[str, Any],
+        client_id: str,
+        client_identity: Optional[Dict[str, Any]] = None,
+    ) -> None:
         owner = str(record.get("client_id") or "")
-        if not client_id or client_id == "admin":
+        is_admin = str((client_identity or {}).get("role") or "") == "admin"
+        if not client_id or is_admin:
             return
         if owner and owner != client_id:
             raise HTTPException(status_code=403, detail="Run does not belong to client")
 
-    def get_run(self, run_id: str, client_id: str = "") -> Dict[str, Any]:
+    def get_run(
+        self, run_id: str, client_id: str = "",
+        client_identity: Optional[Dict[str, Any]] = None,
+    ) -> Dict[str, Any]:
         record = self.runs.get(run_id)
         if not record:
             raise HTTPException(status_code=404, detail="Run not found")
-        self._assert_owner(record, client_id)
+        self._assert_owner(record, client_id, client_identity)
         message_saved = self._persist_final_message(record)
         store_saved = not self.store_enabled or self._save_store()
         if not message_saved:
@@ -399,11 +408,14 @@ class AgentRunManager(AgentRunAcceptanceMixin, AgentRunStoreMixin, AgentRunConve
             raise HTTPException(status_code=503, detail="Run state persistence failed")
         return self._response(record)
 
-    def get_context_metadata(self, run_id: str, client_id: str = "") -> Dict[str, Any]:
+    def get_context_metadata(
+        self, run_id: str, client_id: str = "",
+        client_identity: Optional[Dict[str, Any]] = None,
+    ) -> Dict[str, Any]:
         record = self.runs.get(run_id)
         if not record:
             raise HTTPException(status_code=404, detail="Run not found")
-        self._assert_owner(record, client_id)
+        self._assert_owner(record, client_id, client_identity)
         context = self._run_context(record)
         metadata = context.get("context_snapshot")
         return {"run_id": run_id, "context_snapshot": dict(metadata) if isinstance(metadata, dict) else {}}
@@ -417,14 +429,17 @@ class AgentRunManager(AgentRunAcceptanceMixin, AgentRunStoreMixin, AgentRunConve
         context = state.get("context") or {}
         return context if isinstance(context, dict) else {}
 
-    def get_session_status(self, session_id: str, client_id: str = "") -> Dict[str, Any]:
+    def get_session_status(
+        self, session_id: str, client_id: str = "",
+        client_identity: Optional[Dict[str, Any]] = None,
+    ) -> Dict[str, Any]:
         run_id = self.session_latest.get(session_id)
         if not run_id:
             raise HTTPException(status_code=404, detail="Session not found")
         record = self.runs.get(run_id)
         if record:
-            self._assert_owner(record, client_id)
-        return self.get_run(run_id, client_id=client_id)
+            self._assert_owner(record, client_id, client_identity)
+        return self.get_run(run_id, client_id=client_id, client_identity=client_identity)
 
     def _rehydrate_runtime(self, record: Dict[str, Any]) -> Optional[AgentRuntime]:
         runtime = record.get("runtime")
@@ -518,7 +533,7 @@ class AgentRunManager(AgentRunAcceptanceMixin, AgentRunStoreMixin, AgentRunConve
         client_id: str = "",
         client_identity: Optional[Dict[str, Any]] = None,
     ) -> Dict[str, Any]:
-        record = self._get_owned_record(run_id, client_id)
+        record = self._get_owned_record(run_id, client_id, client_identity)
         self._assert_session(record, req.session_id)
         async with self._lock_for(run_id):
             runtime = self._require_resumable_runtime(record)
@@ -538,7 +553,7 @@ class AgentRunManager(AgentRunAcceptanceMixin, AgentRunStoreMixin, AgentRunConve
             self._rebuild_runtime_authorization_context(runtime)
             return current
         identity = client_identity or {}
-        if client_id == "admin" or str(identity.get("role") or "") == "admin":
+        if str(identity.get("role") or "") == "admin":
             authorized = self._authorized_client_capabilities(client_id, identity)
             runtime.state.context.update({
                 "client_id": client_id,
@@ -598,11 +613,14 @@ class AgentRunManager(AgentRunAcceptanceMixin, AgentRunStoreMixin, AgentRunConve
             except Exception:
                 logger.exception("Failed to close previous Skill Run scope")
 
-    def _get_owned_record(self, run_id: str, client_id: str) -> Dict[str, Any]:
+    def _get_owned_record(
+        self, run_id: str, client_id: str,
+        client_identity: Optional[Dict[str, Any]] = None,
+    ) -> Dict[str, Any]:
         record = self.runs.get(run_id)
         if record is None:
             raise HTTPException(status_code=404, detail="Run not found")
-        self._assert_owner(record, client_id)
+        self._assert_owner(record, client_id, client_identity)
         return record
 
     def _require_resumable_runtime(self, record: Dict[str, Any]) -> AgentRuntime:
@@ -640,7 +658,7 @@ class AgentRunManager(AgentRunAcceptanceMixin, AgentRunStoreMixin, AgentRunConve
         client_id: str = "",
         client_identity: Optional[Dict[str, Any]] = None,
     ) -> Dict[str, Any]:
-        record = self._get_owned_record(run_id, client_id)
+        record = self._get_owned_record(run_id, client_id, client_identity)
         self._assert_session(record, req.session_id)
         async with self._lock_for(run_id):
             runtime = self._require_resumable_runtime(record)
@@ -649,7 +667,7 @@ class AgentRunManager(AgentRunAcceptanceMixin, AgentRunStoreMixin, AgentRunConve
                 pending_client_id = str(pending.get("client_id") or "")
                 if pending_client_id and pending_client_id != client_id:
                     raise HTTPException(status_code=403, detail="Pending execution belongs to another client")
-                if client_id and client_id != "admin":
+                if client_id and str((client_identity or {}).get("role") or "") != "admin":
                     current_capabilities = self._refresh_runtime_client_context(
                         runtime, client_id, client_identity
                     )
@@ -740,8 +758,11 @@ class AgentRunManager(AgentRunAcceptanceMixin, AgentRunStoreMixin, AgentRunConve
         if status in {"completed", "failed", "max_iterations", "cancelled"}:
             await self._acleanup_runtime_mcp(record)
 
-    async def cancel_run(self, run_id: str, client_id: str = "") -> Dict[str, Any]:
-        record = self._get_owned_record(run_id, client_id)
+    async def cancel_run(
+        self, run_id: str, client_id: str = "",
+        client_identity: Optional[Dict[str, Any]] = None,
+    ) -> Dict[str, Any]:
+        record = self._get_owned_record(run_id, client_id, client_identity)
         async with self._lock_for(run_id):
             await self._cancel_background_task(run_id)
             await self._mark_cancelled(record)
@@ -844,12 +865,18 @@ async def create_run(
 
 @router.get("/runs/{run_id}/context")
 async def get_run_context(run_id: str, request: Request):
-    return get_manager().get_context_metadata(run_id, client_id=_client_id(request))
+    identity = _client_identity(request)
+    return get_manager().get_context_metadata(
+        run_id, client_id=_client_id(request), client_identity=identity
+    )
 
 
 @router.get("/runs/{run_id}")
 async def get_run(run_id: str, request: Request):
-    return get_manager().get_run(run_id, client_id=_client_id(request))
+    identity = _client_identity(request)
+    return get_manager().get_run(
+        run_id, client_id=_client_id(request), client_identity=identity
+    )
 
 
 @router.post("/runs/{run_id}/decisions")
@@ -870,12 +897,18 @@ async def submit_client_result(run_id: str, req: ClientExecutionResultRequest, r
 
 @router.get("/sessions/{session_id}/status")
 async def session_status(session_id: str, request: Request):
-    return get_manager().get_session_status(session_id, client_id=_client_id(request))
+    identity = _client_identity(request)
+    return get_manager().get_session_status(
+        session_id, client_id=_client_id(request), client_identity=identity
+    )
 
 
 @router.post("/runs/{run_id}/cancel")
 async def cancel_run(run_id: str, request: Request):
-    return await get_manager().cancel_run(run_id, client_id=_client_id(request))
+    identity = _client_identity(request)
+    return await get_manager().cancel_run(
+        run_id, client_id=_client_id(request), client_identity=identity
+    )
 
 
 @router.post("/clients/register")
