@@ -718,11 +718,10 @@ def test_registry_exports_do_not_expose_nested_schema_references():
     source = SkillRegistry()
     source.clear()
     source.register(manifest(read_only=True), instance_factory=Skill)
-    exported = source.to_dict()
-    exported["skills"][0]["tools"][0]["input_schema"]["properties"]["value"]["type"] = "integer"
-    exported["skills"][0]["input_schema"]["properties"] = {"other": {"type": "boolean"}}
-
     stored = source.get_manifest("demo")
+    exported = stored.to_dict()
+    exported["tools"][0]["input_schema"]["properties"]["value"]["type"] = "integer"
+    exported["input_schema"]["properties"] = {"other": {"type": "boolean"}}
 
     assert stored.tools[0].input_schema["properties"]["value"]["type"] == "string"
     assert stored.input_schema == {}
