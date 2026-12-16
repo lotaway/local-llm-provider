@@ -21,7 +21,7 @@ class AgentRunConversationMixin:
             try:
                 enqueue(record)
             except Exception as error:
-                logger.exception(
+                logger.error(
                     "Failed to enqueue post-Run memory extraction",
                     extra={"error_type": type(error).__name__},
                 )
