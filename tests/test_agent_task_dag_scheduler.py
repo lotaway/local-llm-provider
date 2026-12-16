@@ -190,3 +190,24 @@ def test_scheduler_rejects_invalid_handler_outcomes():
 
     assert result.dag.task_map["a"].status == AgentTaskStatus.FAILED
     assert result.dag.task_map["a"].error == "task_execution_error:TypeError"
+
+
+def test_waiting_task_outcomes_require_matching_pending_kinds():
+    with pytest.raises(ValueError, match="client_execution_required"):
+        TaskExecutionOutcome(
+            AgentTaskStatus.WAITING_CLIENT,
+            pending_id="pending-a",
+            agent_name="task_mcp",
+            execution_subject="client-1",
+            pending_kind="operation_approval",
+            pending_payload={},
+        )
+    with pytest.raises(ValueError, match="human approval"):
+        TaskExecutionOutcome(
+            AgentTaskStatus.WAITING_HUMAN,
+            pending_id="pending-a",
+            agent_name="task_mcp",
+            execution_subject="client-1",
+            pending_kind="client_execution_required",
+            pending_payload={},
+        )
