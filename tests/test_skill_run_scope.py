@@ -1,0 +1,69 @@
+import asyncio
+
+import pytest
+
+from application.runtime.skill_execution import SkillExecutionError, SkillExecutionService
+from skills.skill_registry import SkillManifest, SkillRegistry, SkillTool
+
+
+class Skill:
+    def __init__(self):
+        self.calls = []
+
+    async def execute_tool(self, tool_name, arguments):
+        self.calls.append((tool_name, arguments))
+        return {"value": arguments["value"]}
+
+
+def manifest():
+    return SkillManifest(
+        name="demo",
+        description="demo skill",
+        tools=[
+            SkillTool(
+                "echo",
+                "echo a value",
+                parameters={"value": {"type": "string"}},
+                input_schema={"type": "object", "required": ["value"], "properties": {"value": {"type": "string"}}},
+                output_schema={"type": "object", "required": ["value"], "properties": {"value": {"type": "string"}}},
+            )
+        ],
+    )
+
+
+def test_run_scope_creates_fresh_skill_instance_and_filters_unauthorized_skills():
+    source = SkillRegistry()
+    source.clear()
+    source.register(manifest(), instance_factory=Skill)
+    first = source.create_run_scope(["skill.demo"])
+    second = source.create_run_scope(["skill.demo"])
+    denied = source.create_run_scope([])
+
+    assert first.get_skill_instance("demo") is not second.get_skill_instance("demo")
+    assert denied.get_manifest("demo") is None
+
+
+def test_skill_execution_checks_authorization_and_input_output_schemas():
+    source = SkillRegistry()
+    source.clear()
+    source.register(manifest(), instance_factory=Skill)
+    scoped = source.create_run_scope(["skill.demo"])
+    service = SkillExecutionService(scoped)
+
+    result = asyncio.run(service.execute("demo", "echo", {"value": "ok"}, {"authorized_capabilities": ["skill.demo"]}))
+
+    assert result == {"value": "ok"}
+    with pytest.raises(SkillExecutionError, match="not_authorized"):
+        asyncio.run(service.execute("demo", "echo", {"value": "ok"}, {"authorized_capabilities": []}))
+    with pytest.raises(SkillExecutionError, match="schema"):
+        asyncio.run(service.execute("demo", "echo", {"value": 1}, {"authorized_capabilities": ["skill.demo"]}))
+
+
+def test_skill_scope_reports_missing_instance_factory_without_reusing_instance():
+    source = SkillRegistry()
+    source.clear()
+    source.register(manifest(), instance=Skill())
+    scoped = source.create_run_scope(["skill.demo"])
+
+    assert scoped.get_manifest("demo") is None
+    assert scoped.load_errors()[0]["error_type"] == "run_factory_missing"
