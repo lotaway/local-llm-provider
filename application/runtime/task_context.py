@@ -36,6 +36,14 @@ FORBIDDEN_TASK_CONTEXT_KEYS = frozenset({
     "tool_permissions",
     "authorization_context",
     "approval_token",
+    "tool_arguments",
+    "last_tool_result",
+    "last_client_execution",
+    "task_results",
+    "completed_tasks",
+    "current_task",
+    "task_id",
+    "task_input",
 })
 
 
