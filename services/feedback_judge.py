@@ -38,6 +38,9 @@ class FeedbackJudge(IFeedbackJudge):
         "满意",
         "正确",
         "靠谱",
+        "thank you",
+        "that worked",
+        "works",
     ]
     STYLE_HINTS = [
         "太长",
