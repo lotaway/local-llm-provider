@@ -388,3 +388,21 @@ def test_closed_registry_cleans_incoming_connection_before_rejecting_it():
 
     assert transport.closed is True
     assert connection.transport is None
+
+
+def test_invalid_mcp_config_logs_do_not_include_environment_secrets(caplog):
+    registry = MCPConnectionRegistry()
+    secret = "mcp-private-secret-value"
+    _start_connection(
+        {
+            "name": "",
+            "transport": "stdio",
+            "command": "missing",
+            "env": {"ACCESS_TOKEN": secret, "CUSTOM_SECRET": secret},
+        },
+        registry,
+    )
+
+    assert secret not in caplog.text
+    assert "ACCESS_TOKEN" not in caplog.text
+    assert "CUSTOM_SECRET" not in caplog.text
