@@ -654,12 +654,13 @@ class AgentRuntime:
             if builder(tool_name, arguments) != saved_operation:
                 raise ValueError("pending operation does not match registered tool definition")
 
-    def _validate_pending_identity(self, pending):
+    def _validate_pending_identity(self, pending, context=None):
+        current = context if isinstance(context, dict) else self.state.context
         fields = {
-            "run_id": self.state.context.get("run_id", ""),
-            "session_id": self.session_id or "",
-            "owner_id": self.state.context.get("owner_id", ""),
-            "client_id": self.state.context.get("client_id", ""),
+            "run_id": current.get("run_id", ""),
+            "session_id": current.get("session_id") or self.session_id or "",
+            "owner_id": current.get("owner_id", ""),
+            "client_id": current.get("client_id", ""),
         }
         if any(value and pending.get(key) != value for key, value in fields.items()):
             raise ValueError("pending decision belongs to another Run identity")
@@ -789,6 +790,12 @@ class AgentRuntime:
                 "consumed_for_execution": True,
             }
         context = self._replay_context(pending)
+        try:
+            self._validate_pending_identity(pending, context)
+        except ValueError as error:
+            self.state.status = RuntimeStatus.FAILED
+            self.state.error_message = redact_persisted_text(str(error))
+            return AgentResult(AgentStatus.FAILURE, None, self.state.error_message)
         if approval_required:
             context["_active_operation_approval"] = pending["pending_id"]
         recovery_pending = None
