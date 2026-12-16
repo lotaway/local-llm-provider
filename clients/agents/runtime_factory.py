@@ -132,7 +132,9 @@ class RuntimeFactory:
         runtime.register_agent("task_llm", LLMTaskAgent(llm))
         runtime.register_agent("task_rag", RAGTaskAgent(llm, rag_instance=rag))
         from .task_agents.skill_agent import SkillTaskAgent
-        runtime.register_agent("task_skill", SkillTaskAgent(llm))
+        skill_agent = SkillTaskAgent(llm)
+        skill_agent.permission_manager = perm
+        runtime.register_agent("task_skill", skill_agent)
 
         mcp = MCPTaskAgent(llm)
         mcp.permission_manager = perm
@@ -144,7 +146,7 @@ class RuntimeFactory:
         figma.configure_permissions(perm)
         from application.runtime.resource_lock import get_global_resource_lock_manager
         resource_locks = get_global_resource_lock_manager()
-        for agent in (mcp, figma):
+        for agent in (mcp, figma, skill_agent):
             agent.require_run_identity = True
             agent.resource_lock_manager = resource_locks
         runtime.register_agent("task_figma", figma)
@@ -281,7 +283,7 @@ class RuntimeFactory:
         if authorized is not None and "*" not in authorized and not required:
             if skill.stable_id not in authorized and f"{skill.stable_id}.{tool.name}" not in authorized:
                 return None
-        permission = (tool.required_permissions or skill.required_permissions or [skill.stable_id])[0]
+        permission = f"{skill.stable_id}.{tool.name}"
         capability = Capability(
             id=f"{skill.stable_id}.{tool.name}",
             kind=CapabilityKind.SKILL,
