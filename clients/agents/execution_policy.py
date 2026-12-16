@@ -106,10 +106,14 @@ def required_client_capability(task: Dict[str, Any]) -> str:
 
 
 def client_capability_allowed(task: Dict[str, Any], context: Dict[str, Any]) -> bool:
-    declared = list(context.get("client_capabilities") or [])
-    if not declared:
+    declared = set(str(value) for value in (context.get("client_capabilities") or []))
+    required = required_client_capability(task)
+    if required not in declared:
         return False
-    return required_client_capability(task) in set(str(x) for x in declared)
+    authorized = context.get("authorized_capabilities")
+    if context.get("run_id") and not isinstance(authorized, list):
+        return False
+    return not isinstance(authorized, list) or "*" in authorized or required in set(authorized)
 
 
 def build_client_execution_payload(task: Dict[str, Any], context: Dict[str, Any]) -> Dict[str, Any]:
