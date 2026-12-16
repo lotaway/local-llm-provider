@@ -16,7 +16,7 @@ def test_runtime_tool_execution_requires_identity_and_authorized_capability():
         description="search",
     ))
     agent.require_run_identity = True
-    agent.register_tool("search", lambda **kwargs: calls.append(kwargs), PermissionNames.MCP_WEB_SEARCH, effect="read")
+    agent.register_tool("search", lambda **kwargs: calls.append(kwargs), PermissionNames.MCP_WEB_SEARCH, effect="read", transport="mcp")
 
     missing = asyncio.run(agent.execute({"tool_name": "search", "description": "search", "arguments": {}}, {}))
     denied = asyncio.run(agent.execute(
