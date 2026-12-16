@@ -19,6 +19,7 @@ def test_sensitive_key_detection_handles_camel_case_and_cloud_credentials():
         "awsAccessKeyId",
         "AWS_SECRET_ACCESS_KEY",
         "x-api-key",
+        "mcp_headers",
     ):
         assert is_sensitive_key(key)
 
@@ -36,6 +37,14 @@ def test_sensitive_text_redaction_handles_provider_tokens_and_json_values():
     assert "access-value" not in redacted
     assert "AKIA1234567890123456" not in redacted
     assert json.loads(redacted)["apiKey"] == "[REDACTED]"
+    for token in (
+        "ghp_abcdefghijklmnopqrstuvwxyz123456",
+        "xoxb-123456789012345678901234",
+        "sk_live_12345678901234567890",
+        "ya29.abcdefghijklmnopqrstuvwxyz1234",
+        "eyJabcdefghijk.abcdefghijk.abcdefghijk",
+    ):
+        assert "[REDACTED" in redact_sensitive_text(token)
 
 
 def test_sensitive_data_redaction_handles_nested_objects_and_untrusted_strings():
