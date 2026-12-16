@@ -49,6 +49,7 @@ class AgentTask:
     resource_tags: tuple[str, ...] = ()
     input_schema: Mapping[str, Any] = field(default_factory=dict)
     output_schema: Mapping[str, Any] = field(default_factory=dict)
+    model_id: str | None = None
     created_at: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
     started_at: datetime | None = None
     finished_at: datetime | None = None
@@ -87,6 +88,8 @@ class AgentTask:
             raise ValueError("task status is invalid")
         if not isinstance(self.retry_policy, TaskRetryPolicy):
             raise ValueError("retry_policy is invalid")
+        if self.model_id is not None and (not isinstance(self.model_id, str) or not self.model_id.strip()):
+            raise ValueError("model_id must be non-empty when provided")
         if not self.input_schema:
             raise ValueError("input_schema is required")
 
