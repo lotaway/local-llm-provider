@@ -36,23 +36,49 @@ class ConversationSessionContextService:
         self, session_id: str, run_id: str, owner_id: str,
         current_input: Any, runtime_policy: dict[str, Any],
     ) -> dict[str, Any]:
-        self._validate_request(session_id, run_id, owner_id, runtime_policy)
-        snapshot = self._build_snapshot(session_id, run_id, owner_id, current_input, runtime_policy)
+        snapshot_ref = runtime_policy.get("context_snapshot")
+        policy = dict(runtime_policy)
+        if isinstance(snapshot_ref, dict):
+            if snapshot_ref.get("session_id") != session_id or snapshot_ref.get("run_id") != run_id:
+                raise ValueError("Context Snapshot identity mismatch")
+            stored_policy = snapshot_ref.get("context_policy") or {}
+            policy.setdefault("context_window_tokens", snapshot_ref.get("context_window_tokens"))
+            policy.setdefault("reserved_tokens", stored_policy.get("reserved_tokens", 1024))
+            policy.setdefault("history_limit", stored_policy.get("history_limit", 20))
+            policy.setdefault("mode", stored_policy.get("mode", "continue"))
+            policy.setdefault("policy_version", snapshot_ref.get("policy_version"))
+        self._validate_request(session_id, run_id, owner_id, policy)
+        snapshot = self._build_snapshot(
+            session_id, run_id, owner_id, current_input, policy, snapshot_ref
+        )
         return snapshot.to_runtime_context()
 
     def _build_snapshot(
         self, session_id: str, run_id: str, owner_id: str,
-        current_input: Any, policy: dict[str, Any],
+        current_input: Any, policy: dict[str, Any], snapshot_ref: dict[str, Any] = None,
     ) -> ContextSnapshot:
         started_at = time.perf_counter()
         context_window, input_tokens, budget = self._input_budget(current_input, policy)
         latest_version = self._messages.latest_sequence(session_id, owner_id)
+        if isinstance(snapshot_ref, dict):
+            try:
+                snapshot_version = int(snapshot_ref.get("conversation_version"))
+            except (TypeError, ValueError):
+                raise ValueError("Context Snapshot conversation version is invalid")
+            if snapshot_version < 0 or snapshot_version > latest_version:
+                raise ValueError("Context Snapshot conversation version is unavailable")
+            latest_version = snapshot_version
         current_message = self._current_message_for_run(
             session_id, owner_id, latest_version, run_id
         )
-        version = current_message.sequence if current_message else latest_version
+        version = (
+            latest_version if isinstance(snapshot_ref, dict)
+            else current_message.sequence if current_message else latest_version
+        )
         summary, summary_tokens, omitted_reason, budget = self._resolve_summary(
-            session_id, owner_id, version, budget
+            session_id, owner_id, version, budget,
+            snapshot_ref.get("summary_id") if isinstance(snapshot_ref, dict) else None,
+            pinned=isinstance(snapshot_ref, dict),
         )
         history_limit = self._history_limit(policy)
         summary_end = summary.coverage_end_sequence if summary else 0
@@ -66,15 +92,39 @@ class ConversationSessionContextService:
         reason = self._truncation_reason(
             messages, run_id, history_limit, truncated, has_more, message_truncated
         )
-        memories, memory_tokens = self._resolve_memories(current_input, owner_id, session_id, budget - used, history_limit, history)
+        memories, memory_tokens = self._resolve_memories(
+            current_input, owner_id, session_id, budget - used, history_limit, history,
+            snapshot_ref.get("memory_ids") if isinstance(snapshot_ref, dict) else None,
+        )
+        source_ids = self._source_ids(summary, sources, current_source)
+        if isinstance(snapshot_ref, dict):
+            expected_sources = set(snapshot_ref.get("source_message_ids") or [])
+            if expected_sources and not expected_sources.issubset(set(source_ids)):
+                raise ValueError("Context Snapshot conversation sources are unavailable")
+            expected_memories = set(snapshot_ref.get("memory_ids") or [])
+            if expected_memories and expected_memories != {item["memory_id"] for item in memories}:
+                raise ValueError("Context Snapshot memory references are unavailable")
         return self._create_snapshot(
             session_id, run_id, version, policy, context_window, input_tokens,
             history, sources, used, reason, started_at, current_source,
             history_limit, summary, summary_tokens, omitted_reason, memories, memory_tokens,
         )
 
-    def _resolve_summary(self, session_id, owner_id, version, budget):
-        summary, failure = self._load_summary(session_id, owner_id, version)
+    def _resolve_summary(self, session_id, owner_id, version, budget, summary_id=None, pinned=False):
+        if pinned and summary_id is None:
+            return None, 0, None, budget
+        if summary_id:
+            try:
+                summary = self._summaries.get_version(summary_id, owner_id) if self._summaries else None
+                failure = None if summary is not None else "summary_unavailable"
+            except Exception as error:
+                logger.warning(
+                    "Session Summary version lookup failed",
+                    extra={"session_id": session_id, "error_type": type(error).__name__},
+                )
+                summary, failure = None, "summary_unavailable"
+        else:
+            summary, failure = self._load_summary(session_id, owner_id, version)
         if summary is None:
             return None, 0, failure, budget
         if not self._summary_matches_scope(summary, session_id, owner_id, version):
@@ -156,22 +206,45 @@ class ConversationSessionContextService:
             } for item in memories),
             truncation_reason=reason,
             **self._snapshot_metrics(started_at, input_tokens, used, summary_tokens, memory_tokens),
-            context_policy={"mode": policy.get("mode", "continue"), "history_limit": history_limit},
+            context_policy={
+                "mode": policy.get("mode", "continue"),
+                "history_limit": history_limit,
+                "reserved_tokens": policy.get("reserved_tokens", 1024),
+            },
         )
 
 
-    def _resolve_memories(self, current_input, owner_id, session_id, budget, history_limit, recent_context):
+    def _resolve_memories(
+        self, current_input, owner_id, session_id, budget, history_limit,
+        recent_context, memory_ids=None,
+    ):
+        if memory_ids is not None and not memory_ids:
+            return (), 0
         if self._memory_context is None or history_limit == 0 or budget < 1:
+            if memory_ids:
+                raise ValueError("Context Snapshot memory references are unavailable")
             return (), 0
         query = self._current_message(current_input)["content"]
         try:
             task_plan = current_input.get("task_plan") if isinstance(current_input, dict) else None
+            limit = max(8, len(memory_ids) * 8) if memory_ids else 8
             records = self._memory_context.retrieve(
-                query, owner_id, session_id, task_plan=task_plan,
-                recent_context=recent_context, token_budget=budget,
+                query, owner_id, session_id, limit=limit, task_plan=task_plan,
+                recent_context=recent_context, token_budget=None if memory_ids else budget,
             )
+            if memory_ids:
+                by_id = {item.get("memory_id"): item for item in records}
+                missing = [memory_id for memory_id in memory_ids if memory_id not in by_id]
+                if missing:
+                    raise ValueError("Context Snapshot memory references are unavailable")
+                records = [by_id[memory_id] for memory_id in memory_ids]
         except Exception as error:
-            logger.warning("Session memory retrieval failed", extra={"session_id": session_id, "error_type": type(error).__name__})
+            logger.warning(
+                "Session memory retrieval failed",
+                extra={"session_id": session_id, "error_type": type(error).__name__},
+            )
+            if memory_ids:
+                raise ValueError("Context Snapshot memory references are unavailable") from error
             return (), 0
         return self._select_memories(records, budget)
 
