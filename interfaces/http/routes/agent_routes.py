@@ -87,11 +87,11 @@ class AgentRunManager(AgentRunAcceptanceMixin, AgentRunStoreMixin, AgentRunConve
         storage = self._context_storage()
         runtime = RuntimeFactory.create_with_all_agents(
             model, rag_instance=rag, session_id=session_id, context_storage=storage,
-            session_context_service=self._session_context_service(model),
+            session_context_service=self._session_context_service(model, rag),
         )
         return runtime
 
-    def _session_context_service(self, model):
+    def _session_context_service(self, model, rag=None):
         if self.session_context_service is not None:
             return self.session_context_service
         from application.conversation.session_context import ConversationSessionContextService
@@ -108,22 +108,22 @@ class AgentRunManager(AgentRunAcceptanceMixin, AgentRunStoreMixin, AgentRunConve
                 extra={"error_type": type(error).__name__},
             )
             summary_service = None
-        memory_context_service = self._session_memory_context_service()
+        memory_context_service = self._session_memory_context_service(rag)
         return ConversationSessionContextService(
             message_service, ModelTokenCounter(model), summary_service, memory_context_service
         )
 
     @staticmethod
-    def _session_memory_context_service():
+    def _session_memory_context_service(rag=None):
         try:
-            from globals import local_rag
             from application.conversation.memory_context import ScopedMemoryContextService
-            from infrastructure.rag.session_memory_retriever import ElasticsearchSessionMemoryRetriever
+            from bootstrap.molt_dependencies import build_molt_dependencies
+            from infrastructure.rag.session_memory_retriever import LtmIndexSessionMemoryRetriever
 
-            retriever = getattr(local_rag, "es_retriever", None)
-            if retriever is None:
+            ltm_index = build_molt_dependencies(rag).ltm_index
+            if ltm_index is None:
                 return None
-            return ScopedMemoryContextService(ElasticsearchSessionMemoryRetriever(retriever))
+            return ScopedMemoryContextService(LtmIndexSessionMemoryRetriever(ltm_index))
         except Exception as error:
             logger.warning("Session memory retriever initialization failed", extra={"error_type": type(error).__name__})
             return None

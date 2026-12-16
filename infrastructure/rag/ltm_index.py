@@ -68,6 +68,55 @@ class MilvusEsLtmIndex(ILtmIndexRepository):
         hits = results[0] if results else []
         return max(0.0, min(1.0, float(hits[0]["distance"]))) if hits else None
 
+
+    def retrieve_scoped(
+        self, query: str, owner_id: str, session_id: str,
+        visibility: str = "private", source_types: Optional[List[str]] = None,
+        limit: int = 10,
+    ) -> List[Dict[str, Any]]:
+        source_types = source_types or ["long_term_memory"]
+        if not owner_id or not session_id or visibility != "private" or not source_types:
+            raise ValueError("A complete private memory scope is required")
+        self._ensure_index()
+        response = self._es.search(
+            index=self._index_name,
+            query=self._scoped_memory_query(query, owner_id, session_id, source_types),
+            size=max(1, min(int(limit), 100)),
+        )
+        return [self._memory_hit(hit) for hit in response["hits"]["hits"]]
+
+    @staticmethod
+    def _scoped_memory_query(query, owner_id, session_id, source_types):
+        return {
+            "bool": {
+                "must": [{"multi_match": {"query": query, "fields": ["topic^2", "conclusion", "keywords"]}}],
+                "filter": [
+                    {"term": {"owner_id": owner_id}},
+                    {"term": {"visibility": "private"}},
+                    {"terms": {"source_type": source_types}},
+                    {"bool": {"should": [
+                        {"term": {"session_id": session_id}},
+                        {"term": {"session_id": ""}},
+                        {"bool": {"must_not": [{"exists": {"field": "session_id"}}]}},
+                    ], "minimum_should_match": 1}},
+                ],
+            }
+        }
+
+    @staticmethod
+    def _memory_hit(hit):
+        source = hit.get("_source", {})
+        return {
+            "memory_id": source.get("id") or hit.get("_id"),
+            "source_id": source.get("source_id") or hit.get("_id"),
+            "source_type": source.get("source_type"),
+            "owner_id": source.get("owner_id"),
+            "session_id": source.get("session_id"),
+            "visibility": source.get("visibility"),
+            "content": source.get("conclusion", ""),
+            "score": float(hit.get("_score") or 0.0),
+        }
+
     def _document(self, ltm: Dict[str, Any]) -> Dict[str, Any]:
         now = self._now()
         return {
