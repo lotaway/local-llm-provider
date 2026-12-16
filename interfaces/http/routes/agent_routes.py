@@ -1,6 +1,7 @@
 import asyncio
 import logging
 import os
+from types import SimpleNamespace
 import time
 import uuid
 from typing import Any, Dict, Literal, Optional
@@ -142,6 +143,7 @@ class AgentRunManager(AgentRunAcceptanceMixin, AgentRunStoreMixin, AgentRunConve
             return self._memory_context_service
         except Exception as error:
             logger.warning("Session memory retriever initialization failed", extra={"error_type": type(error).__name__})
+            self._memory_dependencies = SimpleNamespace(ltm_index=None, neo4j_repo=None)
             self._memory_context_service_initialized = True
             return None
 
@@ -186,6 +188,9 @@ class AgentRunManager(AgentRunAcceptanceMixin, AgentRunStoreMixin, AgentRunConve
 
     async def _run_memory_extraction_worker(self) -> None:
         while True:
+            if self._memory_dependencies is None:
+                await asyncio.sleep(1)
+                continue
             try:
                 processed = await asyncio.to_thread(self._memory_extraction_service().process_next)
             except asyncio.CancelledError:
