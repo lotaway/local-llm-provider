@@ -336,7 +336,7 @@ class AgentRunManager(AgentRunAcceptanceMixin, AgentRunStoreMixin, AgentRunConve
             state.error_message = str(exc)
             record["state"] = state
         finally:
-            self._cleanup_runtime_mcp_if_terminal(record)
+            await self._cleanup_runtime_mcp_if_terminal(record)
             self._persist_final_message(record)
             self._save_store()
 
@@ -491,7 +491,7 @@ class AgentRunManager(AgentRunAcceptanceMixin, AgentRunStoreMixin, AgentRunConve
         async with self._lock_for(run_id):
             runtime = self._require_resumable_runtime(record)
             await self._apply_client_result(runtime, req)
-            return self._save_updated_record(record)
+            return await self._save_updated_record(record)
 
     async def _apply_client_result(
         self, runtime: AgentRuntime, req: ClientExecutionResultRequest
