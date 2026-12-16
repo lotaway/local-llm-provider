@@ -155,3 +155,49 @@ def test_planning_agent_fails_closed_for_invalid_completed_response():
 
     with pytest.raises(PlanValidationError):
         agent._handle_response({"response": '{"completed": true}', "thought": ""}, context())
+
+
+
+def test_planner_allows_authorized_client_only_tasks_without_server_tool_registration():
+    local = plan_task(
+        agent_type="mcp",
+        tool_name="filesystem",
+        execution_location="client",
+        arguments={"path": "/tmp"},
+    )
+    dag = AgentPlanValidator().validate(plan([local]), context(), "run-1")
+
+    assert dag.tasks[0].input["execution_location"] == "client"
+    assert "permission" not in dag.tasks[0].input
+
+
+def test_planner_rejects_client_execution_for_server_capabilities():
+    server = plan_task(
+        agent_type="mcp",
+        tool_name="list_files",
+        execution_location="client",
+        arguments={"path": "/tmp"},
+    )
+
+    with pytest.raises(PlanValidationError, match="only allowed for local"):
+        AgentPlanValidator().validate(plan([server]), context(), "run-1")
+
+
+def test_planner_obeys_server_agent_allowlist_and_output_schema_contract():
+    restricted = context()
+    restricted["planning_policy"]["allowed_agent_types"] = ["llm"]
+
+    with pytest.raises(PlanValidationError, match="not allowed"):
+        AgentPlanValidator(restricted["planning_policy"]).validate(
+            plan([plan_task(agent_type="rag")]),
+            restricted,
+            "run-1",
+        )
+
+    invalid_schema = plan_task(output_schema={
+        "type": "object",
+        "required": ["missing"],
+        "properties": {"value": {"type": "string"}},
+    })
+    with pytest.raises(PlanValidationError, match="required fields"):
+        AgentPlanValidator().validate(plan([invalid_schema]), context(), "run-1")
