@@ -59,3 +59,35 @@ def test_memory_extraction_job_deletion_filters_session_and_owner():
         "session_id": "session-1",
         "owner_id": "owner-a",
     }
+
+
+def test_memory_provenance_lookup_includes_owner_level_memories_from_session_messages():
+    repository = object.__new__(MongoConversationMemoryRepository)
+    repository._memories = Mock()
+    repository._memories.find.return_value = [{"memory_id": "memory-1"}]
+
+    result = repository.list_for_session("session-1", "owner-a", ["message-1"])
+
+    query = repository._memories.find.call_args.args[0]
+    assert result == [{"memory_id": "memory-1"}]
+    assert query == {
+        "owner_id": "owner-a",
+        "visibility": "private",
+        "$or": [
+            {"session_id": "session-1"},
+            {"source_message_ids": {"$in": ["message-1"]}},
+        ],
+    }
+
+
+def test_memory_id_deletion_is_owner_scoped():
+    repository = object.__new__(MongoConversationMemoryRepository)
+    repository._memories = Mock()
+    repository._memories.delete_many.return_value.deleted_count = 2
+
+    assert repository.delete_by_ids("owner-a", ["memory-1", "memory-2"]) == 2
+    assert repository._memories.delete_many.call_args.args[0] == {
+        "owner_id": "owner-a",
+        "visibility": "private",
+        "memory_id": {"$in": ["memory-1", "memory-2"]},
+    }
