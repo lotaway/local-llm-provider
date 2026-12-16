@@ -56,7 +56,7 @@ class Container:
     def task_scheduler(self):
         from domain.scheduling.ports import TaskScheduler
         from infrastructure.scheduling.async_scheduler import AsyncTaskScheduler
-        return self._get_or_create(TaskScheduler, lambda c: AsyncTaskScheduler(max_concurrent=10))
+        return self._get_or_create(TaskScheduler, lambda c: AsyncTaskScheduler())
 
     def batch_scheduler(self):
         from domain.scheduling.ports import BatchScheduler
