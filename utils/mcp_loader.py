@@ -1,3 +1,4 @@
+import asyncio
 import copy
 import hashlib
 import inspect
@@ -113,6 +114,9 @@ class MCPConnectionRegistry:
 
     def close(self) -> None:
         self.clear()
+
+    async def aclose(self) -> None:
+        await asyncio.to_thread(self.clear)
 
     def list(self) -> Dict[str, MCPConnection]:
         return dict(self._connections)
