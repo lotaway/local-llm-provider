@@ -40,11 +40,20 @@ class AgentRunStoreMixin:
 
     def _write_store_payload(self, payload: Dict[str, Any]) -> None:
         path = self._store_file()
-        os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
+        directory = os.path.dirname(path) or "."
+        os.makedirs(directory, exist_ok=True)
         temporary_path = path + ".tmp"
         with open(temporary_path, "w", encoding="utf-8") as stream:
             json.dump(payload, stream, ensure_ascii=False)
+            stream.flush()
+            os.fsync(stream.fileno())
         os.replace(temporary_path, path)
+        if os.name != "nt":
+            directory_fd = os.open(directory, os.O_RDONLY)
+            try:
+                os.fsync(directory_fd)
+            finally:
+                os.close(directory_fd)
 
     def _json_safe(self, value: Any, depth: int = 0) -> Any:
         if depth > 32:
