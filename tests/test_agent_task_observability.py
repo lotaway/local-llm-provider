@@ -69,7 +69,8 @@ def test_observability_snapshot_exposes_status_not_task_payloads():
 
 
 def test_llm_metrics_are_attributed_to_current_task_without_prompt_content():
-    observability = TaskObservability()
+    sink_events = []
+    observability = TaskObservability(lambda event: sink_events.append(event.event_type))
     budget = LLMCallBudget(Counter(), allowed_model_ids=["model-a"], metric_sink=observability.record_llm_metric)
 
     async def handler(item):
@@ -80,10 +81,15 @@ def test_llm_metrics_are_attributed_to_current_task_without_prompt_content():
         )
         return success(item)
 
-    result = asyncio.run(TaskDAGScheduler(observability=observability, session_id="session-1").execute(
-        AgentTaskDAG("run-1", (task("a"),)),
-        handler,
-    ))
+    async def run():
+        result = await TaskDAGScheduler(observability=observability, session_id="session-1").execute(
+            AgentTaskDAG("run-1", (task("a"),)),
+            handler,
+        )
+        await observability.flush()
+        return result
+
+    result = asyncio.run(run())
     metric = next(event for event in observability.events("run-1") if event.event_type == "llm_call")
 
     assert metric.task_id == "a"
@@ -91,6 +97,7 @@ def test_llm_metrics_are_attributed_to_current_task_without_prompt_content():
     assert metric.metadata["total_tokens"] == 5
     assert "private prompt" not in str(metric)
     assert observability.metrics("run-1")["llm_requests"] == 1
+    assert "llm_call" in sink_events
 
 
 def test_metrics_report_retry_failures_and_queue_wait():
