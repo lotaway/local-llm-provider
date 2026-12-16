@@ -4,6 +4,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from domain.conversation.memory_candidate import ConversationMemoryCandidate
+from services.evolution_dispatcher import EvolutionConfig, EvolutionDispatcher
 from services.feedback_judge import FeedbackJudge
 
 
@@ -35,6 +36,7 @@ class ConversationMemoryExtractionPolicy:
                 message, recent_users, assistant_text, owner_id, session_id, run_id
             ))
         candidates.extend(self._extract_confirmed_outcomes(recent_messages, owner_id, session_id))
+        candidates.extend(self._extract_evolution_preferences(recent_messages, owner_id, session_id, run_id))
         return self._deduplicate(candidates)
 
     def _extract_message(self, message, recent_users, assistant_text, owner_id, session_id, run_id):
@@ -68,6 +70,99 @@ class ConversationMemoryExtractionPolicy:
                 timedelta(days=90), feedback,
             ))
         return [item for item in candidates if item.confidence >= 0.65]
+
+    def _extract_evolution_preferences(self, messages, owner_id, session_id, run_id):
+        ordered = sorted(
+            enumerate(messages),
+            key=lambda item: self._field(item[1], "sequence") or item[0],
+        )
+        dispatcher = EvolutionDispatcher(config=EvolutionConfig(min_signals_m2=2, min_signals_m3=3))
+        signals_by_target = {}
+        for index, (_, message) in enumerate(ordered):
+            if self._field(message, "role") != "user":
+                continue
+            assistant_pair = self._previous_assistant_pair(ordered, index)
+            if assistant_pair is None:
+                continue
+            assistant_position, assistant = assistant_pair
+            previous_run_id = self._field(assistant, "run_id")
+            previous_user = next(
+                (item for _, item in reversed(ordered[:assistant_position])
+                 if self._field(item, "role") == "user"
+                 and self._field(item, "run_id") == previous_run_id),
+                None,
+            )
+            if previous_user is None or not previous_run_id:
+                continue
+            feedback_text = str(self._field(message, "content") or "").strip()
+            previous_content = str(self._field(previous_user, "content") or "").strip()
+            if not feedback_text or not previous_content:
+                continue
+            feedback = self._feedback_judge.evaluate(
+                feedback_text, self._field(assistant, "content") or "", [previous_content]
+            )
+            if not feedback.get("feedback_detected"):
+                continue
+            dispatcher.enqueue(feedback)
+            for target in feedback.get("targets") or []:
+                signals_by_target.setdefault(target, []).append({
+                    "message_id": self._field(message, "message_id"),
+                    "source_message_id": self._field(previous_user, "message_id"),
+                    "content": feedback_text,
+                    "confidence": float(feedback.get("confidence") or 0.0),
+                    "type": feedback.get("type"),
+                })
+        aggregated = dispatcher.aggregate_and_apply()["aggregated"]["summary"]
+        candidates = []
+        for target, summary in aggregated.items():
+            counts = summary["counts"]
+            dominant = summary["dominant"]
+            if dominant not in {"positive", "negative"} or sum(counts.values()) < 2:
+                continue
+            signals = signals_by_target.get(target, [])
+            if len(signals) < 2:
+                continue
+            topic = self._evolution_preference_topic(target)
+            latest = signals[-1]
+            source_ids = tuple(
+                source_id
+                for signal in signals
+                for source_id in (signal["source_message_id"], signal["message_id"])
+                if source_id
+            )
+            confidence = sum(item["confidence"] for item in signals) / len(signals)
+            feedback = {
+                "type": dominant,
+                "confidence": confidence,
+                "targets": [target],
+                "action_hint": ["prefer" if dominant == "positive" else "penalty"],
+                "evolution_counts": counts,
+                "evolution_dominant": dominant,
+            }
+            content = f"Repeated {dominant} feedback on {target}: {latest['content']}"
+            candidates.append(self._candidate(
+                owner_id, session_id, run_id, source_ids, "preference", topic,
+                content, confidence, 0.78, timedelta(days=180), feedback,
+            ))
+        return candidates
+
+    @staticmethod
+    def _previous_assistant_pair(ordered, index):
+        return next(
+            ((position, item) for position, (_, item) in reversed(list(enumerate(ordered[:index])))
+             if ConversationMemoryExtractionPolicy._field(item, "role") == "assistant"),
+            None,
+        )
+
+    @staticmethod
+    def _evolution_preference_topic(target):
+        return {
+            "style": "preference:response_style",
+            "tool_choice": "preference:tool_usage",
+            "language": "preference:language",
+            "format": "preference:format",
+            "reasoning": "preference:reasoning",
+        }.get(target, "preference:general")
 
     def _extract_confirmed_outcomes(self, messages, owner_id, session_id):
         ordered = sorted(
@@ -122,6 +217,8 @@ class ConversationMemoryExtractionPolicy:
             "confidence": feedback.get("confidence"),
             "targets": ",".join(feedback.get("targets") or []),
             "action_hint": ",".join(feedback.get("action_hint") or []),
+            "evolution_counts": feedback.get("evolution_counts"),
+            "evolution_dominant": feedback.get("evolution_dominant"),
         }
         memory_session_id = "" if category in {"preference", "correction", "repeated_fact"} else session_id
         return ConversationMemoryCandidate(
