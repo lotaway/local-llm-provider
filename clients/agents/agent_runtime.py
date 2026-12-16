@@ -58,6 +58,8 @@ class AgentRuntime:
         self.session_context_service = session_context_service
         self.llm_budget = None
         self.model_router = None
+        from application.runtime.task_pending import TaskPendingRegistry
+        self.task_pending_registry = TaskPendingRegistry()
         self._initialized = False
         self._run_prepared = False
         self._closed = False
