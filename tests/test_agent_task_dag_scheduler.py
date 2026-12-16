@@ -106,7 +106,15 @@ def test_scheduler_returns_when_task_waits_for_human_or_client():
     async def handler(item):
         started.append(item.task_id)
         status = AgentTaskStatus.WAITING_HUMAN if item.task_id == "a" else AgentTaskStatus.SUCCEEDED
-        return TaskExecutionOutcome(status, result_ref="pending://a" if status == AgentTaskStatus.SUCCEEDED else None)
+        return TaskExecutionOutcome(
+            status,
+            result_ref="pending://a" if status == AgentTaskStatus.SUCCEEDED else None,
+            pending_id="pending-a" if status == AgentTaskStatus.WAITING_HUMAN else None,
+            agent_name="task_llm" if status == AgentTaskStatus.WAITING_HUMAN else None,
+            execution_subject="client-1" if status == AgentTaskStatus.WAITING_HUMAN else None,
+            pending_kind="operation_approval" if status == AgentTaskStatus.WAITING_HUMAN else None,
+            pending_payload={"tool": "write"} if status == AgentTaskStatus.WAITING_HUMAN else None,
+        )
 
     result = asyncio.run(TaskDAGScheduler().execute(
         dag(task("a"), task("b", ("a",))), handler
