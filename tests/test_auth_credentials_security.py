@@ -52,6 +52,7 @@ def test_client_credentials_file_accepts_private_permissions(monkeypatch, tmp_pa
     if os.name != "nt":
         path.chmod(0o600)
     monkeypatch.setenv("LLP_CLIENT_CREDENTIALS_FILE", str(path))
+    monkeypatch.setenv("LLP_ALLOW_PLAINTEXT_CLIENT_CREDENTIALS", "true")
 
     import auth
     credentials = auth.load_client_credentials()
@@ -70,3 +71,41 @@ def test_token_resolution_uses_constant_time_comparison(monkeypatch):
     assert auth.resolve_token("admin-secret")["role"] == "admin"
     assert auth.resolve_token("client-secret")["client_id"] == "client-1"
     assert auth.resolve_token("wrong") is None
+
+
+def test_client_credentials_require_encryption_by_default(monkeypatch, tmp_path):
+    path = tmp_path / "clients.json"
+    path.write_text(json.dumps([{"id": "client-1", "token": "secret-token"}]), encoding="utf-8")
+    if os.name != "nt":
+        path.chmod(0o600)
+    monkeypatch.setenv("LLP_CLIENT_CREDENTIALS_FILE", str(path))
+    monkeypatch.delenv("LLP_ALLOW_PLAINTEXT_CLIENT_CREDENTIALS", raising=False)
+
+    import auth
+    with pytest.raises(RuntimeError, match="encrypted format"):
+        auth.load_client_credentials()
+
+
+def test_client_credentials_encrypted_file_is_decrypted(monkeypatch, tmp_path):
+    from cryptography.fernet import Fernet
+
+    key = Fernet.generate_key()
+    payload = json.dumps([{"id": "client-1", "token": "encrypted-client-token"}]).encode()
+    encrypted = Fernet(key).encrypt(payload).decode()
+    path = tmp_path / "clients.json"
+    path.write_text(json.dumps({
+        "format": "llp-client-credentials",
+        "version": 1,
+        "ciphertext": encrypted,
+    }), encoding="utf-8")
+    if os.name != "nt":
+        path.chmod(0o600)
+    monkeypatch.setenv("LLP_CLIENT_CREDENTIALS_FILE", str(path))
+    monkeypatch.setenv("LLP_CLIENT_CREDENTIALS_ENCRYPTION_KEY", key.decode())
+    monkeypatch.delenv("LLP_ALLOW_PLAINTEXT_CLIENT_CREDENTIALS", raising=False)
+
+    import auth
+    credentials = auth.load_client_credentials()
+
+    assert credentials == [{"id": "client-1", "token": "encrypted-client-token"}]
+    assert "encrypted-client-token" not in path.read_text()
