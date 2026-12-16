@@ -183,3 +183,43 @@ def test_registry_rejects_zero_expiry_instead_of_defaulting_it():
             )
 
     asyncio.run(run())
+
+
+def test_scheduler_releases_claim_when_pending_completion_fails():
+    class FailingCompleteRegistry(TaskPendingRegistry):
+        async def complete(self, pending_id, decision_id, result=None):
+            raise RuntimeError("completion persistence failed")
+
+    registry = FailingCompleteRegistry()
+    scheduler = TaskDAGScheduler(pending_registry=registry)
+
+    async def initial(item):
+        return waiting(item.task_id)
+
+    result = asyncio.run(scheduler.execute(
+        AgentTaskDAG("run-1", (task("a"),)),
+        initial,
+    ))
+
+    async def resume():
+        async def resume_handler(item, pending, decision, result_data):
+            return TaskExecutionOutcome(
+                AgentTaskStatus.SUCCEEDED,
+                result_ref="result://a",
+            )
+
+        with pytest.raises(RuntimeError, match="completion persistence failed"):
+            await scheduler.resume_pending(
+                result.dag,
+                "pending-a",
+                "client-1",
+                "approve",
+                "decision-a",
+                resume_handler,
+            )
+        return await registry.get("pending-a")
+
+    pending = asyncio.run(resume())
+
+    assert pending.status == "pending"
+    assert pending.decision_id is None
