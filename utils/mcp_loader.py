@@ -20,7 +20,7 @@ from infrastructure.mcp_transport.http_transport import HttpMCPTransport
 from utils.mcp_negotiation import discover_tools, negotiate
 from utils.mcp_policy import ToolPolicy, filter_specs, is_dangerous_tool, parse_tool_policies, permission_for
 from utils.mcp_protocol import JsonRpcTransport, MCPError
-from utils.sensitive_data import redact_sensitive_data
+from domain.sensitive_data import redact_sensitive_data
 
 logger = logging.getLogger(__name__)
 
