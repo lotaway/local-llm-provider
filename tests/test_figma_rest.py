@@ -274,6 +274,8 @@ def test_figma_write_requires_approval_and_rechecks_permission_gate():
             "session_id": "session-1",
             "pending_human_tool": {
                 "pending_id": "pending-1",
+                "run_id": "run-1",
+                "session_id": "session-1",
                 "kind": "operation_approval",
                 "agent": "task_figma",
                 "tool": "figma.post_file_comment",
@@ -433,6 +435,8 @@ def test_non_idempotent_rest_write_persists_recovery_checkpoint_before_call():
     manager._bind_runtime_persistence(runtime)
     runtime.state.context["pending_human_tool"] = {
         "pending_id": "pending-1",
+                "run_id": "run-1",
+                "session_id": "session-1",
         "kind": "operation_approval",
         "agent": "task_figma",
         "tool": "figma.post_file_comment",
@@ -521,6 +525,8 @@ def test_non_idempotent_rest_write_fails_closed_when_checkpoint_cannot_persist()
     runtime._persist_callback = lambda: False
     runtime.state.context["pending_human_tool"] = {
         "pending_id": "pending-1",
+                "run_id": "run-1",
+                "session_id": "session-1",
         "kind": "operation_approval",
         "agent": "task_figma",
         "tool": "figma.post_file_comment",
