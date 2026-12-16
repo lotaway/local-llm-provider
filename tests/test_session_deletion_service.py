@@ -38,7 +38,7 @@ class Jobs:
         self.job["runs_cleared"] = True
 
     def claim_next(self):
-        if self.job and self.job["status"] in {"pending", "retry"}:
+        if self.job and self.job["status"] in {"awaiting_runs", "pending", "retry"}:
             self.job["status"] = "processing"
             self.job["attempts"] += 1
             return dict(self.job)
