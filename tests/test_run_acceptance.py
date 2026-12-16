@@ -13,6 +13,10 @@ class FakeRuntimeState:
         self.context = {}
         self.error_message = ""
         self.final_result = None
+        self.current_agent = "qa"
+        self.iteration_count = 0
+        self.iteration_count_round = 0
+        self.max_iterations = 5
 
 
 class FakeRuntime:
@@ -232,3 +236,77 @@ def test_get_run_retries_missing_final_message_without_changing_terminal_status(
     response = manager.get_run("run-1", "client-1")
 
     assert response["status"] == "completed"
+
+
+def test_uncertain_user_message_append_is_reconciled_against_retained_run(monkeypatch):
+    from types import SimpleNamespace
+
+    from interfaces.http.routes import run_conversation, session_routes
+
+    class MessageService:
+        def __init__(self):
+            self.messages = {}
+
+        def append(self, draft):
+            existing = self.messages.get(draft.idempotency_key)
+            if existing is not None:
+                return existing
+            message = SimpleNamespace(
+                message_id="message-1",
+                run_id=draft.run_id,
+                draft=draft,
+            )
+            self.messages[draft.idempotency_key] = message
+            return message
+
+        def get_by_idempotency_key(self, session_id, owner_id, key):
+            return self.messages.get(key)
+
+    service = MessageService()
+    monkeypatch.setattr(session_routes, "_message_service", lambda: service)
+    manager = build_manager()
+    manager.store_enabled = True
+    manager._save_store = lambda: True
+    request = RunRequest(query="hello", session_id="session-1", background=True)
+    request.idempotency_key = "request-1"
+    request._idempotency_fingerprint = "fingerprint-1"
+
+    def append_then_lose_response(run_id, session_id):
+        from interfaces.http.routes.run_conversation import _draft
+        from domain.conversation.message import ConversationMessageContentType
+
+        service.append(_draft(
+            session_id,
+            "client-a",
+            "request-1",
+            "hello",
+            ConversationMessageContentType.TEXT,
+            run_id,
+        ))
+        raise RuntimeError("message commit response lost")
+
+    with pytest.raises(HTTPException) as error:
+        asyncio.run(manager.start_run(
+            request,
+            client_id="client-a",
+            before_start=append_then_lose_response,
+        ))
+
+    assert error.value.status_code == 503
+    assert len(manager.runs) == 1
+    retained = next(iter(manager.runs.values()))
+    assert retained["state"].status is RuntimeStatus.FAILED
+
+    response = run_conversation._existing_run_response(
+        "session-1",
+        "client-a",
+        "request-1",
+        "hello",
+        __import__("domain.conversation.message", fromlist=["ConversationMessageContentType"]).ConversationMessageContentType.TEXT,
+        "fingerprint-1",
+        manager,
+    )
+
+    assert response["run_id"] == retained["run_id"]
+    assert response["status"] == "failed"
+    assert len(service.messages) == 1
