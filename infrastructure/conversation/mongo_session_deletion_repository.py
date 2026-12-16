@@ -60,8 +60,8 @@ class MongoSessionDeletionJobRepository:
     def mark_runs_cleared(self, job_id: str) -> None:
         now = datetime.now(timezone.utc)
         self._jobs.update_one(
-            {"job_id": job_id, "status": "awaiting_runs"},
-            {"$set": {"status": "pending", "updated_at": now, "next_attempt_at": now}},
+            {"job_id": job_id, "status": "processing"},
+            {"$set": {"runs_cleared": True, "updated_at": now}},
         )
 
     def claim_next(self) -> dict[str, Any] | None:
@@ -69,6 +69,7 @@ class MongoSessionDeletionJobRepository:
         return self._jobs.find_one_and_update(
             {
                 "$or": [
+                    {"status": "awaiting_runs"},
                     {"status": "pending", "next_attempt_at": {"$lte": now}},
                     {"status": "retry", "next_attempt_at": {"$lte": now}},
                     {"status": "processing", "lease_expires_at": {"$lte": now}},
