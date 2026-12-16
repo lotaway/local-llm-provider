@@ -71,6 +71,7 @@ jobs:
             tests/test_memory_extraction_redaction.py \
             tests/test_conversation_quotas.py \
             tests/test_async_task_scheduler_quotas.py \
+            tests/test_agent_session_performance.py \
             tests/test_context_storage.py \
             tests/test_mongo_memory_repository.py \
             tests/test_session_data_deletion_repositories.py \
