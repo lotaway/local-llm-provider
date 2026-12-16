@@ -34,3 +34,9 @@ class MemoryExtractionJobRepository(ABC):
     @abstractmethod
     def retry(self, job: dict[str, Any], error_type: str) -> None:
         ...
+
+
+class ConversationMemoryIndexer(ABC):
+    @abstractmethod
+    def index(self, memory: dict[str, Any]) -> None:
+        ...

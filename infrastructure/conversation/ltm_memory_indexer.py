@@ -1,0 +1,48 @@
+from typing import Any
+
+from schemas.graph import LTMNode
+
+
+class LtmMemoryIndexer:
+    def __init__(self, ltm_index: Any = None, neo4j_repository: Any = None):
+        self._ltm_index = ltm_index
+        self._neo4j = neo4j_repository
+
+    def index(self, memory: dict) -> None:
+        node = LTMNode(
+            topic=memory["topic"],
+            version=memory["version"],
+            conclusion=memory["content"],
+            confidence=memory["confidence"],
+            sources=[],
+            source_message_ids=memory["source_message_ids"],
+            owner_id=memory["owner_id"],
+            session_id=memory["session_id"],
+            visibility=memory["visibility"],
+            source_type=memory["source_type"],
+            source_id=memory["memory_id"],
+            status=memory["status"],
+            supersedes_id=memory.get("supersedes_id"),
+            importance=memory["importance"],
+            expires_at=memory.get("expires_at"),
+            permanent=memory.get("permanent", False),
+            properties={
+                "category": memory["category"],
+                "run_id": memory["run_id"],
+                "feedback_signal": memory.get("feedback_signal") or {},
+            },
+        )
+        if self._neo4j is not None:
+            self._neo4j.save_ltm(node)
+            self._link_previous_version(memory, node)
+        if self._ltm_index is not None:
+            record = node.model_dump()
+            self._ltm_index.save_ltm_vector(record)
+            self._ltm_index.index_ltm_keywords(record)
+
+    def _link_previous_version(self, memory, node):
+        if memory.get("supersedes_id"):
+            self._neo4j.create_ltm_version_relation(
+                memory["supersedes_id"], node.topic_version,
+                ("SUPERSEDED_BY", "SUPERSEDES", "NEXT_VERSION", "PREV_VERSION"),
+            )

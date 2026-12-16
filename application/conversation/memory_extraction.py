@@ -2,8 +2,7 @@ import logging
 from typing import Any
 
 from application.conversation.memory_extraction_policy import ConversationMemoryExtractionPolicy
-from domain.conversation.memory_extraction import ConversationMemoryRepository, MemoryExtractionJobRepository
-from schemas.graph import LTMNode
+from domain.conversation.memory_extraction import ConversationMemoryIndexer, ConversationMemoryRepository, MemoryExtractionJobRepository
 
 logger = logging.getLogger(__name__)
 
@@ -11,14 +10,13 @@ logger = logging.getLogger(__name__)
 class ConversationMemoryExtractionService:
     def __init__(
         self, message_service: Any, memory_repository: ConversationMemoryRepository,
-        job_repository: MemoryExtractionJobRepository, ltm_index: Any = None,
-        neo4j_repository: Any = None, policy: ConversationMemoryExtractionPolicy | None = None,
+        job_repository: MemoryExtractionJobRepository, memory_indexer: ConversationMemoryIndexer | None = None,
+        policy: ConversationMemoryExtractionPolicy | None = None,
     ):
         self._messages = message_service
         self._memories = memory_repository
         self._jobs = job_repository
-        self._ltm_index = ltm_index
-        self._neo4j = neo4j_repository
+        self._indexer = memory_indexer
         self._policy = policy or ConversationMemoryExtractionPolicy()
 
     def enqueue(self, run_id: str, session_id: str, owner_id: str, run_status: str = "completed") -> dict:
@@ -61,40 +59,6 @@ class ConversationMemoryExtractionService:
         )
         for candidate in candidates:
             memory = self._memories.save_or_supersede(candidate)
-            self._index_memory(memory)
+            if self._indexer is not None:
+                self._indexer.index(memory)
 
-    def _index_memory(self, memory: dict) -> None:
-        node = LTMNode(
-            topic=memory["topic"],
-            version=memory["version"],
-            conclusion=memory["content"],
-            confidence=memory["confidence"],
-            sources=[],
-            source_message_ids=memory["source_message_ids"],
-            owner_id=memory["owner_id"],
-            session_id=memory["session_id"],
-            visibility=memory["visibility"],
-            source_type=memory["source_type"],
-            source_id=memory["memory_id"],
-            status=memory["status"],
-            supersedes_id=memory.get("supersedes_id"),
-            importance=memory["importance"],
-            expires_at=memory.get("expires_at"),
-            permanent=memory.get("permanent", False),
-            properties={
-                "category": memory["category"],
-                "run_id": memory["run_id"],
-                "feedback_signal": memory.get("feedback_signal") or {},
-            },
-        )
-        record = node.model_dump()
-        if self._neo4j is not None:
-            self._neo4j.save_ltm(node)
-            if memory.get("supersedes_id"):
-                self._neo4j.create_ltm_version_relation(
-                    memory["supersedes_id"], node.topic_version,
-                    ("SUPERSEDED_BY", "SUPERSEDES", "NEXT_VERSION", "PREV_VERSION"),
-                )
-        if self._ltm_index is not None:
-            self._ltm_index.save_ltm_vector(record)
-            self._ltm_index.index_ltm_keywords(record)

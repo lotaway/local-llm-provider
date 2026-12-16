@@ -169,14 +169,18 @@ class AgentRunManager(AgentRunAcceptanceMixin, AgentRunStoreMixin, AgentRunConve
                 return self._memory_extraction_service_instance
         from application.conversation.memory_extraction import ConversationMemoryExtractionService
         from bootstrap.container import get_container
+        from infrastructure.conversation.ltm_memory_indexer import LtmMemoryIndexer
 
         container = get_container()
+        indexer = LtmMemoryIndexer(
+            getattr(dependencies, "ltm_index", None),
+            getattr(dependencies, "neo4j_repo", None),
+        )
         self._memory_extraction_service_instance = ConversationMemoryExtractionService(
             container.conversation_message_service(),
             container.conversation_memory_repository(),
             container.memory_extraction_job_repository(),
-            ltm_index=getattr(dependencies, "ltm_index", None),
-            neo4j_repository=getattr(dependencies, "neo4j_repo", None),
+            memory_indexer=indexer,
         )
         return self._memory_extraction_service_instance
 
