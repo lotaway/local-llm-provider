@@ -32,6 +32,14 @@ SENSITIVE_KEYS = {
     "set_cookie",
     "mcp_headers",
     "mcp_env",
+    "mcp_credentials",
+    "authorization_code",
+    "oauth_state",
+    "code_verifier",
+    "device_code",
+    "user_code",
+    "verifier",
+    "client_assertion",
 }
 SENSITIVE_SUFFIXES = (
     "_token",
