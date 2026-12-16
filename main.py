@@ -56,6 +56,7 @@ from interfaces.http.routes.chat_routes import router as chat_router
 from interfaces.http.routes.rag_routes import router as rag_router
 from interfaces.http.routes.agent_routes import router as agent_router
 from interfaces.http.routes.auth_routes import is_public_path, router as auth_router
+from interfaces.http.request_limits import request_size_limit
 import auth
 from auth import get_multimodal_headers
 
@@ -263,6 +264,7 @@ async def lifespan(app: FastAPI):
 
 
 app = FastAPI(lifespan=lifespan)
+app.middleware("http")(request_size_limit)
 app.state.limiter = limiter
 app.add_exception_handler(RateLimitExceeded, rate_limit_exceeded_handler)
 app.add_exception_handler(AgentProtocolException, agent_protocol_exception_handler)
