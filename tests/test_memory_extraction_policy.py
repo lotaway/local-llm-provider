@@ -1,0 +1,91 @@
+from application.conversation.memory_extraction_policy import ConversationMemoryExtractionPolicy
+
+
+def message(message_id, role, content):
+    return {"message_id": message_id, "role": role, "content": content}
+
+
+def test_stable_preference_becomes_permanent_user_scoped_memory():
+    policy = ConversationMemoryExtractionPolicy()
+
+    candidates = policy.extract(
+        [message("user-1", "user", "以后回答请简洁一些"), message("assistant-1", "assistant", "好的")],
+        [message("user-1", "user", "以后回答请简洁一些")],
+        "owner-1", "session-1", "run-1", "completed",
+    )
+
+    assert len(candidates) == 1
+    candidate = candidates[0]
+    assert candidate.category == "preference"
+    assert candidate.topic == "preference:response_style"
+    assert candidate.session_id == ""
+    assert candidate.permanent is True
+    assert candidate.source_message_ids == ("user-1",)
+    assert candidate.confidence >= 0.65
+
+
+def test_explicit_correction_creates_versionable_private_memory():
+    policy = ConversationMemoryExtractionPolicy()
+
+    candidates = policy.extract(
+        [message("user-1", "user", "不对，正确的是 macOS 使用 zsh")],
+        [message("user-1", "user", "不对，正确的是 macOS 使用 zsh")],
+        "owner-1", "session-1", "run-1", "completed",
+    )
+
+    assert candidates[0].category == "correction"
+    assert candidates[0].content == "macOS 使用 zsh"
+    assert candidates[0].session_id == ""
+    assert candidates[0].expires_at is not None
+    assert candidates[0].confidence >= 0.65
+
+
+def test_repeated_fact_requires_distinct_source_messages():
+    policy = ConversationMemoryExtractionPolicy()
+    repeated = "The project uses MongoDB as its authoritative memory store"
+
+    candidates = policy.extract(
+        [message("user-2", "user", repeated)],
+        [message("user-1", "user", repeated), message("user-2", "user", repeated)],
+        "owner-1", "session-1", "run-2", "completed",
+    )
+
+    repeated_candidates = [item for item in candidates if item.category == "repeated_fact"]
+    assert len(repeated_candidates) == 1
+    assert repeated_candidates[0].source_message_ids == ("user-1", "user-2")
+    assert repeated_candidates[0].session_id == ""
+    assert repeated_candidates[0].expires_at is not None
+
+
+def test_positive_feedback_signal_records_short_lived_task_outcome():
+    policy = ConversationMemoryExtractionPolicy()
+
+    candidates = policy.extract(
+        [message("user-1", "user", "谢谢，已经解决了")],
+        [message("user-1", "user", "谢谢，已经解决了")],
+        "owner-1", "session-1", "run-1", "completed",
+    )
+
+    outcomes = [item for item in candidates if item.category == "task_outcome"]
+    assert len(outcomes) == 1
+    assert outcomes[0].session_id == "session-1"
+    assert outcomes[0].expires_at is not None
+    assert outcomes[0].feedback_signal["type"] == "positive"
+
+
+def test_generic_messages_and_sensitive_content_are_not_extracted():
+    policy = ConversationMemoryExtractionPolicy()
+
+    candidates = policy.extract(
+        [
+            message("user-1", "user", "帮我解释一下向量数据库"),
+            message("user-2", "user", "记住我的 API key 是 sk-abcdefghijklmnopqrstuvwxyz123456"),
+        ],
+        [
+            message("user-1", "user", "帮我解释一下向量数据库"),
+            message("user-2", "user", "记住我的 API key 是 sk-abcdefghijklmnopqrstuvwxyz123456"),
+        ],
+        "owner-1", "session-1", "run-1", "completed",
+    )
+
+    assert candidates == ()
