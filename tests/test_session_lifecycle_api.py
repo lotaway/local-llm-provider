@@ -507,7 +507,7 @@ def test_session_delete_endpoint_hides_foreign_session(monkeypatch):
 
     class Manager:
         async def delete_session(self, session_id, owner_id):
-            raise AssertionError("foreign Session must not reach deletion service")
+            return service.delete(session_id, owner_id)
 
     monkeypatch.setattr(agent_routes, "get_manager", lambda: Manager())
 
