@@ -87,10 +87,23 @@ class AgentRunStoreMixin:
     def _json_safe_mapping(self, value: Dict[Any, Any], depth: int) -> Dict[str, Any]:
         result = {}
         for key, item in value.items():
-            if self._is_runtime_object(key, item):
+            if self._is_sensitive_key(key) or self._is_runtime_object(key, item):
                 continue
             result[str(key)] = self._json_safe(item, depth + 1)
         return result
+
+    @staticmethod
+    def _is_sensitive_key(key: Any) -> bool:
+        normalized = str(key).strip().lower().replace("-", "_")
+        sensitive = {
+            "access_token", "refresh_token", "id_token", "client_secret",
+            "api_key", "authorization", "proxy_authorization", "password",
+            "passwd", "secret", "credentials", "credential", "private_key",
+            "cookie", "set_cookie",
+        }
+        return normalized in sensitive or normalized.endswith(
+            ("_access_token", "_refresh_token", "_client_secret", "_api_key", "_password", "_secret")
+        )
 
     @staticmethod
     def _is_runtime_object(key: Any, value: Any) -> bool:
