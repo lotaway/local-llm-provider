@@ -161,7 +161,8 @@ class AgentPlanValidator:
 
     @staticmethod
     def _resolve_model_id(model_id, context):
-        allowed = set(context.get("allowed_model_ids") or ())
+        policy = context.get("planning_policy") or {}
+        allowed = set(policy.get("allowed_model_ids") or context.get("allowed_model_ids") or ())
         default = context.get("default_model_id")
         selected = model_id or default
         if selected is not None and selected not in allowed:
