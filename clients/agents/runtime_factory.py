@@ -178,7 +178,8 @@ class RuntimeFactory:
         router = LLMModelRouter(models, default_id)
         rates = {key: value for key, value in (model_costs or {}).items() if key in models}
         from application.runtime.task_observability import TaskObservability
-        observability = TaskObservability()
+        sink = getattr(trace_collector, "record_task_event", None)
+        observability = TaskObservability(sink if callable(sink) else None)
         budget = LLMCallBudget(
             AdaptiveTokenCounter(router),
             allowed_model_ids=router.allowed_model_ids,
