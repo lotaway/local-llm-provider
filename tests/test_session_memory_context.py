@@ -162,3 +162,59 @@ def test_reranker_reorders_candidates_after_scope_and_relevance_checks():
     result = service.retrieve("find relevant long term memory", "owner-1", "session-1", limit=1)
 
     assert [item["memory_id"] for item in result] == ["second"]
+
+
+def test_graph_memory_candidates_are_used_only_for_graph_intent_and_scoped():
+    from infrastructure.rag.session_memory_retriever import LtmIndexSessionMemoryRetriever
+
+    class FakeLtmIndex:
+        def retrieve_scoped(self, *args, **kwargs):
+            return []
+
+    class FakeGraph:
+        def __init__(self):
+            self.args = None
+
+        def search_ltm_by_conclusion(self, query, **kwargs):
+            self.args = (query, kwargs)
+            return [{
+                "topic_version": "scope::topic_v1",
+                "source_id": "source-1",
+                "source_type": "long_term_memory",
+                "owner_id": "owner-1",
+                "session_id": "session-1",
+                "visibility": "private",
+                "conclusion": "graph relationship memory",
+                "source_chunk_ids": ["chunk-1"],
+                "confidence": 0.9,
+            }]
+
+    graph = FakeGraph()
+    retriever = LtmIndexSessionMemoryRetriever(FakeLtmIndex(), graph)
+    scope = MemoryRetrievalScope(owner_id="owner-1", session_id="session-1")
+
+    result = retriever.retrieve_scoped("graph relationships", scope, 8, timeout_seconds=0.6)
+
+    assert result[0]["memory_id"] == "scope::topic_v1"
+    assert graph.args[1]["owner_id"] == "owner-1"
+    assert graph.args[1]["visibility"] == "private"
+    assert graph.args[1]["session_id"] == "session-1"
+    assert graph.args[1]["timeout_seconds"] == 0.6
+
+
+def test_graph_memory_candidates_are_skipped_for_ordinary_queries():
+    from infrastructure.rag.session_memory_retriever import LtmIndexSessionMemoryRetriever
+
+    class FakeLtmIndex:
+        def retrieve_scoped(self, *args, **kwargs):
+            return []
+
+    class FakeGraph:
+        def search_ltm_by_conclusion(self, *args, **kwargs):
+            raise AssertionError("graph retrieval should not run")
+
+    retriever = LtmIndexSessionMemoryRetriever(FakeLtmIndex(), FakeGraph())
+
+    assert retriever.retrieve_scoped(
+        "ordinary memory query", MemoryRetrievalScope("owner-1", "session-1"), 8
+    ) == []
