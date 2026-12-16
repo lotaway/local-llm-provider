@@ -1,5 +1,6 @@
 import asyncio
 import time
+from dataclasses import replace
 
 import pytest
 
@@ -190,7 +191,7 @@ def test_registry_rejects_zero_expiry_instead_of_defaulting_it():
 
 def test_scheduler_releases_claim_when_pending_completion_fails():
     class FailingCompleteRegistry(TaskPendingRegistry):
-        async def complete(self, pending_id, decision_id, result=None):
+        async def complete(self, pending_id, decision_id, result=None, task_outcome=None):
             raise RuntimeError("completion persistence failed")
 
     registry = FailingCompleteRegistry()
@@ -236,7 +237,7 @@ def test_scheduler_resume_handler_timeout_releases_claim():
         return waiting(item.task_id)
 
     result = asyncio.run(scheduler.execute(
-        AgentTaskDAG("run-1", (task("a"),)),
+        AgentTaskDAG("run-1", (replace(task("a"), timeout_seconds=0.01),)),
         initial,
     ))
 
