@@ -248,40 +248,57 @@ class Neo4jRepository:
             record = result.single()
             return int(record["total"]) if record else 0
 
-    def get_ltm_by_topic(self, topic: str) -> List[Dict[str, Any]]:
+
+    @staticmethod
+    def _ltm_scope_filter(owner_id, session_id, visibility):
+        if owner_id and session_id is None:
+            session_id = ""
+        if owner_id is None and session_id is None and visibility is None:
+            return "l.owner_id IS NULL AND l.visibility IS NULL"
+        return (
+            "($owner_id IS NULL OR l.owner_id = $owner_id) "
+            "AND ($visibility IS NULL OR l.visibility = $visibility) "
+            "AND ($session_id IS NULL OR coalesce(l.session_id, '') = $session_id)"
+        )
+
+    def get_ltm_by_topic(self, topic: str, owner_id: Optional[str] = None, session_id: Optional[str] = None, visibility: Optional[str] = None) -> List[Dict[str, Any]]:
         """Get all versions of LTM nodes for a topic"""
         with self.driver.session() as session:
+            scope_filter = self._ltm_scope_filter(owner_id, session_id, visibility)
             query = (
                 "MATCH (l:LTMNode) "
-                "WHERE l.topic = $topic "
+                "WHERE l.topic = $topic AND " + scope_filter + " "
                 "RETURN l ORDER BY l.version DESC"
             )
-            result = session.run(query, topic=topic)
+            result = session.run(query, topic=topic, owner_id=owner_id, session_id=session_id, visibility=visibility)
             return [dict(record["l"]) for record in result]
 
     def get_ltm_by_topic_version(
-        self, topic: str, version: int
+        self, topic: str, version: int, owner_id: Optional[str] = None,
+        session_id: Optional[str] = None, visibility: Optional[str] = None,
     ) -> Optional[Dict[str, Any]]:
         """Get specific version of LTM node"""
         with self.driver.session() as session:
+            scope_filter = self._ltm_scope_filter(owner_id, session_id, visibility)
             query = (
                 "MATCH (l:LTMNode) "
-                "WHERE l.topic = $topic AND l.version = $version "
+                "WHERE l.topic = $topic AND l.version = $version AND " + scope_filter + " "
                 "RETURN l"
             )
-            result = session.run(query, topic=topic, version=version)
+            result = session.run(query, topic=topic, version=version, owner_id=owner_id, session_id=session_id, visibility=visibility)
             record = result.single()
             return dict(record["l"]) if record else None
 
-    def get_latest_ltm(self, topic: str) -> Optional[Dict[str, Any]]:
+    def get_latest_ltm(self, topic: str, owner_id: Optional[str] = None, session_id: Optional[str] = None, visibility: Optional[str] = None) -> Optional[Dict[str, Any]]:
         """Get the latest version of LTM for a topic"""
         with self.driver.session() as session:
+            scope_filter = self._ltm_scope_filter(owner_id, session_id, visibility)
             query = (
                 "MATCH (l:LTMNode) "
-                "WHERE l.topic = $topic "
+                "WHERE l.topic = $topic AND " + scope_filter + " "
                 "RETURN l ORDER BY l.version DESC LIMIT 1"
             )
-            result = session.run(query, topic=topic)
+            result = session.run(query, topic=topic, owner_id=owner_id, session_id=session_id, visibility=visibility)
             record = result.single()
             return dict(record["l"]) if record else None
 
@@ -358,14 +375,7 @@ class Neo4jRepository:
         if owner_id and session_id is None:
             session_id = ""
         with self.driver.session() as session:
-            if owner_id is None and session_id is None and visibility is None:
-                scope_filter = "l.owner_id IS NULL AND l.visibility IS NULL"
-            else:
-                scope_filter = (
-                    "($owner_id IS NULL OR l.owner_id = $owner_id) "
-                    "AND ($visibility IS NULL OR l.visibility = $visibility) "
-                    "AND ($session_id IS NULL OR coalesce(l.session_id, '') = $session_id)"
-                )
+            scope_filter = self._ltm_scope_filter(owner_id, session_id, visibility)
             query = (
                 "MATCH (l:LTMNode {topic: $topic}) "
                 f"WHERE {scope_filter} "
