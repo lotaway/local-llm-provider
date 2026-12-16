@@ -174,6 +174,12 @@ class ESBM25Retriever(BaseRetriever):
                 "filename": source.get("filename", ""),
                 "_es_score": hit.get("_score", 0.0),
                 "_highlight": hit.get("highlight", {}),
+                "memory_id": source.get("memory_id", ""),
+                "source_id": source.get("source_id", ""),
+                "source_type": source.get("source_type", ""),
+                "owner_id": source.get("owner_id", ""),
+                "session_id": source.get("session_id", ""),
+                "visibility": source.get("visibility", ""),
             }
         )
         text = source.get("text") or source.get("content", "")

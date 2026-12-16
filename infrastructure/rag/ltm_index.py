@@ -37,6 +37,11 @@ class MilvusEsLtmIndex(ILtmIndexRepository):
                     "id": document["id"],
                     "vector": vector,
                     "topic": document["topic"],
+                    "owner_id": document.get("owner_id") or "",
+                    "session_id": document.get("session_id") or "",
+                    "visibility": document.get("visibility") or "",
+                    "source_type": document.get("source_type") or "",
+                    "source_id": document.get("source_id") or "",
                     "metadata": json.dumps(document),
                 }
             ],
