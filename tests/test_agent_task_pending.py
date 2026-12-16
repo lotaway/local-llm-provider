@@ -416,3 +416,32 @@ def test_registry_rejects_non_string_or_empty_decisions(decision):
             )
 
     asyncio.run(run())
+
+
+@pytest.mark.parametrize("result", [object(), float("nan"), {1: "value"}])
+def test_registry_rejects_non_json_decision_results(result):
+    async def run():
+        registry = TaskPendingRegistry()
+        await registry.register(
+            "run-1",
+            "task-a",
+            "task_mcp",
+            "pending-a",
+            "client-1",
+            "client_execution_required",
+            {},
+        )
+        with pytest.raises(TaskPendingError, match="finite JSON values"):
+            await registry.claim_decision(
+                "run-1",
+                "task-a",
+                "task_mcp",
+                "pending-a",
+                "client-1",
+                "client_result",
+                "decision-a",
+                result,
+            )
+        assert (await registry.get("pending-a")).status == "pending"
+
+    asyncio.run(run())
