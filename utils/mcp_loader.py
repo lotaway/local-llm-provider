@@ -20,7 +20,7 @@ from infrastructure.mcp_transport.http_transport import HttpMCPTransport
 from utils.mcp_negotiation import discover_tools, negotiate
 from utils.mcp_policy import ToolPolicy, filter_specs, is_dangerous_tool, parse_tool_policies, permission_for
 from utils.mcp_protocol import JsonRpcTransport, MCPError
-from domain.sensitive_data import redact_sensitive_data
+from domain.sensitive_data import is_sensitive_key, redact_sensitive_data
 
 logger = logging.getLogger(__name__)
 
@@ -219,10 +219,15 @@ def _parse_tool_spec(item: Any, source: str) -> Optional[MCPToolSpec]:
 def _resolve_env(values: Any, store: CredentialStore) -> Dict[str, str]:
     env: Dict[str, str] = {}
     for key, value in (values or {}).items():
+        name = str(key)
         text = str(value)
         if text.startswith("${auth:") and text.endswith("}"):
             text = store.access_token(text[7:-1])
-        env[str(key)] = text
+            if not text:
+                raise ValueError(f"MCP credential is unavailable for environment variable {name}")
+        elif is_sensitive_key(name):
+            raise ValueError(f"MCP secret environment variable {name} must reference CredentialStore")
+        env[name] = text
     return env
 
 
