@@ -43,6 +43,8 @@ class MilvusEsLtmIndex(ILtmIndexRepository):
                     "visibility": document.get("visibility") or "",
                     "source_type": document.get("source_type") or "",
                     "source_id": document.get("source_id") or "",
+                    "status": document.get("status") or "active",
+                    "expires_at": document.get("expires_at") or "",
                     "metadata": json.dumps(document),
                 }
             ],
@@ -232,13 +234,24 @@ class MilvusEsLtmIndex(ILtmIndexRepository):
             "confidence": float(ltm.get("confidence", 0.0)),
             "sources": ltm.get("sources", []),
             "source_chunk_ids": ltm.get("source_chunk_ids", []),
+            "source_message_ids": ltm.get("source_message_ids", []),
+            "status": ltm.get("status") or "active",
+            "supersedes_id": ltm.get("supersedes_id"),
+            "importance": float(ltm.get("importance", 0.5)),
+            "permanent": bool(ltm.get("permanent", False)),
             "keywords": self._keywords(ltm),
-            "created_at": ltm.get("created_at") or now,
-            "updated_at": ltm.get("updated_at") or now,
-            "last_reinforced_at": ltm.get("last_reinforced_at") or now,
-            "expires_at": ltm.get("expires_at") or self._expiry(now),
+            "created_at": self._date_value(ltm.get("created_at"), now),
+            "updated_at": self._date_value(ltm.get("updated_at"), now),
+            "last_reinforced_at": self._date_value(ltm.get("last_reinforced_at"), now),
+            "expires_at": self._date_value(ltm.get("expires_at"), None) if ltm.get("permanent") else self._date_value(ltm.get("expires_at"), self._expiry(now)),
             "version_relations": ltm.get("version_relations", {}),
         }
+
+    @staticmethod
+    def _date_value(value, fallback):
+        if value is None:
+            return fallback
+        return value.isoformat() if isinstance(value, datetime) else value
 
     def _document_id(self, ltm: Dict[str, Any]) -> str:
         topic = ltm.get("topic", "")
