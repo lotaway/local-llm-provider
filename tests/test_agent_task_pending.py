@@ -320,3 +320,33 @@ def test_registry_expires_pending_records_during_listing_and_lookup():
         assert (await registry.get("pending-a")).status == "expired"
 
     asyncio.run(run())
+
+
+def test_releasing_claim_after_expiry_keeps_pending_expired():
+    async def run():
+        registry = TaskPendingRegistry()
+        await registry.register(
+            "run-1",
+            "task-a",
+            "task_mcp",
+            "pending-a",
+            "client-1",
+            "operation_approval",
+            {},
+            time.time() + 0.02,
+        )
+        await registry.claim_decision(
+            "run-1",
+            "task-a",
+            "task_mcp",
+            "pending-a",
+            "client-1",
+            "approve",
+            "decision-a",
+        )
+        await asyncio.sleep(0.03)
+        released = await registry.release("pending-a", "decision-a")
+
+        assert released.status == "expired"
+
+    asyncio.run(run())
