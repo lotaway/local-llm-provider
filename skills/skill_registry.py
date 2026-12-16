@@ -115,10 +115,13 @@ class SkillRegistry:
     def _authorized(manifest, allowed):
         if allowed is None or "*" in allowed:
             return True
-        required = set(manifest.required_permissions)
-        if required:
-            return required.issubset(allowed)
-        return manifest.stable_id in allowed or any(value.startswith(f"{manifest.stable_id}.") for value in allowed)
+        for tool in manifest.tools:
+            required = set(manifest.required_permissions) | set(tool.required_permissions)
+            if required and required.issubset(allowed):
+                return True
+            if not required and (manifest.stable_id in allowed or f"{manifest.stable_id}.{tool.name}" in allowed):
+                return True
+        return False
 
     def _register_run_skill(self, scope, manifest):
         factory = self._skill_factories.get(manifest.name)
@@ -171,12 +174,26 @@ class SkillRegistry:
         return tuple(self._load_errors)
 
     def close(self):
+        import asyncio
+        import inspect
         for instance in self._skill_instances.values():
             close = getattr(instance, "close", None)
-            if callable(close):
-                result = close()
-                if hasattr(result, "__await__"):
-                    self._load_errors.append({"skill": type(instance).__name__, "error_type": "async_close_requires_aclose"})
+            if not callable(close):
+                continue
+            if inspect.iscoroutinefunction(close):
+                self._schedule_close(close())
+                continue
+            result = close()
+            if inspect.isawaitable(result):
+                self._schedule_close(result)
+
+    @staticmethod
+    def _schedule_close(awaitable):
+        import asyncio
+        try:
+            asyncio.get_running_loop().create_task(awaitable)
+        except RuntimeError:
+            asyncio.run(awaitable)
 
     async def aclose(self):
         for instance in self._skill_instances.values():
