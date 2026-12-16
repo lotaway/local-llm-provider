@@ -682,3 +682,13 @@ def test_runtime_factory_rejects_string_wildcard_skill_capabilities():
 
     with pytest.raises(ValueError, match="authorized skill capabilities"):
         RuntimeFactory._skill_to_cap(skill, skill.tools[0], "*")
+
+
+def test_skill_executor_rejects_non_mapping_context():
+    source = SkillRegistry()
+    source.clear()
+    source.register(manifest(read_only=True), instance_factory=Skill)
+    service = SkillExecutionService(source.create_run_scope(["skill.demo.echo"]))
+
+    with pytest.raises(SkillExecutionError, match="context_invalid"):
+        asyncio.run(service.execute("demo", "echo", {"value": "ok"}, "*"))
