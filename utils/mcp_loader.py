@@ -521,7 +521,9 @@ def load_from_env(mcp_agent, registry: MCPConnectionRegistry) -> List[MCPConnect
         registered_names = []
         try:
             for spec in conn.tool_specs.values():
-                registered_names.append(_register_tool(mcp_agent, conn, spec))
+                registered_name = f"{conn.name}.{spec.name}"
+                registered_names.append(registered_name)
+                _register_tool(mcp_agent, conn, spec)
         except Exception:
             tools = getattr(mcp_agent, "tools", None)
             if isinstance(tools, dict):
