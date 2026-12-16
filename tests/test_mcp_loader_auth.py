@@ -26,8 +26,9 @@ from clients.agents.runtime_factory import RuntimeFactory
 
 
 @pytest.fixture(autouse=True)
-def credential_encryption_key(monkeypatch):
+def credential_encryption_key(monkeypatch, tmp_path):
     monkeypatch.setenv("LLP_AUTH_ENCRYPTION_KEY", Fernet.generate_key().decode("ascii"))
+    monkeypatch.setenv("LLP_AUTH_CREDENTIALS_FILE", str(tmp_path / "credentials.json"))
 
 
 def test_auth_placeholder_is_resolved_from_store(tmp_path):
