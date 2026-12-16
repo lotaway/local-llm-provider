@@ -749,7 +749,10 @@ async def get_run(run_id: str, request: Request):
 
 @router.post("/runs/{run_id}/decisions")
 async def decide_run(run_id: str, req: DecisionRequest, request: Request):
-    return await get_manager().decide(run_id, req, client_id=_client_id(request))
+    identity = _client_identity(request)
+    return await get_manager().decide(
+        run_id, req, client_id=_client_id(request), client_identity=identity
+    )
 
 
 @router.post("/runs/{run_id}/client-results")
