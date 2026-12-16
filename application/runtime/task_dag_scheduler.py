@@ -377,7 +377,7 @@ class TaskDAGScheduler:
                 side_effect_state=self._uncertain_side_effect(running),
             )
             self._resume_states.setdefault(task.run_id, {})[task.task_id] = cancelled
-            await self._pending_registry.release(pending.pending_id, decision_id)
+            await self._release_claim_if_owned(pending.pending_id, decision_id)
             raise
         except Exception as error:
             if task.input.get("effect") == "non_idempotent_write":
