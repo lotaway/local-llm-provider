@@ -343,7 +343,7 @@ class RuntimeFactory:
         capability["safety_level"] = tool.safety_level if tool.effect == "read" else SafetyLevel.HIGH.name
         capability["requires_approval"] = (
             tool.effect != "read"
-            or normalize_safety_level(tool.safety_level).value >= SafetyLevel.HIGH.value
+            or normalize_safety_level(tool.safety_level) in {"HIGH", "CRITICAL", "UNKNOWN"}
         )
         return capability
 
