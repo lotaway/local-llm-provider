@@ -1,5 +1,7 @@
 import asyncio
 
+import pytest
+
 from clients.agents.agent_base import AgentResult, AgentStatus
 from clients.agents.agent_runtime import AgentRuntime
 from clients.agents.runtime_state import RuntimeStatus
@@ -270,3 +272,32 @@ def test_requested_client_capabilities_restrict_each_run_to_requested_subset():
 
     assert selected == ["filesystem"]
     assert defaults == ["filesystem", "shell", "desktop"]
+
+
+def test_client_result_rejects_pending_from_another_run():
+    runtime = AgentRuntime(None, max_iterations=5, session_id="session-1")
+    runtime.state.context.update(
+        run_id="run-1",
+        session_id="session-1",
+        owner_id="client-1",
+        client_id="client-1",
+    )
+    runtime.state.status = RuntimeStatus.WAITING_CLIENT
+    runtime.state.context["pending_client_execution"] = {
+        "pending_id": "execution-1",
+        "execution_id": "execution-1",
+        "run_id": "run-2",
+        "session_id": "session-1",
+        "owner_id": "client-1",
+        "client_id": "client-1",
+        "required_capability": "filesystem",
+    }
+
+    with pytest.raises(ValueError, match="another Run identity"):
+        asyncio.run(
+            runtime.handle_client_result(
+                {"created": True},
+                execution_id="execution-1",
+                session_id="session-1",
+            )
+        )
