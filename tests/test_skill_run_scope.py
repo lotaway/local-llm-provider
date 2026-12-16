@@ -50,13 +50,14 @@ def test_skill_execution_checks_authorization_and_input_output_schemas():
     scoped = source.create_run_scope(["skill.demo"])
     service = SkillExecutionService(scoped)
 
-    result = asyncio.run(service.execute("demo", "echo", {"value": "ok"}, {"authorized_capabilities": ["skill.demo"]}))
+    context = {"authorized_capabilities": ["skill.demo"]}
+    result = asyncio.run(service.execute("demo", "echo", {"value": "ok"}, context))
 
     assert result == {"value": "ok"}
     with pytest.raises(SkillExecutionError, match="not_authorized"):
         asyncio.run(service.execute("demo", "echo", {"value": "ok"}, {"authorized_capabilities": []}))
     with pytest.raises(SkillExecutionError, match="schema"):
-        asyncio.run(service.execute("demo", "echo", {"value": 1}, {"authorized_capabilities": ["skill.demo"]}))
+        asyncio.run(service.execute("demo", "echo", {"value": 1}, context))
 
 
 def test_skill_scope_reports_missing_instance_factory_without_reusing_instance():
@@ -89,3 +90,29 @@ def test_run_scope_async_cleanup_is_idempotent():
     asyncio.run(run())
 
     assert closed == ["closed"]
+
+
+
+def test_skill_agent_requires_current_run_owner_and_client_identity():
+    source = SkillRegistry()
+    source.clear()
+    source.register(manifest(), instance_factory=Skill)
+    scoped = source.create_run_scope(["skill.demo"])
+    service = SkillExecutionService(scoped, require_run_identity=True)
+
+    with pytest.raises(SkillExecutionError, match="identity"):
+        asyncio.run(service.execute(
+            "demo", "echo", {"value": "ok"},
+            {"authorized_capabilities": ["skill.demo"]},
+        ))
+    with pytest.raises(SkillExecutionError, match="owner"):
+        asyncio.run(service.execute(
+            "demo", "echo", {"value": "ok"},
+            {
+                "run_id": "r1",
+                "session_id": "s1",
+                "owner_id": "owner-a",
+                "client_id": "client-b",
+                "authorized_capabilities": ["skill.demo"],
+            },
+        ))
