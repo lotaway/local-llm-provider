@@ -1,4 +1,5 @@
 from datetime import datetime, timezone
+import asyncio
 from uuid import uuid4
 
 from fastapi import FastAPI, HTTPException
@@ -39,6 +40,23 @@ class MemorySessionRepository(ConversationSessionRepository):
             session_id=session.session_id, owner_id=session.owner_id,
             owner_type=session.owner_type, status=status,
             created_at=session.created_at, updated_at=updated_at,
+            legal_hold=session.legal_hold,
+        )
+        self.sessions[session_id] = updated
+        return updated
+
+    def set_legal_hold(self, session_id, enabled):
+        session = self.sessions.get(session_id)
+        if session is None:
+            return None
+        updated = ConversationSession(
+            session_id=session.session_id,
+            owner_id=session.owner_id,
+            owner_type=session.owner_type,
+            status=session.status,
+            created_at=session.created_at,
+            updated_at=datetime.now(timezone.utc),
+            legal_hold=enabled,
         )
         self.sessions[session_id] = updated
         return updated
@@ -338,3 +356,211 @@ def test_run_creation_requires_idempotency_key_and_rejects_payload_reuse(monkeyp
     assert conflict.status_code == 409
     assert len(messages.messages) == 1
     assert len(manager.runs) == 1
+
+
+def test_conversation_history_is_owner_scoped_at_the_api_boundary(monkeypatch):
+    service = ConversationSessionService(MemorySessionRepository())
+    owner_client = build_client(
+        monkeypatch,
+        service,
+        {"client_id": "client-a", "token_id": "token-a", "role": "client"},
+    )
+    session = owner_client.post("/v1/agents/sessions").json()
+    message_service = MockMessagePageService()
+    monkeypatch.setattr(session_routes, "_message_service", lambda: message_service)
+    other_client = build_client(
+        monkeypatch,
+        service,
+        {"client_id": "client-b", "token_id": "token-b", "role": "client"},
+    )
+
+    response = other_client.get(f"/v1/agents/sessions/{session['session_id']}/messages")
+
+    assert response.status_code == 404
+    assert message_service.calls == []
+
+
+class MockMessagePageService:
+    def __init__(self):
+        self.calls = []
+
+    def list_messages(self, *args, **kwargs):
+        self.calls.append((args, kwargs))
+        return type("Page", (), {"messages": (), "has_more": False, "next_sequence": None})()
+
+
+def test_admin_conversation_debug_access_is_audited_and_owner_scoped(monkeypatch):
+    service = ConversationSessionService(MemorySessionRepository())
+    owner_client = build_client(
+        monkeypatch,
+        service,
+        {"client_id": "admin", "token_id": "admin-token", "role": "admin"},
+    )
+    session = owner_client.post("/v1/agents/sessions").json()
+    message_service = MockMessagePageService()
+    monkeypatch.setattr(session_routes, "_message_service", lambda: message_service)
+    events = []
+    from infrastructure.external_auth import audit
+    monkeypatch.setattr(audit, "emit", lambda event, **fields: events.append((event, fields)))
+
+    response = owner_client.get(
+        f"/v1/agents/sessions/{session['session_id']}/messages/debug?visibility=audit"
+    )
+
+    assert response.status_code == 200
+    assert events == [(
+        "conversation_debug_access",
+        {
+            "admin_client_id": "admin",
+            "admin_token_id": "admin-token",
+            "session_id": session["session_id"],
+            "run_id": None,
+            "visibility": "audit",
+        },
+    )]
+
+
+def test_admin_conversation_debug_fails_closed_when_audit_storage_is_unavailable(monkeypatch):
+    service = ConversationSessionService(MemorySessionRepository())
+    client = build_client(
+        monkeypatch,
+        service,
+        {"client_id": "admin", "token_id": "admin-token", "role": "admin"},
+    )
+    session = client.post("/v1/agents/sessions").json()
+    from infrastructure.external_auth import audit
+    monkeypatch.setattr(
+        audit,
+        "emit",
+        lambda *args, **kwargs: (_ for _ in ()).throw(OSError("audit unavailable")),
+    )
+
+    response = client.get(f"/v1/agents/sessions/{session['session_id']}/messages/debug")
+
+    assert response.status_code == 503
+
+
+def test_session_delete_is_owner_scoped_idempotent_and_respects_legal_hold():
+    from datetime import datetime, timezone
+    import pytest
+
+    from domain.conversation.session import ConversationSession, SessionStatus
+    from domain.conversation.session_errors import SessionNotFound, SessionStateConflict
+
+    repository = MemorySessionRepository()
+    service = ConversationSessionService(repository)
+    session = service.create("owner-a", "client")
+
+    deleted = service.delete(session.session_id, "owner-a")
+
+    assert deleted.status is SessionStatus.DELETED
+    assert service.delete(session.session_id, "owner-a").status is SessionStatus.DELETED
+    with pytest.raises(SessionNotFound):
+        service.get(session.session_id, "owner-b")
+
+    held = ConversationSession(
+        session_id="held-session",
+        owner_id="owner-a",
+        owner_type="client",
+        status=SessionStatus.ACTIVE,
+        created_at=datetime.now(timezone.utc),
+        updated_at=datetime.now(timezone.utc),
+        legal_hold=True,
+    )
+    repository.create(held)
+
+    with pytest.raises(SessionStateConflict, match="legal hold"):
+        service.delete("held-session", "owner-a")
+
+
+def test_session_delete_endpoint_is_owner_scoped_and_audited(monkeypatch):
+    from interfaces.http.routes import agent_routes
+    from infrastructure.external_auth import audit
+
+    service = ConversationSessionService(MemorySessionRepository())
+    owner_client = build_client(
+        monkeypatch,
+        service,
+        {"client_id": "owner-a", "token_id": "token-a", "role": "client"},
+    )
+    session = owner_client.post("/v1/agents/sessions").json()
+    events = []
+    monkeypatch.setattr(audit, "emit", lambda event, **fields: events.append((event, fields)))
+
+    class Manager:
+        async def delete_session(self, session_id, owner_id):
+            return {"session_id": session_id, "status": "completed", "job_id": "job-1"}
+
+        def get_session_deletion_status(self, session_id, owner_id):
+            return {"session_id": session_id, "status": "completed", "job_id": "job-1"}
+
+    monkeypatch.setattr(agent_routes, "get_manager", lambda: Manager())
+
+    response = owner_client.delete(f"/v1/agents/sessions/{session['session_id']}")
+    status = owner_client.get(f"/v1/agents/sessions/{session['session_id']}/deletion")
+
+    assert response.status_code == 200
+    assert status.status_code == 200
+    assert events == [(
+        "conversation_session_deletion_requested",
+        {"owner_id": "owner-a", "session_id": session["session_id"]},
+    )]
+
+
+def test_session_delete_endpoint_hides_foreign_session(monkeypatch):
+    from interfaces.http.routes import agent_routes
+
+    service = ConversationSessionService(MemorySessionRepository())
+    owner_client = build_client(
+        monkeypatch,
+        service,
+        {"client_id": "owner-a", "token_id": "token-a", "role": "client"},
+    )
+    session = owner_client.post("/v1/agents/sessions").json()
+    other_client = build_client(
+        monkeypatch,
+        service,
+        {"client_id": "owner-b", "token_id": "token-b", "role": "client"},
+    )
+
+    class Manager:
+        async def delete_session(self, session_id, owner_id):
+            return service.delete(session_id, owner_id)
+
+    monkeypatch.setattr(agent_routes, "get_manager", lambda: Manager())
+
+    response = other_client.delete(f"/v1/agents/sessions/{session['session_id']}")
+
+    assert response.status_code == 404
+
+
+def test_admin_legal_hold_is_audited_and_blocks_session_deletion(monkeypatch):
+    from interfaces.http.routes import agent_routes
+    from infrastructure.external_auth import audit
+
+    service = ConversationSessionService(MemorySessionRepository())
+    admin_client = build_client(
+        monkeypatch,
+        service,
+        {"client_id": "root-operator", "token_id": "admin-token", "role": "admin"},
+    )
+    session = admin_client.post("/v1/agents/sessions").json()
+    events = []
+    monkeypatch.setattr(audit, "emit", lambda event, **fields: events.append((event, fields)))
+
+    held = admin_client.put(
+        f"/v1/agents/sessions/{session['session_id']}/legal-hold",
+        json={"enabled": True},
+    )
+
+    class Manager:
+        async def delete_session(self, session_id, owner_id):
+            return await asyncio.to_thread(service.delete, session_id, owner_id)
+
+    monkeypatch.setattr(agent_routes, "get_manager", lambda: Manager())
+    deletion = admin_client.delete(f"/v1/agents/sessions/{session['session_id']}")
+
+    assert held.status_code == 200
+    assert held.json()["legal_hold"] is True
+    assert deletion.status_code == 409
+    assert events[0][0] == "conversation_session_legal_hold_changed"

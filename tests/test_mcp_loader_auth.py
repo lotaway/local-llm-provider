@@ -1,3 +1,7 @@
+import asyncio
+import pytest
+from cryptography.fernet import Fernet
+
 from infrastructure.external_auth.credentials import CredentialStore
 from infrastructure.mcp_transport.http_transport import HttpMCPTransport
 from utils.mcp_loader import (
@@ -5,6 +9,12 @@ from utils.mcp_loader import (
     MCPConnectionRegistry,
     MCPToolSpec,
     _connection_values,
+    _mcp_max_response_chars,
+    _mcp_request_timeout,
+    _build_tool_callable,
+    _register_permission,
+    _register_tool,
+    ConnectionStatus,
     _heartbeat,
     _parse_tool_spec,
     _prepare_specs,
@@ -13,6 +23,14 @@ from utils.mcp_loader import (
     stop_all,
 )
 from utils.mcp_policy import parse_tool_policies
+from clients.agents.agent_runtime import AgentRuntime
+from clients.agents.runtime_factory import RuntimeFactory
+
+
+@pytest.fixture(autouse=True)
+def credential_encryption_key(monkeypatch, tmp_path):
+    monkeypatch.setenv("LLP_AUTH_ENCRYPTION_KEY", Fernet.generate_key().decode("ascii"))
+    monkeypatch.setenv("LLP_AUTH_CREDENTIALS_FILE", str(tmp_path / "credentials.json"))
 
 
 def test_auth_placeholder_is_resolved_from_store(tmp_path):
@@ -54,6 +72,7 @@ def test_connection_values_capture_remote_auth_fields(monkeypatch, tmp_path):
 
 
 def test_http_connection_is_created_without_a_process(monkeypatch, tmp_path):
+    monkeypatch.setenv("MCP_REQUEST_TIMEOUT_SECONDS", "7")
     monkeypatch.setenv(
         "LLP_AUTH_CREDENTIALS_FILE", str(tmp_path / "credentials.json")
     )
@@ -75,6 +94,7 @@ def test_http_connection_is_created_without_a_process(monkeypatch, tmp_path):
         assert isinstance(conn.transport, HttpMCPTransport)
         assert conn.process is None
         assert conn.url == cfg["url"]
+        assert conn.transport._client.timeout.connect == 7
         assert conn.auth_provider == "github"
         assert _heartbeat(conn) is True
     finally:
@@ -112,3 +132,332 @@ def test_discovered_annotations_are_parsed():
     assert spec.source == "discovered"
     assert spec.annotations == {"readOnlyHint": True}
     assert spec.as_payload()["inputSchema"] == {"type": "object"}
+
+
+def test_mcp_tools_are_namespaced_by_connection():
+    class Agent:
+        def __init__(self):
+            self.tools = {}
+
+        def register_tool(self, name, callable_tool, permission_name=None, **kwargs):
+            self.tools[name] = {"callable": callable_tool, "permission": permission_name, **kwargs}
+
+    agent = Agent()
+    spec_a = MCPToolSpec(name="search", input_schema={"type": "object"})
+    spec_b = MCPToolSpec(name="search", input_schema={"type": "object"})
+
+    name_a = _register_tool(agent, MCPConnection(name="github"), spec_a)
+    name_b = _register_tool(agent, MCPConnection(name="gitlab"), spec_b)
+
+    assert name_a == "github.search"
+    assert name_b == "gitlab.search"
+    assert set(agent.tools) == {"github.search", "gitlab.search"}
+
+
+def test_mcp_tool_callable_revalidates_connection_and_schema():
+    class Transport:
+        def call_tool(self, spec, arguments):
+            return arguments
+
+    spec = MCPToolSpec(
+        name="echo",
+        input_schema={
+            "type": "object",
+            "required": ["value"],
+            "properties": {"value": {"type": "string"}},
+            "additionalProperties": False,
+        },
+    )
+    conn = MCPConnection(
+        name="server",
+        status=ConnectionStatus.READY,
+        transport=Transport(),
+        tool_specs={"echo": spec},
+    )
+    invoke = _build_tool_callable(conn, spec)
+
+    assert invoke("", "", {"tool_arguments": {"value": "ok"}}) == {"value": "ok"}
+    with pytest.raises(Exception, match="skill_schema_validation_failed"):
+        invoke("", "", {"tool_arguments": {"value": 1}})
+    conn.status = ConnectionStatus.DEAD
+    with pytest.raises(RuntimeError, match="mcp_connection_unavailable"):
+        invoke("", "", {"tool_arguments": {"value": "ok"}})
+
+
+def test_registry_clear_closes_transport_and_process_even_if_transport_fails():
+    class Transport:
+        def __init__(self):
+            self.closed = 0
+
+        def close(self):
+            self.closed += 1
+            raise RuntimeError("close failed")
+
+    class Process:
+        def __init__(self):
+            self.terminated = 0
+            self.returncode = None
+
+        def poll(self):
+            return self.returncode
+
+        def terminate(self):
+            self.terminated += 1
+            self.returncode = 0
+
+        def wait(self, timeout=None):
+            return self.returncode
+
+        def kill(self):
+            self.returncode = -9
+
+    transport = Transport()
+    process = Process()
+    conn = MCPConnection(
+        name="server",
+        transport=transport,
+        process=process,
+        status=ConnectionStatus.READY,
+    )
+    registry = MCPConnectionRegistry()
+    registry.set(conn)
+
+    registry.clear()
+    registry.clear()
+
+    assert transport.closed == 1
+    assert process.terminated == 1
+    assert conn.transport is None
+    assert conn.process is None
+    assert conn.status == ConnectionStatus.DEAD
+    assert registry.list() == {}
+
+
+def test_registry_replacement_closes_previous_connection():
+    class Transport:
+        def __init__(self):
+            self.closed = 0
+
+        def close(self):
+            self.closed += 1
+
+    previous = MCPConnection(name="server", transport=Transport())
+    replacement = MCPConnection(name="server", transport=Transport())
+    registry = MCPConnectionRegistry()
+    registry.set(previous)
+    registry.set(replacement)
+
+    assert previous.transport is None
+    assert replacement.transport is not None
+    assert previous.status == ConnectionStatus.DEAD
+
+
+def test_start_connection_cleans_process_when_transport_creation_fails(monkeypatch):
+    class Process:
+        def __init__(self):
+            self.returncode = None
+            self.terminated = 0
+
+        def poll(self):
+            return self.returncode
+
+        def terminate(self):
+            self.terminated += 1
+            self.returncode = 0
+
+        def wait(self, timeout=None):
+            return self.returncode
+
+        def kill(self):
+            self.returncode = -9
+
+    process = Process()
+    conn = MCPConnection(name="server", process=process)
+    monkeypatch.setattr("utils.mcp_loader._build_connection", lambda cfg: conn)
+    monkeypatch.setattr(
+        "utils.mcp_loader._create_transport",
+        lambda cfg, current: (_ for _ in ()).throw(RuntimeError("transport failed")),
+    )
+
+    assert _start_connection({"name": "server", "command": "mcp"}, MCPConnectionRegistry()) is None
+    assert process.terminated == 1
+    assert conn.status == ConnectionStatus.DEAD
+
+
+def test_mcp_permission_registration_never_downgrades_existing_policy():
+    from clients.agents.task_agents.mcp_agent import MCPTaskAgent
+    from permission_manager import Permission, PermissionManager
+    from schemas.permission import SafetyLevel
+
+    agent = MCPTaskAgent(None)
+    manager = PermissionManager()
+    agent.permission_manager = manager
+    manager.register_permission(
+        Permission(
+            "shared.permission",
+            SafetyLevel.HIGH,
+            "existing high-risk permission",
+            requires_human=True,
+        )
+    )
+
+    _register_permission(agent, "read_tool", "shared.permission", SafetyLevel.LOW, False)
+
+    permission = manager.permissions["shared.permission"]
+    assert permission.safety_level == SafetyLevel.HIGH
+    assert permission.requires_human is True
+
+
+def test_mcp_destructive_hints_override_read_and_idempotent_effects():
+    class Agent:
+        def __init__(self):
+            self.tools = {}
+
+        def register_tool(self, name, callable_tool, permission_name=None, **kwargs):
+            self.tools[name] = {"callable": callable_tool, "permission": permission_name, **kwargs}
+
+    agent = Agent()
+    spec = MCPToolSpec(
+        name="update_record",
+        effect="idempotent_write",
+        annotations={"destructiveHint": True, "idempotentHint": True},
+    )
+
+    _register_tool(agent, MCPConnection(name="server"), spec)
+
+    tool = agent.tools["server.update_record"]
+    assert tool["effect"] == "non_idempotent_write"
+    assert tool["approval_kind"] == "operation_approval"
+    assert tool["safety_level"] == "HIGH"
+
+
+def test_registry_aclose_awaits_async_transport_cleanup():
+    class AsyncTransport:
+        def __init__(self):
+            self.closed = False
+
+        async def aclose(self):
+            await asyncio.sleep(0)
+            self.closed = True
+
+    transport = AsyncTransport()
+    conn = MCPConnection(name="server", transport=transport)
+    registry = MCPConnectionRegistry()
+    registry.set(conn)
+
+    asyncio.run(registry.aclose())
+
+    assert transport.closed is True
+    assert conn.transport is None
+    assert conn.status == ConnectionStatus.DEAD
+    assert registry.list() == {}
+
+
+def test_closed_registry_rejects_new_connections():
+    registry = MCPConnectionRegistry()
+    registry.close()
+
+    with pytest.raises(RuntimeError, match="registry is closed"):
+        registry.set(MCPConnection(name="server"))
+
+
+def test_runtime_factory_creates_mcp_registry_per_run(monkeypatch):
+    class Agent:
+        def get_available_tools(self):
+            return []
+
+    monkeypatch.setattr("utils.mcp_loader.load_from_env", lambda agent, registry: [])
+    first = AgentRuntime(None, max_iterations=2)
+    second = AgentRuntime(None, max_iterations=2)
+
+    RuntimeFactory._load_mcp(Agent(), first)
+    RuntimeFactory._load_mcp(Agent(), second)
+
+    first_registry = first.state.context["mcp_registry"]
+    second_registry = second.state.context["mcp_registry"]
+
+    assert first_registry is not second_registry
+    first_registry.close()
+    second_registry.close()
+
+
+def test_closed_registry_cleans_incoming_connection_before_rejecting_it():
+    class Transport:
+        def __init__(self):
+            self.closed = False
+
+        def close(self):
+            self.closed = True
+
+    registry = MCPConnectionRegistry()
+    registry.close()
+    transport = Transport()
+    connection = MCPConnection(name="server", transport=transport)
+
+    with pytest.raises(RuntimeError, match="registry is closed"):
+        registry.set(connection)
+
+    assert transport.closed is True
+    assert connection.transport is None
+
+
+def test_invalid_mcp_config_logs_do_not_include_environment_secrets(caplog):
+    registry = MCPConnectionRegistry()
+    secret = "mcp-private-secret-value"
+    _start_connection(
+        {
+            "name": "",
+            "transport": "stdio",
+            "command": "missing",
+            "env": {"ACCESS_TOKEN": secret, "CUSTOM_SECRET": secret},
+        },
+        registry,
+    )
+
+    assert secret not in caplog.text
+    assert "ACCESS_TOKEN" not in caplog.text
+    assert "CUSTOM_SECRET" not in caplog.text
+
+
+def test_mcp_secret_environment_values_must_use_credential_store(tmp_path):
+    store = CredentialStore(str(tmp_path / "credentials.json"))
+
+    with pytest.raises(ValueError, match="must reference CredentialStore"):
+        _resolve_env({"API_KEY": "inline-secret-value"}, store)
+
+
+def test_mcp_auth_reference_rejects_missing_provider_credential(tmp_path):
+    store = CredentialStore(str(tmp_path / "credentials.json"))
+
+    with pytest.raises(ValueError, match="credential is unavailable"):
+        _resolve_env({"GITHUB_TOKEN": "${auth:github}"}, store)
+
+
+def test_mcp_secret_environment_values_can_reference_process_environment(monkeypatch, tmp_path):
+    monkeypatch.setenv("MCP_TEST_API_KEY", "process-secret")
+    store = CredentialStore(str(tmp_path / "credentials.json"))
+
+    env = _resolve_env({"API_KEY": "${env:MCP_TEST_API_KEY}"}, store)
+
+    assert env == {"API_KEY": "process-secret"}
+
+
+def test_mcp_secret_environment_reference_rejects_missing_variable(monkeypatch, tmp_path):
+    monkeypatch.delenv("MCP_MISSING_SECRET", raising=False)
+    store = CredentialStore(str(tmp_path / "credentials.json"))
+
+    with pytest.raises(ValueError, match="environment secret is unavailable"):
+        _resolve_env({"API_KEY": "${env:MCP_MISSING_SECRET}"}, store)
+
+
+def test_mcp_timeout_and_response_quotas_are_bounded(monkeypatch):
+    monkeypatch.setenv("MCP_REQUEST_TIMEOUT_SECONDS", "999")
+    assert _mcp_request_timeout() == 300
+
+    monkeypatch.setenv("MCP_REQUEST_TIMEOUT_SECONDS", "nan")
+    assert _mcp_request_timeout() == 30
+
+    monkeypatch.setenv("MCP_MAX_RESPONSE_CHARS", "999999999")
+    assert _mcp_max_response_chars({}) == 10485760
+
+    assert _mcp_max_response_chars({"max_response_chars": 1000}) == 1000

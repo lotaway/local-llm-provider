@@ -1,4 +1,5 @@
 import asyncio
+import time
 
 import pytest
 from fastapi import HTTPException
@@ -11,6 +12,24 @@ class FakeRuntimeState:
     def __init__(self):
         self.status = RuntimeStatus.RUNNING
         self.context = {}
+        self.error_message = ""
+        self.final_result = None
+        self.current_agent = "qa"
+        self.iteration_count = 0
+        self.iteration_count_round = 0
+        self.max_iterations = 5
+
+    def to_dict(self):
+        return {
+            "status": self.status.value,
+            "context": dict(self.context),
+            "error_message": self.error_message,
+            "final_result": self.final_result,
+            "current_agent": self.current_agent,
+            "iteration_count": self.iteration_count,
+            "iteration_count_round": self.iteration_count_round,
+            "max_iterations": self.max_iterations,
+        }
 
 
 class FakeRuntime:
@@ -97,13 +116,13 @@ def test_run_store_failure_prevents_conversation_append():
     assert manager.runs == {}
 
 
-def test_acceptance_failure_does_not_register_run():
+def test_acceptance_failure_retains_failed_run_for_idempotent_reconciliation():
     manager = build_manager()
 
     def reject(run_id, session_id):
         raise ValueError("message append failed")
 
-    with pytest.raises(ValueError):
+    with pytest.raises(HTTPException) as error:
         asyncio.run(
             manager.start_run(
                 RunRequest(query="hello", session_id="session-1"),
@@ -111,5 +130,201 @@ def test_acceptance_failure_does_not_register_run():
             )
         )
 
-    assert manager.runs == {}
-    assert manager.session_latest == {}
+    assert error.value.status_code == 503
+    assert len(manager.runs) == 1
+    record = next(iter(manager.runs.values()))
+    assert record["state"].status is RuntimeStatus.FAILED
+    assert manager.session_latest["session-1"] == record["run_id"]
+
+
+def test_save_updated_record_returns_503_when_run_store_write_fails():
+    manager = build_manager()
+    manager.store_enabled = True
+    manager._save_store = lambda: False
+    record = {
+        "run_id": "run-1",
+        "session_id": "session-1",
+        "client_id": "client-1",
+        "state": FakeRuntimeState(),
+        "runtime": None,
+    }
+
+    with pytest.raises(HTTPException) as error:
+        asyncio.run(manager._save_updated_record(record))
+
+    assert error.value.status_code == 503
+
+
+def test_final_message_persistence_reports_missing_run_owner():
+    manager = build_manager()
+    record = {
+        "run_id": "run-1",
+        "session_id": "session-1",
+        "client_id": "",
+        "runtime_state": {"status": "completed", "final_result": "done"},
+    }
+
+    assert manager._persist_final_message(record) is False
+
+
+def test_final_message_failure_does_not_rewrite_completed_run_as_failed():
+    class CompletedRuntime(FakeRuntime):
+        async def execute(self, *args, **kwargs):
+            self.state.status = RuntimeStatus.COMPLETED
+            return self.state
+
+    manager = build_manager()
+    runtime = CompletedRuntime()
+    runtime.state.final_result = "answer"
+    manager.store_enabled = True
+    manager._persist_final_message = lambda record: False
+    manager._save_store = lambda: True
+    record = {
+        "run_id": "run-1",
+        "session_id": "session-1",
+        "client_id": "client-1",
+        "runtime": runtime,
+        "state": runtime.state,
+    }
+
+    with pytest.raises(HTTPException) as error:
+        asyncio.run(manager._execute_foreground(record, "hello", "qa", {}))
+
+    assert error.value.status_code == 503
+    assert runtime.state.status is RuntimeStatus.COMPLETED
+    assert runtime.state.error_message == ""
+
+
+def test_background_final_message_failure_keeps_completed_run_retriable():
+    class CompletedRuntime(FakeRuntime):
+        async def execute(self, *args, **kwargs):
+            self.state.status = RuntimeStatus.COMPLETED
+            return self.state
+
+        async def aclose(self):
+            return None
+
+    manager = build_manager()
+    runtime = CompletedRuntime()
+    manager.store_enabled = True
+    manager._persist_final_message = lambda record: False
+    manager._save_store = lambda: True
+    record = {
+        "run_id": "run-1",
+        "session_id": "session-1",
+        "client_id": "client-1",
+        "runtime": runtime,
+        "state": runtime.state,
+    }
+
+    asyncio.run(manager._run_background(record, "hello", "qa", {}))
+
+    assert runtime.state.status is RuntimeStatus.COMPLETED
+
+
+def test_get_run_retries_missing_final_message_without_changing_terminal_status():
+    manager = build_manager()
+    runtime = FakeRuntime()
+    runtime.state.status = RuntimeStatus.COMPLETED
+    runtime.state.final_result = "answer"
+    manager.store_enabled = True
+    manager._save_store = lambda: True
+    manager._persist_final_message = lambda record: False
+    record = {
+        "run_id": "run-1",
+        "session_id": "session-1",
+        "client_id": "client-1",
+        "runtime": runtime,
+        "state": runtime.state,
+    }
+    manager.runs["run-1"] = record
+
+    with pytest.raises(HTTPException) as error:
+        manager.get_run("run-1", "client-1")
+
+    assert error.value.status_code == 503
+    assert runtime.state.status is RuntimeStatus.COMPLETED
+
+    manager._persist_final_message = lambda record: True
+    response = manager.get_run("run-1", "client-1")
+
+    assert response["status"] == "completed"
+
+
+def test_uncertain_user_message_append_is_reconciled_against_retained_run(monkeypatch):
+    from types import SimpleNamespace
+
+    from domain.conversation.message import ConversationMessageContentType
+    from interfaces.http.routes import run_conversation, session_routes
+
+    class MessageService:
+        def __init__(self):
+            self.messages = {}
+
+        def append(self, draft):
+            existing = self.messages.get(draft.idempotency_key)
+            if existing is not None:
+                return existing
+            message = SimpleNamespace(
+                message_id="message-1",
+                run_id=draft.run_id,
+                draft=draft,
+            )
+            self.messages[draft.idempotency_key] = message
+            return message
+
+        def get_by_idempotency_key(self, session_id, owner_id, key):
+            return self.messages.get(key)
+
+    service = MessageService()
+    monkeypatch.setattr(session_routes, "_message_service", lambda: service)
+    manager = build_manager()
+    manager.client_registry["client-a"] = {
+        "client_id": "client-a",
+        "status": "online",
+        "capabilities": [],
+        "last_seen_at": time.time(),
+    }
+    manager.store_enabled = True
+    manager._save_store = lambda: True
+    request = RunRequest(query="hello", session_id="session-1", background=True)
+    request.idempotency_key = "request-1"
+    request._idempotency_fingerprint = "fingerprint-1"
+
+    def append_then_lose_response(run_id, session_id):
+        from interfaces.http.routes.run_conversation import _draft
+        service.append(_draft(
+            session_id,
+            "client-a",
+            "request-1",
+            "hello",
+            ConversationMessageContentType.TEXT,
+            run_id,
+        ))
+        raise RuntimeError("message commit response lost")
+
+    with pytest.raises(HTTPException) as error:
+        asyncio.run(manager.start_run(
+            request,
+            client_id="client-a",
+            before_start=append_then_lose_response,
+        ))
+
+    assert error.value.status_code == 503
+    assert len(manager.runs) == 1
+    retained = next(iter(manager.runs.values()))
+    assert retained["state"].status is RuntimeStatus.FAILED
+
+    response = run_conversation._existing_run_response(
+        "session-1",
+        "client-a",
+        "request-1",
+        "hello",
+        ConversationMessageContentType.TEXT,
+        "fingerprint-1",
+        manager,
+    )
+
+    assert response["run_id"] == retained["run_id"]
+    assert response["status"] == "failed"
+    assert len(service.messages) == 1

@@ -79,6 +79,10 @@ def _input_fingerprint(
         "start_agent": request.start_agent,
         "context": request.context,
         "client_capabilities": request.client_capabilities,
+        "context_policy": {
+            "mode": request.context_policy.mode,
+            "history_limit": request.context_policy.history_limit,
+        },
         "background": request.background,
     }
     encoded = json.dumps(payload, sort_keys=True, ensure_ascii=False, separators=(",", ":"), default=str)

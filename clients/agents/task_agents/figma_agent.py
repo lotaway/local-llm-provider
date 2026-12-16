@@ -160,7 +160,7 @@ class FigmaRestAgent(CallableToolAgent):
         arguments = context.get("tool_arguments") or {}
         started = time.time()
         try:
-            observation = await self._call_tool_callable(tool_info["callable"], name, desc, context)
+            observation = await self._call_tool_with_lock(tool_info, name, desc, context)
             latency = (time.time() - started) * 1000
             trace = ToolCallTrace(tool_name=name, arguments=arguments, raw_observation=observation, latency_ms=latency)
             context["last_agent_type"] = "rest"
@@ -187,6 +187,7 @@ class FigmaRestAgent(CallableToolAgent):
                     "operation": operation,
                     "arguments_fingerprint": self._arguments_fingerprint(arguments),
                     "tool_schema_version": tool_info["schema_version"],
+                    "tool_identity_fingerprint": self._tool_identity_fingerprint(tool_info),
                     "request_correlation_id": error.correlation_id,
                     "expires_at": time.time() + 600,
                 },
@@ -228,6 +229,7 @@ class FigmaRestAgent(CallableToolAgent):
                 "operation": operation,
                 "arguments_fingerprint": self._arguments_fingerprint(arguments),
                 "tool_schema_version": self.tools[name]["schema_version"],
+                "tool_identity_fingerprint": self._tool_identity_fingerprint(self.tools[name]),
                 "scope": list(DEFAULT_SCOPES),
                 "expires_at": time.time() + 600,
                 **auth,

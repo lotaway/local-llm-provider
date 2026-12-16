@@ -10,6 +10,7 @@ logger = logging.getLogger(__name__)
 
 _NO_MESSAGE = object()
 _RETRY_MESSAGE = object()
+_OVERSIZED_MESSAGE = object()
 
 
 class MCPErrorKind(str, Enum):
@@ -97,12 +98,21 @@ class JsonRpcTransport:
     READ_CHUNK_SIZE = 65536
     RETRY_BACKOFF_SECONDS = 0.2
 
-    def __init__(self, process, timeout: float = 30.0, max_retries: int = 1):
+    def __init__(
+        self,
+        process,
+        timeout: float = 30.0,
+        max_retries: int = 1,
+        max_response_bytes: int = 4194304,
+    ):
         if process.stdin is None or process.stdout is None or process.stderr is None:
             raise MCPTransportError("mcp process pipes unavailable")
+        if isinstance(max_response_bytes, bool) or not isinstance(max_response_bytes, int) or max_response_bytes < 1024:
+            raise ValueError("MCP response size limit must be at least 1024 bytes")
         self._process = process
         self._timeout = timeout
         self._max_retries = max_retries
+        self._max_response_bytes = max_response_bytes
         self._decoder = json.JSONDecoder()
         self._buffer = b""
         self._buffer_lock = threading.Lock()
@@ -115,22 +125,32 @@ class JsonRpcTransport:
         self._reader.start()
         self._stderr_reader.start()
 
-    def request(self, method: str, params: Optional[Dict[str, Any]] = None, timeout: Optional[float] = None) -> Any:
+    def request(
+        self,
+        method: str,
+        params: Optional[Dict[str, Any]] = None,
+        timeout: Optional[float] = None,
+        retryable: bool = True,
+    ) -> Any:
         last_error = None
-        for attempt in range(self._max_retries + 1):
+        max_retries = self._max_retries if retryable else 0
+        for attempt in range(max_retries + 1):
             try:
                 return self._request_once(method, params, timeout)
             except (MCPTimeoutError, MCPTransportError) as error:
                 last_error = error
-                if attempt < self._max_retries:
+                if attempt < max_retries:
                     time.sleep(self.RETRY_BACKOFF_SECONDS * (attempt + 1))
         raise last_error
 
     def call_tool(self, tool_spec: Dict[str, Any], arguments: Dict[str, Any]) -> Any:
         schema = tool_spec.get("inputSchema") or tool_spec.get("input_schema") or {}
         validate_arguments(schema, arguments)
+        effect = str(tool_spec.get("effect") or "unknown")
         result = self.request(
-            "tools/call", {"name": tool_spec["name"], "arguments": arguments}
+            "tools/call",
+            {"name": tool_spec["name"], "arguments": arguments},
+            retryable=effect in {"read", "idempotent_write"},
         )
         if isinstance(result, dict) and result.get("isError"):
             raise MCPToolExecutionError(
@@ -191,6 +211,25 @@ class JsonRpcTransport:
             with self._buffer_lock:
                 self._buffer += chunk
             self._drain_messages()
+            if not self._running:
+                break
+            with self._buffer_lock:
+                oversized = len(self._buffer) > self._max_response_bytes
+                if oversized:
+                    self._buffer = b""
+            if oversized:
+                self._fail_pending_requests()
+                self._running = False
+                break
+
+    def _fail_pending_requests(self) -> None:
+        with self._responses_lock:
+            pending = tuple(self._responses.values())
+        for response_queue in pending:
+            try:
+                response_queue.put_nowait({"error": {"message": "mcp response exceeds configured size"}})
+            except Exception:
+                logger.exception("Failed to notify pending MCP request about oversized response")
 
     def _read_available(self) -> bytes:
         # read1() returns as soon as any bytes are available instead of waiting
@@ -208,6 +247,10 @@ class JsonRpcTransport:
                 return
             if message is _RETRY_MESSAGE:
                 continue
+            if message is _OVERSIZED_MESSAGE:
+                self._fail_pending_requests()
+                self._running = False
+                return
             self._dispatch(message)
 
     def _pop_message(self) -> Any:
@@ -222,6 +265,10 @@ class JsonRpcTransport:
         except (UnicodeDecodeError, json.JSONDecodeError):
             return self._discard_or_wait(data, stripped)
         consumed = len(data) - len(stripped) + len(text[:end].encode("utf-8"))
+        if consumed > self._max_response_bytes:
+            with self._buffer_lock:
+                self._buffer = b""
+            return _OVERSIZED_MESSAGE
         with self._buffer_lock:
             self._buffer = data[consumed:]
         return message

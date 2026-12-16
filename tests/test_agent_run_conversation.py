@@ -117,3 +117,18 @@ def test_final_message_append_failure_can_be_retried(monkeypatch):
 
     assert attempts == 2
     assert record["final_message_id"] == "message-1"
+
+
+def test_memory_extraction_enqueue_failure_does_not_fail_final_message_commit(monkeypatch):
+    service = MemoryMessageService()
+    monkeypatch.setattr(session_routes, "_message_service", lambda: service)
+
+    class Manager(RunConversationManager):
+        def _enqueue_memory_extraction(self, record):
+            raise RuntimeError("worker unavailable")
+
+    record = build_record(StubRuntime(RuntimeStatus.COMPLETED, "answer"))
+
+    assert Manager()._persist_final_message(record) is True
+    assert record["final_message_id"] == "message-1"
+    assert len(service.messages) == 1

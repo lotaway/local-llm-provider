@@ -19,8 +19,9 @@ def test_capability_default_is_low():
     assert capability.to_dict()["safety_level"] == "LOW"
 
 
-def test_legacy_safe_is_normalized_to_low():
+def test_legacy_safe_and_enum_values_are_normalized():
     assert normalize_safety_level("SAFE") == "LOW"
+    assert normalize_safety_level(SafetyLevel.HIGH) == "HIGH"
     assert normalize_safety_level(" high ") == "HIGH"
     assert normalize_safety_level("bogus") == "UNKNOWN"
 

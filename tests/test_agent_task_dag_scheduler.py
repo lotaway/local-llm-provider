@@ -1,0 +1,276 @@
+import asyncio
+
+import pytest
+
+from application.runtime.task_dag_scheduler import TaskDAGScheduler, TaskExecutionOutcome
+from domain.runtime.task_dag import AgentTask, AgentTaskDAG, AgentTaskStatus, TaskRetryPolicy
+
+
+def task(task_id, dependencies=(), priority=0, timeout_seconds=1, retry_policy=None):
+    return AgentTask(
+        task_id=task_id,
+        run_id="run-1",
+        agent_name="task_llm",
+        input={"description": task_id},
+        dependencies=dependencies,
+        priority=priority,
+        timeout_seconds=timeout_seconds,
+        retry_policy=retry_policy or TaskRetryPolicy(),
+        input_schema={"type": "object"},
+    )
+
+
+def dag(*tasks):
+    return AgentTaskDAG("run-1", tuple(tasks))
+
+
+def success(task_id):
+    return TaskExecutionOutcome(AgentTaskStatus.SUCCEEDED, result_ref=f"result://{task_id}")
+
+
+def test_scheduler_runs_independent_tasks_concurrently_and_respects_limit():
+    active = 0
+    peak = 0
+
+    async def handler(item):
+        nonlocal active, peak
+        active += 1
+        peak = max(peak, active)
+        await asyncio.sleep(0.01)
+        active -= 1
+        return success(item.task_id)
+
+    result = asyncio.run(TaskDAGScheduler(max_concurrency=2).execute(
+        dag(task("a"), task("b"), task("c")), handler
+    ))
+
+    assert peak == 2
+    assert result.completed
+    assert all(item.status == AgentTaskStatus.SUCCEEDED for item in result.dag.tasks)
+
+
+def test_scheduler_never_runs_dependents_before_success():
+    started = []
+
+    async def handler(item):
+        started.append(item.task_id)
+        return success(item.task_id)
+
+    result = asyncio.run(TaskDAGScheduler().execute(
+        dag(task("a"), task("b", ("a",))), handler
+    ))
+
+    assert started == ["a", "b"]
+    assert result.completed
+
+
+def test_failed_dependency_skips_descendants_but_keeps_independent_work():
+    started = []
+
+    async def handler(item):
+        started.append(item.task_id)
+        if item.task_id == "a":
+            return TaskExecutionOutcome(AgentTaskStatus.FAILED, error="provider_error")
+        return success(item.task_id)
+
+    result = asyncio.run(TaskDAGScheduler().execute(
+        dag(task("a"), task("b", ("a",)), task("c")), handler
+    ))
+
+    assert set(started) == {"a", "c"}
+    assert result.dag.task_map["b"].status == AgentTaskStatus.SKIPPED
+    assert result.dag.task_map["c"].status == AgentTaskStatus.SUCCEEDED
+
+
+def test_scheduler_retries_timeouts_with_bounded_attempts():
+    calls = 0
+
+    async def handler(item):
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            await asyncio.sleep(0.03)
+        return success(item.task_id)
+
+    item = task("a", timeout_seconds=0.01, retry_policy=TaskRetryPolicy(max_attempts=2))
+    result = asyncio.run(TaskDAGScheduler().execute(dag(item), handler))
+
+    assert calls == 2
+    assert result.dag.task_map["a"].status == AgentTaskStatus.SUCCEEDED
+    assert result.dag.task_map["a"].retry_count == 1
+
+
+def test_scheduler_returns_when_task_waits_for_human_or_client():
+    started = []
+
+    async def handler(item):
+        started.append(item.task_id)
+        status = AgentTaskStatus.WAITING_HUMAN if item.task_id == "a" else AgentTaskStatus.SUCCEEDED
+        return TaskExecutionOutcome(
+            status,
+            result_ref="pending://a" if status == AgentTaskStatus.SUCCEEDED else None,
+            pending_id="pending-a" if status == AgentTaskStatus.WAITING_HUMAN else None,
+            agent_name="task_llm" if status == AgentTaskStatus.WAITING_HUMAN else None,
+            execution_subject="client-1" if status == AgentTaskStatus.WAITING_HUMAN else None,
+            pending_kind="operation_approval" if status == AgentTaskStatus.WAITING_HUMAN else None,
+            pending_payload={"tool": "write"} if status == AgentTaskStatus.WAITING_HUMAN else None,
+        )
+
+    result = asyncio.run(TaskDAGScheduler().execute(
+        dag(task("a"), task("b", ("a",))), handler
+    ))
+
+    assert started == ["a"]
+    assert result.waiting_task_ids == ("a",)
+    assert result.dag.task_map["b"].status == AgentTaskStatus.PENDING
+
+
+def test_scheduler_respects_resource_availability_and_priority():
+    started = []
+
+    async def handler(item):
+        started.append(item.task_id)
+        return success(item.task_id)
+
+    result = asyncio.run(TaskDAGScheduler(
+        max_concurrency=1,
+        resource_available=lambda item: item.task_id != "blocked",
+    ).execute(dag(task("blocked", priority=10), task("available")), handler))
+
+    assert started == ["available"]
+    assert result.dag.task_map["blocked"].status == AgentTaskStatus.PENDING
+
+
+def test_scheduler_propagates_cancellation_and_marks_active_tasks_cancelled():
+    started = asyncio.Event()
+
+    async def handler(item):
+        started.set()
+        await asyncio.Event().wait()
+
+    async def execute():
+        runner = asyncio.create_task(TaskDAGScheduler(max_concurrency=2).execute(
+            dag(task("a"), task("b")), handler
+        ))
+        await started.wait()
+        runner.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await runner
+
+    asyncio.run(execute())
+
+
+def test_scheduler_uses_shared_global_semaphore():
+    active = 0
+    peak = 0
+    global_semaphore = asyncio.Semaphore(1)
+
+    async def handler(item):
+        nonlocal active, peak
+        active += 1
+        peak = max(peak, active)
+        await asyncio.sleep(0.01)
+        active -= 1
+        return success(item.task_id)
+
+    result = asyncio.run(TaskDAGScheduler(
+        max_concurrency=4,
+        global_semaphore=global_semaphore,
+    ).execute(dag(task("a"), task("b"), task("c")), handler))
+
+    assert peak == 1
+    assert result.completed
+
+
+def test_scheduler_rejects_invalid_handler_outcomes():
+    async def handler(item):
+        return "not-an-outcome"
+
+    result = asyncio.run(TaskDAGScheduler().execute(dag(task("a")), handler))
+
+    assert result.dag.task_map["a"].status == AgentTaskStatus.FAILED
+    assert result.dag.task_map["a"].error == "task_execution_error:TypeError"
+
+
+def test_waiting_task_outcomes_require_matching_pending_kinds():
+    with pytest.raises(ValueError, match="client_execution_required"):
+        TaskExecutionOutcome(
+            AgentTaskStatus.WAITING_CLIENT,
+            pending_id="pending-a",
+            agent_name="task_mcp",
+            execution_subject="client-1",
+            pending_kind="operation_approval",
+            pending_payload={},
+        )
+    with pytest.raises(ValueError, match="human approval"):
+        TaskExecutionOutcome(
+            AgentTaskStatus.WAITING_HUMAN,
+            pending_id="pending-a",
+            agent_name="task_mcp",
+            execution_subject="client-1",
+            pending_kind="client_execution_required",
+            pending_payload={},
+        )
+
+
+def test_scheduler_rejects_excessive_concurrency():
+    with pytest.raises(ValueError, match="between 1 and 64"):
+        TaskDAGScheduler(max_concurrency=65)
+
+
+def test_scheduler_uses_bounded_environment_concurrency(monkeypatch):
+    monkeypatch.setenv("MAX_AGENT_TASK_CONCURRENCY_PER_RUN", "1000")
+
+    scheduler = TaskDAGScheduler()
+
+    assert scheduler._max_concurrency == 64
+
+
+def test_multiple_run_schedulers_share_process_wide_task_limit():
+    from application.runtime.llm_budget import AsyncGlobalLimiter
+
+    active = 0
+    peak = 0
+    limiter = AsyncGlobalLimiter(1)
+
+    async def handler(item):
+        nonlocal active, peak
+        active += 1
+        peak = max(peak, active)
+        await asyncio.sleep(0.01)
+        active -= 1
+        return success(item.task_id)
+
+    async def execute():
+        first = TaskDAGScheduler(max_concurrency=4, global_semaphore=limiter)
+        second = TaskDAGScheduler(max_concurrency=4, global_semaphore=limiter)
+        return await asyncio.gather(
+            first.execute(dag(task("a")), handler),
+            second.execute(dag(task("b")), handler),
+        )
+
+    results = asyncio.run(execute())
+
+    assert peak == 1
+    assert all(result.completed for result in results)
+
+
+def test_global_task_concurrency_configuration_is_bounded(monkeypatch):
+    from application.runtime.task_dag_scheduler import _global_task_concurrency
+
+    monkeypatch.setenv("MAX_AGENT_TASK_CONCURRENCY_GLOBAL", "0")
+    assert _global_task_concurrency() == 1
+
+    monkeypatch.setenv("MAX_AGENT_TASK_CONCURRENCY_GLOBAL", "9999")
+    assert _global_task_concurrency() == 512
+
+    monkeypatch.setenv("MAX_AGENT_TASK_CONCURRENCY_GLOBAL", "invalid")
+    assert _global_task_concurrency() == 32
+
+
+def test_scheduler_uses_process_wide_limiter_by_default():
+    from application.runtime.task_dag_scheduler import GLOBAL_TASK_LIMITER
+
+    scheduler = TaskDAGScheduler()
+
+    assert scheduler._global_semaphore is GLOBAL_TASK_LIMITER

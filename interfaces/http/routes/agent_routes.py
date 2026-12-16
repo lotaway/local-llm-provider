@@ -1,14 +1,18 @@
 import asyncio
+import json
 import logging
 import os
+import threading
+from types import SimpleNamespace
 import time
 import uuid
 from typing import Any, Dict, Literal, Optional
 
-from fastapi import APIRouter, Header, HTTPException, Request
-from pydantic import BaseModel, Field, PrivateAttr
+from fastapi import APIRouter, Header, HTTPException, Query, Request
+from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, model_validator
 
-from clients.agents.agent_runtime import AgentRuntime
+from clients.agents.agent_runtime import AgentRuntime, RUNTIME_ENVIRONMENT_CONTEXT_KEYS
+from domain.sensitive_data import redact_persisted_data, redact_persisted_text
 from clients.agents.context_storage import ContextStorage, MemoryContextStorage
 from clients.agents.runtime_factory import RuntimeFactory
 from clients.agents.runtime_state import RuntimeStatus
@@ -24,21 +28,71 @@ router = APIRouter(prefix="/v1/agents", tags=["agents"])
 router.include_router(session_router)
 
 
+class ContextPolicyRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    mode: Literal["continue", "current_only", "window"] = "continue"
+    history_limit: int = Field(default=100, ge=1, le=100, strict=True)
+
+
+def _assert_single_process_deployment() -> None:
+    for name in ("WEB_CONCURRENCY", "UVICORN_WORKERS", "GUNICORN_WORKERS"):
+        configured = os.getenv(name, "").strip()
+        if not configured:
+            continue
+        try:
+            workers = int(configured)
+        except ValueError as error:
+            raise RuntimeError(f"{name} must be a positive integer") from error
+        if workers < 1:
+            raise RuntimeError(f"{name} must be a positive integer")
+        if workers > 1:
+            raise RuntimeError(
+                "Agent Host coordination is process-local; multi-worker deployment is unsupported"
+            )
+
+
+def _quota_bytes(value: Any, name: str, default: int) -> None:
+    try:
+        maximum = int(os.getenv(name, str(default)))
+    except (TypeError, ValueError):
+        maximum = default
+    maximum = min(max(maximum, 1024), 16 * 1024 * 1024)
+    size = len(json.dumps(value, ensure_ascii=False, separators=(",", ":"), default=str).encode("utf-8"))
+    if size > maximum:
+        raise ValueError(f"{name.lower()}_exceeded")
+
+
 class RunRequest(BaseModel):
     query: Any = None
     messages: Optional[list] = None
-    session_id: Optional[str] = None
-    idempotency_key: Optional[str] = None
+    session_id: Optional[str] = Field(default=None, max_length=128)
+    idempotency_key: Optional[str] = Field(default=None, min_length=1, max_length=128)
     _idempotency_fingerprint: Optional[str] = PrivateAttr(default=None)
-    start_agent: str = "qa"
+    start_agent: str = Field(default="qa", min_length=1, max_length=128)
     context: Dict[str, Any] = Field(default_factory=dict)
-    client_capabilities: list[str] = Field(default_factory=list)
+    client_capabilities: list[str] = Field(default_factory=list, max_length=64)
+    context_policy: ContextPolicyRequest = Field(default_factory=ContextPolicyRequest)
     background: bool = True
+
+    @model_validator(mode="after")
+    def validate_request_quotas(self):
+        if self.messages is not None and len(self.messages) > 100:
+            raise ValueError("run_message_count_exceeded")
+        _quota_bytes(
+            self.query if self.query is not None else self.messages,
+            "AGENT_RUN_INPUT_MAX_BYTES",
+            131072,
+        )
+        _quota_bytes(self.context, "AGENT_RUN_CONTEXT_MAX_BYTES", 262144)
+        _quota_bytes(self.model_dump(exclude={"_idempotency_fingerprint"}), "AGENT_RUN_REQUEST_MAX_BYTES", 1048576)
+        if any(not item or len(item) > 128 for item in self.client_capabilities):
+            raise ValueError("client_capability_invalid")
+        return self
 
 
 class DecisionRequest(BaseModel):
-    session_id: str = Field(min_length=1)
-    pending_id: str = Field(min_length=1)
+    session_id: str = Field(min_length=1, max_length=128)
+    pending_id: str = Field(min_length=1, max_length=128)
     decision: Literal[
         "approve",
         "reject",
@@ -47,28 +101,48 @@ class DecisionRequest(BaseModel):
         "mark_completed",
         "confirm_retry",
     ] = Field(description="Decision allowed by the current pending kind")
-    feedback: str = ""
+    feedback: str = Field(default="", max_length=8192)
     data: Any = None
+
+    @model_validator(mode="after")
+    def validate_data_quota(self):
+        _quota_bytes(self.data, "AGENT_DECISION_DATA_MAX_BYTES", 65536)
+        return self
 
 
 class ClientExecutionResultRequest(BaseModel):
-    session_id: str = Field(min_length=1)
-    execution_id: str = Field(min_length=1)
+    session_id: str = Field(min_length=1, max_length=128)
+    execution_id: str = Field(min_length=1, max_length=128)
     success: bool = True
     data: Any = None
-    error: str = ""
+    error: str = Field(default="", max_length=8192)
+
+    @model_validator(mode="after")
+    def validate_data_quota(self):
+        _quota_bytes(self.data, "AGENT_CLIENT_RESULT_MAX_BYTES", 262144)
+        return self
 
 
 class AgentRunManager(AgentRunAcceptanceMixin, AgentRunStoreMixin, AgentRunConversationMixin, ClientRegistryMixin):
     def __init__(self) -> None:
+        _assert_single_process_deployment()
         self.runs: Dict[str, Dict[str, Any]] = {}
         self.session_latest: Dict[str, str] = {}
         self.tasks: Dict[str, asyncio.Task] = {}
         self.locks: Dict[str, asyncio.Lock] = {}
         self.session_start_locks: Dict[str, asyncio.Lock] = {}
+        self.run_admission_lock = asyncio.Lock()
+        self.run_reservations: Dict[str, int] = {}
         self.client_registry: Dict[str, Dict[str, Any]] = {}
         self._shared_context_storage = None
         self.session_context_service = None
+        self._memory_context_service = None
+        self._memory_context_service_initialized = False
+        self._memory_dependencies = None
+        self._memory_extraction_service_instance = None
+        self._session_deletion_service_instance = None
+        self._memory_worker_task = None
+        self._store_lock = threading.RLock()
         self.store_path = os.getenv("AGENT_RUN_STORE_PATH", "").strip()
         self.store_enabled = os.getenv("AGENT_RUN_STORE_ENABLED", "").lower() in {"1","true","yes"} or bool(self.store_path)
         if self.store_enabled:
@@ -80,9 +154,167 @@ class AgentRunManager(AgentRunAcceptanceMixin, AgentRunStoreMixin, AgentRunConve
         storage = self._context_storage()
         runtime = RuntimeFactory.create_with_all_agents(
             model, rag_instance=rag, session_id=session_id, context_storage=storage,
-            session_context_service=self.session_context_service,
+            max_iterations=RuntimeFactory._bounded_env_int("MAX_ITERATIONS", 100, 1000),
+            session_context_service=self._session_context_service(model, rag),
         )
         return runtime
+
+    def _session_context_service(self, model, rag=None):
+        if self.session_context_service is not None:
+            return self.session_context_service
+        from application.conversation.session_context import ConversationSessionContextService
+        from application.conversation.token_counter import ModelTokenCounter
+        from bootstrap.container import get_container
+
+        container = get_container()
+        message_service = container.conversation_message_service()
+        try:
+            summary_service = container.conversation_summary_service()
+        except Exception as error:
+            logger.warning(
+                "Session Summary service initialization failed",
+                extra={"error_type": type(error).__name__},
+            )
+            summary_service = None
+        memory_context_service = self._session_memory_context_service(rag)
+        return ConversationSessionContextService(
+            message_service, ModelTokenCounter(model), summary_service, memory_context_service
+        )
+
+    def _session_memory_context_service(self, rag=None):
+        if self._memory_context_service_initialized:
+            return self._memory_context_service
+        try:
+            from application.conversation.memory_context import ScopedMemoryContextService
+            from bootstrap.molt_dependencies import build_molt_dependencies
+            from infrastructure.rag.session_memory_retriever import LtmIndexSessionMemoryRetriever
+            from bootstrap.container import get_container
+
+            dependencies = build_molt_dependencies(rag)
+            self._memory_dependencies = dependencies
+            memory_repository = get_container().conversation_memory_repository()
+            ltm_index = dependencies.ltm_index
+            if ltm_index is None:
+                self._memory_context_service_initialized = True
+                return None
+            self._memory_context_service = ScopedMemoryContextService(
+                LtmIndexSessionMemoryRetriever(ltm_index, dependencies.neo4j_repo, memory_repository),
+                reranker=getattr(rag, "reranker", None),
+            )
+            self._memory_context_service_initialized = True
+            return self._memory_context_service
+        except Exception as error:
+            logger.warning("Session memory retriever initialization failed", extra={"error_type": type(error).__name__})
+            self._memory_dependencies = SimpleNamespace(ltm_index=None, neo4j_repo=None)
+            self._memory_context_service_initialized = True
+            return None
+
+
+    def _enqueue_memory_extraction(self, record: Dict[str, Any]) -> None:
+        final_state = self._final_state(record)
+        if not self._is_successful_final_state(final_state) or not record.get("final_message_id"):
+            return
+        try:
+            service = self._memory_extraction_service()
+            service.enqueue(
+                record["run_id"], record["session_id"], record["client_id"], final_state["status"]
+            )
+            self._ensure_memory_extraction_worker()
+        except Exception as error:
+            logger.warning("Memory extraction enqueue failed", extra={"error_type": type(error).__name__})
+
+    def _memory_extraction_service(self):
+        dependencies = self._memory_dependencies
+        if self._memory_extraction_service_instance is not None:
+            indexer = getattr(self._memory_extraction_service_instance, "_indexer", None)
+            existing_index = getattr(indexer, "_ltm_index", None)
+            existing_graph = getattr(indexer, "_neo4j", None)
+            if existing_index is not None or existing_graph is not None or dependencies is None:
+                return self._memory_extraction_service_instance
+            if getattr(dependencies, "ltm_index", None) is None and getattr(dependencies, "neo4j_repo", None) is None:
+                return self._memory_extraction_service_instance
+        from application.conversation.memory_extraction import ConversationMemoryExtractionService
+        from bootstrap.container import get_container
+        from infrastructure.conversation.ltm_memory_indexer import LtmMemoryIndexer
+
+        container = get_container()
+        indexer = LtmMemoryIndexer(
+            getattr(dependencies, "ltm_index", None),
+            getattr(dependencies, "neo4j_repo", None),
+        )
+        self._memory_extraction_service_instance = ConversationMemoryExtractionService(
+            container.conversation_message_service(),
+            container.conversation_memory_repository(),
+            container.memory_extraction_job_repository(),
+            memory_indexer=indexer,
+        )
+        return self._memory_extraction_service_instance
+
+    def _session_deletion_service(self):
+        if self._session_deletion_service_instance is not None:
+            return self._session_deletion_service_instance
+        from application.conversation.session_deletion import SessionDeletionService
+        from bootstrap.container import get_container
+        from bootstrap.molt_dependencies import build_molt_dependencies
+        from infrastructure.conversation.ltm_memory_indexer import LtmMemoryIndexer
+        import globals as backend_globals
+
+        container = get_container()
+        dependencies = self._memory_dependencies or build_molt_dependencies(
+            getattr(backend_globals, "local_rag", None)
+        )
+        indexer = LtmMemoryIndexer(
+            getattr(dependencies, "ltm_index", None),
+            getattr(dependencies, "neo4j_repo", None),
+        )
+        self._session_deletion_service_instance = SessionDeletionService(
+            container.conversation_session_service(),
+            container.session_deletion_job_repository(),
+            container.conversation_message_repository(),
+            container.conversation_summary_repository(),
+            container.conversation_memory_repository(),
+            container.memory_extraction_job_repository(),
+            self,
+            indexer,
+        )
+        return self._session_deletion_service_instance
+
+    async def delete_session(self, session_id: str, owner_id: str) -> Dict[str, Any]:
+        result = await self._session_deletion_service().delete(session_id, owner_id)
+        self._ensure_memory_extraction_worker()
+        return result
+
+    def get_session_deletion_status(self, session_id: str, owner_id: str) -> Dict[str, Any]:
+        return self._session_deletion_service().get_status(session_id, owner_id)
+
+    def _ensure_memory_extraction_worker(self) -> None:
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            return
+        if self._memory_worker_task is None or self._memory_worker_task.done():
+            self._memory_worker_task = loop.create_task(self._run_memory_extraction_worker())
+
+    async def _run_memory_extraction_worker(self) -> None:
+        while True:
+            processed = False
+            if self._memory_dependencies is not None:
+                try:
+                    processed = await asyncio.to_thread(self._memory_extraction_service().process_next)
+                except asyncio.CancelledError:
+                    raise
+                except Exception as error:
+                    logger.warning("Memory extraction worker failed", extra={"error_type": type(error).__name__})
+            if self._session_deletion_service_instance is not None:
+                try:
+                    deleted = await asyncio.to_thread(self._session_deletion_service_instance.process_next)
+                    processed = bool(deleted) or processed
+                except asyncio.CancelledError:
+                    raise
+                except Exception as error:
+                    logger.warning("Session deletion worker failed", extra={"error_type": type(error).__name__})
+            if not processed:
+                await asyncio.sleep(1)
 
     def _bind_runtime_persistence(self, runtime: AgentRuntime) -> None:
         if self.store_enabled:
@@ -154,17 +386,55 @@ class AgentRunManager(AgentRunAcceptanceMixin, AgentRunStoreMixin, AgentRunConve
 
     def _prepared_context(self, req: RunRequest, client_id: str, client_identity: Optional[Dict[str, Any]]) -> Dict[str, Any]:
         context = dict(req.context or {})
+        for key in {
+            "operation_approvals", "_active_operation_approval",
+            "_approved_tool_execution", "pending_human_tool",
+            "pending_client_execution", "permission_grants",
+            "tool_permissions", "authorization_context", "approval_token",
+            "task_id", "active_task_id", "current_task_id", "current_task",
+            "task_plan", "task_results", "pending_task_decisions",
+            "mcp_registry", "skill_registry", "available_mcp_tools",
+            "capabilities", "planning_hints", "last_client_execution",
+            "decided_client_execution_ids", "last_tool_result", "tool_results",
+            "skill_results", "owner_id", "client_id", "client_role",
+            "authorized_capabilities", "run_id", "session_id",
+            "tool_arguments", "tool_result", "request_correlation_id",
+            "operation", "tool_identity_fingerprint", "tool_schema_version",
+            "resource_lock_manager", "permission_manager", "client_identity",
+            "client_registration", "system_prompt", "developer_prompt",
+            "system_message", "messages", "history", "current_agent",
+            "agent_config", "model_config", "max_iterations", "prompt_template",
+            "available_skills", "skill_load_errors", "available_figma_tools",
+            "planning_policy", "llm_budget_policy", "default_model_id",
+            "model_router", "model_catalog", "agent_registry", "tool_registry",
+        }:
+            context.pop(key, None)
+        context["owner_id"] = client_id
+        context["client_id"] = client_id
+        context["client_role"] = str((client_identity or {}).get("role") or "client")
+        context["authorized_capabilities"] = self._authorized_client_capabilities(client_id, client_identity)
+        context["runtime_policy"] = self._resolve_context_policy(req.context_policy)
         context.pop("client_capabilities", None)
         requested_caps = [str(c) for c in (req.client_capabilities or [])]
         context["client_capabilities"] = self._effective_client_capabilities(client_id, client_identity, requested_caps)
         return context
+
+    @staticmethod
+    def _resolve_context_policy(policy: ContextPolicyRequest) -> Dict[str, Any]:
+        history_limit = 0 if policy.mode == "current_only" else 100
+        if policy.mode == "window":
+            history_limit = policy.history_limit
+        return {
+            "policy_version": "session-context-v2",
+            "mode": policy.mode,
+            "history_limit": history_limit,
+        }
 
     def _start_background(self, record: Dict[str, Any], query: Any, start_agent: str, context: Dict[str, Any]) -> Dict[str, Any]:
         run_id = record["run_id"]
         task = asyncio.create_task(self._run_background(record, query, start_agent, context))
         self.tasks[run_id] = task
         task.add_done_callback(lambda _: self.tasks.pop(run_id, None))
-        self._save_store()
         return self._response(record)
 
     async def _run_background(self, record: Dict[str, Any], query: Any, start_agent: str, context: Dict[str, Any]) -> None:
@@ -178,18 +448,39 @@ class AgentRunManager(AgentRunAcceptanceMixin, AgentRunStoreMixin, AgentRunConve
             record["state"] = state
             raise
         except Exception as exc:
-            logger.exception("Background agent run failed")
+            logger.error("Background agent run failed", extra={"error_type": type(exc).__name__})
             state = runtime.get_state()
             state.status = RuntimeStatus.FAILED
-            state.error_message = str(exc)
+            state.error_message = f"Run failed ({type(exc).__name__})"
             record["state"] = state
         finally:
-            self._cleanup_runtime_mcp_if_terminal(record)
-            self._persist_final_message(record)
-            self._save_store()
+            await self._cleanup_runtime_mcp_if_terminal(record)
+            message_saved = self._persist_final_message(record)
+            store_saved = not self.store_enabled or self._save_store()
+            if not message_saved:
+                logger.error("Completed Run is awaiting final Conversation message persistence")
+            if not store_saved:
+                logger.error("Completed Run state could not be persisted")
 
-    def _record(self, run_id: str, session_id: str, runtime: AgentRuntime, state, client_id: str = "") -> Dict[str, Any]:
-        return {"run_id": run_id, "session_id": session_id, "runtime": runtime, "state": state, "client_id": client_id, "decisions": [], "client_results": []}
+    def _record(
+        self,
+        run_id: str,
+        session_id: str,
+        runtime: AgentRuntime,
+        state,
+        client_id: str = "",
+        owner_id: str = "",
+    ) -> Dict[str, Any]:
+        return {
+            "run_id": run_id,
+            "session_id": session_id,
+            "runtime": runtime,
+            "state": state,
+            "client_id": client_id,
+            "owner_id": owner_id or client_id,
+            "decisions": [],
+            "client_results": [],
+        }
 
     def _record_status(self, record: Dict[str, Any]) -> str:
         runtime = record.get("runtime")
@@ -198,6 +489,11 @@ class AgentRunManager(AgentRunAcceptanceMixin, AgentRunStoreMixin, AgentRunConve
                 return str(runtime.get_state().status.value)
             except Exception:
                 pass
+        runtime_state = record.get("runtime_state")
+        if isinstance(runtime_state, dict):
+            status = str(runtime_state.get("status") or "")
+            if status:
+                return status
         stored = record.get("stored_response") or {}
         return str(stored.get("status") or "")
 
@@ -208,32 +504,105 @@ class AgentRunManager(AgentRunAcceptanceMixin, AgentRunStoreMixin, AgentRunConve
             self.locks[run_id] = lock
         return lock
 
-    def _assert_owner(self, record: Dict[str, Any], client_id: str) -> None:
+    def _assert_owner(
+        self,
+        record: Dict[str, Any],
+        client_id: str,
+        client_identity: Optional[Dict[str, Any]] = None,
+    ) -> None:
         owner = str(record.get("client_id") or "")
-        if not client_id or client_id == "admin":
+        is_admin = str((client_identity or {}).get("role") or "") == "admin"
+        if not client_id or is_admin:
             return
         if owner and owner != client_id:
             raise HTTPException(status_code=403, detail="Run does not belong to client")
 
-    def get_run(self, run_id: str, client_id: str = "") -> Dict[str, Any]:
+    def get_run(
+        self, run_id: str, client_id: str = "",
+        client_identity: Optional[Dict[str, Any]] = None,
+    ) -> Dict[str, Any]:
         record = self.runs.get(run_id)
         if not record:
             raise HTTPException(status_code=404, detail="Run not found")
-        self._assert_owner(record, client_id)
-        previous_message_id = record.get("final_message_id")
-        self._persist_final_message(record)
-        if record.get("final_message_id") != previous_message_id:
-            self._save_store()
+        self._assert_owner(record, client_id, client_identity)
+        message_saved = self._persist_final_message(record)
+        store_saved = not self.store_enabled or self._save_store()
+        if not message_saved:
+            raise HTTPException(status_code=503, detail="Final Conversation message persistence failed")
+        if not store_saved:
+            raise HTTPException(status_code=503, detail="Run state persistence failed")
         return self._response(record)
 
-    def get_session_status(self, session_id: str, client_id: str = "") -> Dict[str, Any]:
+    def get_context_metadata(
+        self, run_id: str, client_id: str = "",
+        client_identity: Optional[Dict[str, Any]] = None,
+    ) -> Dict[str, Any]:
+        record = self.runs.get(run_id)
+        if not record:
+            raise HTTPException(status_code=404, detail="Run not found")
+        self._assert_owner(record, client_id, client_identity)
+        context = self._run_context(record)
+        metadata = context.get("context_snapshot")
+        return redact_persisted_data({
+            "run_id": run_id,
+            "context_snapshot": dict(metadata) if isinstance(metadata, dict) else {},
+        })
+
+    @staticmethod
+    def _run_context(record: Dict[str, Any]) -> Dict[str, Any]:
+        runtime = record.get("runtime")
+        if runtime is not None:
+            return runtime.get_state().context
+        state = record.get("runtime_state") or {}
+        context = state.get("context") or {}
+        return context if isinstance(context, dict) else {}
+
+    def get_session_status(
+        self, session_id: str, client_id: str = "",
+        client_identity: Optional[Dict[str, Any]] = None,
+    ) -> Dict[str, Any]:
         run_id = self.session_latest.get(session_id)
         if not run_id:
             raise HTTPException(status_code=404, detail="Session not found")
         record = self.runs.get(run_id)
         if record:
-            self._assert_owner(record, client_id)
-        return self.get_run(run_id, client_id=client_id)
+            self._assert_owner(record, client_id, client_identity)
+        return self.get_run(run_id, client_id=client_id, client_identity=client_identity)
+
+    async def delete_session_runs(self, session_id: str, owner_id: str) -> list[str]:
+        if not session_id or not owner_id:
+            raise ValueError("session_id and owner_id are required")
+        run_ids = [
+            run_id
+            for run_id, record in self.runs.items()
+            if record.get("session_id") == session_id and record.get("client_id") == owner_id
+        ]
+        storage = getattr(self, "_shared_context_storage", None)
+        for run_id in run_ids:
+            task = self.tasks.get(run_id)
+            if task is not None and not task.done():
+                task.cancel()
+                try:
+                    await asyncio.wait_for(task, timeout=5)
+                except asyncio.CancelledError:
+                    pass
+                except asyncio.TimeoutError as error:
+                    raise RuntimeError("Run task did not stop before Session deletion") from error
+            record = self.runs.get(run_id)
+            if record is not None:
+                await self._acleanup_runtime_mcp(record)
+            if storage is not None:
+                deleted = await asyncio.to_thread(storage.delete, run_id)
+                if deleted is False:
+                    raise RuntimeError("Run ContextStorage deletion failed")
+            self.tasks.pop(run_id, None)
+            self.runs.pop(run_id, None)
+            self.locks.pop(run_id, None)
+        if self.session_latest.get(session_id) in run_ids or session_id in self.session_latest:
+            self.session_latest.pop(session_id, None)
+        if self.store_enabled and not self._save_store():
+            raise RuntimeError("Run Store deletion failed")
+        return run_ids
 
     def _rehydrate_runtime(self, record: Dict[str, Any]) -> Optional[AgentRuntime]:
         runtime = record.get("runtime")
@@ -242,11 +611,54 @@ class AgentRunManager(AgentRunAcceptanceMixin, AgentRunStoreMixin, AgentRunConve
         state_dict = record.get("runtime_state")
         if not self._is_resumable_state(record, state_dict):
             return None
-        runtime = self.create_runtime(str(record.get("session_id") or ""))
+        try:
+            runtime = self.create_runtime(str(record.get("session_id") or ""))
+        except Exception as error:
+            logger.error(
+                "Failed to reconstruct Run Runtime",
+                extra={"run_id": record.get("run_id"), "error_type": type(error).__name__},
+            )
+            self._mark_recovery_failed(record, f"Runtime reconstruction failed ({type(error).__name__})")
+            return None
         restored = self._restore_runtime_state(runtime, state_dict)
         if restored is None:
+            runtime.close()
+            self._mark_recovery_failed(record, "Run recovery state could not be restored")
             return None
         runtime.state = restored
+        runtime.state.context.update({
+            "run_id": str(record.get("run_id") or ""),
+            "session_id": str(record.get("session_id") or runtime.session_id or ""),
+            "owner_id": str(record.get("owner_id") or record.get("client_id") or ""),
+            "client_id": str(record.get("client_id") or ""),
+        })
+        client_entry = self.client_registry.get(str(record.get("client_id") or ""))
+        if isinstance(client_entry, dict):
+            runtime.state.context["client_capabilities"] = list(client_entry.get("capabilities") or [])
+        snapshot_ref = runtime.state.context.get("context_snapshot")
+        if isinstance(snapshot_ref, dict):
+            if runtime.session_context_service is None:
+                runtime.close()
+                self._mark_recovery_failed(record, "Run Conversation context cannot be restored")
+                raise HTTPException(
+                    status_code=409,
+                    detail="Run Conversation context cannot be restored",
+                )
+            try:
+                current_input = (
+                    runtime.state.context.get("initial_input")
+                    or runtime.state.context.get("original_query")
+                )
+                assembled = runtime._assemble_session_context(current_input, runtime.state.context)
+                runtime.state.context.update(runtime._validated_session_context(assembled))
+            except Exception as error:
+                runtime.close()
+                logger.error("Failed to restore Run Conversation context", extra={"error_type": type(error).__name__})
+                self._mark_recovery_failed(record, "Run Conversation context snapshot is unavailable")
+                raise HTTPException(
+                    status_code=409,
+                    detail="Run Conversation context snapshot is unavailable",
+                ) from error
         record["runtime"] = runtime
         self._bind_runtime_persistence(runtime)
         return runtime
@@ -258,10 +670,20 @@ class AgentRunManager(AgentRunAcceptanceMixin, AgentRunStoreMixin, AgentRunConve
         status = str(state_dict.get("status") or (record.get("stored_response") or {}).get("status") or "")
         return status in {"waiting_human", "waiting_client"}
 
+    def _mark_recovery_failed(self, record: Dict[str, Any], message: str) -> None:
+        record["runtime_state"] = None
+        record["stored_response"] = self._recovery_failure_response(
+            str(record.get("run_id") or ""),
+            str(record.get("session_id") or ""),
+            message,
+        )
+        if self.store_enabled:
+            self._save_store()
+
     def _restore_runtime_state(self, runtime: AgentRuntime, state_dict: Dict[str, Any]):
         try:
             restored = runtime.state.__class__.from_dict(state_dict)
-        except (TypeError, ValueError, KeyError):
+        except (TypeError, ValueError, KeyError, AttributeError):
             return None
         self._restore_preserved_context(runtime, restored)
         return restored
@@ -272,23 +694,105 @@ class AgentRunManager(AgentRunAcceptanceMixin, AgentRunStoreMixin, AgentRunConve
             preserved = runtime._preserved_context()
         except (AttributeError, RuntimeError, TypeError, ValueError):
             return
-        for key, value in preserved.items():
-            if key not in restored.context or restored.context.get(key) is None:
-                restored.context[key] = value
+        for key in RUNTIME_ENVIRONMENT_CONTEXT_KEYS:
+            restored.context.pop(key, None)
+        restored.context.update(preserved)
 
-    async def decide(self, run_id: str, req: DecisionRequest, client_id: str = "") -> Dict[str, Any]:
-        record = self._get_owned_record(run_id, client_id)
+    async def decide(
+        self,
+        run_id: str,
+        req: DecisionRequest,
+        client_id: str = "",
+        client_identity: Optional[Dict[str, Any]] = None,
+    ) -> Dict[str, Any]:
+        record = self._get_owned_record(run_id, client_id, client_identity)
         self._assert_session(record, req.session_id)
         async with self._lock_for(run_id):
             runtime = self._require_resumable_runtime(record)
+            if req.decision not in {"reject", "cancel", "mark_completed"}:
+                self._refresh_runtime_client_context(runtime, client_id, client_identity)
             await self._apply_decision(runtime, req)
-            return self._save_updated_record(record)
+            return await self._save_updated_record(record)
 
-    def _get_owned_record(self, run_id: str, client_id: str) -> Dict[str, Any]:
+    def _refresh_runtime_client_context(
+        self,
+        runtime: AgentRuntime,
+        client_id: str,
+        client_identity: Optional[Dict[str, Any]],
+    ) -> list[str]:
+        if not client_id:
+            current = list(runtime.state.context.get("client_capabilities") or [])
+            self._rebuild_runtime_authorization_context(runtime)
+            return current
+        identity = client_identity or {}
+        if str(identity.get("role") or "") == "admin":
+            authorized = self._authorized_client_capabilities(client_id, identity)
+            runtime.state.context.update({
+                "client_id": client_id,
+                "owner_id": client_id,
+                "client_role": "admin",
+                "authorized_capabilities": authorized,
+            })
+            self._rebuild_runtime_authorization_context(runtime)
+            return list(runtime.state.context.get("client_capabilities") or [])
+        requested = list(runtime.state.context.get("client_capabilities") or [])
+        current = self._effective_client_capabilities(client_id, identity, requested)
+        runtime.state.context.update({
+            "client_id": client_id,
+            "owner_id": client_id,
+            "client_role": str(identity.get("role") or "client"),
+            "authorized_capabilities": self._authorized_client_capabilities(client_id, identity),
+            "client_capabilities": current,
+        })
+        self._rebuild_runtime_authorization_context(runtime)
+        return current
+
+    def _rebuild_runtime_authorization_context(self, runtime: AgentRuntime) -> None:
+        if getattr(runtime, "model_router", None) is None:
+            return
+        from clients.agents.runtime_factory import RuntimeFactory
+
+        old_registry = runtime.skill_registry
+        task_agent = runtime.agents.get("task_mcp") or runtime.agents.get("task_figma")
+        permission_manager = getattr(task_agent, "permission_manager", None)
+        try:
+            RuntimeFactory._setup_context(runtime, permission_manager)
+        except Exception as error:
+            new_registry = runtime.skill_registry
+            if new_registry is not None and new_registry is not old_registry:
+                try:
+                    new_registry.close()
+                except Exception as error:
+                    logger.error("Failed to close incomplete Skill Run scope", extra={"error_type": type(error).__name__})
+            runtime.skill_registry = old_registry
+            skill_agent = runtime.agents.get("task_skill")
+            if skill_agent is not None and old_registry is not None:
+                try:
+                    from application.runtime.resource_lock import get_global_resource_lock_manager
+                    skill_agent.configure_registry(
+                        old_registry, permission_manager, get_global_resource_lock_manager()
+                    )
+                except Exception as error:
+                    logger.error("Failed to restore previous Skill Run scope", extra={"error_type": type(error).__name__})
+            logger.error("Failed to rebuild Run authorization context", extra={"error_type": type(error).__name__})
+            raise HTTPException(
+                status_code=503,
+                detail="Run authorization context could not be refreshed",
+            ) from error
+        if old_registry is not None and old_registry is not runtime.skill_registry:
+            try:
+                old_registry.close()
+            except Exception as error:
+                logger.error("Failed to close previous Skill Run scope", extra={"error_type": type(error).__name__})
+
+    def _get_owned_record(
+        self, run_id: str, client_id: str,
+        client_identity: Optional[Dict[str, Any]] = None,
+    ) -> Dict[str, Any]:
         record = self.runs.get(run_id)
         if record is None:
             raise HTTPException(status_code=404, detail="Run not found")
-        self._assert_owner(record, client_id)
+        self._assert_owner(record, client_id, client_identity)
         return record
 
     def _require_resumable_runtime(self, record: Dict[str, Any]) -> AgentRuntime:
@@ -305,23 +809,46 @@ class AgentRunManager(AgentRunAcceptanceMixin, AgentRunStoreMixin, AgentRunConve
                 decision=req.decision, pending_id=req.pending_id,
             )
         except ValueError as error:
-            raise HTTPException(status_code=409, detail=str(error)) from error
+            raise HTTPException(status_code=409, detail=redact_persisted_text(str(error))) from error
         except Exception as error:
-            raise HTTPException(status_code=400, detail=str(error)) from error
+            raise HTTPException(status_code=400, detail=redact_persisted_text(str(error))) from error
 
-    def _save_updated_record(self, record: Dict[str, Any]) -> Dict[str, Any]:
-        self._cleanup_runtime_mcp_if_terminal(record)
-        self._persist_final_message(record)
-        self._save_store()
+    async def _save_updated_record(self, record: Dict[str, Any]) -> Dict[str, Any]:
+        await self._cleanup_runtime_mcp_if_terminal(record)
+        message_saved = self._persist_final_message(record)
+        store_saved = not self.store_enabled or self._save_store()
+        if not message_saved:
+            raise HTTPException(status_code=503, detail="Final Conversation message persistence failed")
+        if not store_saved:
+            raise HTTPException(status_code=503, detail="Run state persistence failed")
         return self._response(record)
 
-    async def submit_client_result(self, run_id: str, req: ClientExecutionResultRequest, client_id: str = "") -> Dict[str, Any]:
-        record = self._get_owned_record(run_id, client_id)
+    async def submit_client_result(
+        self,
+        run_id: str,
+        req: ClientExecutionResultRequest,
+        client_id: str = "",
+        client_identity: Optional[Dict[str, Any]] = None,
+    ) -> Dict[str, Any]:
+        record = self._get_owned_record(run_id, client_id, client_identity)
         self._assert_session(record, req.session_id)
         async with self._lock_for(run_id):
             runtime = self._require_resumable_runtime(record)
+            pending = runtime.state.context.get("pending_client_execution") or {}
+            if pending:
+                pending_client_id = str(pending.get("client_id") or "")
+                if pending_client_id and pending_client_id != client_id:
+                    raise HTTPException(status_code=403, detail="Pending execution belongs to another client")
+                if client_id and str((client_identity or {}).get("role") or "") != "admin":
+                    current_capabilities = self._refresh_runtime_client_context(
+                        runtime, client_id, client_identity
+                    )
+                    required = str(pending.get("required_capability") or "")
+                    if required and required not in current_capabilities:
+                        raise HTTPException(status_code=403, detail="Client capability was revoked")
+                    pending["client_capabilities"] = current_capabilities
             await self._apply_client_result(runtime, req)
-            return self._save_updated_record(record)
+            return await self._save_updated_record(record)
 
     async def _apply_client_result(
         self, runtime: AgentRuntime, req: ClientExecutionResultRequest
@@ -347,9 +874,25 @@ class AgentRunManager(AgentRunAcceptanceMixin, AgentRunStoreMixin, AgentRunConve
         runtime = record.get("runtime")
         close = getattr(runtime, "close", None)
         if callable(close):
-            close()
+            try:
+                close()
+                return
+            except Exception as error:
+                logger.error("Failed to synchronously close Agent Runtime", extra={"error_type": type(error).__name__})
+        aclose = getattr(runtime, "aclose", None)
+        if callable(aclose):
+            try:
+                asyncio.get_running_loop().create_task(aclose())
+            except RuntimeError:
+                try:
+                    asyncio.run(aclose())
+                except Exception as error:
+                    logger.error("Failed to asynchronously close Agent Runtime", extra={"error_type": type(error).__name__})
             return
-        self._cleanup_legacy_runtime_mcp(runtime)
+        try:
+            self._cleanup_legacy_runtime_mcp(runtime)
+        except Exception as error:
+            logger.error("Failed to close legacy MCP runtime resources", extra={"error_type": type(error).__name__})
 
     def _cleanup_legacy_runtime_mcp(self, runtime: Any) -> None:
         context = getattr(getattr(runtime, "state", None), "context", {})
@@ -359,16 +902,42 @@ class AgentRunManager(AgentRunAcceptanceMixin, AgentRunStoreMixin, AgentRunConve
         from utils.mcp_loader import stop_all
         stop_all(registry)
 
-    def _cleanup_runtime_mcp_if_terminal(self, record: Dict[str, Any]) -> None:
-        status = self._record_status(record)
-        if status in {"completed", "failed", "max_iterations"}:
-            self._cleanup_runtime_mcp(record)
+    async def _acleanup_runtime_mcp(self, record: Dict[str, Any]) -> None:
+        runtime = record.get("runtime")
+        if runtime is None:
+            return
+        aclose = getattr(runtime, "aclose", None)
+        if callable(aclose):
+            try:
+                await aclose()
+                return
+            except Exception as error:
+                logger.error("Failed to asynchronously close Agent Runtime", extra={"error_type": type(error).__name__})
+        close = getattr(runtime, "close", None)
+        if callable(close):
+            try:
+                await asyncio.to_thread(close)
+                return
+            except Exception as error:
+                logger.error("Failed to close Agent Runtime", extra={"error_type": type(error).__name__})
+        try:
+            await asyncio.to_thread(self._cleanup_legacy_runtime_mcp, runtime)
+        except Exception as error:
+            logger.error("Failed to close legacy MCP runtime resources", extra={"error_type": type(error).__name__})
 
-    async def cancel_run(self, run_id: str, client_id: str = "") -> Dict[str, Any]:
-        record = self._get_owned_record(run_id, client_id)
+    async def _cleanup_runtime_mcp_if_terminal(self, record: Dict[str, Any]) -> None:
+        status = self._record_status(record)
+        if status in {"completed", "failed", "max_iterations", "cancelled"}:
+            await self._acleanup_runtime_mcp(record)
+
+    async def cancel_run(
+        self, run_id: str, client_id: str = "",
+        client_identity: Optional[Dict[str, Any]] = None,
+    ) -> Dict[str, Any]:
+        record = self._get_owned_record(run_id, client_id, client_identity)
         async with self._lock_for(run_id):
             await self._cancel_background_task(run_id)
-            self._mark_cancelled(record)
+            await self._mark_cancelled(record)
             self._save_store()
             return self._response(record)
 
@@ -382,13 +951,13 @@ class AgentRunManager(AgentRunAcceptanceMixin, AgentRunStoreMixin, AgentRunConve
         except (asyncio.CancelledError, Exception):
             return
 
-    def _mark_cancelled(self, record: Dict[str, Any]) -> None:
+    async def _mark_cancelled(self, record: Dict[str, Any]) -> None:
         runtime = record.get("runtime")
         if runtime is None:
             self._mark_stored_cancelled(record)
             return
         self._mark_runtime_cancelled(runtime)
-        self._cleanup_runtime_mcp(record)
+        await self._acleanup_runtime_mcp(record)
 
     @staticmethod
     def _mark_runtime_cancelled(runtime: AgentRuntime) -> None:
@@ -407,6 +976,33 @@ class AgentRunManager(AgentRunAcceptanceMixin, AgentRunStoreMixin, AgentRunConve
             state["error_message"] = "Run cancelled"
         record["stored_response"] = stored
 
+    def metrics_snapshot(self) -> Dict[str, Any]:
+        statuses: Dict[str, int] = {}
+        task_metrics = {
+            key: 0 for key in (
+                "queued", "started", "completed", "failed", "cancelled",
+                "retries", "pending", "tool_calls", "llm_requests", "llm_tokens",
+            )
+        }
+        for record in self.runs.values():
+            status = self._record_status(record)
+            statuses[status] = statuses.get(status, 0) + 1
+            runtime = record.get("runtime")
+            observability = getattr(runtime, "task_observability", None)
+            if observability is None:
+                continue
+            metrics = observability.metrics(str(record.get("run_id") or ""))
+            for key in task_metrics:
+                task_metrics[key] += int(metrics.get(key, 0) or 0)
+        active = sum(statuses.get(status, 0) for status in ("running", "waiting_human", "waiting_client"))
+        return {
+            "runs_total": len(self.runs),
+            "runs_by_status": statuses,
+            "active_runs": active,
+            "online_clients": sum(item.get("status") == "online" for item in self.client_registry.values()),
+            "task_metrics": task_metrics,
+        }
+
     async def shutdown(self) -> None:
         for task in list(self.tasks.values()):
             if not task.done():
@@ -417,9 +1013,24 @@ class AgentRunManager(AgentRunAcceptanceMixin, AgentRunStoreMixin, AgentRunConve
             except (asyncio.CancelledError, Exception):
                 pass
         for record in list(self.runs.values()):
-            self._cleanup_runtime_mcp(record)
+            await self._acleanup_runtime_mcp(record)
         self.tasks.clear()
+        if self._memory_worker_task is not None and not self._memory_worker_task.done():
+            self._memory_worker_task.cancel()
+            try:
+                await self._memory_worker_task
+            except asyncio.CancelledError:
+                pass
+        self._memory_worker_task = None
         self._save_store()
+        storage = getattr(self, "_shared_context_storage", None)
+        close = getattr(storage, "close", None)
+        if callable(close):
+            try:
+                await asyncio.to_thread(close)
+            except Exception as error:
+                logger.error("Failed to close shared Run ContextStorage", extra={"error_type": type(error).__name__})
+        self._shared_context_storage = None
 
 
 manager = AgentRunManager()
@@ -438,6 +1049,14 @@ def _client_id(request: Request) -> str:
     return str(_client_identity(request).get("client_id") or "")
 
 
+@router.get("/metrics")
+async def get_agent_metrics(request: Request):
+    identity = getattr(getattr(request, "state", None), "client_identity", None)
+    if not isinstance(identity, dict) or identity.get("role") != "admin":
+        raise HTTPException(status_code=403, detail="Agent metrics require admin role")
+    return manager.metrics_snapshot()
+
+
 @router.post("/runs")
 async def create_run(
     req: RunRequest,
@@ -451,29 +1070,52 @@ async def create_run(
     return await manager.start_run(req, client_identity=identity)
 
 
+@router.get("/runs/{run_id}/context")
+async def get_run_context(run_id: str, request: Request):
+    identity = _client_identity(request)
+    return get_manager().get_context_metadata(
+        run_id, client_id=_client_id(request), client_identity=identity
+    )
+
+
 @router.get("/runs/{run_id}")
 async def get_run(run_id: str, request: Request):
-    return get_manager().get_run(run_id, client_id=_client_id(request))
+    identity = _client_identity(request)
+    return get_manager().get_run(
+        run_id, client_id=_client_id(request), client_identity=identity
+    )
 
 
 @router.post("/runs/{run_id}/decisions")
 async def decide_run(run_id: str, req: DecisionRequest, request: Request):
-    return await get_manager().decide(run_id, req, client_id=_client_id(request))
+    identity = _client_identity(request)
+    return await get_manager().decide(
+        run_id, req, client_id=_client_id(request), client_identity=identity
+    )
 
 
 @router.post("/runs/{run_id}/client-results")
 async def submit_client_result(run_id: str, req: ClientExecutionResultRequest, request: Request):
-    return await get_manager().submit_client_result(run_id, req, client_id=_client_id(request))
+    identity = _client_identity(request)
+    return await get_manager().submit_client_result(
+        run_id, req, client_id=_client_id(request), client_identity=identity
+    )
 
 
 @router.get("/sessions/{session_id}/status")
 async def session_status(session_id: str, request: Request):
-    return get_manager().get_session_status(session_id, client_id=_client_id(request))
+    identity = _client_identity(request)
+    return get_manager().get_session_status(
+        session_id, client_id=_client_id(request), client_identity=identity
+    )
 
 
 @router.post("/runs/{run_id}/cancel")
 async def cancel_run(run_id: str, request: Request):
-    return await get_manager().cancel_run(run_id, client_id=_client_id(request))
+    identity = _client_identity(request)
+    return await get_manager().cancel_run(
+        run_id, client_id=_client_id(request), client_identity=identity
+    )
 
 
 @router.post("/clients/register")
@@ -496,3 +1138,47 @@ async def disconnect_client(request: Request):
 async def get_client_me(request: Request):
     identity = _client_identity(request)
     return get_manager().get_client_registration(_client_id(request), identity)
+
+
+class MemoryCorrectionRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    content: str = Field(min_length=1, max_length=1000)
+    source_message_id: str = Field(min_length=1, max_length=128)
+    run_id: str = Field(min_length=1, max_length=128)
+
+
+@router.delete("/memories/{memory_id}")
+async def forget_memory(memory_id: str, request: Request):
+    owner_id = _client_id(request)
+    if not owner_id:
+        raise HTTPException(status_code=401, detail="Authenticated owner is required")
+    service = get_manager()._memory_extraction_service()
+    invalidated = service.forget(memory_id, owner_id)
+    return {"invalidated": invalidated}
+
+
+@router.put("/memories/{memory_id}")
+async def correct_memory(memory_id: str, payload: MemoryCorrectionRequest, request: Request):
+    owner_id = _client_id(request)
+    if not owner_id:
+        raise HTTPException(status_code=401, detail="Authenticated owner is required")
+    corrected = get_manager()._memory_extraction_service().correct(
+        memory_id, owner_id, payload.content, payload.source_message_id, payload.run_id
+    )
+    if corrected is None:
+        raise HTTPException(status_code=404, detail="Memory not found")
+    return {
+        "memory_id": corrected["memory_id"],
+        "topic_version": corrected["topic_version"],
+        "status": corrected["status"],
+        "supersedes_id": corrected.get("supersedes_id"),
+    }
+
+
+@router.get("/memories")
+async def list_memories(request: Request, limit: int = Query(default=50, ge=1, le=100)):
+    owner_id = _client_id(request)
+    if not owner_id:
+        raise HTTPException(status_code=401, detail="Authenticated owner is required")
+    memories = get_manager()._memory_extraction_service().list_active(owner_id, limit)
+    return {"items": memories}

@@ -1,3 +1,4 @@
+import asyncio
 import os
 import sys
 import tempfile
@@ -38,3 +39,34 @@ def test_mcp_dead_process_not_registered():
     assert "dead_tool" not in tools
     os.remove(path)
     return True
+
+
+def test_mcp_connection_failure_does_not_block_unrelated_agent_tasks(monkeypatch):
+    from clients.agents.agent_base import AgentResult, AgentStatus
+    from clients.agents.agent_runtime import AgentRuntime
+    from clients.agents.runtime_factory import RuntimeFactory
+
+    class AvailableTools:
+        def get_available_tools(self):
+            return []
+
+    class CompleteAgent:
+        name = "qa"
+
+        async def execute(self, *args, **kwargs):
+            return AgentResult(AgentStatus.COMPLETE, "unrelated task completed")
+
+    monkeypatch.setattr(
+        "utils.mcp_loader.load_from_env",
+        lambda agent, registry: (_ for _ in ()).throw(OSError("MCP transport unavailable")),
+    )
+    runtime = AgentRuntime(None, max_iterations=3)
+    runtime.register_agent("qa", CompleteAgent())
+
+    RuntimeFactory._load_mcp(AvailableTools(), runtime)
+    state = asyncio.run(runtime.execute("continue without MCP", start_agent="qa"))
+
+    assert runtime.state.context["available_mcp_tools"] == []
+    assert "mcp_registry" not in runtime.state.context
+    assert state.status.value == "completed"
+    assert state.final_result == "unrelated task completed"

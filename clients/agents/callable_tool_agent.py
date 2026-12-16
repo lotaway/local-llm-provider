@@ -1,13 +1,18 @@
 import asyncio
+import logging
 import os
 import time
 from typing import Any, Dict, Optional
 
 from clients.agents.agent_base import AgentResult, AgentStatus, BaseAgent
+from domain.sensitive_data import redact_persisted_text
 from clients.agents.operation_fingerprint import arguments_fingerprint
 from clients.agents.tool_registry import CallableToolRegistry
 from schemas.evolution_trace import ToolCallTrace
 from schemas.permission import PermissionNames
+
+
+logger = logging.getLogger(__name__)
 
 
 class CallableToolAgent(BaseAgent):
@@ -15,6 +20,8 @@ class CallableToolAgent(BaseAgent):
         super().__init__(llm_model, name)
         self.tools = CallableToolRegistry()
         self.permission_manager = None
+        self.require_run_identity = False
+        self.resource_lock_manager = None
 
     def register_tool(
         self,
@@ -28,6 +35,8 @@ class CallableToolAgent(BaseAgent):
         operation_builder=None,
         schema_version: str = "1",
         approval_kind: str = "tool_approval",
+        skill_version: str = "",
+        skill_source: str = "",
     ):
         self.tools.register(
             tool_name,
@@ -41,11 +50,31 @@ class CallableToolAgent(BaseAgent):
                 "operation_builder": operation_builder,
                 "schema_version": schema_version,
                 "approval_kind": approval_kind,
+                "skill_version": skill_version,
+                "skill_source": skill_source,
             },
         )
 
     def get_available_tools(self) -> list:
         return list(self.tools.keys())
+
+    @staticmethod
+    def _tool_identity_fingerprint(tool_info: Dict[str, Any]) -> str:
+        identity = {
+            "permission": tool_info.get("permission", ""),
+            "capability_aliases": sorted(tool_info.get("capability_aliases") or []),
+            "safety_level": tool_info.get("safety_level"),
+            "effect": tool_info.get("effect", "unknown"),
+            "transport": tool_info.get("transport", "callable"),
+            "provider": tool_info.get("provider", ""),
+            "auth_provider": tool_info.get("auth_provider"),
+            "schema_version": tool_info.get("schema_version", "1"),
+            "skill_version": tool_info.get("skill_version", ""),
+            "skill_source": tool_info.get("skill_source", ""),
+            "approval_kind": tool_info.get("approval_kind", "tool_approval"),
+            "input_schema": tool_info.get("input_schema"),
+        }
+        return arguments_fingerprint(identity)
 
     async def execute_approved(self, tool_name: str, task: str, context: Dict[str, Any]) -> AgentResult:
         return await self.execute(
@@ -70,11 +99,35 @@ class CallableToolAgent(BaseAgent):
         try:
             self._apply_tool_arguments(task, context, desc)
         except (TypeError, ValueError) as error:
-            return AgentResult(AgentStatus.FAILURE, None, f"Invalid tool arguments: {error}")
+            return AgentResult(AgentStatus.FAILURE, None, redact_persisted_text(f"Invalid tool arguments: {error}"))
+        input_schema = self.tools[name].get("input_schema")
+        if input_schema:
+            try:
+                from application.runtime.skill_execution import SkillExecutionService
+                SkillExecutionService._validate_schema(context.get("tool_arguments") or {}, input_schema)
+            except Exception as error:
+                return AgentResult(AgentStatus.FAILURE, None, f"Invalid tool arguments: {error}")
         permission_error = self._check_permissions(name, desc, context)
         if permission_error:
             return permission_error
+        if not self._reserve_tool_call(context):
+            return AgentResult(AgentStatus.FAILURE, None, "tool_call_budget_exhausted")
         return await self._invoke_tool(name, desc, context)
+
+    @staticmethod
+    def _reserve_tool_call(context):
+        try:
+            limit = int(os.getenv("MAX_TOOL_CALLS_PER_RUN", "100"))
+        except (TypeError, ValueError):
+            limit = 100
+        limit = min(max(limit, 1), 10000)
+        used = context.get("tool_call_count", 0)
+        if isinstance(used, bool) or not isinstance(used, int) or used < 0:
+            raise ValueError("tool call counter is invalid")
+        if used >= limit:
+            return False
+        context["tool_call_count"] = used + 1
+        return True
 
     def _handle_missing_tool(self, name, desc, context, task=None) -> AgentResult:
         return AgentResult(AgentStatus.FAILURE, None, f"Unknown callable tool: {name}")
@@ -92,6 +145,12 @@ class CallableToolAgent(BaseAgent):
         effect = str(tool.get("effect") or "unknown")
         if effect not in {"read", "idempotent_write", "non_idempotent_write"}:
             return AgentResult(AgentStatus.FAILURE, None, "Tool effect is missing or unknown")
+        identity_error = self._validate_run_identity(context)
+        if identity_error:
+            return identity_error
+        capability_error = self._validate_authorized_capability(name, tool, context)
+        if capability_error:
+            return capability_error
         is_write = effect in {"idempotent_write", "non_idempotent_write"}
         approval_id = str(context.get("_active_operation_approval") or "")
         if not self.permission_manager:
@@ -109,6 +168,27 @@ class CallableToolAgent(BaseAgent):
             return self._human_required(name, desc, context, result)
         return None
 
+    def _validate_run_identity(self, context):
+        if not self.require_run_identity:
+            return None
+        required = ("run_id", "session_id", "owner_id", "client_id")
+        if any(not isinstance(context.get(key), str) or not context[key].strip() for key in required):
+            return AgentResult(AgentStatus.FAILURE, None, "Authenticated Run identity is incomplete")
+        if context["owner_id"] != context["client_id"] and context.get("client_role") != "admin":
+            return AgentResult(AgentStatus.FAILURE, None, "Run owner does not match client identity")
+        return None
+
+    def _validate_authorized_capability(self, name, tool, context):
+        if not self.require_run_identity:
+            return None
+        authorized = context.get("authorized_capabilities")
+        transport = str(tool.get("transport") or "callable")
+        candidates = {name, tool.get("permission"), f"{transport}.{name}"}
+        candidates.update(tool.get("capability_aliases") or [])
+        if isinstance(authorized, list) and ("*" in authorized or candidates.intersection(authorized)):
+            return None
+        return AgentResult(AgentStatus.FAILURE, None, "Tool capability is not authorized for this client")
+
     def _consume_approval(self, name, context, approval_id) -> Optional[AgentResult]:
         approvals = context.get("operation_approvals") or {}
         approval = approvals.get(approval_id)
@@ -117,8 +197,12 @@ class CallableToolAgent(BaseAgent):
             approval
             and approval.get("run_id") == context.get("run_id", "")
             and approval.get("session_id") == context.get("session_id", "")
+            and approval.get("owner_id") == context.get("owner_id", "")
+            and approval.get("client_id") == context.get("client_id", "")
+            and approval.get("agent") == self.name
             and approval.get("pending_id") == approval_id
             and approval.get("tool") == name
+            and approval.get("tool_identity_fingerprint") == self._tool_identity_fingerprint(self.tools[name])
             and approval.get("arguments_fingerprint") == arguments_fingerprint(arguments)
             and approval.get("consumed_at") is not None
             and approval.get("consumed_for_execution") is True
@@ -173,6 +257,7 @@ class CallableToolAgent(BaseAgent):
             "effect": tool.get("effect", "unknown"),
             "arguments_fingerprint": arguments_fingerprint(arguments),
             "tool_schema_version": tool.get("schema_version", "1"),
+            "tool_identity_fingerprint": self._tool_identity_fingerprint(tool),
             "expires_at": time.time() + 600,
         }
         if operation:
@@ -188,16 +273,48 @@ class CallableToolAgent(BaseAgent):
         tool = self.tools[name]
         started = time.time()
         try:
-            observation = await self._call_tool_callable(tool["callable"], name, desc, context)
+            observation = await self._call_tool_with_lock(tool, name, desc, context)
             latency = (time.time() - started) * 1000
             arguments = context.get("tool_arguments") or {}
             trace = ToolCallTrace(tool_name=name, arguments=arguments, raw_observation=observation, latency_ms=latency)
             transport = str(tool.get("transport") or "callable")
+            logger.info(
+                "agent_tool_call_completed",
+                extra={
+                    "run_id": str(context.get("run_id") or ""),
+                    "tool_name": name,
+                    "transport": transport,
+                    "effect": tool.get("effect"),
+                    "latency_ms": latency,
+                },
+            )
             context["last_agent_type"] = transport
             context.setdefault("skills_used", []).append(f"{transport}:{name}")
             return AgentResult(AgentStatus.SUCCESS, observation, f"Tool {name} executed", next_agent="verification", tool_calls=[trace])
         except Exception as error:
-            return AgentResult(AgentStatus.FAILURE, None, f"Execution error: {error}")
+            logger.warning(
+                "agent_tool_call_failed",
+                extra={
+                    "run_id": str(context.get("run_id") or ""),
+                    "tool_name": name,
+                    "transport": str(tool.get("transport") or "callable"),
+                    "error_type": type(error).__name__,
+                    "latency_ms": (time.time() - started) * 1000,
+                },
+            )
+            return AgentResult(AgentStatus.FAILURE, None, redact_persisted_text(f"Execution error: {error}"))
+
+    async def _call_tool_with_lock(self, tool, name, desc, context):
+        if not self.resource_lock_manager or tool.get("effect") == "read":
+            return await self._call_tool_callable(tool["callable"], name, desc, context)
+        key = self._resource_lock_key(name, tool, context)
+        async with self.resource_lock_manager.acquire(key):
+            return await self._call_tool_callable(tool["callable"], name, desc, context)
+
+    def _resource_lock_key(self, name, tool, context):
+        operation = self._build_operation(name, context.get("tool_arguments") or {}) or {}
+        resource = operation.get("resource") or operation.get("resource_id") or operation.get("resource_key") or "global"
+        return f"{tool.get('transport')}:{tool.get('provider')}:{resource}"
 
     async def _call_tool_callable(self, callable_obj, name, desc, context) -> Any:
         query = context.get("original_query", "")

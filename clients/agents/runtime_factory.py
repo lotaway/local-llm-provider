@@ -21,6 +21,9 @@ class RuntimeFactory:
         session_id: Optional[str] = None,
         trace_collector: Any = None,
         session_context_service: Optional[SessionContextService] = None,
+        model_registry: Dict[str, Any] = None,
+        model_costs: Dict[str, float] = None,
+        max_cost_usd: float = None,
     ) -> AgentRuntime:
         rag = RuntimeFactory._ensure_rag(llm_model, rag_instance)
         perm = RuntimeFactory._ensure_permission_manager(permission_manager)
@@ -31,15 +34,17 @@ class RuntimeFactory:
         )
 
         return RuntimeFactory._initialize_runtime(
-            runtime, trace_collector, llm_model, rag, perm
+            runtime, trace_collector, llm_model, rag, perm,
+            model_registry, model_costs, max_cost_usd,
         )
 
     @staticmethod
-    def _initialize_runtime(runtime, trace_collector, llm_model, rag, perm):
+    def _initialize_runtime(runtime, trace_collector, llm_model, rag, perm, model_registry=None, model_costs=None, max_cost_usd=None):
         try:
             if trace_collector:
                 runtime.set_trace_collector(trace_collector)
             RuntimeFactory._register_agents(runtime, llm_model, rag, perm)
+            RuntimeFactory._setup_llm_runtime(runtime, llm_model, rag, model_registry, model_costs, max_cost_usd, trace_collector)
             RuntimeFactory._setup_context(runtime, perm)
             runtime.initialize()
             return runtime
@@ -126,6 +131,10 @@ class RuntimeFactory:
 
         runtime.register_agent("task_llm", LLMTaskAgent(llm))
         runtime.register_agent("task_rag", RAGTaskAgent(llm, rag_instance=rag))
+        from .task_agents.skill_agent import SkillTaskAgent
+        skill_agent = SkillTaskAgent(llm)
+        skill_agent.permission_manager = perm
+        runtime.register_agent("task_skill", skill_agent)
 
         mcp = MCPTaskAgent(llm)
         mcp.permission_manager = perm
@@ -135,55 +144,165 @@ class RuntimeFactory:
 
         figma = FigmaRestAgent(llm)
         figma.configure_permissions(perm)
+        from application.runtime.resource_lock import get_global_resource_lock_manager
+        resource_locks = get_global_resource_lock_manager()
+        for agent in (mcp, figma, skill_agent):
+            agent.require_run_identity = True
+            agent.resource_lock_manager = resource_locks
         runtime.register_agent("task_figma", figma)
 
         RuntimeFactory._load_mcp(mcp, runtime)
 
     @staticmethod
     def _load_mcp(mcp, runtime):
+        registry = None
         try:
             from utils.mcp_loader import MCPConnectionRegistry, load_from_env
 
             registry = MCPConnectionRegistry()
             runtime.state.context["mcp_registry"] = registry
             load_from_env(mcp, registry)
-        except MCP_LOAD_FAILURES as error:
-            from utils.mcp_loader import stop_all
-            stop_all(registry)
+        except Exception as error:
+            if registry is not None:
+                from utils.mcp_loader import stop_all
+                stop_all(registry)
             runtime.state.context.pop("mcp_registry", None)
-            logging.getLogger(__name__).exception(
-                "Failed to load MCP tools into runtime context",
-                extra={"error": str(error)},
+            if not isinstance(error, MCP_LOAD_FAILURES):
+                raise
+            logging.getLogger(__name__).error(
+                "Failed to load MCP tools into runtime context (%s)",
+                type(error).__name__,
+                extra={"error_type": type(error).__name__},
             )
         runtime.state.context["available_mcp_tools"] = mcp.get_available_tools()
+
+    @staticmethod
+    def _setup_llm_runtime(runtime, llm, rag, model_registry, model_costs, max_cost_usd, trace_collector=None):
+        from application.runtime.llm_budget import AdaptiveTokenCounter, LLMCallBudget
+        from application.runtime.llm_model_router import LLMModelRouter
+
+        default_id = RuntimeFactory._model_id(llm)
+        models = dict(model_registry or {})
+        models.setdefault(default_id, llm)
+        router = LLMModelRouter(models, default_id)
+        rates = {key: value for key, value in (model_costs or {}).items() if key in models}
+        from application.runtime.task_observability import TaskObservability
+        sink = getattr(trace_collector, "record_task_event", None)
+        observability = TaskObservability(sink if callable(sink) else None)
+        budget = LLMCallBudget(
+            AdaptiveTokenCounter(router),
+            allowed_model_ids=router.allowed_model_ids,
+            max_requests=RuntimeFactory._bounded_env_int("MAX_LLM_REQUESTS_PER_RUN", 40, 1000),
+            max_total_tokens=RuntimeFactory._bounded_env_int("MAX_LLM_TOKENS_PER_RUN", 32768, 131072),
+            max_concurrency=RuntimeFactory._bounded_env_int("MAX_LLM_CONCURRENCY_PER_RUN", 4, 64),
+            max_output_tokens=RuntimeFactory._bounded_env_int("MAX_LLM_OUTPUT_TOKENS", 2048, 16384),
+            timeout_seconds=RuntimeFactory._bounded_env_float("LLM_CALL_TIMEOUT_SECONDS", 120.0, 600.0),
+            max_cost=max_cost_usd,
+            cost_per_1k_tokens=rates or None,
+            metric_sink=observability.record_llm_metric,
+        )
+        runtime.set_llm_budget(budget, router)
+        runtime.task_observability = observability
+        rag.model_router = router
+        rag.llm_budget = budget
+        runtime.state.context["default_model_id"] = default_id
+
+    @staticmethod
+    def _bounded_env_int(name, default, maximum):
+        try:
+            value = int(os.getenv(name, str(default)))
+        except (TypeError, ValueError):
+            value = default
+        return min(max(value, 1), maximum)
+
+    @staticmethod
+    def _bounded_env_float(name, default, maximum):
+        try:
+            value = float(os.getenv(name, str(default)))
+        except (TypeError, ValueError):
+            value = default
+        if not 0 < value <= maximum:
+            value = default
+        return value
+
+    @staticmethod
+    def _model_id(model):
+        for name in ("model_id", "model_name", "model"):
+            value = getattr(model, name, None)
+            if isinstance(value, str) and value.strip():
+                return value
+        return type(model).__name__
 
     @staticmethod
     def _setup_context(runtime, perm):
         from skills import init_skills, registry
 
         init_skills()
-
-        skills = registry.list_skills()
+        run_registry = registry.create_run_scope(runtime.state.context.get("authorized_capabilities"))
+        runtime.skill_registry = run_registry
+        from application.runtime.resource_lock import get_global_resource_lock_manager
+        skill_agent = runtime.agents.get("task_skill")
+        if skill_agent is not None:
+            skill_agent.configure_registry(
+                run_registry, perm, get_global_resource_lock_manager()
+            )
+        skills = run_registry.list_skills()
         runtime.state.context["available_skills"] = [s.to_dict() for s in skills]
+        runtime.state.context["skill_load_errors"] = list(run_registry.load_errors())
 
         caps = RuntimeFactory._build_capabilities(
-            skills, runtime.agents.get("task_mcp"), perm, runtime.agents.get("task_figma")
+            skills, runtime.agents.get("task_mcp"), perm, runtime.agents.get("task_figma"),
+            runtime.state.context.get("authorized_capabilities"),
         )
-        runtime.state.context["available_figma_tools"] = runtime.agents.get("task_figma").get_available_tools()
+        runtime.state.context["available_mcp_tools"] = [
+            capability["name"] for capability in caps
+            if capability.get("kind") == CapabilityKind.MCP.value
+        ]
+        runtime.state.context["available_figma_tools"] = [
+            capability["name"] for capability in caps
+            if capability.get("kind") == CapabilityKind.REST.value
+        ]
         runtime.state.context["capabilities"] = caps
         runtime.state.context["planning_hints"] = {"capabilities": caps}
+        runtime.state.context["planning_policy"] = {
+            "allowed_agent_types": ["llm", "rag", "mcp", "rest", "skill"],
+            "max_tasks": 12,
+            "max_dependencies": 36,
+            "max_dependency_depth": 8,
+            "max_total_timeout_seconds": 1800,
+            "max_task_timeout_seconds": 600,
+            "max_total_attempts": 24,
+            "max_repair_attempts": 1,
+            "allowed_model_ids": list(runtime.model_router.allowed_model_ids),
+        }
+        runtime.state.context["llm_budget_policy"] = {
+            "max_requests": 40,
+            "max_total_tokens": 32768,
+            "max_concurrency": 4,
+            "max_output_tokens": 2048,
+            "timeout_seconds": 120,
+            "max_cost_usd": None,
+        }
+        runtime.state.context["runtime_environment_version"] = "1"
 
     @staticmethod
-    def _build_capabilities(skills, mcp_agent, perm, rest_agent=None) -> List[Dict]:
+    def _build_capabilities(skills, mcp_agent, perm, rest_agent=None, authorized_capabilities=None) -> List[Dict]:
         caps = []
-        for s in skills:
-            caps.append(RuntimeFactory._skill_to_cap(s))
+        for skill in skills:
+            for tool in skill.tools:
+                capability = RuntimeFactory._skill_to_cap(skill, tool, authorized_capabilities)
+                if capability:
+                    caps.append(capability)
 
         if mcp_agent:
-            for t_name, t in mcp_agent.tools.items():
-                caps.append(RuntimeFactory._mcp_to_cap(t_name, t, perm))
+            for t_name, tool in mcp_agent.tools.items():
+                if not RuntimeFactory._tool_authorized(t_name, tool, "mcp", authorized_capabilities):
+                    continue
+                caps.append(RuntimeFactory._mcp_to_cap(t_name, tool, perm))
         if rest_agent:
             for t_name, tool in rest_agent.tools.items():
+                if not RuntimeFactory._tool_authorized(t_name, tool, "rest", authorized_capabilities):
+                    continue
                 caps.append(Capability(
                     id=f"rest.{t_name}",
                     kind=CapabilityKind.REST,
@@ -192,19 +311,65 @@ class RuntimeFactory:
                     input_schema=tool.get("input_schema", {}),
                     safety_level=normalize_safety_level(tool.get("safety_level") or "UNKNOWN"),
                     permission=tool.get("permission"),
+                    capability_aliases=list(tool.get("capability_aliases") or []),
                     requires_approval=tool.get("effect") != "read",
                 ).to_dict())
         return caps
 
     @staticmethod
-    def _skill_to_cap(s) -> Dict:
-        return Capability(
-            id=f"skill.{s.name}",
+    def _tool_authorized(name, tool, transport, authorized_capabilities=None) -> bool:
+        if authorized_capabilities is None:
+            return True
+        if not isinstance(authorized_capabilities, (list, tuple, set)):
+            return False
+        authorized = set(authorized_capabilities)
+        if "*" in authorized:
+            return True
+        candidates = {
+            name,
+            f"{transport}.{name}",
+            tool.get("permission"),
+        }
+        candidates.update(tool.get("capability_aliases") or [])
+        return bool({item for item in candidates if isinstance(item, str)} & authorized)
+
+    @staticmethod
+    def _skill_to_cap(skill, tool, authorized_capabilities=None) -> Dict | None:
+        required = set(skill.required_permissions) | set(tool.required_permissions)
+        if authorized_capabilities is not None and (
+            not isinstance(authorized_capabilities, (list, tuple, set))
+            or any(not isinstance(item, str) or not item.strip() for item in authorized_capabilities)
+        ):
+            raise ValueError("authorized skill capabilities must be non-empty strings")
+        authorized = None if authorized_capabilities is None else set(authorized_capabilities)
+        if authorized is not None and "*" not in authorized and required and not required.issubset(authorized):
+            return None
+        if authorized is not None and "*" not in authorized and not required:
+            if skill.stable_id not in authorized and f"{skill.stable_id}.{tool.name}" not in authorized:
+                return None
+        permission = (tool.required_permissions or skill.required_permissions or [f"{skill.stable_id}.{tool.name}"])[0]
+        capability = Capability(
+            id=f"{skill.stable_id}.{tool.name}",
             kind=CapabilityKind.SKILL,
-            name=s.name,
-            description=s.description,
+            name=tool.name,
+            description=tool.description,
+            input_schema=tool.input_schema or {"type": "object", "properties": tool.parameters},
+            output_schema=tool.output_schema,
             safety_level=SafetyLevel.LOW.name,
+            permission=permission,
         ).to_dict()
+        capability["skill_name"] = skill.name
+        capability["skill_version"] = skill.version
+        capability["skill_source"] = skill.source
+        capability["skill_schema_version"] = skill.schema_version
+        capability["required_permissions"] = list(set(skill.required_permissions + tool.required_permissions))
+        capability["effect"] = tool.effect
+        capability["safety_level"] = tool.safety_level if tool.effect == "read" else SafetyLevel.HIGH.name
+        capability["requires_approval"] = (
+            tool.effect != "read"
+            or normalize_safety_level(tool.safety_level) in {"HIGH", "CRITICAL", "UNKNOWN"}
+        )
+        return capability
 
     @staticmethod
     def _mcp_to_cap(name, tool, perm) -> Dict:
@@ -222,7 +387,9 @@ class RuntimeFactory:
             kind=CapabilityKind.MCP,
             name=name,
             description=name,
+            input_schema=tool.get("input_schema") or {},
             safety_level=normalize_safety_level(safety),
             permission=p_name,
+            capability_aliases=list(tool.get("capability_aliases") or []),
             requires_approval=needs_human,
         ).to_dict()

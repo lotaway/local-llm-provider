@@ -1,9 +1,24 @@
 import json
 import logging
+import math
 import os
+import tempfile
+import time
 from typing import Any, Dict, Optional
 
+from clients.agents.agent_runtime import RUNTIME_ENVIRONMENT_CONTEXT_KEYS
+from domain.sensitive_data import (
+    is_sensitive_key,
+    redact_persisted_data,
+    redact_persisted_text,
+    redact_public_data,
+)
+
+
 logger = logging.getLogger(__name__)
+AGENT_RUN_STORE_SCHEMA_VERSION = 2
+AGENT_RUN_STORE_SERIALIZATION_VERSION = 1
+AGENT_RUNTIME_STATE_SCHEMA_VERSION = 1
 
 
 class AgentRunStoreMixin:
@@ -16,14 +31,20 @@ class AgentRunStoreMixin:
         if not self.store_enabled:
             return False
         try:
-            self._write_store_payload(self._build_store_payload())
+            with self._store_lock:
+                self._write_store_payload(self._build_store_payload())
             return True
-        except Exception:
-            logger.exception("Failed to persist agent runs")
+        except Exception as error:
+            logger.error("Failed to persist agent runs", extra={"error_type": type(error).__name__})
             return False
 
     def _build_store_payload(self) -> Dict[str, Any]:
-        payload = {"session_latest": self.session_latest, "runs": []}
+        payload = {
+            "schema_version": AGENT_RUN_STORE_SCHEMA_VERSION,
+            "serialization_version": AGENT_RUN_STORE_SERIALIZATION_VERSION,
+            "session_latest": self.session_latest,
+            "runs": [],
+        }
         for record in self.runs.values():
             snapshot = self._snapshot_record(record)
             if snapshot is None and self._has_runtime_state(record):
@@ -38,16 +59,35 @@ class AgentRunStoreMixin:
 
     def _write_store_payload(self, payload: Dict[str, Any]) -> None:
         path = self._store_file()
-        os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
-        temporary_path = path + ".tmp"
-        with open(temporary_path, "w", encoding="utf-8") as stream:
-            json.dump(payload, stream, ensure_ascii=False)
-        os.replace(temporary_path, path)
+        directory = os.path.dirname(path) or "."
+        os.makedirs(directory, exist_ok=True)
+        descriptor, temporary_path = tempfile.mkstemp(
+            prefix=f".{os.path.basename(path)}.",
+            suffix=".tmp",
+            dir=directory,
+        )
+        try:
+            with os.fdopen(descriptor, "w", encoding="utf-8") as stream:
+                json.dump(payload, stream, ensure_ascii=False)
+                stream.flush()
+                os.fsync(stream.fileno())
+            os.replace(temporary_path, path)
+            if os.name != "nt":
+                directory_fd = os.open(directory, os.O_RDONLY)
+                try:
+                    os.fsync(directory_fd)
+                finally:
+                    os.close(directory_fd)
+        finally:
+            if os.path.exists(temporary_path):
+                os.unlink(temporary_path)
 
     def _json_safe(self, value: Any, depth: int = 0) -> Any:
         if depth > 32:
-            return str(value)
-        if value is None or isinstance(value, (str, int, float, bool)):
+            return redact_persisted_text(str(value))
+        if isinstance(value, str):
+            return redact_persisted_text(value)
+        if value is None or isinstance(value, (int, float, bool)):
             return value
         if isinstance(value, dict):
             return self._json_safe_mapping(value, depth)
@@ -58,7 +98,14 @@ class AgentRunStoreMixin:
     def _json_safe_mapping(self, value: Dict[Any, Any], depth: int) -> Dict[str, Any]:
         result = {}
         for key, item in value.items():
-            if self._is_runtime_object(key, item):
+            if is_sensitive_key(key) or str(key) in {
+                "authorization_context",
+                "client_identity",
+                "credentials",
+                "headers",
+                "mcp_env",
+                "mcp_headers",
+            } or self._is_runtime_object(key, item):
                 continue
             result[str(key)] = self._json_safe(item, depth + 1)
         return result
@@ -75,21 +122,40 @@ class AgentRunStoreMixin:
             json.dumps(value)
             return value
         except (TypeError, ValueError):
-            return str(value)
+            return redact_persisted_text(str(value))
 
     def _sanitize_runtime_state(self, state_dict: Dict[str, Any]) -> Dict[str, Any]:
         safe = self._json_safe(state_dict)
         if not isinstance(safe, dict):
             return {}
         self._remove_runtime_context(safe)
-        self._bound_history(safe)
+        context = safe.get("context")
+        if isinstance(context, dict):
+            for key in ("session_summary", "relevant_memories"):
+                context.pop(key, None)
+        final_result = safe.pop("final_result", None)
+        safe["final_result_available"] = (
+            final_result is not None or bool(safe.get("final_result_available"))
+        )
+        safe.pop("history", None)
+        context = safe.get("context")
+        status = str(safe.get("status") or "")
+        pending = isinstance(context, dict) and bool(
+            context.get("pending_human_tool") or context.get("pending_client_execution")
+        )
+        if status not in {"running", "waiting_human", "waiting_client"}:
+            safe["context"] = {}
+            safe.pop("private_contexts", None)
+        elif status == "running" and not pending:
+            safe.pop("private_contexts", None)
         return safe
 
     @staticmethod
     def _remove_runtime_context(state: Dict[str, Any]) -> None:
         context = state.get("context")
         if isinstance(context, dict):
-            context.pop("mcp_registry", None)
+            for key in RUNTIME_ENVIRONMENT_CONTEXT_KEYS:
+                context.pop(key, None)
 
     @staticmethod
     def _bound_history(state: Dict[str, Any]) -> None:
@@ -105,14 +171,17 @@ class AgentRunStoreMixin:
 
     def _build_snapshot(self, record: Dict[str, Any]) -> Dict[str, Any]:
         return {
+            "schema_version": AGENT_RUN_STORE_SCHEMA_VERSION,
+            "runtime_state_schema_version": AGENT_RUNTIME_STATE_SCHEMA_VERSION,
             "run_id": record.get("run_id"),
             "session_id": record.get("session_id"),
             "client_id": record.get("client_id", ""),
+            "owner_id": record.get("owner_id") or record.get("client_id", ""),
             "idempotency_key": record.get("idempotency_key"),
             "idempotency_fingerprint": record.get("idempotency_fingerprint"),
             "final_message_id": record.get("final_message_id"),
-            "response": self._json_safe(self._response(record)),
             "runtime_state": self._snapshot_runtime_state(record),
+            "response": self._json_safe(record.get("stored_response") or {}),
             "decisions": self._json_safe(list(record.get("decisions") or [])),
             "client_results": self._json_safe(list(record.get("client_results") or [])),
         }
@@ -137,40 +206,188 @@ class AgentRunStoreMixin:
         try:
             with open(path, "r", encoding="utf-8") as stream:
                 data = json.load(stream)
+            data = self._migrate_store_payload(data)
             self.session_latest = data.get("session_latest") or {}
             self._restore_run_records(data.get("runs") or [])
-        except Exception:
-            logger.exception("Failed to load agent run store")
+        except Exception as error:
+            logger.error("Failed to load agent run store", extra={"error_type": type(error).__name__})
+
+    @staticmethod
+    def _migrate_store_payload(data: Dict[str, Any]) -> Dict[str, Any]:
+        if not isinstance(data, dict):
+            raise ValueError("Run Store payload must be an object")
+        version = int(data.get("schema_version", 1))
+        serialization_version = int(data.get("serialization_version", 1))
+        if version < 1 or version > AGENT_RUN_STORE_SCHEMA_VERSION:
+            raise ValueError(f"Unsupported Run Store schema version: {version}")
+        if serialization_version != AGENT_RUN_STORE_SERIALIZATION_VERSION:
+            raise ValueError(f"Unsupported Run Store serialization version: {serialization_version}")
+        if version == 1:
+            migrated = dict(data)
+            migrated["schema_version"] = AGENT_RUN_STORE_SCHEMA_VERSION
+            migrated["serialization_version"] = AGENT_RUN_STORE_SERIALIZATION_VERSION
+            migrated["runs"] = [
+                {
+                    **item,
+                    "schema_version": AGENT_RUN_STORE_SCHEMA_VERSION,
+                    "runtime_state_schema_version": item.get(
+                        "runtime_state_schema_version", AGENT_RUNTIME_STATE_SCHEMA_VERSION
+                    ),
+                }
+                for item in data.get("runs") or []
+                if isinstance(item, dict)
+            ]
+            return migrated
+        return data
 
     def _restore_run_records(self, records: list[Dict[str, Any]]) -> None:
+        if not isinstance(records, list):
+            logger.error("Run Store records must be a list")
+            return
         for item in records:
-            record = self._restore_run_record(item)
+            try:
+                record = self._restore_run_record(item)
+            except Exception as error:
+                logger.error("Failed to restore an individual Run record", extra={"error_type": type(error).__name__})
+                continue
             if record is not None:
                 self.runs[record["run_id"]] = record
 
     def _restore_run_record(self, item: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+        if not isinstance(item, dict):
+            return None
         run_id = str(item.get("run_id") or "")
         session_id = str(item.get("session_id") or "")
-        if not run_id or not session_id:
+        try:
+            schema_version = int(item.get("schema_version", AGENT_RUN_STORE_SCHEMA_VERSION))
+            runtime_state_version = int(
+                item.get("runtime_state_schema_version", AGENT_RUNTIME_STATE_SCHEMA_VERSION)
+            )
+        except (TypeError, ValueError):
             return None
+        if (
+            not run_id
+            or not session_id
+            or schema_version != AGENT_RUN_STORE_SCHEMA_VERSION
+        ):
+            return None
+        runtime_state = item.get("runtime_state")
         response = self._normalize_stored_response(item.get("response") or {})
+        if runtime_state is not None and not isinstance(runtime_state, dict):
+            runtime_state = None
+            response = self._recovery_failure_response(
+                run_id, session_id, "Invalid Run recovery snapshot"
+            )
+        elif isinstance(runtime_state, dict):
+            if runtime_state_version != AGENT_RUNTIME_STATE_SCHEMA_VERSION:
+                runtime_state = None
+                response = self._recovery_failure_response(
+                    run_id, session_id, "Unsupported Run recovery snapshot version"
+                )
+            else:
+                try:
+                    runtime_state = self._normalize_runtime_state(runtime_state)
+                except (TypeError, ValueError, AttributeError):
+                    runtime_state = None
+                    response = self._recovery_failure_response(
+                        run_id, session_id, "Invalid Run recovery state"
+                    )
         return {
             "run_id": run_id,
             "session_id": session_id,
             "client_id": str(item.get("client_id") or ""),
+            "owner_id": str(item.get("owner_id") or item.get("client_id") or ""),
             "idempotency_key": item.get("idempotency_key"),
             "idempotency_fingerprint": item.get("idempotency_fingerprint"),
             "final_message_id": item.get("final_message_id"),
             "runtime": None,
             "state": None,
             "stored_response": response,
-            "runtime_state": item.get("runtime_state"),
+            "runtime_state": runtime_state,
             "decisions": list(item.get("decisions") or []),
             "client_results": list(item.get("client_results") or []),
         }
 
     @staticmethod
+    def _recovery_failure_response(run_id: str, session_id: str, message: str) -> Dict[str, Any]:
+        return {
+            "run_id": run_id,
+            "session_id": session_id,
+            "status": "failed",
+            "error": message,
+            "state": {"status": "failed", "error_message": message},
+        }
+
+    @staticmethod
+    def _normalize_runtime_state(state: Dict[str, Any]) -> Dict[str, Any]:
+        if not isinstance(state, dict):
+            raise ValueError("Run recovery state must be an object")
+        normalized = dict(state)
+        status = str(normalized.get("status") or "")
+        context = normalized.get("context")
+        if not isinstance(context, dict):
+            raise ValueError("Run recovery context must be an object")
+        human = context.get("pending_human_tool")
+        client = context.get("pending_client_execution")
+        if human and client:
+            pending = None
+            failure = "Run recovery contains conflicting pending operations"
+        elif status == "running":
+            pending = human or client
+            failure = "Interrupted by server restart" if pending is None else ""
+            if pending is not None:
+                status = "waiting_human" if human else "waiting_client"
+        elif status == "waiting_human":
+            pending = human
+            failure = "" if isinstance(pending, dict) else "Pending human decision is missing"
+        elif status == "waiting_client":
+            pending = client
+            failure = "" if isinstance(pending, dict) else "Pending client execution is missing"
+        elif status in {"completed", "failed", "max_iterations"}:
+            pending = None
+            failure = (
+                "Terminal Run snapshot contains pending operations"
+                if human or client
+                else ""
+            )
+        else:
+            pending = None
+            failure = "Run recovery status is unsupported"
+        if pending is not None:
+            pending_id = (
+                pending.get("pending_id")
+                if isinstance(pending, dict)
+                else None
+            )
+            if status == "waiting_client" and isinstance(pending, dict):
+                pending_id = pending.get("execution_id") or pending_id
+            if not isinstance(pending, dict) or not isinstance(pending_id, str) or not pending_id.strip():
+                failure = "Pending recovery payload is invalid"
+            else:
+                expires_at = pending.get("expires_at")
+                if expires_at is not None:
+                    try:
+                        expiry = float(expires_at)
+                        if not math.isfinite(expiry) or expiry <= time.time():
+                            failure = "Pending operation expired before Run recovery"
+                    except (TypeError, ValueError):
+                        failure = "Pending operation expiry is invalid"
+        if failure:
+            context.pop("pending_human_tool", None)
+            context.pop("pending_client_execution", None)
+            normalized["status"] = "failed"
+            normalized["error_message"] = failure
+            normalized["private_contexts"] = {}
+            return normalized
+        normalized["status"] = status
+        if status != "running":
+            normalized["error_message"] = ""
+        return normalized
+
+    @staticmethod
     def _normalize_stored_response(response: Dict[str, Any]) -> Dict[str, Any]:
+        if not isinstance(response, dict):
+            return {}
         status = str(response.get("status") or "failed")
         if status == "running":
             return AgentRunStoreMixin._mark_interrupted(response)
@@ -192,9 +409,45 @@ class AgentRunStoreMixin:
 
     def _response(self, record: Dict[str, Any]) -> Dict[str, Any]:
         runtime = record.get("runtime")
-        if runtime is None:
-            return self._stored_response(record)
-        return self._runtime_response(record, runtime)
+        if runtime is not None:
+            response = self._runtime_response(record, runtime)
+        else:
+            runtime_state = record.get("runtime_state")
+            if isinstance(runtime_state, dict):
+                response = self._runtime_state_response(record, runtime_state)
+            else:
+                response = self._stored_response(record)
+        return redact_public_data(response)
+
+    def _runtime_state_response(
+        self, record: Dict[str, Any], state: Dict[str, Any]
+    ) -> Dict[str, Any]:
+        context = state.get("context") or {}
+        pending_human = self._with_ids(context.get("pending_human_tool"), record)
+        pending_client = self._with_ids(context.get("pending_client_execution"), record)
+        return {
+            "run_id": record["run_id"],
+            "session_id": record["session_id"],
+            "final_message_id": record.get("final_message_id"),
+            "status": str(state.get("status") or "failed"),
+            "current_agent": state.get("current_agent"),
+            "pending": pending_human or pending_client,
+            "pending_human": pending_human,
+            "pending_client_execution": pending_client,
+            "state": self._public_state_from_dict(state),
+        }
+
+    @staticmethod
+    def _public_state_from_dict(state: Dict[str, Any]) -> Dict[str, Any]:
+        return {
+            "status": str(state.get("status") or "failed"),
+            "current_agent": state.get("current_agent"),
+            "iteration_count": state.get("iteration_count", 0),
+            "iteration_count_round": state.get("iteration_count_round", 0),
+            "max_iterations": state.get("max_iterations", 0),
+            "error_message": state.get("error_message") or "",
+            "has_final_result": state.get("final_result") is not None or bool(state.get("final_result_available")),
+        }
 
     @staticmethod
     def _stored_response(record: Dict[str, Any]) -> Dict[str, Any]:

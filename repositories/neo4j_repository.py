@@ -1,8 +1,10 @@
+import json
 import logging
+from datetime import datetime, timezone
 from typing import List, Optional, Dict, Any
 from constants import NEO4J_BOLT_URL, NEO4J_AUTH
 from schemas.graph import Entity, Relation, LTMNode
-from neo4j import GraphDatabase
+from neo4j import GraphDatabase, Query
 
 logger = logging.getLogger(__name__)
 
@@ -32,6 +34,17 @@ _LTM_MERGE_QUERY = (
     "    l.confidence = $confidence, "
     "    l.sources = $sources, "
     "    l.source_chunk_ids = $source_chunk_ids, "
+    "    l.source_message_ids = $source_message_ids, "
+    "    l.owner_id = $owner_id, "
+    "    l.session_id = $session_id, "
+    "    l.visibility = $visibility, "
+    "    l.source_type = $source_type, "
+    "    l.source_id = $source_id, "
+    "    l.status = $status, "
+    "    l.supersedes_id = $supersedes_id, "
+    "    l.importance = $importance, "
+    "    l.expires_at = $expires_at, "
+    "    l.permanent = $permanent, "
     "    l.properties = $properties, "
     "    l.created_at = $created_at, "
     "    l.updated_at = $updated_at "
@@ -57,7 +70,18 @@ def _ltm_params(ltm: LTMNode, topic_version: str) -> Dict[str, Any]:
         "confidence": ltm.confidence,
         "sources": ltm.sources,
         "source_chunk_ids": ltm.source_chunk_ids,
-        "properties": ltm.properties,
+        "source_message_ids": ltm.source_message_ids,
+        "owner_id": ltm.owner_id,
+        "session_id": ltm.session_id or "",
+        "visibility": ltm.visibility,
+        "source_type": ltm.source_type,
+        "source_id": ltm.source_id,
+        "status": ltm.status,
+        "supersedes_id": ltm.supersedes_id,
+        "importance": ltm.importance,
+        "expires_at": ltm.expires_at.isoformat() if ltm.expires_at else None,
+        "permanent": ltm.permanent,
+        "properties": json.dumps(ltm.properties, ensure_ascii=False),
         "created_at": ltm.created_at.isoformat(),
         "updated_at": ltm.updated_at.isoformat(),
     }
@@ -182,7 +206,7 @@ class Neo4jRepository:
 
     def save_ltm(self, ltm: LTMNode) -> str:
         """Save or update an LTM node, returns the topic_version key"""
-        topic_version = f"{ltm.topic}_v{ltm.version}"
+        topic_version = ltm.topic_version
         with self.driver.session() as session:
             session.execute_write(self._save_ltm_tx, ltm, topic_version)
         return topic_version
@@ -238,40 +262,61 @@ class Neo4jRepository:
             record = result.single()
             return int(record["total"]) if record else 0
 
-    def get_ltm_by_topic(self, topic: str) -> List[Dict[str, Any]]:
+
+    @staticmethod
+    def _ltm_scope_filter(owner_id, session_id, visibility):
+        if owner_id and session_id is None:
+            session_id = ""
+        if owner_id is None and session_id is None and visibility is None:
+            return "l.owner_id IS NULL AND l.visibility IS NULL"
+        if visibility == "global":
+            return "l.owner_id IS NULL AND l.visibility = 'global' AND coalesce(l.session_id, '') = ''"
+        if visibility == "shared" or visibility == "private" and not owner_id:
+            return "1 = 0"
+        return (
+            "($owner_id IS NULL OR l.owner_id = $owner_id) "
+            "AND ($visibility IS NULL OR l.visibility = $visibility) "
+            "AND ($session_id IS NULL OR coalesce(l.session_id, '') = $session_id)"
+        )
+
+    def get_ltm_by_topic(self, topic: str, owner_id: Optional[str] = None, session_id: Optional[str] = None, visibility: Optional[str] = None) -> List[Dict[str, Any]]:
         """Get all versions of LTM nodes for a topic"""
         with self.driver.session() as session:
+            scope_filter = self._ltm_scope_filter(owner_id, session_id, visibility)
             query = (
                 "MATCH (l:LTMNode) "
-                "WHERE l.topic = $topic "
+                "WHERE l.topic = $topic AND " + scope_filter + " "
                 "RETURN l ORDER BY l.version DESC"
             )
-            result = session.run(query, topic=topic)
+            result = session.run(query, topic=topic, owner_id=owner_id, session_id=session_id, visibility=visibility)
             return [dict(record["l"]) for record in result]
 
     def get_ltm_by_topic_version(
-        self, topic: str, version: int
+        self, topic: str, version: int, owner_id: Optional[str] = None,
+        session_id: Optional[str] = None, visibility: Optional[str] = None,
     ) -> Optional[Dict[str, Any]]:
         """Get specific version of LTM node"""
         with self.driver.session() as session:
+            scope_filter = self._ltm_scope_filter(owner_id, session_id, visibility)
             query = (
                 "MATCH (l:LTMNode) "
-                "WHERE l.topic = $topic AND l.version = $version "
+                "WHERE l.topic = $topic AND l.version = $version AND " + scope_filter + " "
                 "RETURN l"
             )
-            result = session.run(query, topic=topic, version=version)
+            result = session.run(query, topic=topic, version=version, owner_id=owner_id, session_id=session_id, visibility=visibility)
             record = result.single()
             return dict(record["l"]) if record else None
 
-    def get_latest_ltm(self, topic: str) -> Optional[Dict[str, Any]]:
+    def get_latest_ltm(self, topic: str, owner_id: Optional[str] = None, session_id: Optional[str] = None, visibility: Optional[str] = None) -> Optional[Dict[str, Any]]:
         """Get the latest version of LTM for a topic"""
         with self.driver.session() as session:
+            scope_filter = self._ltm_scope_filter(owner_id, session_id, visibility)
             query = (
                 "MATCH (l:LTMNode) "
-                "WHERE l.topic = $topic "
+                "WHERE l.topic = $topic AND " + scope_filter + " "
                 "RETURN l ORDER BY l.version DESC LIMIT 1"
             )
-            result = session.run(query, topic=topic)
+            result = session.run(query, topic=topic, owner_id=owner_id, session_id=session_id, visibility=visibility)
             record = result.single()
             return dict(record["l"]) if record else None
 
@@ -343,16 +388,20 @@ class Neo4jRepository:
                 target=target,
             )
 
-    def get_ltm_versions_chain(self, topic: str) -> List[Dict[str, Any]]:
+    def get_ltm_versions_chain(self, topic: str, owner_id: Optional[str] = None, session_id: Optional[str] = None, visibility: Optional[str] = None) -> List[Dict[str, Any]]:
         """Get version chain for a topic with supersedes relationships"""
+        if owner_id and session_id is None:
+            session_id = ""
         with self.driver.session() as session:
+            scope_filter = self._ltm_scope_filter(owner_id, session_id, visibility)
             query = (
                 "MATCH (l:LTMNode {topic: $topic}) "
+                f"WHERE {scope_filter} "
                 "OPTIONAL MATCH (l)-[:SUPERSEDED_BY]->(next:LTMNode) "
                 "RETURN l, next "
                 "ORDER BY l.version DESC"
             )
-            result = session.run(query, topic=topic)
+            result = session.run(query, topic=topic, owner_id=owner_id, session_id=session_id, visibility=visibility)
             versions = []
             for record in result:
                 node = dict(record["l"])
@@ -363,17 +412,63 @@ class Neo4jRepository:
             return versions
 
     def search_ltm_by_conclusion(
-        self, query_text: str, limit: int = 5
+        self, query_text: str, limit: int = 5, owner_id: Optional[str] = None,
+        session_id: Optional[str] = None, visibility: Optional[str] = None,
+        timeout_seconds: float = 1.5,
     ) -> List[Dict[str, Any]]:
-        """Search LTM nodes by conclusion content (simple substring match)"""
+        terms = list(dict.fromkeys(term for term in query_text.split() if len(term) >= 2))[:8]
+        if not terms:
+            return []
         with self.driver.session() as session:
+            scope_filter = self._ltm_scope_filter(owner_id, session_id, visibility)
+            if owner_id and visibility == "private":
+                scope_filter = (
+                    "l.owner_id = $owner_id AND l.visibility = 'private' "
+                    "AND (coalesce(l.session_id, '') = $session_id OR coalesce(l.session_id, '') = '')"
+                )
             query = (
                 "MATCH (l:LTMNode) "
-                "WHERE l.conclusion CONTAINS $query "
+                "WHERE any(term IN $terms WHERE l.conclusion CONTAINS term OR l.topic CONTAINS term) "
+                "AND coalesce(l.status, 'active') = 'active' "
+                "AND (l.expires_at IS NULL OR l.expires_at >= $now) "
+                "AND " + scope_filter + " "
                 "RETURN l ORDER BY l.confidence DESC LIMIT $limit"
             )
-            result = session.run(query, query=query_text, limit=limit)
+            result = session.run(
+                Query(query, timeout=timeout_seconds),
+                terms=terms, limit=max(1, min(limit, 10)),
+                owner_id=owner_id, session_id=session_id or "", visibility=visibility,
+                now=datetime.now(timezone.utc).isoformat(),
+            )
             return [dict(record["l"]) for record in result]
+
+    def delete_ltm_scope(self, owner_id: str, session_id: str) -> int:
+        if not owner_id or not session_id:
+            raise ValueError("owner_id and session_id are required")
+        query = (
+            "MATCH (l:LTMNode {owner_id: $owner_id, session_id: $session_id, "
+            "visibility: 'private', source_type: 'long_term_memory'}) "
+            "DETACH DELETE l"
+        )
+        with self.driver.session() as session:
+            result = session.run(query, owner_id=owner_id, session_id=session_id)
+            summary = result.consume()
+            return int(summary.counters.nodes_deleted)
+
+    def delete_ltm_memory_ids(self, owner_id: str, memory_ids: List[str]) -> int:
+        ids = list(dict.fromkeys(memory_id for memory_id in memory_ids if memory_id))
+        if not owner_id or not ids:
+            return 0
+        query = (
+            "MATCH (l:LTMNode) "
+            "WHERE l.owner_id = $owner_id AND l.visibility = 'private' "
+            "AND l.source_type = 'long_term_memory' AND l.source_id IN $memory_ids "
+            "DETACH DELETE l"
+        )
+        with self.driver.session() as session:
+            result = session.run(query, owner_id=owner_id, memory_ids=ids)
+            summary = result.consume()
+            return int(summary.counters.nodes_deleted)
 
     def delete_ltm(self, topic: str, version: int) -> bool:
         """Delete a specific LTM version"""

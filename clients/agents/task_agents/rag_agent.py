@@ -18,7 +18,9 @@ class RAGTaskAgent(BaseAgent):
         
         try:
             self._ensure_rag()
-            res = await self.rag.generate_answer(query, stream_callback)
+            task = input_data if isinstance(input_data, dict) else {}
+            model_id = task.get("model_id")
+            res = await self.rag.generate_answer(query, stream_callback, model_id=model_id) if model_id else await self.rag.generate_answer(query, stream_callback)
             return self._wrap_result(res, context)
         except Exception as e:
             return AgentResult(AgentStatus.FAILURE, None, f"RAGError: {str(e)}")

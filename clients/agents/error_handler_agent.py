@@ -52,9 +52,11 @@ Taxonomy: {taxonomy}
             return AgentResult(AgentStatus.NEEDS_HUMAN, {"error": str(e)}, "HandlerFailed", next_agent="planning")
 
     def _build_messages(self, evidence: Dict, snapshot: Dict) -> List[Dict]:
-        content = f"证据: {json.dumps(evidence)}\n快照: {json.dumps(snapshot)}"
+        content = self._format_untrusted_data(
+            "error_evidence_and_snapshot", {"evidence": evidence, "snapshot": snapshot}
+        )
         return [
-            {"role": "system", "content": self.SYSTEM_PROMPT.format(taxonomy=self.tax_json)},
+            self._system_message(self.SYSTEM_PROMPT.format(taxonomy=self.tax_json)),
             {"role": "user", "content": content}
         ]
 

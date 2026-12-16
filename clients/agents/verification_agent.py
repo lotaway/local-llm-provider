@@ -38,10 +38,14 @@ class VerificationAgent(BaseAgent):
     def _build_verify_messages(self, data: Any, context: Dict[str, Any]) -> List[Dict]:
         task = context.get("current_task", {})
         query = context.get("original_query", "")
-        content = f"问题：{query}\n描述：{task.get('description')}\n结果：{data}"
-        
+        result_data = self._format_untrusted_data("task_result", data)
+        task_data = self._format_untrusted_data("current_task", task)
+        content = f"问题：{query}\n任务：{task_data}\n{result_data}"
+        untrusted_context = self._format_untrusted_context(context)
+        if untrusted_context:
+            content += f"\n\n{untrusted_context}"
         return [
-            {"role": "system", "content": self.SYSTEM_PROMPT},
+            self._system_message(self.SYSTEM_PROMPT),
             {"role": "user", "content": content}
         ]
 

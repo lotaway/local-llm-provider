@@ -114,6 +114,15 @@ def test_range_query_uses_inclusive_sequence_boundaries():
 
 
 
+def test_latest_sequence_delegates_owner_scope():
+    repository = Mock()
+    repository.latest_sequence.return_value = 12
+    service = ConversationMessageService(repository)
+
+    assert service.latest_sequence("session-1", "owner-1") == 12
+    repository.latest_sequence.assert_called_once_with("session-1", "owner-1")
+
+
 def test_recent_messages_requests_user_visible_latest_window():
     repository = Mock()
     repository.recent_messages.return_value = ()

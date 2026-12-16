@@ -48,8 +48,8 @@ class TaskScheduler:
             self._db = client[MONGO_DB_NAME]
             self._collection = self._db["scheduled_tasks"]
             logger.info("Scheduler initialized with MongoDB storage.")
-        except Exception as e:
-            logger.error(f"Failed to initialize MongoDB for scheduler: {e}")
+        except Exception as error:
+            logger.error("Failed to initialize MongoDB for scheduler", extra={"error_type": type(error).__name__})
 
         # Check for root task
         if ROOT_TASK:
@@ -99,8 +99,8 @@ class TaskScheduler:
                     now = time.time()
                     if now - task.get("last_run", 0) >= task.get("interval", 3600):
                         await self._execute_task(task)
-            except Exception as e:
-                logger.error(f"Error in scheduler loop: {e}")
+            except Exception as error:
+                logger.error("Scheduled task polling failed", extra={"error_type": type(error).__name__})
 
             await asyncio.sleep(60)  # Check every minute
 
@@ -126,8 +126,8 @@ class TaskScheduler:
                     context_storage=c_storage,
                     session_id="background_scheduler",
                 )
-            except Exception as e:
-                logger.error(f"Failed to initialize AgentRuntime in scheduler: {e}")
+            except Exception as error:
+                logger.error("Failed to initialize AgentRuntime in scheduler", extra={"error_type": type(error).__name__})
                 return
 
         runtime = backend_globals.agent_runtime
@@ -168,11 +168,11 @@ class TaskScheduler:
 
             logger.info(f"Task {task_id} completed with status: {state.status.value}")
 
-        except Exception as e:
-            logger.error(f"Failed to execute task {task_id}: {e}")
-            import traceback
-
-            logger.error(traceback.format_exc())
+        except Exception as error:
+            logger.error(
+                "Failed to execute scheduled task",
+                extra={"task_id": task_id, "error_type": type(error).__name__},
+            )
             self._collection.update_one(
                 {"task_id": task_id},
                 {

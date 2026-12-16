@@ -47,6 +47,7 @@ class MongoDBRepository:
         self.chunks.create_index("last_reviewed")
         self.chunks.create_index("memory_type")
         self.chunks.create_index([("memory_type", 1), ("importance_score", -1)])
+        self.chunks.create_index([("owner_id", 1), ("session_id", 1), ("visibility", 1), ("source_type", 1)])
         logger.info("MongoDB indexes created")
 
     def save_document(
@@ -155,6 +156,12 @@ class MongoDBRepository:
             "text": spec["text"],
             "embedding_status": "pending",
             "metadata": spec.get("metadata") or {},
+            "owner_id": (spec.get("metadata") or {}).get("owner_id"),
+            "session_id": (spec.get("metadata") or {}).get("session_id"),
+            "visibility": (spec.get("metadata") or {}).get("visibility"),
+            "source_type": (spec.get("metadata") or {}).get("source_type"),
+            "source_id": (spec.get("metadata") or {}).get("source_id"),
+            "memory_id": (spec.get("metadata") or {}).get("memory_id") or spec["chunk_id"],
             "importance_score": 0.5,
             "last_reviewed": None,
             "decay_rate": 0.01,

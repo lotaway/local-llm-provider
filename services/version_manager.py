@@ -1,3 +1,5 @@
+import hashlib
+import json
 from datetime import datetime, timezone
 from difflib import SequenceMatcher
 from typing import Any, Dict, List, Optional
@@ -35,7 +37,7 @@ class VersionManager(IVersionManager):
     def detect_conflict(
         self, topic: str, conclusion: str, ltm: Optional[Dict[str, Any]] = None
     ) -> Dict[str, Any]:
-        existing = self._existing_versions(topic)
+        existing = self._existing_versions(topic, ltm or {"owner_id": None, "visibility": None})
         best, text_similarity = self._best_match(existing, conclusion)
         payload = ltm if ltm is not None else {"topic": topic, "conclusion": conclusion}
         vector_similarity = self._vector_similarity(payload)
@@ -61,18 +63,28 @@ class VersionManager(IVersionManager):
             return self._save(self._merge(record, conflict["matched_version"], conflict["existing"]))
         return self._create_version(record, conflict)
 
-    def get_version_chain(self, topic: str) -> List[Dict[str, Any]]:
+    def get_version_chain(
+        self, topic: str, owner_id: Optional[str] = None,
+        session_id: Optional[str] = None, visibility: Optional[str] = None,
+    ) -> List[Dict[str, Any]]:
         if self._neo4j_repo is None:
             return []
         getter = getattr(self._neo4j_repo, "get_ltm_versions_chain", None)
         if not callable(getter):
             return []
+        if owner_id and session_id is None:
+            session_id = ""
+        if owner_id or visibility:
+            try:
+                return getter(topic, owner_id=owner_id, session_id=session_id, visibility=visibility) or []
+            except TypeError:
+                return []
         return getter(topic) or []
 
-    def rollback_to(self, topic: str, version: int) -> Dict[str, Any]:
+    def rollback_to(self, topic: str, version: int, owner_id: Optional[str] = None, session_id: Optional[str] = None, visibility: Optional[str] = None) -> Dict[str, Any]:
         if not LEARNING:
             return self._rollback_result(False, topic, version, reason="learning_disabled")
-        chain = self.get_version_chain(topic)
+        chain = self.get_version_chain(topic, owner_id, session_id, visibility)
         target = self._find_version(chain, version)
         if target is None:
             return self._rollback_result(False, topic, version, reason="version_not_found")
@@ -82,10 +94,15 @@ class VersionManager(IVersionManager):
         restored = self._restored_record(target, latest)
         saved = self._save(restored)
         self._link_versions(latest, restored)
-        return self._rollback_detail(topic, version, restored, chain, saved)
+        return self._rollback_detail(topic, version, restored, chain, saved, owner_id, session_id, visibility)
 
-    def _existing_versions(self, topic: str) -> List[Dict[str, Any]]:
-        return self.get_version_chain(topic)
+    def _existing_versions(self, topic: str, record: Optional[Dict[str, Any]] = None) -> List[Dict[str, Any]]:
+        scope = record or {}
+        owner_id = scope.get("owner_id")
+        session_id = scope.get("session_id")
+        if owner_id and session_id is None:
+            session_id = ""
+        return self.get_version_chain(topic, owner_id, session_id, scope.get("visibility"))
 
     def _best_match(self, existing: List[Dict[str, Any]], conclusion: str) -> tuple:
         best = None
@@ -179,6 +196,8 @@ class VersionManager(IVersionManager):
 
     def _to_node(self, record: Dict[str, Any]) -> LTMNode:
         payload = {name: record[name] for name in LTMNode.model_fields if name in record}
+        if isinstance(payload.get("properties"), str):
+            payload["properties"] = json.loads(payload["properties"])
         return LTMNode(**payload)
 
     def _link_versions(self, previous: Dict[str, Any], current: Dict[str, Any]) -> None:
@@ -191,7 +210,15 @@ class VersionManager(IVersionManager):
         )
 
     def _topic_version(self, record: Dict[str, Any]) -> str:
-        return f"{record.get('topic', '')}_v{int(record.get('version', 1))}"
+        topic = record.get("topic", "")
+        version = int(record.get("version", 1))
+        owner_id = record.get("owner_id")
+        visibility = record.get("visibility")
+        if not owner_id and not visibility:
+            return f"{topic}_v{version}"
+        scope = "|".join((str(visibility or ""), str(owner_id or ""), str(record.get("session_id") or "")))
+        scope_id = hashlib.sha256(scope.encode()).hexdigest()[:16]
+        return f"{scope_id}::{topic}_v{version}"
 
     def _find_version(self, chain: List[Dict[str, Any]], version: Any) -> Optional[Dict[str, Any]]:
         return next((item for item in chain if int(item.get("version", 0)) == int(version)), None)
@@ -211,6 +238,9 @@ class VersionManager(IVersionManager):
         restored: Dict[str, Any],
         chain: List[Dict[str, Any]],
         saved: str,
+        owner_id: Optional[str] = None,
+        session_id: Optional[str] = None,
+        visibility: Optional[str] = None,
     ) -> Dict[str, Any]:
         affected = sorted(
             int(item.get("version", 0))
@@ -224,14 +254,15 @@ class VersionManager(IVersionManager):
             "new_version": restored["version"],
             "saved": saved,
             "affected_versions": affected,
-            "dependencies": self._dependencies(topic, version),
+            "dependencies": self._dependencies(topic, version, owner_id, session_id, visibility),
             "timestamp": self._now(),
         }
 
-    def _dependencies(self, topic: str, version: int) -> List[str]:
+    def _dependencies(self, topic: str, version: int, owner_id=None, session_id=None, visibility=None) -> List[str]:
         if self._neo4j_repo is None or not hasattr(self._neo4j_repo, "get_episodic_for_ltm"):
             return []
-        chunks = self._neo4j_repo.get_episodic_for_ltm(f"{topic}_v{version}")
+        key = self._topic_version({"topic": topic, "version": version, "owner_id": owner_id, "session_id": session_id, "visibility": visibility})
+        chunks = self._neo4j_repo.get_episodic_for_ltm(key)
         return [str(chunk.get("chunk_id")) for chunk in chunks if chunk.get("chunk_id")]
 
     def _rollback_result(

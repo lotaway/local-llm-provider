@@ -9,19 +9,34 @@ from domain.conversation.message import (
     ConversationMessageVisibility,
 )
 from interfaces.http.routes import session_routes
+from domain.sensitive_data import redact_persisted_data, redact_persisted_text
 
 logger = logging.getLogger(__name__)
 
 
 class AgentRunConversationMixin:
-    def _persist_final_message(self, record: Dict[str, Any]) -> None:
+    def _enqueue_memory_extraction_if_available(self, record: Dict[str, Any]) -> None:
+        enqueue = getattr(self, "_enqueue_memory_extraction", None)
+        if callable(enqueue):
+            try:
+                enqueue(record)
+            except Exception as error:
+                logger.error(
+                    "Failed to enqueue post-Run memory extraction",
+                    extra={"error_type": type(error).__name__},
+                )
+
+    def _persist_final_message(self, record: Dict[str, Any]) -> bool:
         state = self._final_state(record)
         if not self._is_successful_final_state(state):
-            return
+            return True
         content, content_type = self._serialize_final_result(state.get("final_result"))
-        if content is None or record.get("final_message_id"):
-            return
-        self._append_final_message(record, content, content_type)
+        if content is None:
+            return True
+        if record.get("final_message_id"):
+            self._enqueue_memory_extraction_if_available(record)
+            return True
+        return self._append_final_message(record, content, content_type)
 
     @staticmethod
     def _final_state(record: Dict[str, Any]) -> Optional[Dict[str, Any]]:
@@ -38,25 +53,32 @@ class AgentRunConversationMixin:
     @staticmethod
     def _serialize_final_result(result: Any) -> Tuple[Optional[str], ConversationMessageContentType]:
         if isinstance(result, str):
-            return (result, ConversationMessageContentType.TEXT) if result.strip() else (None, ConversationMessageContentType.TEXT)
+            value = redact_persisted_text(result)
+            return (value, ConversationMessageContentType.TEXT) if value.strip() else (None, ConversationMessageContentType.TEXT)
         if isinstance(result, (dict, list, int, float, bool)):
-            return json.dumps(result, ensure_ascii=False, sort_keys=True, separators=(",", ":")), ConversationMessageContentType.JSON
+            value = redact_persisted_data(result)
+            return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":")), ConversationMessageContentType.JSON
         return None, ConversationMessageContentType.TEXT
 
     def _append_final_message(
         self, record: Dict[str, Any], content: str, content_type: ConversationMessageContentType
-    ) -> None:
+    ) -> bool:
         owner_id = str(record.get("client_id") or "")
         if not owner_id:
             logger.error("Cannot persist final message without a Run owner")
-            return
+            return False
         draft = self._final_message_draft(record, owner_id, content, content_type)
         try:
             message = session_routes._message_service().append(draft)
-        except Exception:
-            logger.exception("Failed to persist final Conversation message")
-            return
+        except Exception as error:
+            logger.error(
+                "Failed to persist final Conversation message",
+                extra={"error_type": type(error).__name__},
+            )
+            return False
         record["final_message_id"] = message.message_id
+        self._enqueue_memory_extraction_if_available(record)
+        return True
 
     @staticmethod
     def _final_message_draft(

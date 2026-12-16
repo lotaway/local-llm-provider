@@ -19,6 +19,12 @@ INDEX_MAPPINGS = {
         "text": {"type": "text"},
         "content": {"type": "text"},
         "metadata": {"type": "object", "enabled": True},
+        "memory_id": {"type": "keyword"},
+        "source_id": {"type": "keyword"},
+        "source_type": {"type": "keyword"},
+        "owner_id": {"type": "keyword"},
+        "session_id": {"type": "keyword"},
+        "visibility": {"type": "keyword"},
     }
 }
 HIGHLIGHT_FIELDS = {
@@ -81,6 +87,12 @@ class ESBM25Retriever(BaseRetriever):
             "text": doc.page_content,
             "content": doc.page_content,
             "metadata": metadata,
+            "memory_id": str(metadata.get("memory_id", "")),
+            "source_id": str(metadata.get("source_id", "")),
+            "source_type": str(metadata.get("source_type", "")),
+            "owner_id": str(metadata.get("owner_id", "")),
+            "session_id": str(metadata.get("session_id", "")),
+            "visibility": str(metadata.get("visibility", "")),
         }
         action = {"_index": self.index_name, "_source": source}
         if chunk_id:
@@ -102,6 +114,9 @@ class ESBM25Retriever(BaseRetriever):
     def get_documents_with_scores(self, query: str) -> List[tuple[Document, float]]:
         return self._search(query)
 
+    def get_documents_with_scores_scoped(self, query: str, scope: Dict[str, Any], limit: int) -> List[tuple[Document, float]]:
+        return self._search(query, scope=scope, limit=limit)
+
     def delete_by_chunk_ids(self, chunk_ids: List[str]) -> int:
         if not chunk_ids:
             return 0
@@ -116,25 +131,38 @@ class ESBM25Retriever(BaseRetriever):
             logger.error(f"ES delete failed: {e}", exc_info=True)
             return 0
 
-    def _search(self, query: str) -> List[tuple[Document, float]]:
-        search_query = {
-            "multi_match": {
-                "query": query,
-                "fields": ["text^2", "content"],
-                "type": "best_fields",
-            }
-        }
+    def _search(self, query: str, scope: Optional[Dict[str, Any]] = None, limit: Optional[int] = None) -> List[tuple[Document, float]]:
+        match_query = {"multi_match": {"query": query, "fields": ["text^2", "content"], "type": "best_fields"}}
+        search_query = match_query if scope is None else self._scoped_query(match_query, scope)
         try:
             response = self.es_client.search(
                 index=self.index_name,
                 query=search_query,
-                size=self.k,
+                size=limit or self.k,
                 highlight={"fields": HIGHLIGHT_FIELDS},
             )
             return [self._parse_hit(hit) for hit in response["hits"]["hits"]]
         except Exception as e:
             logger.error(f"ES search error: {e}", exc_info=True)
             return []
+
+    @staticmethod
+    def _scoped_query(match_query: Dict[str, Any], scope: Dict[str, Any]) -> Dict[str, Any]:
+        owner_id = str(scope.get("owner_id") or "")
+        session_id = str(scope.get("session_id") or "")
+        source_types = list(scope.get("source_types") or [])
+        if not owner_id or not session_id or scope.get("visibility") != "private" or not source_types:
+            raise ValueError("A complete private memory scope is required")
+        return {"bool": {"must": [match_query], "filter": [
+            {"term": {"owner_id": owner_id}},
+            {"term": {"visibility": "private"}},
+            {"terms": {"source_type": source_types}},
+            {"bool": {"should": [
+                {"term": {"session_id": session_id}},
+                {"term": {"session_id": ""}},
+                {"bool": {"must_not": [{"exists": {"field": "session_id"}}]}},
+            ], "minimum_should_match": 1}},
+        ]}}
 
     def _parse_hit(self, hit: Dict[str, Any]) -> tuple[Document, float]:
         source = hit.get("_source", {})
@@ -146,6 +174,12 @@ class ESBM25Retriever(BaseRetriever):
                 "filename": source.get("filename", ""),
                 "_es_score": hit.get("_score", 0.0),
                 "_highlight": hit.get("highlight", {}),
+                "memory_id": source.get("memory_id", metadata.get("memory_id", "")),
+                "source_id": source.get("source_id", metadata.get("source_id", "")),
+                "source_type": source.get("source_type", metadata.get("source_type", "")),
+                "owner_id": source.get("owner_id", metadata.get("owner_id", "")),
+                "session_id": source.get("session_id", metadata.get("session_id", "")),
+                "visibility": source.get("visibility", metadata.get("visibility", "")),
             }
         )
         text = source.get("text") or source.get("content", "")

@@ -2,11 +2,18 @@ import base64
 import time
 
 import pytest
+from cryptography.fernet import Fernet
 
 from infrastructure.external_auth.credentials import CredentialStore
 from infrastructure.external_auth.oauth import OAuthFlows
 from infrastructure.external_auth.providers.base import AuthProvider, Token
 from infrastructure.external_auth.providers.figma import DEFAULT_REDIRECT_URI, DEFAULT_SCOPES, FigmaProvider
+
+
+@pytest.fixture(autouse=True)
+def credential_encryption_key(monkeypatch, tmp_path):
+    monkeypatch.setenv("LLP_AUTH_ENCRYPTION_KEY", Fernet.generate_key().decode("ascii"))
+    monkeypatch.setenv("LLP_AUTH_CREDENTIALS_FILE", str(tmp_path / "credentials.json"))
 
 
 def _configure_figma(monkeypatch, tmp_path):

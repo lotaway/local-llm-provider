@@ -78,3 +78,38 @@ def test_update_status_is_compare_and_set():
     assert collection.update_one.call_args.args[0] == {
         "_id": "session-1", "owner_id": "owner-1", "status": "active"
     }
+
+
+def test_default_session_listing_excludes_deleted_tombstones():
+    repository, collection = build_repository()
+    collection.find.return_value.sort.return_value.skip.return_value.limit.return_value = []
+
+    repository.list_for_owner("owner-1", 10, 0)
+
+    assert collection.find.call_args.args[0] == {
+        "owner_id": "owner-1",
+        "status": {"$ne": "deleted"},
+    }
+
+
+def test_legal_hold_is_persisted_and_returned():
+    repository, collection = build_repository()
+    session = build_session()
+    held = repository._to_record(
+        ConversationSession(
+            session_id=session.session_id,
+            owner_id=session.owner_id,
+            owner_type=session.owner_type,
+            status=session.status,
+            created_at=session.created_at,
+            updated_at=session.updated_at,
+            legal_hold=True,
+        )
+    )
+    collection.find_one.return_value = held
+
+    result = repository.set_legal_hold("session-1", True)
+
+    assert result.legal_hold is True
+    assert collection.update_one.call_args.args[0] == {"_id": "session-1"}
+    assert collection.update_one.call_args.args[1]["$set"]["legal_hold"] is True

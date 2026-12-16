@@ -3,6 +3,7 @@ Dependency injection container (lazy loading + optional dependency graceful degr
 Supports single-file testing: no forced heavy dependency loading.
 """
 import logging
+import os
 from collections.abc import Callable
 from typing import Any
 
@@ -55,7 +56,7 @@ class Container:
     def task_scheduler(self):
         from domain.scheduling.ports import TaskScheduler
         from infrastructure.scheduling.async_scheduler import AsyncTaskScheduler
-        return self._get_or_create(TaskScheduler, lambda c: AsyncTaskScheduler(max_concurrent=10))
+        return self._get_or_create(TaskScheduler, lambda c: AsyncTaskScheduler())
 
     def batch_scheduler(self):
         from domain.scheduling.ports import BatchScheduler
@@ -173,7 +174,8 @@ class Container:
     def mongo_client(self):
         from pymongo import MongoClient
         return self._get_or_create(
-            MongoClient, lambda c: MongoClient(c.settings.rag.mongo_uri)
+            MongoClient,
+            lambda c: MongoClient(c.settings.rag.mongo_uri, **_mongo_timeout_options()),
         )
 
     def conversation_message_repository(self):
@@ -212,6 +214,57 @@ class Container:
         return self._get_or_create(
             ConversationSessionService,
             lambda c: ConversationSessionService(c.conversation_session_repository()),
+        )
+
+    def conversation_summary_repository(self):
+        from domain.conversation.summary_ports import SessionSummaryRepository
+        from infrastructure.conversation.mongo_summary_repository import (
+            MongoSessionSummaryRepository,
+        )
+        return self._get_or_create(
+            SessionSummaryRepository,
+            lambda c: MongoSessionSummaryRepository(
+                c.mongo_client()[c.settings.rag.mongo_db_name]
+            ),
+        )
+
+    def conversation_summary_service(self):
+        from application.conversation.summary_service import SessionSummaryService
+        return self._get_or_create(
+            SessionSummaryService,
+            lambda c: SessionSummaryService(c.conversation_summary_repository()),
+        )
+
+
+    def conversation_memory_repository(self):
+        from domain.conversation.memory_extraction import ConversationMemoryRepository
+        from infrastructure.conversation.mongo_memory_repository import MongoConversationMemoryRepository
+        return self._get_or_create(
+            ConversationMemoryRepository,
+            lambda c: MongoConversationMemoryRepository(
+                c.mongo_client()[c.settings.rag.mongo_db_name]
+            ),
+        )
+
+    def memory_extraction_job_repository(self):
+        from domain.conversation.memory_extraction import MemoryExtractionJobRepository
+        from infrastructure.conversation.mongo_memory_repository import MongoMemoryExtractionJobRepository
+        return self._get_or_create(
+            MemoryExtractionJobRepository,
+            lambda c: MongoMemoryExtractionJobRepository(
+                c.mongo_client()[c.settings.rag.mongo_db_name]
+            ),
+        )
+
+    def session_deletion_job_repository(self):
+        from infrastructure.conversation.mongo_session_deletion_repository import (
+            MongoSessionDeletionJobRepository,
+        )
+        return self._get_or_create(
+            MongoSessionDeletionJobRepository,
+            lambda c: MongoSessionDeletionJobRepository(
+                c.mongo_client()[c.settings.rag.mongo_db_name]
+            ),
         )
 
     def runtime_clock(self):
@@ -320,3 +373,18 @@ async def shutdown_container():
     if _container:
         await _container.shutdown()
         _container = None
+
+def _mongo_timeout_options() -> dict:
+    try:
+        timeout = float(os.getenv("CONVERSATION_STORE_TIMEOUT_SECONDS", "5"))
+    except (TypeError, ValueError):
+        timeout = 5.0
+    if not 0 < timeout <= 300:
+        timeout = 5.0
+    milliseconds = max(100, int(timeout * 1000))
+    return {
+        "serverSelectionTimeoutMS": milliseconds,
+        "connectTimeoutMS": milliseconds,
+        "socketTimeoutMS": milliseconds,
+        "waitQueueTimeoutMS": milliseconds,
+    }

@@ -1,7 +1,16 @@
+import pytest
+from cryptography.fernet import Fernet
+
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from interfaces.http.routes import auth_routes
+
+
+@pytest.fixture(autouse=True)
+def credential_encryption_key(monkeypatch, tmp_path):
+    monkeypatch.setenv("LLP_AUTH_ENCRYPTION_KEY", Fernet.generate_key().decode("ascii"))
+    monkeypatch.setenv("LLP_AUTH_CREDENTIALS_FILE", str(tmp_path / "credentials.json"))
 
 
 class FakeFlows:

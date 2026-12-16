@@ -1,3 +1,7 @@
+import json
+import os
+from concurrent.futures import ThreadPoolExecutor
+
 import pytest
 from fastapi import HTTPException
 
@@ -57,3 +61,59 @@ def test_run_lookup_rejects_reused_key_with_different_payload():
         )
 
     assert error.value.status_code == 409
+
+
+def test_run_store_fsyncs_checkpoint_before_atomic_replace(monkeypatch, tmp_path):
+    manager = AgentRunManager()
+    manager.store_path = str(tmp_path / "agent_runs.json")
+    events = []
+    original_fsync = os.fsync
+    original_replace = os.replace
+
+    def tracked_fsync(descriptor):
+        events.append("fsync")
+        original_fsync(descriptor)
+
+    def tracked_replace(source, destination):
+        events.append("replace")
+        original_replace(source, destination)
+
+    monkeypatch.setattr(os, "fsync", tracked_fsync)
+    monkeypatch.setattr(os, "replace", tracked_replace)
+
+    manager._write_store_payload({"runs": []})
+
+    assert events.index("fsync") < events.index("replace")
+    if os.name != "nt":
+        assert events[-1] == "fsync"
+    assert json.loads((tmp_path / "agent_runs.json").read_text()) == {"runs": []}
+
+
+def test_run_store_serializes_concurrent_checkpoint_writes(tmp_path):
+    manager = AgentRunManager()
+    manager.store_path = str(tmp_path / "agent_runs.json")
+    manager.store_enabled = True
+
+    with ThreadPoolExecutor(max_workers=8) as executor:
+        results = list(executor.map(lambda _: manager._save_store(), range(32)))
+
+    assert all(results)
+    assert json.loads((tmp_path / "agent_runs.json").read_text()) == {
+        "schema_version": 2,
+        "serialization_version": 1,
+        "session_latest": {},
+        "runs": [],
+    }
+    assert list(tmp_path.glob(".agent_runs.json.*.tmp")) == []
+
+
+def test_client_id_named_admin_does_not_bypass_run_owner_check():
+    manager = AgentRunManager()
+    record = build_record()
+
+    with pytest.raises(HTTPException) as error:
+        manager._assert_owner(record, "admin", {"client_id": "admin", "role": "client"})
+
+    assert error.value.status_code == 403
+
+    manager._assert_owner(record, "admin", {"client_id": "admin", "role": "admin"})

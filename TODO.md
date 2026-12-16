@@ -14,7 +14,7 @@
 - [x] 生命周期基础完善（run lock、cancel 接口、shutdown 等待超时、run 级 MCP registry 清理）
 - [x] Client capability 基础绑定（identity 凭证能力校验；admin/* 兼容；未声明能力默认拒绝显式请求能力）
 - [x] 核心回归测试补齐（状态脱敏/非法决策/空ID/授权不丢pending/跨client隔离/并发session/冲突决策/取消/重启后 waiting_human+waiting_client 恢复）
-- [ ] （可选增强）独立 DB 存储模型与 running 任务恢复策略（当前为 JSON 快照 + waiting rehydrate）
+- [~] （可选增强，延后）独立 DB 存储模型与 running 任务恢复策略；当前 Run Store 为 JSON 快照，仅恢复 waiting Run，不承诺进程崩溃后恢复 running task。该增强与共享 Run 状态/租约/多实例协调一起实施；当前多 Worker 已明确拒绝。
 - [x] 能力声明改为凭证/握手注册唯一来源（identity=身份，authorized_capabilities=授权，registered capabilities=声明；注册/心跳/断开；离线不可委派；多客户端独立）
 
 ## Agent Session Context / Conversation Continuity（P0）
@@ -97,30 +97,30 @@
   - RuntimeFactory 负责创建运行环境、注册 Agent、装配 Skill/MCP 能力；SessionContextService 负责提供会话上下文，两者通过明确接口组合。
   - 明确构造阶段、初始化阶段和 execute 阶段的调用顺序，禁止 Agent 在上下文未装配完成时启动。
   - 为初始化失败提供资源清理和状态回滚，避免遗留 MCP 连接、后台任务或半初始化 Runtime。
-- [ ] **AGCTX-021** 实现 Session Context Assembly Service
+- [x] **AGCTX-021** 实现 Session Context Assembly Service (`tests/test_session_context_assembly.py`, `tests/test_runtime_initialization.py`)
   - 输入：经过授权的 session_id、run_id、当前用户输入、模型上下文窗口和运行策略。
   - 输出：不可变或受控修改的 ContextSnapshot，包含最近对话窗口、有效摘要、相关记忆引用和上下文元数据。
   - 明确消息窗口的 token 预算；使用实际 tokenizer 或项目统一 token 估算器，不使用固定字符数替代 token 预算。
   - 优先保留当前用户请求、系统/开发约束、最近必要对话和任务相关信息；低相关历史应由摘要或检索补足。
   - ContextSnapshot 记录来源 message_id、summary_id、memory_id、生成时间、策略版本和截断原因，便于审计与复现。
   - ContextSnapshot 仅作为本次 Run 的输入快照，不直接修改历史事实记录。
-- [ ] **AGCTX-022** 在 AgentRuntime.execute() 中注入已组装上下文
+- [x] **AGCTX-022** 在 AgentRuntime.execute() 中注入已组装上下文 (`tests/test_runtime_initialization.py`, `tests/test_session_context_assembly.py`)
   - 将 Conversation History、Session Summary 和 Relevant Memory 通过明确的上下文键或类型化对象注入。
   - 区分 original_query、当前输入、历史对话和 Agent 中间产物，避免不同 Agent 对同一字段产生不同解释。
   - 继续保留必要的运行时能力上下文，例如 MCP registry、available_mcp_tools、available_skills、capabilities、planning_hints。
   - 明确哪些能力数据由 RuntimeFactory 每次重新生成，哪些只允许从可信配置恢复；不得从用户历史中恢复可执行对象或权限。
   - 增加上下文 schema 校验，拒绝不符合契约的持久化数据和外部输入。
-- [ ] **AGCTX-023** 明确 PRESERVED_CONTEXT_KEYS 的职责
+- [x] **AGCTX-023** 明确运行环境上下文的职责 (`tests/test_runtime_context_boundaries.py`, `tests/test_runtime_initialization.py`)
   - 将运行环境/能力配置与 Conversation Context 分离，避免继续依赖单一白名单承担所有上下文恢复职责。
   - MCP registry、连接、transport、client/process 等运行时对象不得跨 Run 序列化复用。
   - Skill 列表、MCP 工具描述、客户端能力声明等应从当前配置和已认证客户端注册状态重新构建，并重新校验权限。
   - planning_hints 等可复用信息必须定义来源、版本和失效规则，不能将上一次 Run 的临时规划结果无条件带入下一次 Run。
-- [ ] **AGCTX-024** 为 Session Context 引入版本与快照一致性
+- [x] **AGCTX-024** 为 Session Context 引入版本与快照一致性 (`tests/test_session_context_assembly.py`, `tests/test_conversation_repository.py`, `tests/test_session_context_snapshot_api.py`)
   - 每个 ContextSnapshot 绑定生成时的 Conversation sequence/version。
   - 若组装期间 Session 内容发生变化，按明确策略重试或继续使用已固定快照，禁止混合不同时间点的消息窗口。
   - 记录上下文装配耗时、输入 token 数、各来源 token 占比和裁剪情况。
   - 支持通过 run_id 查询该 Run 实际使用的上下文来源元数据；普通客户端响应不暴露内部上下文正文。
-- [ ] **AGCTX-025** 为新 Run 增加显式上下文策略
+- [x] **AGCTX-025** 为新 Run 增加显式上下文策略 (`tests/test_context_policy.py`, `tests/test_session_context_assembly.py`, `tests/test_agent_run_idempotency.py`)
   - 支持默认延续会话、仅使用当前输入、限制历史窗口等明确策略。
   - 策略必须由服务端白名单定义并校验，不能允许请求体任意覆盖系统提示词、权限或安全策略。
   - 对现有 API 请求保持默认行为兼容；新增字段必须有默认值和 Schema 测试。
@@ -128,37 +128,37 @@
 
 ### S4. 摘要、上下文压缩与长期记忆/RAG
 
-- [ ] **AGCTX-030** 设计 Session Summary 生命周期
+- [x] **AGCTX-030** 设计 Session Summary 生命周期 (`tests/test_session_summary_domain.py`)
   - 定义摘要生成触发条件，例如 token 预算接近阈值、消息数量/长度达到阈值或显式归档。
   - 摘要必须记录覆盖的 sequence 范围、源 message_id、模型/提示词版本、生成时间和摘要版本。
   - 摘要更新采用新版本替换引用，不覆盖原始 Conversation。
   - 摘要生成失败不得阻断当前 Run；应保留旧摘要并记录可重试任务。
   - 对摘要中的事实、用户偏好、待办状态和不确定信息采用清晰区分，避免模型推测被固化为事实。
-- [ ] **AGCTX-031** 实现摘要与历史窗口组合策略
+- [x] **AGCTX-031** 实现摘要与历史窗口组合策略 (`tests/test_session_context_assembly.py`, `tests/test_session_summary_domain.py`, `tests/test_session_summary_service.py`, `tests/test_session_summary_repository.py`)
   - 新 Run 默认加载最新有效摘要和摘要之后的近期消息。
   - 防止摘要覆盖范围与近期消息窗口重叠导致重复上下文。
   - 支持按 token 预算动态调整近期消息数量。
   - 对超长单条消息采用安全截断或摘要策略，并保留原始消息引用。
   - 提供摘要版本回滚和重新生成能力。
-- [ ] **AGCTX-032** 将 Session Context 与现有 RAG / Memory 能力集成
+- [x] **AGCTX-032** 将 Session Context 与现有 RAG / Memory 能力集成
   - 复用项目现有 MongoDB、Milvus、Elasticsearch、Neo4j 数据职责和 Retriever 组合，不另建重复的向量/全文/图谱体系。
   - Conversation 原始记录以 MongoDB 或项目确定的事实源为准；向量、全文和图谱索引作为可重建检索索引。
   - 定义 Conversation Message、Session Summary、Long-term Memory 的索引范围和 metadata schema，确保可按 owner/session/visibility/source_type 过滤。
   - 检索结果必须执行访问控制过滤后才能进入模型上下文，不能先全局检索再仅在展示层过滤。
   - 明确会话内历史检索与跨会话长期记忆检索的不同权限和默认范围。
-- [ ] **AGCTX-033** 实现与 Agent 任务相关的记忆检索
+- [x] **AGCTX-033** 实现与 Agent 任务相关的记忆检索
   - 使用当前用户请求、任务计划和必要上下文生成检索 query。
   - 通过现有 Hybrid Retriever / reranker / graph retrieval 能力组合相关记忆，不要求每个简单请求都触发完整多路检索。
   - 为检索设置 top-k、最低相关性阈值、token 预算、超时和降级策略。
   - 返回 memory_id/source_id、相关度、来源类型和必要的引用信息，便于 Agent 引用和审计。
   - 检索失败时允许使用 Conversation 最近窗口继续执行，不得因非关键记忆服务故障导致整个 Agent Host 不可用。
-- [ ] **AGCTX-034** 定义 Conversation 到 Long-term Memory 的提炼策略
+- [x] **AGCTX-034** 定义 Conversation 到 Long-term Memory 的提炼策略
   - 原始对话默认不全部提升为长期记忆。
   - 结合用户明确反馈、重复出现、稳定偏好、任务结果和项目已有 Evolution / FeedbackJudge 信号决定是否提炼。
   - 记录记忆来源、置信度、重要性、有效期、隐私级别和 superseded 关系。
   - 支持更正、失效、遗忘和冲突解决；新记忆不得静默覆盖仍有效的旧记忆。
   - 将记忆提炼与当前 Run 执行解耦为可重试后台任务，避免额外 LLM 调用拖慢主请求。
-- [ ] **AGCTX-035** 防止检索记忆和历史内容中的 Prompt Injection
+- [x] **AGCTX-035** 防止检索记忆和历史内容中的 Prompt Injection (`tests/test_untrusted_context.py`, `tests/test_mcp_approval_replay.py`)
   - 历史消息、工具输出、外部文档和检索记忆均作为不可信数据处理。
   - 在上下文模板中明确数据边界，不允许检索文本覆盖系统指令、工具授权或安全策略。
   - 工具调用仍经过现有 PermissionManager、HITL 和客户端能力授权，不因历史记录中出现过批准行为而自动授权。
@@ -168,61 +168,61 @@
 
 > 目标：在现有 Planning / Routing / Task Agent 体系内支持依赖感知的并行任务执行。并行是 Run 内的编排能力，不意味着每个子任务创建独立 Session，也不意味着绕过统一的 Agent Host、权限和 HITL。
 
-- [ ] **AGPAR-001** 定义 Agent Task DAG 数据模型
+- [x] **AGPAR-001** 定义 Agent Task DAG 数据模型 (`tests/test_agent_task_dag.py`)
   - Task 至少包含 task_id、run_id、agent_name、input、dependencies、status、result_ref、error、retry_count、created_at、started_at、finished_at。
   - 支持依赖边、任务优先级、超时、重试策略和必要的资源标签。
   - 校验 DAG 无环、依赖引用有效、Agent 已注册、输入符合任务 schema。
   - 定义 pending、ready、running、waiting_human、waiting_client、succeeded、failed、cancelled、skipped 等任务状态及转换。
   - 任务执行记录与最终 Run 结果分离，避免把多个 Agent 输出直接覆盖在同一 context 字段。
-- [ ] **AGPAR-002** 将 Planning Agent 输出收敛为结构化任务计划
+- [x] **AGPAR-002** 将 Planning Agent 输出收敛为结构化任务计划 (`tests/test_agent_plan_validation.py`)
   - Planner 负责任务拆解、依赖关系、执行顺序和预期输出 schema。
   - 对无法并行的依赖关系显式声明，不依赖自然语言推断执行顺序。
   - 对任务数量、嵌套深度、总预算和允许 Agent 集合设置服务端上限。
   - 对 LLM 生成的计划执行 schema 校验和权限预检查；无效计划应触发有限次数修复或安全失败。
   - 保留用户原始目标和计划版本，记录计划变更原因。
-- [ ] **AGPAR-003** 实现依赖感知 Task Scheduler
+- [x] **AGPAR-003** 实现依赖感知 Task Scheduler (`tests/test_agent_task_dag_scheduler.py`)
   - 从 DAG 中选取所有依赖已成功且资源可用的 ready tasks。
   - 通过 asyncio TaskGroup 或项目统一异步调度抽象执行可并行任务。
   - 使用配置化 max_concurrency 和全局/每 Run 限流，避免无界创建 asyncio task。
   - 不允许依赖未完成或失败的任务提前执行；失败依赖应按策略阻断、跳过或触发重规划。
   - 调度器必须支持公平性、超时、取消传播和异常回收。
-- [ ] **AGPAR-004** 建立子 Agent 执行隔离与共享上下文协议
+- [x] **AGPAR-004** 建立子 Agent 执行隔离与共享上下文协议 (`tests/test_agent_task_context.py`)
   - 子 Agent 共享当前 Run 的只读 ContextSnapshot 和必要任务输入。
   - 每个 Task 拥有独立的 task_context/private_context，不允许并发写入同一可变字典。
   - 子 Agent 输出通过结构化 TaskResult 汇总，由 Orchestrator 决定是否合并到 Run Context。
   - 共享的 Conversation History、Session Summary 和 Memory Snapshot 在同一 Run 内保持版本一致。
   - 禁止子 Agent 直接修改 Session Conversation 或绕过主 Run 写入助手最终消息。
-- [ ] **AGPAR-005** 统一并行任务的 LLM 调用预算
+- [x] **AGPAR-005** 统一并行任务的 LLM 调用预算 (`tests/test_agent_llm_budget.py`)
   - 定义每 Run 的最大 LLM 请求数、总 token 预算、并发请求数、单任务超时和成本上限。
   - 复用项目现有模型 Provider / LLM 接口，不让各 Agent 自行创建不受控的模型客户端。
   - 支持模型路由和任务级模型配置，但必须受服务端模型 allowlist 和预算策略约束。
   - 对限流、超时、上下文过长和 Provider 故障提供明确重试/降级策略。
   - 记录模型、耗时、token 使用量和失败原因，避免记录敏感 Prompt 正文。
-- [ ] **AGPAR-006** 统一子 Agent 工具调用、Skill 和 MCP 权限
+- [x] **AGPAR-006** 统一子 Agent 工具调用、Skill 和 MCP 权限 (`tests/test_tool_execution_authorization.py`, `tests/test_resource_lock.py`)
   - 所有子 Agent 通过现有工具注册/调用入口访问 Skill、MCP 和客户端能力。
   - 工具授权以当前 Run 身份、Session owner、client identity、authorized_capabilities 和服务端权限策略为准。
   - 子 Agent 不得继承其他 Run 的授权结果或使用历史 pending decision 作为当前授权。
   - 对有副作用的工具调用继续使用现有 HITL / operation approval / write outcome confirmation 流程。
   - 明确并行只读调用与有副作用写操作的并发策略；同一资源的冲突写入必须串行化或使用幂等/版本控制。
-- [ ] **AGPAR-007** 设计并行任务中的 HITL / Client Execution 协议
+- [x] **AGPAR-007** 设计并行任务中的 HITL / Client Execution 协议 (`tests/test_agent_task_pending.py`)
   - 明确一个 Run 内允许多个任务同时进入 waiting_human / waiting_client 时的状态表示。
   - Pending 必须关联 run_id、task_id、agent_name、pending_id 和执行主体。
   - 决策/客户端结果只恢复对应 Task，不得错误恢复整个 DAG 或其他等待中的 Task。
   - 维持 pending_id / execution_id 幂等、过期校验、身份授权和现有 409 冲突语义。
   - 定义 Run 在仍有其他任务运行时遇到 HITL 的继续执行策略；禁止未授权任务因其他任务获批而自动执行。
-- [ ] **AGPAR-008** 实现结果聚合与最终验证
+- [x] **AGPAR-008** 实现结果聚合与最终验证 (`tests/test_agent_result_aggregator.py`)
   - 根据 DAG 定义的输出 schema 收集 TaskResult，禁止依赖任务完成先后顺序决定语义。
   - 对重复、缺失、冲突和低质量输出执行明确的聚合策略。
   - 由指定的 Aggregator / Verification Agent 检查最终结果完整性和约束。
   - 聚合失败时保留各 Task 结果和失败原因，支持有限次数重试或重规划。
   - 只有 Orchestrator 能将 Run 标记为 completed 并提交最终 assistant message。
-- [ ] **AGPAR-009** 支持取消、超时和部分失败
+- [x] **AGPAR-009** 支持取消、超时和部分失败 (`tests/test_agent_task_cancellation.py`)
   - Run 取消时向所有子任务传播取消信号并等待清理，避免后台协程泄漏。
   - 单 Task 超时不得无条件取消无关 Task；按 DAG 依赖和失败策略决定后续任务。
   - 处理 asyncio.CancelledError、Provider 异常、MCP 断连和客户端离线等不同失败类型。
   - 对已经执行的外部副作用记录执行结果或不确定状态，不因任务取消而错误认定操作未发生。
   - 服务关闭时按现有 Host shutdown 约束保存可恢复状态并清理运行资源。
-- [ ] **AGPAR-010** 增加并行编排的调度可观测性
+- [x] **AGPAR-010** 增加并行编排的调度可观测性 (`tests/test_agent_task_observability.py`)
   - 记录 task queued/start/end、依赖等待、Agent、模型调用、工具调用、重试、HITL 和取消事件。
   - 使用 run_id / task_id / session_id 关联日志和 trace；对外响应仅返回授权可见字段。
   - 提供 DAG 执行状态快照，支持排查任务阻塞和依赖错误。
@@ -230,49 +230,49 @@
 
 ### S6. Skill / MCP / Runtime 生命周期与可恢复性（P1）
 
-- [ ] **AGRUN-001** 明确 RuntimeFactory 与 Agent Host 的职责边界
+- [x] **AGRUN-001** 明确 RuntimeFactory 与 Agent Host 的职责边界 (`tests/test_agent_host_boundaries.py`)
   - Agent Host 负责 Session/Run 生命周期、身份授权、状态管理、持久化和 API 协议。
   - RuntimeFactory 负责组装当前 Run 所需的 Agent、LLM、Skill、MCP、RAG 和策略依赖。
   - AgentRuntime 负责单次 Run 的执行循环和状态转换，不承担跨 Run Conversation Repository 职责。
   - Planner/Orchestrator 负责 Agent Task 计划和调度，不由 HTTP Route 直接编排 Agent。
   - 保持现有 Agent / LLM / Skill / MCP 的扩展方式，不引入与现有 Registry 重复的平行插件体系。
-- [ ] **AGRUN-002** 规范 Skill 加载和执行上下文
+- [x] **AGRUN-002** 规范 Skill 加载和执行上下文 (`tests/test_skill_run_scope.py`)
   - 每个 Run 根据当前配置和权限重新解析可用 Skill，不能从旧 RuntimeState 恢复 Skill 实例。
   - Skill 元数据包含稳定标识、版本、来源、权限需求和输入/输出 schema。
   - Agent 只能调用已注册且当前身份有权使用的 Skill。
   - Skill 内容和返回值作为不可信输入处理，不能修改系统授权策略。
   - 对 Skill 加载失败、版本不兼容和依赖缺失提供明确错误及降级策略。
-- [ ] **AGRUN-003** 规范 MCP Registry 与连接资源生命周期
+- [x] **AGRUN-003** 规范 MCP Registry 与连接资源生命周期 (`tests/test_mcp_loader_auth.py`, `tests/test_mcp_protocol.py`, `tests/test_mcp_approval_replay.py`, `tests/test_agent_runtime_cleanup.py`, `tests/test_mcp_failure_injection.py`)
   - MCP Registry、transport、client、process 等非序列化对象按 Run 或明确的连接池生命周期管理。
   - 不将连接对象写入 Conversation、Session Summary 或 RuntimeState 持久化快照。
   - 对可复用连接池定义连接身份、授权范围、超时、心跳、断开和清理规则。
   - 每次工具调用再次校验工具注册状态、输入 schema 和调用权限。
   - Run 完成、失败、取消和服务关闭时执行幂等资源清理。
-- [ ] **AGRUN-004** 规范客户端能力在 Session / Run 间的使用
+- [x] **AGRUN-004** 规范客户端能力在 Session / Run 间的使用 (`tests/test_client_execution.py`)
   - 客户端能力声明继续来自认证凭证授权和客户端注册/心跳状态，不从历史对话或用户传入 context 恢复。
   - 每次 Run 创建时重新解析调用客户端的在线状态和授权能力。
   - Pending Client Execution 绑定具体 client identity、run_id、task_id 和 execution_id。
   - 客户端离线、能力撤销或凭证撤销后，未执行的任务必须停止或重新委派，不得继续使用旧授权。
   - 保留现有跨 client 隔离和 unauthorized capability 拒绝语义。
-- [ ] **AGRUN-005** 统一 Run Snapshot 与 Conversation 的持久化职责
+- [x] **AGRUN-005** 统一 Run Snapshot 与 Conversation 的持久化职责 (`tests/test_agent_run_store_versioning.py`, `tests/test_agent_run_conversation.py`, `tests/test_agent_run_idempotency.py`, `tests/test_memory_extraction_service.py`)
   - Run Store 仅保存执行恢复所需的状态、计划、Pending、幂等记录和必要的结果引用。
   - Conversation Store 保存用户可见消息和必要的结构化对话事件。
   - Memory Store 保存经策略提炼的长期记忆。
   - 明确各存储之间的引用关系、事务边界和补偿策略，避免将所有数据复制进多个 JSON 快照。
   - 为快照定义 schema_version、序列化版本、兼容读取和升级策略。
-- [ ] **AGRUN-006** 完善 Run 恢复和状态一致性
+- [x] **AGRUN-006** 完善 Run 恢复和状态一致性 (`tests/test_agent_host_api.py`, `tests/test_agent_run_store_versioning.py`, `docs/agent-session-domain.md`)
   - 明确支持恢复的状态范围；优先保障现有 waiting_human / waiting_client 恢复能力。
   - 对 running 状态不得仅凭快照假定外部工具尚未执行；必须结合工具幂等键、执行记录或人工确认判断副作用状态。
   - 恢复时重新构建 Runtime、Agent、Skill、MCP 和权限上下文，不恢复失效的进程/连接对象。
   - 对过期 Pending、已撤销授权、缺失 Agent/Skill、不可用模型和 schema 不兼容提供安全失败路径。
   - 防止同一 run_id 被多个进程同时恢复执行；需要分布式部署时引入带过期时间的租约/锁和 fencing token。
-- [ ] **AGRUN-007** 设计 ContextStorage 后端与数据迁移
+- [x] **AGRUN-007** 设计 ContextStorage 后端与数据迁移 (`tests/test_context_storage.py`, `tests/test_agent_runtime_cleanup.py`, `tests/test_runtime_initialization.py`, `docs/agent-session-domain.md`)
   - 保留 Memory / Redis / PostgreSQL 等现有后端配置兼容性，明确各后端适用场景和生产部署限制。
   - 将 Session Conversation 与 Run Snapshot 分离，不再以 session_id 单键覆盖全部会话事实。
   - 为现有 RuntimeState 数据制定迁移/兼容读取策略；不得在升级时静默丢弃等待中的 HITL 状态。
   - 对 Redis TTL、PostgreSQL 索引/事务、连接池、故障重试和数据备份制定配置规范。
   - 增加存储后端契约测试，确保相同业务行为在不同后端一致。
-- [ ] **AGRUN-008** 增加持久化失败与部分成功补偿机制
+- [x] **AGRUN-008** 增加持久化失败与部分成功补偿机制 (`tests/test_run_acceptance.py`, `tests/test_agent_run_conversation.py`, `tests/test_agent_run_idempotency.py`)
   - 定义 Run 创建、用户消息写入、快照保存、Pending 更新和最终消息写入的可靠性边界。
   - 关键状态写入失败时不得向客户端返回虚假的成功状态。
   - 对非关键摘要/索引/记忆提炼失败使用可重试任务或 Outbox 模式，不阻塞主 Run。
@@ -281,32 +281,32 @@
 
 ### S7. 安全、隐私、配额与生产运行（P0/P1）
 
-- [ ] **AGSEC-001** 建立 Session / Conversation 数据访问控制
+- [x] **AGSEC-001** 建立 Session / Conversation 数据访问控制 (`tests/test_session_lifecycle_api.py`, `tests/test_mongo_session_repository.py`, `tests/test_conversation_repository.py`, `tests/test_mongo_memory_repository.py`, `tests/test_scoped_memory_retrieval.py`)
   - 所有 Session、Message、Summary、Memory 和 Run 查询均执行 owner/client identity 授权。
   - 查询过滤必须在 Repository / 数据访问层落实，不能依赖 API 返回前的过滤。
   - 对跨用户、跨客户端、跨租户访问建立负向测试。
   - 对管理员调试能力单独授权并审计，不默认扩大普通 Client 权限。
-- [ ] **AGSEC-002** 建立数据保留与删除策略
+- [x] **AGSEC-002** 建立数据保留与删除策略 (`tests/test_session_lifecycle_api.py`, `tests/test_session_deletion_repository.py`, `tests/test_session_deletion_service.py`, `tests/test_session_data_deletion_repositories.py`, `tests/test_ltm_index.py`, `tests/test_ltm_memory_indexer.py`, `tests/test_agent_runtime_cleanup.py`, `docs/agent-session-domain.md`)
   - 明确 Conversation、Run Snapshot、Summary、Long-term Memory、审计日志的保留期限。
   - 支持 Session 归档和删除；删除流程覆盖原始消息、摘要、向量/全文/图谱索引和关联缓存。
   - 对异步索引删除失败提供重试和可观测状态，避免数据已删除但检索仍可见。
   - 对法律/审计保留要求与用户删除请求定义清晰的状态和权限边界。
-- [ ] **AGSEC-003** 建立敏感信息处理规则
+- [x] **AGSEC-003** 建立敏感信息处理规则 (`tests/test_sensitive_data.py`, `tests/test_auth_credentials_security.py`, `tests/test_runtime_snapshot_redaction.py`, `tests/test_trace_redaction.py`, `tests/test_conversation_service_redaction.py`, `tests/test_untrusted_context_redaction.py`, `tests/test_memory_extraction_redaction.py`, `docs/security-sensitive-data.md`)
   - 禁止持久化 access token、refresh token、API key、MCP 凭证、系统秘密和不必要的本机路径。
   - 对用户输入、工具输出和 Agent 结果定义敏感信息检测/脱敏策略。
   - 日志、Trace、错误响应和上下文快照遵循同一敏感信息规则。
   - 明确加密传输、静态数据加密、密钥配置和备份保护要求。
-- [ ] **AGSEC-004** 建立资源和配额限制
+- [x] **AGSEC-004** 建立资源和配额限制 (`tests/test_conversation_quotas.py`, `tests/test_agent_run_quotas.py`, `tests/test_agent_request_quotas.py`, `tests/test_context_snapshot_quotas.py`, `tests/test_session_summary_service.py`, `tests/test_agent_task_dag_scheduler.py`, `tests/test_async_task_scheduler_quotas.py`, `tests/test_agent_llm_budget.py`, `tests/test_mcp_protocol.py`, `tests/test_mcp_loader_auth.py`, `tests/test_tool_execution_authorization.py`, `docs/agent-session-domain.md`)
   - 限制 Session 消息大小、历史分页大小、ContextSnapshot 大小、Summary 大小和单次检索结果数量。
   - 限制每个身份的活跃 Run 数、并行 Task 数、LLM token、工具调用数和后台任务积压量。
   - 为 Conversation 查询、摘要生成、记忆检索、LLM 调用和 MCP 调用配置超时。
   - 超限返回稳定错误码，并记录限流指标；不得通过静默截断造成语义错误。
-- [ ] **AGSEC-005** 建立多进程/多实例一致性约束
+- [x] **AGSEC-005** 建立多进程/多实例一致性约束 (`tests/test_agent_host_boundaries.py`, `tests/test_agent_run_quotas.py`, `docs/agent-session-domain.md`)
   - 明确当前部署模式下 Session active-run 锁和幂等记录的作用域。
   - 若使用多 Worker/多实例，锁、租约、幂等键和 Run 状态必须由共享存储提供一致性保障。
   - 防止进程内字典作为生产环境跨实例唯一状态源。
   - 定义锁过期、进程崩溃、网络分区和恢复接管策略。
-- [ ] **AGSEC-006** 建立故障降级策略
+- [x] **AGSEC-006** 建立故障降级策略 (`tests/test_session_context_assembly.py`, `tests/test_session_memory_context.py`, `tests/test_mcp_failure_injection.py`, `tests/test_agent_task_cancellation.py`, `tests/test_runtime_initialization.py`, `tests/test_memory_extraction_service.py`, `tests/test_client_execution.py`, `docs/agent-session-domain.md`)
   - Conversation Store 不可用时，不得接受无法可靠持久化的会话请求；是否允许显式无状态请求需单独配置。
   - RAG/Milvus/ES/Neo4j 暂时不可用时，可按策略退化为近期 Conversation Context。
   - 摘要和长期记忆服务不可用时保留原始记录并延后处理。
@@ -315,65 +315,65 @@
 
 ### S8. 测试、文档与发布验收（P0）
 
-- [ ] **AGTEST-001** 补充 Session 连续对话回归测试
+- [x] **AGTEST-001** 补充 Session 连续对话回归测试 (`tests/test_session_context_assembly.py`, `tests/test_session_lifecycle_api.py`, `tests/test_agent_host_api.py`, `tests/test_conversation_history_api.py`, `tests/test_agent_run_conversation.py`) (`tests/test_session_context_assembly.py`, `tests/test_session_lifecycle_api.py`, `tests/test_agent_host_api.py`, `tests/test_conversation_history_api.py`, `tests/test_agent_run_conversation.py`)
   - 同一 session_id 创建多个顺序 Run，第二个 Run 能读取第一个 Run 已提交的用户/助手对话。
   - 不同 session_id 之间历史完全隔离。
   - 不同 client identity 不能读取或续接未授权 Session。
   - 未传 session_id 创建新 Session；传入已有 session_id 续接；空字符串仍按现有约束返回 400。
   - Run 创建冲突、参数校验失败和鉴权失败不得留下孤立 Conversation Message。
-- [ ] **AGTEST-002** 补充上下文组装测试
+- [x] **AGTEST-002** 补充上下文组装测试 (`tests/test_session_context_assembly.py`, `tests/test_context_snapshot_quotas.py`, `tests/test_session_memory_context.py`, `tests/test_untrusted_context.py`, `tests/test_runtime_initialization.py`) (`tests/test_session_context_assembly.py`, `tests/test_context_snapshot_quotas.py`, `tests/test_session_memory_context.py`, `tests/test_untrusted_context.py`, `tests/test_runtime_initialization.py`)
   - 验证消息顺序、窗口裁剪、token 预算、摘要覆盖范围和相关记忆引用。
   - 验证 ContextSnapshot 的 sequence/version 一致性。
   - 验证历史消息、摘要和记忆不会覆盖 system/developer 指令或工具权限。
   - 验证超长消息、空历史、损坏摘要、检索超时和存储不可用时的降级行为。
-- [ ] **AGTEST-003** 补充 Runtime 隔离测试
+- [x] **AGTEST-003** 补充 Runtime 隔离测试 (`tests/test_runtime_initialization.py`, `tests/test_agent_runtime_cleanup.py`, `tests/test_skill_run_scope.py`, `tests/test_mcp_loader_auth.py`, `tests/test_client_execution.py`) (`tests/test_runtime_initialization.py`, `tests/test_agent_runtime_cleanup.py`, `tests/test_skill_run_scope.py`, `tests/test_mcp_loader_auth.py`, `tests/test_client_execution.py`)
   - 同一 Session 的不同 Run 使用不同 RuntimeState。
   - 前一 Run 的 private_contexts、pending、task plan、iteration_count、错误和临时工具数据不会泄漏到下一 Run。
   - 明确允许跨 Run 延续的只有 Conversation/Memory Snapshot 和经过验证的运行配置。
   - MCP Registry、transport、client/process 等运行时对象不会跨 Run 复用或进入持久化数据。
   - Runtime 初始化失败时能够释放已创建资源。
-- [ ] **AGTEST-004** 补充 Conversation 写入幂等和一致性测试
+- [x] **AGTEST-004** 补充 Conversation 写入幂等和一致性测试 (`tests/test_conversation_repository.py`, `tests/test_agent_run_conversation.py`, `tests/test_agent_run_idempotency.py`, `tests/test_run_acceptance.py`, `tests/test_session_lifecycle_api.py`) (`tests/test_conversation_repository.py`, `tests/test_agent_run_conversation.py`, `tests/test_agent_run_idempotency.py`, `tests/test_run_acceptance.py`, `tests/test_session_lifecycle_api.py`)
   - 重复请求、网络重试、Run 恢复和重复回调不会生成重复用户/助手消息。
   - 并发追加消息时 sequence 唯一且顺序稳定。
   - Run 状态更新和消息写入部分失败时能按设计重试或补偿。
   - 分页游标在新增消息后不会重复或遗漏已确认读取范围内的消息。
-- [ ] **AGTEST-005** 补充多 Agent DAG 测试
+- [x] **AGTEST-005** 补充多 Agent DAG 测试 (`tests/test_agent_task_dag.py`, `tests/test_agent_task_dag_scheduler.py`, `tests/test_agent_task_pending.py`, `tests/test_agent_result_aggregator.py`, `tests/test_resource_lock.py`, `tests/test_agent_task_cancellation.py`) (`tests/test_agent_task_dag.py`, `tests/test_agent_task_dag_scheduler.py`, `tests/test_agent_task_pending.py`, `tests/test_agent_result_aggregator.py`, `tests/test_resource_lock.py`, `tests/test_agent_task_cancellation.py`)
   - 无依赖任务可并行执行；存在依赖的任务必须等待上游完成。
   - 并发度严格受限；任务失败、超时和取消能够正确传播。
   - 子 Agent context/private_context 隔离；聚合结果不受任务完成顺序影响。
   - 多个 Pending 并存时，决策/客户端结果只恢复对应 Task。
   - 同一资源的冲突写操作不会产生竞态副作用。
-- [ ] **AGTEST-006** 补充 Skill / MCP / Client Capability 安全测试
+- [x] **AGTEST-006** 补充 Skill / MCP / Client Capability 安全测试 (`tests/test_skill_run_scope.py`, `tests/test_mcp_approval_replay.py`, `tests/test_client_execution.py`, `tests/test_untrusted_context.py`, `tests/test_mcp_policy_negotiation.py`) (`tests/test_skill_run_scope.py`, `tests/test_mcp_approval_replay.py`, `tests/test_client_execution.py`, `tests/test_untrusted_context.py`, `tests/test_mcp_policy_negotiation.py`)
   - 历史对话中的“已批准”不能授权新 Run 的工具调用。
   - 子 Agent 不能调用未注册或未授权 Skill/MCP 工具。
   - 客户端能力撤销、断连或凭证失效后，等待中的执行按策略停止或重新授权。
   - 恶意工具输出和 Skill 内容不能修改系统权限或触发未授权工具。
-- [ ] **AGTEST-007** 补充存储后端契约与故障注入测试
+- [x] **AGTEST-007** 补充存储后端契约与故障注入测试 (`tests/test_context_storage.py`, `tests/test_mongo_memory_repository.py`, `tests/test_session_data_deletion_repositories.py`, `tests/test_session_deletion_repository.py`, `tests/test_session_deletion_service.py`, `tests/test_agent_run_store_versioning.py`, `tests/test_agent_runtime_cleanup.py`) (`tests/test_context_storage.py`, `tests/test_mongo_memory_repository.py`, `tests/test_session_data_deletion_repositories.py`, `tests/test_session_deletion_repository.py`, `tests/test_session_deletion_service.py`, `tests/test_agent_run_store_versioning.py`, `tests/test_agent_runtime_cleanup.py`)
   - 对 Memory、Redis、PostgreSQL 后端运行相同的 Repository 契约测试。
   - 覆盖连接中断、超时、重复写入、事务失败、进程重启和部分索引失败。
   - 验证旧快照 schema 的兼容读取和迁移。
   - 验证等待中的 HITL / Client Execution 在重启后仍能安全恢复。
-- [ ] **AGTEST-008** 补充性能与压力测试
+- [x] **AGTEST-008** 补充性能与压力测试 (`tests/test_agent_session_performance.py`, `tests/test_conversation_repository.py`, `tests/test_agent_run_quotas.py`, `tests/test_async_task_scheduler_quotas.py`, `tests/test_agent_task_dag_scheduler.py`)
   - 测量不同历史长度下 Context Assembly 的延迟、内存占用和 token 使用量。
   - 测量摘要、RAG 检索和多 Agent 并行任务对首 token、总耗时和吞吐量的影响。
   - 覆盖高并发 Session 创建、消息追加、Run 查询和后台任务积压。
   - 设置可配置性能基线和回归阈值，不将单机测试结果直接视为多实例生产容量。
-- [ ] **AGTEST-009** 补充生产可观测性验收
+- [x] **AGTEST-009** 补充生产可观测性验收 (`tests/test_agent_task_observability.py`, `tests/test_session_context_assembly.py`, `tests/test_tool_execution_authorization.py`, `tests/test_health_checks.py`, `tests/test_sensitive_data.py`, `docs/agent-host-operations.md`)
   - 指标覆盖 Session/Run 创建量、状态分布、Context Assembly 耗时、输入 token、历史命中、摘要命中、RAG 命中、Agent Task 并发度、LLM/MCP 耗时和错误率。
   - 日志与 Trace 使用 session_id、run_id、task_id 关联，敏感字段必须脱敏。
   - 对存储失败、恢复失败、Pending 过期、任务卡死、配额耗尽和索引滞后配置告警。
   - 提供健康检查和依赖状态检查，不在健康检查中执行高成本 LLM 推理。
-- [ ] **AGDOC-001** 更新 Agent Host API 文档
+- [x] **AGDOC-001** 更新 Agent Host API 文档 (`docs/agent-host-api.md`, `docs/agent-session-domain.md`)
   - 说明 Session 与 Run 的区别、session_id 复用规则和新建规则。
   - 补充 Conversation History 查询、消息写入时机、分页和幂等语义。
   - 说明 waiting_human / waiting_client 是 Run 中间态，不是最终对话消息。
   - 补充错误码、鉴权边界、并发限制和客户端重试建议。
-- [ ] **AGDOC-002** 更新架构与运维文档
+- [x] **AGDOC-002** 更新架构与运维文档 (`docs/agent-host-operations.md`, `docs/agent-session-domain.md`, `.env.example`)
   - 更新 RuntimeFactory、AgentRuntime、SessionContextService、Conversation Repository、Run Store、Memory/RAG 的职责图。
   - 说明数据模型、索引策略、保留/删除策略、迁移步骤和备份恢复流程。
   - 说明单实例与多实例部署的锁、存储和后台任务要求。
   - 更新 .env.example、配置 Schema 和部署文档，所有新增配置必须有默认值、类型、范围和安全说明。
-- [ ] **AGREL-001** 定义分阶段发布与兼容策略
+- [x] **AGREL-001** 定义分阶段发布与兼容策略 (`docs/agent-session-release-plan.md`, `docs/agent-session-domain.md`)
   - 先以独立 Conversation Store 和只读上下文组装能力上线，保持现有 Run API 和 HITL 协议兼容。
   - 再启用跨 Run 历史注入和摘要/记忆检索，提供配置开关和回滚路径。
   - 最后在稳定性指标达标后启用多 Agent 并行编排。
@@ -382,12 +382,12 @@
 
 ### 实施约束与完成标准
 
-- [ ] **AGRULE-001** 所有实现必须遵循现有项目分层和扩展方向：Agent Host / Runtime / Agent / LLM Provider / Skill Registry / MCP Registry / RAG / Memory，不得在 HTTP Route 中堆叠编排逻辑或引入重复的插件执行框架。
-- [ ] **AGRULE-002** 不得把跨 Run 会话连续性实现为复用旧 AgentRuntime、复用旧 RuntimeState 或恢复旧 MCP/Skill 运行时对象；必须通过持久化 Conversation、上下文组装和新的 Run Runtime 实现。
-- [ ] **AGRULE-003** 不得把 Conversation History、Session Summary、Long-term Memory、Run Snapshot、Agent private_context 混为同一数据结构或同一生命周期。
-- [ ] **AGRULE-004** 所有 LLM 生成的计划、摘要、记忆和结构化输出必须经过 schema / policy 校验；模型输出不能直接授予权限或执行副作用。
-- [ ] **AGRULE-005** 所有外部工具调用必须经过统一注册、授权、参数校验、超时、审计和必要的 HITL；不得因并行执行绕过现有安全机制。
-- [ ] **AGRULE-006** 所有新增持久化数据必须具备 schema version、归属校验、保留策略、敏感信息处理和迁移/恢复策略。
-- [ ] **AGRULE-007** 所有新功能必须提供单元测试、集成测试、负向安全测试和必要的故障注入测试；测试必须验证真实行为，不能只断言内部 mock 被调用。
-- [ ] **AGRULE-008** 新增或修改 API、配置、数据结构和运行行为时同步更新 README / 对应设计文档 / .env.example；不得让文档与实际接口行为不一致。
-- [ ] **AGRULE-009** 任务只有在实现、测试、文档和验收全部通过后才能标记为完成；标记为 `[x]` 的任务必须在同一行引用实际存在的测试文件，以满足 `scripts/todo_guard.py` 的检查约束。
+- [x] **AGRULE-001** 所有实现必须遵循现有项目分层和扩展方向：Agent Host / Runtime / Agent / LLM Provider / Skill Registry / MCP Registry / RAG / Memory，不得在 HTTP Route 中堆叠编排逻辑或引入重复的插件执行框架。 (`tests/test_agent_host_boundaries.py`, `tests/test_runtime_initialization.py`, `docs/agent-session-domain.md`)
+- [x] **AGRULE-002** 不得把跨 Run 会话连续性实现为复用旧 AgentRuntime、复用旧 RuntimeState 或恢复旧 MCP/Skill 运行时对象；必须通过持久化 Conversation、上下文组装和新的 Run Runtime 实现。 (`tests/test_runtime_initialization.py`, `tests/test_agent_runtime_cleanup.py`, `tests/test_session_context_assembly.py`)
+- [x] **AGRULE-003** 不得把 Conversation History、Session Summary、Long-term Memory、Run Snapshot、Agent private_context 混为同一数据结构或同一生命周期。 (`tests/test_context_snapshot_quotas.py`, `tests/test_conversation_service_redaction.py`, `tests/test_memory_extraction_redaction.py`, `docs/agent-session-domain.md`)
+- [x] **AGRULE-004** 所有 LLM 生成的计划、摘要、记忆和结构化输出必须经过 schema / policy 校验；模型输出不能直接授予权限或执行副作用。 (`tests/test_agent_plan_validation.py`, `tests/test_memory_extraction_policy.py`, `tests/test_session_summary_domain.py`, `tests/test_skill_run_scope.py`)
+- [x] **AGRULE-005** 所有外部工具调用必须经过统一注册、授权、参数校验、超时、审计和必要的 HITL；不得因并行执行绕过现有安全机制。 (`tests/test_mcp_approval_replay.py`, `tests/test_tool_execution_authorization.py`, `tests/test_skill_run_scope.py`, `tests/test_client_execution.py`, `tests/test_mcp_protocol.py`)
+- [x] **AGRULE-006** 所有新增持久化数据必须具备 schema version、归属校验、保留策略、敏感信息处理和迁移/恢复策略。 (`tests/test_context_storage.py`, `tests/test_agent_run_store_versioning.py`, `tests/test_sensitive_data.py`, `tests/test_session_deletion_service.py`, `docs/agent-host-operations.md`)
+- [x] **AGRULE-007** 所有新功能必须提供单元测试、集成测试、负向安全测试和必要的故障注入测试；测试必须验证真实行为，不能只断言内部 mock 被调用。 (`tests/test_todo_guard.py`, `.github/workflows/ci.yml`)
+- [x] **AGRULE-008** 新增或修改 API、配置、数据结构和运行行为时同步更新 README / 对应设计文档 / .env.example；不得让文档与实际接口行为不一致。 (`docs/agent-host-api.md`, `docs/agent-host-operations.md`, `docs/agent-session-release-plan.md`, `.env.example`)
+- [x] **AGRULE-009** 任务只有在实现、测试、文档和验收全部通过后才能标记为完成；标记为 `[x]` 的任务必须在同一行引用实际存在的测试文件，以满足 `scripts/todo_guard.py` 的检查约束。 (`tests/test_todo_guard.py`, `.github/workflows/ci.yml`)

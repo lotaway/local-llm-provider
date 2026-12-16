@@ -8,6 +8,7 @@ import pytest
 from utils.mcp_loader import MCPConnection, MCPToolSpec, _select_tool_specs
 from utils.mcp_protocol import (
     JsonRpcTransport,
+    MCPTimeoutError,
     MCPRemoteError,
     MCPToolExecutionError,
     MCPValidationError,
@@ -126,3 +127,105 @@ class TestToolSpecPriority:
         selected = _select_tool_specs(connection, {})
 
         assert list(selected) == ["configured"]
+
+
+def test_unknown_mcp_tool_calls_disable_automatic_transport_retries():
+    from unittest.mock import Mock
+
+    transport = object.__new__(JsonRpcTransport)
+    transport.request = Mock(return_value={"content": []})
+
+    transport.call_tool({"name": "write", "inputSchema": {"type": "object"}}, {})
+
+    transport.request.assert_called_once_with(
+        "tools/call",
+        {"name": "write", "arguments": {}},
+        retryable=False,
+    )
+
+
+def test_non_retryable_mcp_request_attempts_only_once():
+    from unittest.mock import Mock
+
+    transport = object.__new__(JsonRpcTransport)
+    transport._max_retries = 3
+    transport._request_once = Mock(side_effect=MCPTimeoutError("timeout"))
+
+    with pytest.raises(MCPTimeoutError):
+        transport.request("tools/call", {}, retryable=False)
+
+    assert transport._request_once.call_count == 1
+
+
+@pytest.mark.parametrize("effect", ["read", "idempotent_write"])
+def test_explicitly_retryable_mcp_effects_keep_transport_retries(effect):
+    from unittest.mock import Mock
+
+    transport = object.__new__(JsonRpcTransport)
+    transport.request = Mock(return_value={"content": []})
+
+    transport.call_tool(
+        {"name": "safe", "inputSchema": {"type": "object"}, "effect": effect},
+        {},
+    )
+
+    transport.request.assert_called_once_with(
+        "tools/call",
+        {"name": "safe", "arguments": {}},
+        retryable=True,
+    )
+
+
+def test_non_idempotent_mcp_effect_disables_transport_retries():
+    from unittest.mock import Mock
+
+    transport = object.__new__(JsonRpcTransport)
+    transport.request = Mock(return_value={"content": []})
+
+    transport.call_tool(
+        {
+            "name": "write",
+            "inputSchema": {"type": "object"},
+            "effect": "non_idempotent_write",
+        },
+        {},
+    )
+
+    transport.request.assert_called_once_with(
+        "tools/call",
+        {"name": "write", "arguments": {}},
+        retryable=False,
+    )
+
+
+def test_json_rpc_transport_rejects_invalid_response_size_limit():
+    from types import SimpleNamespace
+
+    process = SimpleNamespace(stdin=object(), stdout=object(), stderr=object())
+
+    with pytest.raises(ValueError, match="response size limit"):
+        JsonRpcTransport(process, max_response_bytes=100)
+
+
+def test_json_rpc_transport_stops_reading_oversized_responses():
+    import io
+    import threading
+    from queue import Queue
+    from types import SimpleNamespace
+
+    transport = object.__new__(JsonRpcTransport)
+    import json
+    transport._decoder = json.JSONDecoder()
+    transport._process = SimpleNamespace(stdout=io.BytesIO(b'{"id":1,"result":"oversized"}'))
+    transport._buffer = b""
+    transport._buffer_lock = threading.Lock()
+    transport._responses = {1: Queue(maxsize=1)}
+    transport._responses_lock = threading.Lock()
+    transport._running = True
+    transport._max_response_bytes = 8
+
+    transport._read_loop()
+
+    response = transport._responses[1].get_nowait()
+    assert response["error"]["message"] == "mcp response exceeds configured size"
+    assert transport._running is False

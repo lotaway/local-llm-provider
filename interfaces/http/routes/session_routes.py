@@ -1,12 +1,20 @@
+import logging
 from typing import Any, Dict, Literal, Optional
 from uuid import NAMESPACE_URL, uuid5
 
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, HTTPException, Request, Response
+from pydantic import BaseModel, StrictBool
 
 from domain.conversation.session import SessionStatus
+from domain.sensitive_data import redact_persisted_text
 from domain.conversation.session_errors import SessionNotFound, SessionStateConflict
 
 router = APIRouter(prefix="/sessions", tags=["agents"])
+logger = logging.getLogger(__name__)
+
+
+class LegalHoldRequest(BaseModel):
+    enabled: StrictBool
 
 
 def _session_service():
@@ -58,7 +66,7 @@ def bind_run_session(
         except SessionNotFound as error:
             raise HTTPException(status_code=404, detail="Session not found") from error
         except ValueError as error:
-            raise HTTPException(status_code=400, detail=str(error)) from error
+            raise HTTPException(status_code=400, detail=redact_persisted_text(str(error))) from error
     _validate_run_session(session)
     return session_id
 
@@ -77,6 +85,7 @@ async def create_session(request: Request):
         session = _session_service().create(owner_id, owner_type)
     except ValueError as error:
         raise HTTPException(status_code=400, detail=str(error)) from error
+    logger.info("agent_session_created", extra={"session_id": session.session_id})
     return _session_payload(session)
 
 
@@ -223,8 +232,102 @@ async def list_session_debug_messages(
     run_id: Optional[str] = None,
 ):
     owner_id = _debug_owner(request)
+    identity = getattr(getattr(request, "state", None), "client_identity", {})
+    from infrastructure.external_auth import audit
+
+    try:
+        audit.emit(
+            "conversation_debug_access",
+            admin_client_id=owner_id,
+            admin_token_id=str(identity.get("token_id") or ""),
+            session_id=session_id,
+            run_id=run_id,
+            visibility=visibility,
+        )
+    except Exception as error:
+        logger.error(
+            "Failed to audit admin Conversation debug access",
+            extra={"error_type": type(error).__name__},
+        )
+        raise HTTPException(status_code=503, detail="Conversation debug audit is unavailable") from error
     _readable_session(session_id, owner_id)
     return _history_page(session_id, owner_id, cursor, direction, limit, visibility, run_id)
+
+
+@router.put("/{session_id}/legal-hold")
+async def set_session_legal_hold(session_id: str, body: LegalHoldRequest, request: Request):
+    identity = getattr(getattr(request, "state", None), "client_identity", {})
+    if str(identity.get("role") or "") != "admin":
+        raise HTTPException(status_code=403, detail="Admin role is required")
+    from infrastructure.external_auth import audit
+
+    try:
+        audit.emit(
+            "conversation_session_legal_hold_changed",
+            admin_client_id=str(identity.get("client_id") or ""),
+            admin_token_id=str(identity.get("token_id") or ""),
+            session_id=session_id,
+            enabled=body.enabled,
+        )
+    except Exception as error:
+        logger.exception(
+            "Failed to audit Session legal hold change",
+            extra={"error_type": type(error).__name__},
+        )
+        raise HTTPException(status_code=503, detail="Legal hold audit is unavailable") from error
+    try:
+        session = _session_service().set_legal_hold(session_id, body.enabled, "admin")
+        return {"session_id": session.session_id, "legal_hold": session.legal_hold}
+    except SessionNotFound as error:
+        raise HTTPException(status_code=404, detail="Session not found") from error
+    except RuntimeError as error:
+        raise HTTPException(status_code=503, detail="Legal hold update is unavailable") from error
+
+
+@router.delete("/{session_id}")
+async def delete_session(session_id: str, request: Request, response: Response):
+    owner_id, _ = _session_owner(request)
+    from infrastructure.external_auth import audit
+
+    try:
+        audit.emit(
+            "conversation_session_deletion_requested",
+            owner_id=owner_id,
+            session_id=session_id,
+        )
+    except Exception as error:
+        logger.exception(
+            "Failed to audit Session deletion request",
+            extra={"error_type": type(error).__name__},
+        )
+        raise HTTPException(status_code=503, detail="Session deletion audit is unavailable") from error
+    from interfaces.http.routes.agent_routes import get_manager
+
+    try:
+        result = await get_manager().delete_session(session_id, owner_id)
+        response.status_code = 200 if result.get("status") == "completed" else 202
+        return result
+    except SessionNotFound as error:
+        raise HTTPException(status_code=404, detail="Session not found") from error
+    except SessionStateConflict as error:
+        raise HTTPException(status_code=409, detail=str(error)) from error
+    except ValueError as error:
+        raise HTTPException(status_code=400, detail=str(error)) from error
+    except RuntimeError as error:
+        raise HTTPException(status_code=503, detail="Session deletion is pending cleanup") from error
+
+
+@router.get("/{session_id}/deletion")
+async def get_session_deletion_status(session_id: str, request: Request):
+    owner_id, _ = _session_owner(request)
+    from interfaces.http.routes.agent_routes import get_manager
+
+    try:
+        return get_manager().get_session_deletion_status(session_id, owner_id)
+    except SessionNotFound as error:
+        raise HTTPException(status_code=404, detail="Session not found") from error
+    except ValueError as error:
+        raise HTTPException(status_code=400, detail=str(error)) from error
 
 
 @router.post("/{session_id}/archive")

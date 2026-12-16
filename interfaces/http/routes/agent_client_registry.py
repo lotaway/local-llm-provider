@@ -1,3 +1,5 @@
+import math
+import os
 import time
 from typing import Any, Dict, Optional
 
@@ -13,10 +15,13 @@ class ClientRegistrationRequest(BaseModel):
 
 class ClientRegistryMixin:
     def register_client(self, client_id: str, identity: Dict[str, Any], req: ClientRegistrationRequest) -> Dict[str, Any]:
-        if not client_id or client_id == "admin":
+        if not client_id or str(identity.get("role") or "") == "admin":
             raise HTTPException(status_code=400, detail="Client registration requires client identity")
         allowed = self._authorized_client_capabilities(client_id, identity)
-        requested = [str(c) for c in (req.capabilities or [])]
+        requested = [str(c).strip() for c in (req.capabilities or [])]
+        if any(not capability or capability == "*" for capability in requested):
+            raise HTTPException(status_code=400, detail="Client capabilities must be explicit non-empty values")
+        requested = list(dict.fromkeys(requested))
         self._assert_capabilities_authorized(allowed, requested)
         entry = self._build_registration_entry(client_id, req, requested, allowed)
         self.client_registry[client_id] = entry
@@ -42,9 +47,8 @@ class ClientRegistryMixin:
 
     def heartbeat_client(self, client_id: str) -> Dict[str, Any]:
         entry = self._require_registered_client(client_id)
+        self._assert_client_online(client_id, {})
         entry["last_seen_at"] = time.time()
-        if entry.get("status") != "online":
-            raise HTTPException(status_code=409, detail="Client is offline; re-register required")
         return dict(entry)
 
     def disconnect_client(self, client_id: str) -> Dict[str, Any]:
@@ -55,8 +59,10 @@ class ClientRegistryMixin:
         return dict(entry)
 
     def get_client_registration(self, client_id: str, identity: Dict[str, Any]) -> Dict[str, Any]:
-        if not client_id or client_id == "admin":
-            return {"client_id": client_id or "admin", "role": str(identity.get("role") or "admin"), "authorized_capabilities": ["*"]}
+        if str(identity.get("role") or "") == "admin":
+            return {"client_id": client_id or "admin", "role": "admin", "authorized_capabilities": ["*"]}
+        if not client_id:
+            raise HTTPException(status_code=401, detail="Client identity required")
         entry = self.client_registry.get(client_id)
         return {
             "client_id": client_id,
@@ -66,7 +72,7 @@ class ClientRegistryMixin:
         }
 
     def _require_registered_client(self, client_id: str) -> Dict[str, Any]:
-        if not client_id or client_id == "admin":
+        if not client_id:
             raise HTTPException(status_code=400, detail="Client identity required")
         entry = self.client_registry.get(client_id)
         if not entry:
@@ -93,7 +99,7 @@ class ClientRegistryMixin:
         if not client_id and not client_identity:
             return None
         identity = client_identity or {}
-        if str(identity.get("role") or "") == "admin" or client_id == "admin":
+        if str(identity.get("role") or "") == "admin":
             return ["*"]
         entry = self.client_registry.get(client_id)
         if not entry or entry.get("status") != "online":
@@ -114,14 +120,28 @@ class ClientRegistryMixin:
             unknown = [c for c in requested if c not in set(allowed)]
             if unknown:
                 raise HTTPException(status_code=403, detail=f"client capabilities not registered: {unknown}")
+            return list(dict.fromkeys(requested))
         return list(allowed)
 
     def _assert_client_online(self, client_id: str, identity: Optional[Dict[str, Any]]) -> None:
         identity = identity or {}
-        if not client_id or str(identity.get("role") or "") == "admin" or client_id == "admin":
+        if not client_id or str(identity.get("role") or "") == "admin":
             return
         entry = self.client_registry.get(client_id)
         if not entry:
             raise HTTPException(status_code=409, detail="Client must register capabilities before starting runs")
         if entry.get("status") != "online":
             raise HTTPException(status_code=409, detail="Client is offline; re-register required")
+        try:
+            last_seen = float(entry.get("last_seen_at") or entry.get("updated_at") or 0)
+            timeout = float(os.getenv("CLIENT_HEARTBEAT_TIMEOUT_SECONDS", "90"))
+        except (TypeError, ValueError):
+            last_seen = 0
+            timeout = 90
+        if not math.isfinite(timeout) or timeout <= 0:
+            timeout = 90
+        timeout = min(max(timeout, 1.0), 3600.0)
+        if time.time() - last_seen > timeout:
+            entry["status"] = "offline"
+            entry["updated_at"] = time.time()
+            raise HTTPException(status_code=409, detail="Client heartbeat expired; re-register required")

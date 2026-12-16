@@ -1,9 +1,17 @@
 import asyncio
+import logging
+import os
 import uuid
 from typing import Any, Callable, Dict, Optional
 
 from clients.agents.runtime_state import RuntimeStatus
 from fastapi import HTTPException
+
+logger = logging.getLogger(__name__)
+
+
+class RunStoreAcceptanceError(RuntimeError):
+    pass
 
 
 class AgentRunAcceptanceMixin:
@@ -13,15 +21,78 @@ class AgentRunAcceptanceMixin:
         before_start: Optional[Callable[[str, str], None]] = None,
     ) -> Dict[str, Any]:
         session_id = self._resolve_session_id(req.session_id, client_id)
-        async with self._session_start_lock_for(session_id):
-            self._resolve_session_id(session_id, client_id)
-            record, query, context = self._prepare_run_locked(
-                req, client_id, client_identity, session_id, before_start
-            )
+        ensure_memory_worker = getattr(self, "_ensure_memory_extraction_worker", None)
+        if callable(ensure_memory_worker):
+            ensure_memory_worker()
+        reservation = await self._reserve_run_slot(client_id or "anonymous")
+        try:
+            async with self._session_start_lock_for(session_id):
+                self._resolve_session_id(session_id, client_id)
+                record, query, context = self._prepare_run_locked(
+                    req, client_id, client_identity, session_id, before_start
+                )
+        except RunStoreAcceptanceError as error:
+            raise HTTPException(status_code=503, detail="Run state persistence is unavailable") from error
+        finally:
+            await self._release_run_slot(reservation)
+        logger.info(
+            "agent_run_accepted",
+            extra={
+                "run_id": str(record.get("run_id") or ""),
+                "session_id": session_id,
+                "background": bool(req.background),
+            },
+        )
         if req.background:
             return self._start_background(record, query, req.start_agent, context)
         return await self._execute_foreground(record, query, req.start_agent, context)
 
+
+    async def _reserve_run_slot(self, owner_id: str) -> str:
+        lock = getattr(self, "run_admission_lock", None)
+        if lock is None:
+            self.run_admission_lock = asyncio.Lock()
+            lock = self.run_admission_lock
+        async with lock:
+            def configured(name: str, default: int, maximum: int) -> int:
+                try:
+                    value = int(os.getenv(name, str(default)))
+                except (TypeError, ValueError):
+                    value = default
+                return min(max(value, 1), maximum)
+
+            per_owner_limit = configured("MAX_ACTIVE_RUNS_PER_CLIENT", 4, 256)
+            global_limit = configured("MAX_ACTIVE_RUNS_GLOBAL", 64, 4096)
+            active_records = [
+                record for record in self.runs.values()
+                if self._record_status(record) in {"running", "waiting_human", "waiting_client"}
+            ]
+            active_owner = sum(
+                1 for record in active_records
+                if str(record.get("client_id") or "anonymous") == owner_id
+            )
+            reservations = getattr(self, "run_reservations", {})
+            reserved_owner = reservations.get(owner_id, 0)
+            reserved_total = sum(reservations.values())
+            if active_owner + reserved_owner >= per_owner_limit:
+                raise HTTPException(status_code=429, detail="active_run_client_limit_exceeded")
+            if len(active_records) + reserved_total >= global_limit:
+                raise HTTPException(status_code=429, detail="active_run_global_limit_exceeded")
+            reservations[owner_id] = reserved_owner + 1
+            self.run_reservations = reservations
+            return owner_id
+
+    async def _release_run_slot(self, owner_id: str) -> None:
+        lock = getattr(self, "run_admission_lock", None)
+        if lock is None:
+            return
+        async with lock:
+            reservations = getattr(self, "run_reservations", {})
+            remaining = reservations.get(owner_id, 0) - 1
+            if remaining > 0:
+                reservations[owner_id] = remaining
+            else:
+                reservations.pop(owner_id, None)
 
     def get_run_by_idempotency_key(
         self, session_id: str, client_id: str, key: str, fingerprint: str
@@ -32,10 +103,12 @@ class AgentRunAcceptanceMixin:
             self._assert_owner(record, client_id)
             if record.get("idempotency_fingerprint") != fingerprint:
                 raise HTTPException(status_code=409, detail="Idempotency payload mismatch")
-            previous_message_id = record.get("final_message_id")
-            self._persist_final_message(record)
-            if record.get("final_message_id") != previous_message_id:
-                self._save_store()
+            message_saved = self._persist_final_message(record)
+            store_saved = not self.store_enabled or self._save_store()
+            if not message_saved:
+                raise HTTPException(status_code=503, detail="Final Conversation message persistence failed")
+            if not store_saved:
+                raise HTTPException(status_code=503, detail="Run state persistence failed")
             return self._response(record)
         return None
 
@@ -58,14 +131,32 @@ class AgentRunAcceptanceMixin:
         runtime = self._create_initialized_runtime(
             session_id, run_id, query, req.start_agent, context
         )
-        record = self._record(run_id, session_id, runtime, runtime.get_state(), client_id=client_id)
+        try:
+            self._refresh_runtime_client_context(runtime, client_id, client_identity)
+        except Exception:
+            self._cleanup_runtime_mcp({"runtime": runtime})
+            raise
+        record = self._record(
+            run_id,
+            session_id,
+            runtime,
+            runtime.get_state(),
+            client_id=client_id,
+            owner_id=str(context.get("owner_id") or client_id),
+        )
         previous_run_id = self.session_latest.get(session_id)
         self._register_run_record(record, req, session_id)
         try:
             self._persist_run_acceptance(runtime, before_start, run_id, session_id)
-        except Exception:
+        except RunStoreAcceptanceError:
             self._rollback_run_acceptance(run_id, session_id, previous_run_id, record)
             raise
+        except Exception as error:
+            self._mark_conversation_acceptance_failed(record, error)
+            raise HTTPException(
+                status_code=503,
+                detail="User Conversation message persistence failed",
+            ) from error
         return record, query, context
 
     def _create_initialized_runtime(
@@ -105,8 +196,19 @@ class AgentRunAcceptanceMixin:
     ) -> None:
         self._bind_runtime_persistence(runtime)
         if self.store_enabled and not self._save_store():
-            raise HTTPException(status_code=503, detail="Run acceptance persistence is unavailable")
+            raise RunStoreAcceptanceError("Run acceptance persistence is unavailable")
         self._run_acceptance_hook(hook, run_id, session_id)
+
+    def _mark_conversation_acceptance_failed(self, record, error: Exception) -> None:
+        runtime = record.get("runtime")
+        state = runtime.get_state() if runtime is not None else record.get("state")
+        if state is not None:
+            state.status = RuntimeStatus.FAILED
+            state.error_message = "User Conversation message persistence failed"
+            record["state"] = state
+        self._cleanup_runtime_mcp(record)
+        if self.store_enabled and not self._save_store():
+            logging.getLogger(__name__).exception("Failed to persist Run after Conversation acceptance failure")
 
     def _run_acceptance_hook(
         self, hook: Optional[Callable[[str, str], None]], run_id: str, session_id: str
@@ -129,13 +231,19 @@ class AgentRunAcceptanceMixin:
     async def _execute_foreground(
         self, record: Dict[str, Any], query: Any, start_agent: str, context: Dict[str, Any]
     ) -> Dict[str, Any]:
-        self._save_store()
         state = await record["runtime"].execute(
             query, start_agent=start_agent, initial_context=context
         )
         record["state"] = state
-        self._cleanup_runtime_mcp_if_terminal(record)
-        self._persist_final_message(record)
-        self._save_store()
+        await self._cleanup_runtime_mcp_if_terminal(record)
+        message_saved = self._persist_final_message(record)
+        store_saved = not self.store_enabled or self._save_store()
+        if not message_saved:
+            raise HTTPException(
+                status_code=503,
+                detail="Final Conversation message persistence failed",
+            )
+        if not store_saved:
+            raise HTTPException(status_code=503, detail="Run state persistence failed")
         return self._response(record)
 

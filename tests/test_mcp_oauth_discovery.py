@@ -1,9 +1,18 @@
 import webbrowser
 
+import pytest
+from cryptography.fernet import Fernet
+
 from infrastructure.external_auth import mcp_discovery
 from infrastructure.external_auth.credentials import CredentialStore
 from infrastructure.external_auth.oauth import OAuthFlows
 from utils.mcp_protocol import MCPAuthRequiredError
+
+
+@pytest.fixture(autouse=True)
+def credential_encryption_key(monkeypatch, tmp_path):
+    monkeypatch.setenv("LLP_AUTH_ENCRYPTION_KEY", Fernet.generate_key().decode("ascii"))
+    monkeypatch.setenv("LLP_AUTH_CREDENTIALS_FILE", str(tmp_path / "credentials.json"))
 
 
 class FakeResponse:
@@ -121,6 +130,8 @@ def test_replay_audit_events(tmp_path, monkeypatch):
     audit_path = tmp_path / "audit.jsonl"
     monkeypatch.setenv("LLP_AUTH_AUDIT_FILE", str(audit_path))
 
+    from clients.agents.callable_tool_agent import CallableToolAgent
+
     class CompleteAgent:
         name = "verification"
 
@@ -129,6 +140,7 @@ def test_replay_audit_events(tmp_path, monkeypatch):
 
     class ReplayAgent:
         name = "task_mcp"
+        _tool_identity_fingerprint = staticmethod(CallableToolAgent._tool_identity_fingerprint)
         tools = {"push": {"effect": "read", "schema_version": "1"}}
 
         async def execute(self, *args, **kwargs):
@@ -136,6 +148,7 @@ def test_replay_audit_events(tmp_path, monkeypatch):
 
     class FailAgent:
         name = "task_mcp"
+        _tool_identity_fingerprint = staticmethod(CallableToolAgent._tool_identity_fingerprint)
         tools = {"push": {"effect": "read", "schema_version": "1"}}
 
         async def execute(self, *args, **kwargs):
@@ -147,7 +160,7 @@ def test_replay_audit_events(tmp_path, monkeypatch):
         runtime.register_agent("verification", CompleteAgent())
         runtime.state.status = RuntimeStatus.WAITING_HUMAN
         runtime.state.current_agent = "task_mcp"
-        runtime.state.context["pending_human_tool"] = {
+        pending = {
             "pending_id": "pending-1",
             "kind": "tool_approval",
             "action": "tool_approval",
@@ -158,6 +171,8 @@ def test_replay_audit_events(tmp_path, monkeypatch):
             "effect": "read",
             "tool_schema_version": "1",
         }
+        pending["tool_identity_fingerprint"] = CallableToolAgent._tool_identity_fingerprint(agent.tools["push"])
+        runtime.state.context["pending_human_tool"] = pending
         return runtime
 
     runtime = runtime_with(ReplayAgent())

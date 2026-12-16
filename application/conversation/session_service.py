@@ -1,3 +1,4 @@
+import os
 from datetime import datetime, timezone
 from uuid import uuid4
 
@@ -57,6 +58,37 @@ class ConversationSessionService:
             return self._resolve_archive_race(session_id, owner_id)
         return updated
 
+    def set_legal_hold(
+        self, session_id: str, enabled: bool, actor_role: str
+    ) -> ConversationSession:
+        if actor_role != "admin":
+            raise PermissionError("Admin role is required to change legal hold")
+        self._validate_session_id(session_id)
+        setter = getattr(self._repository, "set_legal_hold", None)
+        if not callable(setter):
+            raise RuntimeError("Session repository does not support legal hold")
+        session = setter(session_id, bool(enabled))
+        if session is None:
+            raise SessionNotFound("Session not found")
+        return session
+
+    def delete(self, session_id: str, owner_id: str) -> ConversationSession:
+        session = self.get(session_id, owner_id)
+        if session.status is SessionStatus.DELETED:
+            return session
+        if session.legal_hold:
+            raise SessionStateConflict("Session is under legal hold")
+        updated = self._repository.update_status(
+            session_id, owner_id, session.status,
+            SessionStatus.DELETED, datetime.now(timezone.utc),
+        )
+        if updated is not None:
+            return updated
+        current = self.get(session_id, owner_id)
+        if current.status is SessionStatus.DELETED:
+            return current
+        raise SessionStateConflict("Session state changed during deletion")
+
     def _resolve_archive_race(self, session_id: str, owner_id: str) -> ConversationSession:
         current = self.get(session_id, owner_id)
         if current.status is SessionStatus.ARCHIVED:
@@ -77,5 +109,10 @@ class ConversationSessionService:
     def _validate_pagination(limit: int, offset: int) -> None:
         if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 100:
             raise ValueError("limit must be between 1 and 100")
-        if isinstance(offset, bool) or not isinstance(offset, int) or offset < 0:
-            raise ValueError("offset must be a non-negative integer")
+        try:
+            maximum_offset = int(os.getenv("MAX_SESSION_PAGE_OFFSET", "100000"))
+        except (TypeError, ValueError):
+            maximum_offset = 100000
+        maximum_offset = min(max(maximum_offset, 0), 10000000)
+        if isinstance(offset, bool) or not isinstance(offset, int) or not 0 <= offset <= maximum_offset:
+            raise ValueError("offset exceeds the configured pagination limit")

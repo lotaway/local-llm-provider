@@ -162,6 +162,12 @@ Figma account access uses a private OAuth app with Authorization Code + PKCE. Co
 
 The `task_figma` agent calls fixed Figma REST endpoints through the shared callable tool registry; it does not create an MCP server or a separate Agent Runtime. See [EXTERNAL_AUTH.md](EXTERNAL_AUTH.md) for configuration, available REST tools, and HITL decision semantics.
 
+## MCP Run Scope
+
+Each Agent Run receives its own MCP connection registry and transport instances. MCP tools are registered with a Server namespace to prevent same-name tools from different Servers from colliding. Tool calls revalidate the connection state, registration identity, input schema, current Run authorization, and permission policy.
+
+MCP connection, transport, and child-process objects are runtime resources only. They are not stored in Conversation, Session Summary, or Run snapshots. Run completion, failure, cancellation, initialization rollback, and host shutdown close the resources; asynchronous transports are awaited during asynchronous cleanup. Tool calls with potentially side-effecting behavior are not automatically retried after transport failures because the remote outcome may be unknown.
+
 ## Agent / Client Integration
 
 `local-llm-provider` exposes an Agent Host Adapter for desktop/web clients (for example `meta-note`). The server runs the agent; the client owns HITL UI, browser-open confirmation, and decision submission.
@@ -243,10 +249,10 @@ Rules:
 
 When a run returns `status=waiting_client`, inspect `pending_client_execution`:
 
-- Server returns a structured request with `run_id`, `session_id`, `execution_id/pending_id`, `tool`, `arguments`, and `execution_location=client`.
-- The client registers declared capabilities via `POST /v1/agents/clients/register` (bound to client identity/authorized capabilities), then executes the action locally only if it is within registered `client_capabilities` and user policy allows it.
+- Server returns a structured request with `run_id`, `session_id`, `client_id`, `owner_id`, `task_id`, `execution_id/pending_id`, `tool`, `arguments`, `required_capability`, `expires_at`, and `execution_location=client`.
+- The client registers declared capabilities via `POST /v1/agents/clients/register` and periodically calls `POST /v1/agents/clients/heartbeat`. Registration is bound to the authenticated client identity and its authorized capabilities; expired heartbeats require re-registration. The client executes locally only if the capability remains registered and authorized and user policy allows it.
 - Submit the result to `/v1/agents/runs/{run_id}/client-results` with the same `session_id` and `execution_id`.
-- Result submission is idempotent for the same `execution_id`; mismatched session/execution is rejected.
+- Result submission is idempotent for the same `execution_id`; mismatched Run, Session, owner, client, task, or expired execution is rejected. Capability revocation and client disconnection are checked again before accepting a result.
 - Local user-machine actions (local file/dir create/check, local process/app/desktop operations) are `client_only` and must not be executed by the server.
 
 Server-owned local IO (RAG index storage under server `DATA_PATH`, skill registry scanning, voice temp/ffmpeg processing) is server-internal and must not be used as a path for user-local file/dir requests.
@@ -259,7 +265,7 @@ Server-owned local IO (RAG index storage under server `DATA_PATH`, skill registr
   - `write_outcome_confirmation`: `mark_completed|confirm_retry|cancel`
 - Unknown decision values return HTTP 422; a globally valid decision incompatible with the current pending kind returns HTTP 409.
 - `waiting_client`: only `pending_client_execution` is active. Resolve with `/client-results` (success/error). Failed/cancelled results resume the run with an error input.
-- Pending payloads include `status`, `expires_at`, and `resume_strategy`. Human pending actions expire after ten minutes and are rejected server-side after expiry; clients should treat them as user-controlled and cancel explicitly when abandoned.
+- Pending payloads include `status`, `expires_at`, and `resume_strategy`. Human pending actions expire after ten minutes. Client execution pending defaults to fifteen minutes and can be configured with `CLIENT_EXECUTION_PENDING_TTL_SECONDS`; client heartbeat expiry defaults to ninety seconds and can be configured with `CLIENT_HEARTBEAT_TIMEOUT_SECONDS`. Both client lifecycle values are bounded server-side.
 
 ### OAuth Status
 

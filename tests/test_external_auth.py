@@ -51,6 +51,8 @@ def auth_files(monkeypatch, tmp_path):
         ("LLP_AUTH_AUDIT_FILE", tmp_path / "audit.jsonl"),
     ):
         monkeypatch.setenv(name, str(path))
+    from cryptography.fernet import Fernet
+    monkeypatch.setenv("LLP_AUTH_ENCRYPTION_KEY", Fernet.generate_key().decode("ascii"))
     monkeypatch.delenv("GITHUB_TOKEN", raising=False)
     monkeypatch.delenv("GITHUB_PAT", raising=False)
     return tmp_path
@@ -68,6 +70,9 @@ def test_credential_store_env_fallback_and_persistence(monkeypatch, auth_files):
 
     store.save("github", {"access_token": "saved-token"})
     assert store.access_token("github") == "saved-token"
+    stored = (auth_files / "credentials.json").read_text()
+    assert "saved-token" not in stored
+    assert json.loads(stored)["format"] == "llp-credential-store"
     assert store.list() == ["github"]
 
     store.delete("github")
@@ -180,3 +185,82 @@ def test_discovery_and_audit_helpers(auth_files):
     assert (auth_files / "audit.jsonl").is_file()
     flows_file = auth_files / "flows.json"
     assert not flows_file.is_file() or json.loads(flows_file.read_text()) == {}
+
+
+def test_auth_audit_redacts_credentials_and_oauth_secrets(auth_files):
+    audit.emit(
+        "oauth_web_started",
+        provider="github",
+        access_token="access-secret",
+        refresh_token="refresh-secret",
+        state="state-secret",
+        code="authorization-code-secret",
+        metadata={
+            "api_key": "nested-api-secret",
+            "local_path": "/Users/developer/private/config.json",
+            "safe": "visible",
+        },
+    )
+
+    record = audit.tail()[-1]
+
+    assert record["access_token"] == "[REDACTED]"
+    assert record["refresh_token"] == "[REDACTED]"
+    assert record["state"] == "[REDACTED]"
+    assert record["code"] == "[REDACTED]"
+    assert record["metadata"]["api_key"] == "[REDACTED]"
+    assert record["metadata"]["local_path"] == "[LOCAL_PATH]"
+    assert record["metadata"]["safe"] == "visible"
+    assert "access-secret" not in (auth_files / "audit.jsonl").read_text()
+
+
+def test_auth_audit_file_permissions_are_private(auth_files):
+    import os
+    import stat
+
+    audit.emit("permission_check", provider="github")
+
+    if os.name != "nt":
+        mode = stat.S_IMODE((auth_files / "audit.jsonl").stat().st_mode)
+        assert mode & 0o077 == 0
+
+
+def test_credential_store_requires_encryption_key_for_persistence(monkeypatch, auth_files):
+    from infrastructure.external_auth.credentials import CredentialEncryptionRequired
+
+    monkeypatch.delenv("LLP_AUTH_ENCRYPTION_KEY", raising=False)
+
+    with pytest.raises(CredentialEncryptionRequired):
+        CredentialStore().save("github", {"access_token": "must-not-be-written"})
+
+    assert not (auth_files / "credentials.json").exists()
+
+
+def test_credential_store_migrates_legacy_plaintext_file_when_key_is_configured(auth_files):
+    path = auth_files / "credentials.json"
+    path.write_text(json.dumps({
+        "providers": {"github": {"access_token": "legacy-token"}},
+    }))
+    store = CredentialStore()
+
+    assert store.access_token("github") == "legacy-token"
+    stored = path.read_text()
+
+    assert "legacy-token" not in stored
+    assert json.loads(stored)["format"] == "llp-credential-store"
+
+
+def test_oauth_flow_state_file_uses_private_permissions(auth_files, monkeypatch):
+    import os
+    import stat
+
+    provider = FakeProvider()
+    monkeypatch.setattr(OAuthFlows, "_provider", staticmethod(lambda name, metadata=None: provider))
+    flows = OAuthFlows()
+    started = flows.start_web("github", "http://localhost/callback", ["repo"])
+    path = auth_files / "flows.json"
+
+    assert path.is_file()
+    assert json.loads(path.read_text())[started["state"]]["verifier"]
+    if os.name != "nt":
+        assert stat.S_IMODE(path.stat().st_mode) == 0o600

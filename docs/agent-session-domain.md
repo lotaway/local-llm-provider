@@ -249,6 +249,39 @@ Relationship rules:
 
 The existing ContextStorage API stores one serialized RuntimeState by session_id. It is not the future Conversation repository and must not be expanded into an unbounded message log. The existing JSON Run Store and ContextStorage must remain separate until a deliberate migration replaces or consolidates their responsibilities.
 
+Current implementation constraints:
+
+1. The Agent Run Store persists Run identity, idempotency metadata, recovery state, pending operations and the final Conversation message reference. It does not own the Conversation message body or Long-term Memory records.
+2. Terminal Run snapshots retain a final-result availability flag and final_message_id reference rather than duplicating the final answer, execution history or private Agent contexts.
+3. Waiting Run snapshots retain only the context and private execution state needed to resume a validated Pending operation. Conversation history, summaries, retrieved memories and runtime environment objects are excluded.
+4. Runtime objects such as AgentRuntime, Skill instances, MCP registries, transports, subprocesses and active asyncio tasks are reconstructed or recreated; they are never restored from JSON.
+5. Recovery preserves valid waiting_human and waiting_client Runs. Running snapshots without a valid Pending operation, expired Pending records, malformed snapshots and incompatible runtime-state versions fail closed.
+6. The current Run Store file lock and per-Run asyncio locks are process-local. A shared Run Store must be deployed with one application worker until a durable lease and fencing-token mechanism is implemented. Multi-process or multi-instance recovery is not currently supported.
+7. ContextStorage retains the existing backend selector and URL variables. Runtime snapshots use run_id keys; a direct Runtime execution without a supplied run_id generates one. ContextStorage is not used to rehydrate waiting Runs; the Agent Run Store remains authoritative for HITL recovery.
+8. Redis uses REDIS_CONTEXT_PREFIX, REDIS_CONTEXT_TTL and CONTEXT_STORAGE_TIMEOUT_SECONDS. TTL 0 means no expiry; positive TTL is bounded to one year. Redis connection and socket timeouts are bounded.
+9. PostgreSQL uses a bounded ThreadedConnectionPool configured by POSTGRES_CONTEXT_POOL_MIN and POSTGRES_CONTEXT_POOL_MAX. Run snapshots live in agent_run_contexts with a run_id primary key, JSONB state and updated_at index. Upserts are single-statement atomic writes.
+10. The legacy agent_contexts table is not renamed or repurposed because its session_id values cannot be reliably mapped to Run IDs. Existing rows remain untouched; new Run snapshots use agent_run_contexts. Waiting HITL recovery continues to come from the versioned Agent Run Store, not legacy ContextStorage rows.
+11. Back up the Agent Run Store and the configured ContextStorage backend independently. Redis TTL must exceed the expected recovery window when Redis is used; PostgreSQL backups must include agent_run_contexts and its indexes. ContextStorage failure is reported to Runtime logs and does not replace the Host's authoritative Run Store persistence result.
+12. Redis SET/SETEX and PostgreSQL upserts use bounded retries because the writes are idempotent. CONTEXT_STORAGE_RETRY_ATTEMPTS controls retries (0–5) and CONTEXT_STORAGE_RETRY_BACKOFF_SECONDS controls linear backoff (0–5 seconds). Non-idempotent external tool calls are never retried by this policy.
+
+Retention policy:
+
+| Data | Retention |
+|---|---:|
+| Inactive Conversation Session and its messages | 365 days |
+| Terminal Run recovery snapshots | 30 days |
+| Session Summaries | 90 days |
+| Non-permanent Long-term Memory | 180 days |
+| Security and deletion audit events | 365 days minimum |
+
+The retention values are policy defaults for the deployment's scheduled retention process; the application currently provides the deletion workflow and retry worker but does not yet run age-based purges automatically. Until a scheduler is configured, data is not silently expired by age.
+
+User-requested Session deletion is not delayed by normal retention periods. It tombstones the Session immediately, cancels its Runs, then removes source messages, summaries, Session-derived memories, extraction jobs and Run snapshots after scoped vector, full-text and graph cleanup succeeds. Failed index cleanup remains visible in the deletion job status and is retried with bounded exponential backoff. Session-derived owner-level memories are deleted by source-message provenance, not only by session_id.
+
+A legal_hold Session cannot be deleted by its owner or by the automatic retention policy. Only an authenticated admin can change legal_hold, and each change is audited. Deletion audit events remain subject to the separate audit retention period and must not contain message bodies or memory content. The audit file is an operational security record and must be rotated/retained by the deployment's log-retention policy.
+
+
+
 ## 6. Lifecycle Boundaries
 
 ### Session lifecycle
@@ -346,6 +379,11 @@ Transition rules:
 4. The concurrency check and Run reservation must eventually be atomic at the persistence boundary before multi-process deployment is enabled.
 5. A terminal Run does not prevent a later Run from being created in the same active Session.
 6. Separate Sessions may execute independently, subject to global identity and resource quotas.
+7. The current Agent Host is single-process only. Run records, Session admission locks, Run locks, idempotency reservations, client registrations and active asyncio tasks are process-local.
+8. The JSON Run snapshot file and Redis/PostgreSQL ContextStorage do not provide distributed locking, atomic Run admission, shared client registration or fencing tokens. Sharing either storage backend between workers does not make multi-worker execution safe.
+9. AgentRunManager rejects known multi-worker configurations greater than one through `WEB_CONCURRENCY`, `UVICORN_WORKERS` and `GUNICORN_WORKERS`. Deploy one Agent Host worker and one active instance until a shared coordination backend is implemented.
+10. A future multi-instance implementation must move Run records and idempotency keys to a shared repository and acquire a per-Session lease with owner, expiry and monotonically increasing fencing token. Run state transitions and lease ownership must be checked atomically. A worker that loses its lease must stop accepting callbacks and must not commit state.
+11. Lease expiry permits recovery only after the new owner has inspected the persisted Run state and unresolved side effects. Network partitions must fail closed; a stale worker must not resume merely because its local task is still alive.
 
 ## 8. Migration Plan
 
@@ -383,6 +421,7 @@ Transition rules:
 2. Add durable Agent Task records when structured DAG scheduling is implemented.
 3. Preserve pending decision/client execution recovery and idempotency during migration.
 4. Add multi-instance locking only when deployment uses multiple workers or instances.
+5. The current JSON Run Store restores waiting Runs only. Durable running-task recovery is deferred until the Run repository, leases, fencing and task checkpoints share a transactional backend.
 
 ## 9. System Constraints and Invariants
 
@@ -566,3 +605,68 @@ A Run may append one user-visible assistant message only after its runtime reach
 7. RuntimeFactory initialization is transactional. If Agent registration or capability setup fails, the partially built Runtime is closed and its MCP registry is stopped before the error is propagated.
 8. Terminal Run cleanup delegates to `AgentRuntime.close()`. MCP transports and child processes are stopped once; repeated close calls are safe.
 9. The legacy ContextStorage load path is no longer used to hydrate a new Runtime. Run Store snapshots remain the authoritative mechanism for restoring resumable `waiting_human` and `waiting_client` Runs.
+
+
+## 8. Context Snapshot Consistency and Diagnostics
+
+Context assembly reads the authorized Conversation window once and treats that result as the fixed input snapshot for the Run. Messages appended after that read are intentionally excluded and become eligible for the next Run. The snapshot records the highest included sequence as conversation_version; assembly must not fetch a second window and combine it with the first.
+
+The ContextSnapshot metadata records assembly duration, token counts by source, policy version, truncation reason and consistency strategy. Token breakdown currently reports input and history; summary and memory remain zero until their providers are integrated.
+
+The authenticated owner may retrieve metadata for a Run through GET /v1/agents/runs/{run_id}/context. The endpoint returns source/version/diagnostic metadata only and never returns conversation, summary, memory or prompt bodies. Ordinary Run status responses remain unchanged.
+
+
+Sensitive-data handling:
+
+- Conversation message and Summary persistence redacts recognized API keys, access/refresh tokens, provider tokens, cloud credentials, passwords, authorization headers and private keys before writing.
+- Long-term memory extraction rejects content containing recognized credentials. The memory repository repeats redaction at its persistence boundary.
+- Run Store, Runtime ContextStorage, tool traces, untrusted tool-result envelopes, final Run messages and API pending-action responses use the shared redaction utilities. Persisted snapshots and traces also redact local home paths.
+- MCP transport objects, credentials, authorization context and client identity are excluded from Runtime snapshots. Raw tool arguments remain in process memory only where execution requires them; public responses and persisted copies are redacted.
+- OAuth credentials are the only intentional token-persistence exception. The credential file is encrypted with Fernet using LLP_AUTH_ENCRYPTION_KEY supplied by an external secret manager or protected environment. The file is atomically written with owner-only permissions. Saving credentials without a valid key fails closed; environment-provided tokens are not copied to disk. A legacy plaintext credential file is encrypted on first access when a key is configured.
+- Do not place API keys, OAuth tokens, MCP headers or system secrets in Run context, Conversation metadata, tool descriptions or source-controlled configuration. Local paths in user messages are preserved when needed for the task; paths in traces, errors and snapshots are redacted.
+
+
+## Runtime quotas and timeouts
+
+The Agent Host applies independent payload, concurrency, execution and retrieval limits. These limits protect one Run from consuming resources reserved for other Sessions and prevent unbounded background work.
+
+| Resource | Default | Configuration / hard bound |
+| --- | ---: | --- |
+| HTTP request body | 64 MiB | `MAX_HTTP_REQUEST_BODY_BYTES`, capped at 64 MiB |
+| Run input / context / full request | 128 KiB / 256 KiB / 1 MiB | `AGENT_RUN_INPUT_MAX_BYTES`, `AGENT_RUN_CONTEXT_MAX_BYTES`, `AGENT_RUN_REQUEST_MAX_BYTES` |
+| HITL decision / client result | 64 KiB / 256 KiB | `AGENT_DECISION_DATA_MAX_BYTES`, `AGENT_CLIENT_RESULT_MAX_BYTES` |
+| Conversation message / metadata | 64 KiB / 16 KiB | `CONVERSATION_MESSAGE_MAX_BYTES`, `CONVERSATION_METADATA_MAX_BYTES` |
+| Session page / Conversation history page | 100 records | API validation; Session offset is capped by `MAX_SESSION_PAGE_OFFSET` |
+| Context Snapshot | 512 KiB, 100 history messages | Domain validation |
+| Session Summary | 64 KiB text, 4 KiB per assertion, 100 assertions and 200 source messages | Domain validation |
+| Scoped Memory retrieval | 8 results requested, 32 maximum candidates, 1.5-second timeout | `MEMORY_RETRIEVAL_MAX_RESULTS` (1–128), `MEMORY_RETRIEVAL_TIMEOUT_SECONDS` (0.1–30) |
+| Active Runs | 4 per client, 64 per process | `MAX_ACTIVE_RUNS_PER_CLIENT`, `MAX_ACTIVE_RUNS_GLOBAL` |
+| Agent DAG | 12 tasks, 36 dependencies, depth 8, 24 total attempts | Server-side planning policy |
+| Concurrent DAG tasks | 4 per Run, 32 across Runs in one process | `MAX_AGENT_TASK_CONCURRENCY_PER_RUN`, `MAX_AGENT_TASK_CONCURRENCY_GLOBAL` |
+| LLM calls | 40 requests, 32,768 tokens, 4 concurrent per Run, 16 per process | `MAX_LLM_REQUESTS_PER_RUN`, `MAX_LLM_TOKENS_PER_RUN`, `MAX_LLM_CONCURRENCY_PER_RUN`, `MAX_LLM_CONCURRENCY_GLOBAL` |
+| LLM output / call timeout | 2,048 tokens / 120 seconds | `MAX_LLM_OUTPUT_TOKENS`, `LLM_CALL_TIMEOUT_SECONDS` |
+| External tool calls | 100 per Run | `MAX_TOOL_CALLS_PER_RUN`, capped at 10,000 |
+| MCP request / response | 30 seconds / 1 MiB characters | `MCP_REQUEST_TIMEOUT_SECONDS` (max 300), `MCP_MAX_RESPONSE_CHARS` (max 10 MiB) |
+| Conversation persistence | 5-second MongoDB selection, connect, socket and wait-queue timeouts | `CONVERSATION_STORE_TIMEOUT_SECONDS` (0.1–300) |
+| Background jobs | 10 workers, 1,000 queued jobs | `MAX_BACKGROUND_TASK_CONCURRENCY` (max 128), `MAX_BACKGROUND_TASK_QUEUE_SIZE` (max 100,000) |
+| Agent iterations | 100 per Run | `MAX_ITERATIONS`, capped at 1,000 |
+| Client execution Pending | 900 seconds | `CLIENT_EXECUTION_PENDING_TTL_SECONDS` |
+
+Oversized payloads are rejected with stable validation errors rather than silently truncated. Context assembly may omit or truncate individual history items only according to its recorded token-budget policy. Memory retrieval is bounded and may degrade to Conversation context when unavailable. Per-process concurrency limits do not provide cross-instance coordination; multi-instance deployments require shared leases and admission control.
+
+
+## Fault degradation policy
+
+| Dependency | Failure behavior | Run impact |
+| --- | --- | --- |
+| Conversation Store during Run acceptance | Reject acceptance with a retryable service error; reconcile uncertain idempotent appends against the retained Run record | No Run is reported as accepted until the user message is durably associated with the Run |
+| Conversation Store during context assembly | Fail context assembly rather than silently starting with an empty Session | The Run does not execute with incomplete conversation state |
+| Session Summary service | Record an omission reason and continue with the bounded recent Conversation window | Summary-dependent context is degraded; original messages remain available |
+| Scoped Memory retrieval | Record the retrieval failure and continue with bounded Conversation context | Memory-dependent context is degraded; the Run remains usable |
+| Memory extraction worker | Keep Conversation messages as the source record; retry persisted extraction jobs with bounded backoff | Long-term Memory may be delayed but does not block Run completion |
+| MCP connection or tool | Omit unavailable tools from the Run-scoped registry; fail only tasks that require the missing tool | Unrelated Agent tasks remain executable |
+| Skill registry or skill tool | Return a stable capability-specific failure and isolate registry instances by Run | Tasks requiring the unavailable skill fail without contaminating other Runs |
+| Client execution | Keep the Run pending until a valid, unexpired result arrives; reject mismatched or revoked client identity/capabilities | Server-side tasks and unrelated Runs remain isolated |
+| LLM provider | Fail the dependent task with a typed provider error; do not fabricate a successful result | The Run follows its configured retry and failure policy |
+
+Failures are observable through structured error codes, task events and service logs. Log fields contain identifiers and error types, not prompts, tool payloads, credentials or local file contents. Side-effecting operations are not automatically retried when their outcome is unknown.

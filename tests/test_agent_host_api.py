@@ -1,4 +1,6 @@
 import asyncio
+import time
+import uuid
 
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
@@ -35,6 +37,12 @@ class ReplayAgent:
         self.calls = 0
         self.tools = {"t": {"effect": "read", "schema_version": "1"}}
 
+    def _tool_identity_fingerprint(self, tool):
+        import hashlib
+        import json
+        payload = json.dumps(tool, sort_keys=True, default=str)
+        return hashlib.sha256(payload.encode()).hexdigest()
+
     async def execute(self, input_data, context, *args, **kwargs):
         self.calls += 1
         return AgentResult(AgentStatus.SUCCESS, "done", next_agent="qa")
@@ -67,18 +75,45 @@ def _client(monkeypatch, runtime_factory, message_service=None, identity=None):
     if message_service is None:
         _stub_session_service(monkeypatch)
     manager = agent_routes.AgentRunManager()
+    client_identity = identity or {
+        "client_id": "client-1",
+        "token_id": "token-1",
+        "role": "client",
+        "authorized_capabilities": ["filesystem", "shell", "desktop"],
+    }
+    client_id = str(client_identity.get("client_id") or "")
+    if client_id and client_identity.get("role") != "admin":
+        capabilities = list(client_identity.get("authorized_capabilities") or [])
+        manager.client_registry[client_id] = {
+            "client_id": client_id,
+            "status": "online",
+            "capabilities": capabilities,
+            "last_seen_at": time.time(),
+        }
     monkeypatch.setattr(manager, "create_runtime", runtime_factory)
     monkeypatch.setattr(agent_routes, "manager", manager)
     app = FastAPI()
 
     @app.middleware("http")
     async def inject_identity(request, call_next):
-        if identity is not None:
-            request.state.client_identity = identity
+        request.state.client_identity = client_identity
         return await call_next(request)
 
     app.include_router(agent_routes.router)
-    return TestClient(app), manager
+    class IdempotentTestClient(TestClient):
+        def post(self, url, *args, **kwargs):
+            payload = kwargs.get("json")
+            headers = kwargs.get("headers") or {}
+            if (
+                url == "/v1/agents/runs"
+                and isinstance(payload, dict)
+                and "idempotency_key" not in payload
+                and not headers.get("Idempotency-Key")
+            ):
+                kwargs["json"] = {**payload, "idempotency_key": uuid.uuid4().hex}
+            return super().post(url, *args, **kwargs)
+
+    return IdempotentTestClient(app), manager
 
 
 def test_run_status_and_session_status(monkeypatch):
@@ -168,17 +203,32 @@ def test_sessions_are_isolated(monkeypatch):
 
 def test_client_credentials_file_authorizes_token(monkeypatch, tmp_path):
     import json
+    import os
     import auth
+    from cryptography.fernet import Fernet
 
+    key = Fernet.generate_key()
+    payload = json.dumps([{"id": "client1", "token": "tok-1", "revoked": False}]).encode()
     creds = tmp_path / "client_creds.json"
-    creds.write_text(json.dumps([{"id": "client1", "token": "tok-1", "revoked": False}]))
+    creds.write_text(json.dumps({
+        "format": "llp-client-credentials",
+        "version": 1,
+        "ciphertext": Fernet(key).encrypt(payload).decode(),
+    }))
+    if os.name != "nt":
+        creds.chmod(0o600)
+    monkeypatch.setenv("LLP_CLIENT_CREDENTIALS_ENCRYPTION_KEY", key.decode())
     monkeypatch.setenv("LLP_CLIENT_CREDENTIALS_FILE", str(creds))
     assert auth.is_authorized_token("tok-1") is True
     assert auth.is_authorized_token("bad") is False
 
 
 def test_response_state_does_not_leak_internal_context(monkeypatch):
-    client, _ = _client(monkeypatch, lambda session_id: _runtime(CompleteAgent()))
+    client, _ = _client(
+        monkeypatch,
+        lambda session_id: _runtime(CompleteAgent()),
+        identity={"client_id": "client-a", "token_id": "token-a", "role": "client"},
+    )
     created = client.post("/v1/agents/runs", json={"query": "hello", "session_id": "s1", "background": False}).json()
     state = created.get("state", {})
     assert "context" not in state
@@ -335,6 +385,7 @@ def test_cancel_run(monkeypatch):
 
 
 def test_waiting_run_can_be_rehydrated_after_restart(monkeypatch, tmp_path):
+    _stub_session_service(monkeypatch)
     store = tmp_path / "runs.json"
     monkeypatch.setenv("AGENT_RUN_STORE_PATH", str(store))
 
@@ -360,9 +411,13 @@ def test_waiting_run_can_be_rehydrated_after_restart(monkeypatch, tmp_path):
     monkeypatch.setattr(manager, "create_runtime", factory)
     monkeypatch.setattr(agent_routes, "manager", manager)
     app = FastAPI()
+    @app.middleware("http")
+    async def inject_admin_identity(request, call_next):
+        request.state.client_identity = {"client_id": "admin", "token_id": "admin", "role": "admin"}
+        return await call_next(request)
     app.include_router(agent_routes.router)
     c = TestClient(app)
-    created = c.post("/v1/agents/runs", json={"query": "hello", "session_id": "s1", "start_agent": "task_mcp", "background": False}).json()
+    created = c.post("/v1/agents/runs", json={"query": "hello", "session_id": "s1", "start_agent": "task_mcp", "background": False, "idempotency_key": "restart-initial"}).json()
     assert created["status"] == "waiting_human"
     run_id = created["run_id"]
     pending_id = created["pending"]["pending_id"]
@@ -372,6 +427,10 @@ def test_waiting_run_can_be_rehydrated_after_restart(monkeypatch, tmp_path):
     monkeypatch.setattr(manager2, "create_runtime", factory)
     monkeypatch.setattr(agent_routes, "manager", manager2)
     app2 = FastAPI()
+    @app2.middleware("http")
+    async def inject_admin_identity_after_restart(request, call_next):
+        request.state.client_identity = {"client_id": "admin", "token_id": "admin", "role": "admin"}
+        return await call_next(request)
     app2.include_router(agent_routes.router)
     c2 = TestClient(app2)
 
@@ -385,6 +444,7 @@ def test_waiting_run_can_be_rehydrated_after_restart(monkeypatch, tmp_path):
 
 
 def test_waiting_client_run_rehydrated_after_restart(monkeypatch, tmp_path):
+    _stub_session_service(monkeypatch)
     store = tmp_path / "runs.json"
     monkeypatch.setenv("AGENT_RUN_STORE_PATH", str(store))
 
@@ -405,19 +465,39 @@ def test_waiting_client_run_rehydrated_after_restart(monkeypatch, tmp_path):
         return runtime
 
     manager = agent_routes.AgentRunManager()
+    manager.client_registry["admin"] = {
+        "status": "online",
+        "capabilities": ["filesystem"],
+        "last_seen_at": 1e12,
+    }
     monkeypatch.setattr(manager, "create_runtime", factory)
     monkeypatch.setattr(agent_routes, "manager", manager)
-    app = FastAPI(); app.include_router(agent_routes.router)
+    app = FastAPI()
+    @app.middleware("http")
+    async def inject_admin_identity(request, call_next):
+        request.state.client_identity = {"client_id": "admin", "token_id": "admin", "role": "admin"}
+        return await call_next(request)
+    app.include_router(agent_routes.router)
     c = TestClient(app)
-    created = c.post("/v1/agents/runs", json={"query": "hello", "session_id": "s1", "background": False}).json()
+    created = c.post("/v1/agents/runs", json={"query": "hello", "session_id": "s1", "background": False, "idempotency_key": "client-restart-initial"}).json()
     assert created["status"] == "waiting_client"
     run_id = created["run_id"]
     exec_id = created["pending"]["execution_id"]
 
     manager2 = agent_routes.AgentRunManager()
+    manager2.client_registry["admin"] = {
+        "status": "online",
+        "capabilities": ["filesystem"],
+        "last_seen_at": 1e12,
+    }
     monkeypatch.setattr(manager2, "create_runtime", factory)
     monkeypatch.setattr(agent_routes, "manager", manager2)
-    app2 = FastAPI(); app2.include_router(agent_routes.router)
+    app2 = FastAPI()
+    @app2.middleware("http")
+    async def inject_admin_identity_after_restart(request, call_next):
+        request.state.client_identity = {"client_id": "admin", "token_id": "admin", "role": "admin"}
+        return await call_next(request)
+    app2.include_router(agent_routes.router)
     c2 = TestClient(app2)
 
     got = c2.get(f"/v1/agents/runs/{run_id}").json()
@@ -527,6 +607,7 @@ def test_handle_client_result_rejects_unauthorized_pending_capability():
     runtime.state.context["client_capabilities"] = []  # run not authorized
     runtime.state.context["pending_client_execution"] = {
         "pending_id": "p1", "execution_id": "p1", "agent": "qa",
+        "session_id": "s1",
         "tool": "read_file", "task": "read", "kind": "client_execution_required",
         "required_capability": "filesystem", "status": "pending",
     }
@@ -541,6 +622,7 @@ def test_handle_client_result_rejects_unauthorized_pending_capability():
 
 
 def test_restarted_waiting_session_does_not_crash_new_run(monkeypatch, tmp_path):
+    _stub_session_service(monkeypatch)
     store = tmp_path / "runs.json"
     monkeypatch.setenv("AGENT_RUN_STORE_PATH", str(store))
     class WaitMcp(ReplayAgent):
@@ -557,19 +639,29 @@ def test_restarted_waiting_session_does_not_crash_new_run(monkeypatch, tmp_path)
     manager = agent_routes.AgentRunManager()
     monkeypatch.setattr(manager, "create_runtime", factory)
     monkeypatch.setattr(agent_routes, "manager", manager)
-    app = FastAPI(); app.include_router(agent_routes.router)
+    app = FastAPI()
+    @app.middleware("http")
+    async def inject_admin_identity(request, call_next):
+        request.state.client_identity = {"client_id": "admin", "token_id": "admin", "role": "admin"}
+        return await call_next(request)
+    app.include_router(agent_routes.router)
     c = TestClient(app)
-    created = c.post("/v1/agents/runs", json={"query": "hello", "session_id": "s1", "start_agent": "task_mcp", "background": False}).json()
+    created = c.post("/v1/agents/runs", json={"query": "hello", "session_id": "s1", "start_agent": "task_mcp", "background": False, "idempotency_key": "restart-session-initial"}).json()
     assert created["status"] == "waiting_human"
 
     # restart
     manager2 = agent_routes.AgentRunManager()
     monkeypatch.setattr(manager2, "create_runtime", factory)
     monkeypatch.setattr(agent_routes, "manager", manager2)
-    app2 = FastAPI(); app2.include_router(agent_routes.router)
+    app2 = FastAPI()
+    @app2.middleware("http")
+    async def inject_admin_identity_after_restart(request, call_next):
+        request.state.client_identity = {"client_id": "admin", "token_id": "admin", "role": "admin"}
+        return await call_next(request)
+    app2.include_router(agent_routes.router)
     c2 = TestClient(app2)
     # same session new run: waiting_human is active => 409, but must not crash
-    res = c2.post("/v1/agents/runs", json={"query": "new", "session_id": "s1", "background": False})
+    res = c2.post("/v1/agents/runs", json={"query": "new", "session_id": "s1", "background": False, "idempotency_key": "restart-follow-up"})
     assert res.status_code == 409
 
 
@@ -635,3 +727,34 @@ def test_client_capability_registration_lifecycle(monkeypatch):
     b = c.post("/v1/agents/runs", json={"query": "hello", "session_id": "s4", "background": False, "idempotency_key": "client-b-run-1"}, headers={"Authorization": "Bearer b"})
     assert b.status_code == 200
 
+
+
+def test_run_recovery_failure_is_persisted_when_runtime_factory_is_unavailable(monkeypatch):
+    manager = agent_routes.AgentRunManager()
+    monkeypatch.setattr(
+        manager,
+        "create_runtime",
+        lambda session_id: (_ for _ in ()).throw(RuntimeError("model unavailable")),
+    )
+    record = {
+        "run_id": "run-1",
+        "session_id": "session-1",
+        "client_id": "client-1",
+        "runtime": None,
+        "runtime_state": {
+            "status": "waiting_client",
+            "context": {
+                "pending_client_execution": {
+                    "execution_id": "exec-1",
+                    "expires_at": 9999999999,
+                },
+            },
+        },
+    }
+
+    assert manager._rehydrate_runtime(record) is None
+    response = manager._response(record)
+
+    assert response["status"] == "failed"
+    assert response["state"]["error_message"] == "Runtime reconstruction failed (RuntimeError)"
+    assert record["runtime_state"] is None

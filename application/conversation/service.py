@@ -1,15 +1,51 @@
-from domain.conversation.message import ConversationMessage, ConversationMessageDraft
+import json
+import os
+from dataclasses import replace
+
+from domain.conversation.message import (
+    ConversationMessage,
+    ConversationMessageContentType,
+    ConversationMessageDraft,
+)
+from domain.sensitive_data import redact_persisted_data, redact_persisted_text
 from domain.conversation.ports import ConversationMessagePage, ConversationMessageRepository
 
 
 class ConversationMessageService:
-    def __init__(self, repository: ConversationMessageRepository):
+    def __init__(
+        self,
+        repository: ConversationMessageRepository,
+        max_content_bytes: int | None = None,
+        max_metadata_bytes: int | None = None,
+    ):
         self._repository = repository
+        self._max_content_bytes = self._configured_limit(
+            max_content_bytes, "CONVERSATION_MESSAGE_MAX_BYTES", 65536
+        )
+        self._max_metadata_bytes = self._configured_limit(
+            max_metadata_bytes, "CONVERSATION_METADATA_MAX_BYTES", 16384
+        )
 
     def append(self, draft: ConversationMessageDraft) -> ConversationMessage:
         if not isinstance(draft, ConversationMessageDraft):
             raise ValueError("draft must be a ConversationMessageDraft")
-        return self._repository.append(draft)
+        if len(draft.content.encode("utf-8")) > self._max_content_bytes:
+            raise ValueError("conversation_message_size_exceeded")
+        metadata_size = len(json.dumps(dict(draft.metadata), ensure_ascii=False, default=str).encode("utf-8"))
+        if metadata_size > self._max_metadata_bytes:
+            raise ValueError("conversation_metadata_size_exceeded")
+        content = draft.content
+        if draft.content_type is ConversationMessageContentType.TEXT:
+            content = redact_persisted_text(content)
+        else:
+            content = json.dumps(
+                redact_persisted_data(json.loads(content)),
+                ensure_ascii=False,
+                sort_keys=True,
+                separators=(",", ":"),
+            )
+        metadata = redact_persisted_data(dict(draft.metadata))
+        return self._repository.append(replace(draft, content=content, metadata=metadata))
 
     def get_by_idempotency_key(
         self, session_id: str, owner_id: str, idempotency_key: str
@@ -49,6 +85,10 @@ class ConversationMessageService:
         self._validate_query(session_id, owner_id, None, None, limit, "user", "asc", None)
         return self._repository.recent_messages(session_id, owner_id, limit, "user")
 
+    def latest_sequence(self, session_id: str, owner_id: str) -> int:
+        self._validate_identity(session_id, owner_id)
+        return self._repository.latest_sequence(session_id, owner_id)
+
     def messages_in_range(
         self, session_id: str, owner_id: str, start: int, end: int, limit: int = 100
     ) -> ConversationMessagePage:
@@ -81,6 +121,17 @@ class ConversationMessageService:
         cls._validate_direction(direction)
         cls._validate_run_id(run_id)
         cls._validate_limit(limit)
+
+    @staticmethod
+    def _configured_limit(value: int | None, name: str, default: int) -> int:
+        if value is None:
+            try:
+                value = int(os.getenv(name, str(default)))
+            except (TypeError, ValueError):
+                value = default
+        if isinstance(value, bool) or not isinstance(value, int) or value < 1024:
+            raise ValueError(f"{name} must be at least 1024 bytes")
+        return min(value, 16 * 1024 * 1024)
 
     @staticmethod
     def _validate_identity(session_id: str, owner_id: str) -> None:

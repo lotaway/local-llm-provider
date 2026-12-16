@@ -274,6 +274,8 @@ def test_figma_write_requires_approval_and_rechecks_permission_gate():
             "session_id": "session-1",
             "pending_human_tool": {
                 "pending_id": "pending-1",
+                "run_id": "run-1",
+                "session_id": "session-1",
                 "kind": "operation_approval",
                 "agent": "task_figma",
                 "tool": "figma.post_file_comment",
@@ -282,15 +284,19 @@ def test_figma_write_requires_approval_and_rechecks_permission_gate():
                 "effect": "non_idempotent_write",
                 "arguments_fingerprint": agent._arguments_fingerprint(arguments),
                 "tool_schema_version": "1",
+                "tool_identity_fingerprint": agent._tool_identity_fingerprint(agent.tools["figma.post_file_comment"]),
                 "operation": operation,
                 "expires_at": 4102444800,
             },
         }
     )
 
+    runtime._persist_callback = lambda: True
     state = asyncio.run(runtime.handle_decision(decision="approve", pending_id="pending-1"))
 
-    assert client.calls == [("POST", "/v1/files/file-1/comments", {"message": "hello"}, "non_idempotent_write", "")]
+    assert len(client.calls) == 1
+    assert client.calls[0][:4] == ("POST", "/v1/files/file-1/comments", {"message": "hello"}, "non_idempotent_write")
+    assert client.calls[0][4]
     assert state.status == RuntimeStatus.COMPLETED
     assert state.context["operation_approvals"]["pending-1"]["consumed_at"] is not None
 
@@ -433,6 +439,8 @@ def test_non_idempotent_rest_write_persists_recovery_checkpoint_before_call():
     manager._bind_runtime_persistence(runtime)
     runtime.state.context["pending_human_tool"] = {
         "pending_id": "pending-1",
+                "run_id": "run-1",
+                "session_id": "session-1",
         "kind": "operation_approval",
         "agent": "task_figma",
         "tool": "figma.post_file_comment",
@@ -441,6 +449,7 @@ def test_non_idempotent_rest_write_persists_recovery_checkpoint_before_call():
         "effect": "non_idempotent_write",
         "arguments_fingerprint": agent._arguments_fingerprint(arguments),
         "tool_schema_version": "1",
+        "tool_identity_fingerprint": agent._tool_identity_fingerprint(agent.tools["figma.post_file_comment"]),
         "operation": operation,
         "expires_at": 4102444800,
     }
@@ -521,6 +530,8 @@ def test_non_idempotent_rest_write_fails_closed_when_checkpoint_cannot_persist()
     runtime._persist_callback = lambda: False
     runtime.state.context["pending_human_tool"] = {
         "pending_id": "pending-1",
+                "run_id": "run-1",
+                "session_id": "session-1",
         "kind": "operation_approval",
         "agent": "task_figma",
         "tool": "figma.post_file_comment",
@@ -529,6 +540,7 @@ def test_non_idempotent_rest_write_fails_closed_when_checkpoint_cannot_persist()
         "effect": "non_idempotent_write",
         "arguments_fingerprint": agent._arguments_fingerprint(arguments),
         "tool_schema_version": "1",
+        "tool_identity_fingerprint": agent._tool_identity_fingerprint(agent.tools["figma.post_file_comment"]),
         "operation": operation,
         "expires_at": 4102444800,
     }

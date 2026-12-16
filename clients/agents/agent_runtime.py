@@ -1,5 +1,7 @@
 import logging
 import asyncio
+import math
+import os
 import time
 import uuid
 from typing import Dict, Any, List, Optional
@@ -8,15 +10,37 @@ from infrastructure.external_auth.audit import emit
 from application.conversation.session_context import SessionContextService
 from .agent_base import BaseAgent, AgentResult, AgentStatus
 from .context_storage import ContextStorage
+from domain.sensitive_data import (
+    is_sensitive_key,
+    redact_persisted_data,
+    redact_persisted_text,
+    redact_sensitive_text,
+)
 from .runtime_state import RuntimeState, RuntimeStatus
 
-PRESERVED_CONTEXT_KEYS = (
+CLIENT_FORBIDDEN_CONTEXT_KEYS = frozenset({
+    "operation_approvals",
+    "_active_operation_approval",
+    "_approved_tool_execution",
+    "pending_human_tool",
+    "pending_client_execution",
+    "permission_grants",
+    "tool_permissions",
+    "authorization_context",
+    "approval_token",
+})
+
+RUNTIME_ENVIRONMENT_CONTEXT_KEYS = (
     "mcp_registry",
     "available_mcp_tools",
     "available_figma_tools",
     "available_skills",
     "capabilities",
     "planning_hints",
+    "planning_policy",
+    "llm_budget_policy",
+    "default_model_id",
+    "runtime_environment_version",
 )
 
 
@@ -40,6 +64,13 @@ class AgentRuntime:
         self.feedback_judge = feedback_judge
         self.evolution_dispatcher = evolution_dispatcher
         self.session_context_service = session_context_service
+        self.llm_budget = None
+        self.model_router = None
+        from application.runtime.task_pending import TaskPendingRegistry
+        self.task_pending_registry = TaskPendingRegistry()
+        from application.runtime.task_observability import TaskObservability
+        self.task_observability = TaskObservability()
+        self.skill_registry = None
         self._initialized = False
         self._run_prepared = False
         self._closed = False
@@ -47,6 +78,13 @@ class AgentRuntime:
         self.human_callback = None
         self._persist_callback = None
 
+
+    def set_llm_budget(self, budget, model_router):
+        self.llm_budget = budget
+        self.model_router = model_router
+        for agent in self.agents.values():
+            agent.llm_budget = budget
+            agent.model_router = model_router
 
     def set_trace_collector(self, collector):
         self.trace_collector = collector
@@ -75,12 +113,52 @@ class AgentRuntime:
         registry = self.state.context.get("mcp_registry")
         try:
             if registry is not None:
-                from utils.mcp_loader import stop_all
-                stop_all(registry)
+                close = getattr(registry, "close", None) or getattr(registry, "clear", None)
+                if callable(close):
+                    close()
+                else:
+                    from utils.mcp_loader import stop_all
+                    stop_all(registry)
         except Exception:
-            self.logger.exception("Failed to close runtime resources")
+            self.logger.error("Failed to close MCP runtime resources")
+        try:
+            if self.skill_registry is not None:
+                self.skill_registry.close()
+        except Exception:
+            self.logger.error("Failed to close Skill runtime resources")
         finally:
             self._closed = True
+
+    async def aclose(self):
+        registry = self.state.context.get("mcp_registry")
+        try:
+            if registry is not None:
+                aclose = getattr(registry, "aclose", None)
+                if callable(aclose):
+                    await aclose()
+                else:
+                    close = getattr(registry, "close", None) or getattr(registry, "clear", None)
+                    if callable(close):
+                        await asyncio.to_thread(close)
+                    else:
+                        from utils.mcp_loader import stop_all
+                        await asyncio.to_thread(stop_all, registry)
+        except Exception:
+            self.logger.error("Failed to close MCP runtime resources")
+        try:
+            if self.skill_registry is not None:
+                await self.skill_registry.aclose()
+        except Exception:
+            self.logger.error("Failed to close Skill runtime resources")
+        finally:
+            self._closed = True
+
+    @staticmethod
+    def _validated_initial_context(context: Dict[str, Any] = None) -> Dict[str, Any]:
+        value = AgentRuntime._validated_context(context)
+        for key in CLIENT_FORBIDDEN_CONTEXT_KEYS:
+            value.pop(key, None)
+        return value
 
     @staticmethod
     def _validated_context(context: Dict[str, Any] = None) -> Dict[str, Any]:
@@ -108,12 +186,25 @@ class AgentRuntime:
             raise RuntimeError("Runtime is closed")
         if not self._initialized:
             self.initialize()
-        context = self._validated_context(initial_context)
+        run_id = str(run_id or uuid.uuid4())
+        context = self._validated_initial_context(initial_context)
+        if self.llm_budget:
+            self.llm_budget.reset()
         context["run_id"] = run_id
         assembled = self._assemble_session_context(current_input, context)
-        self.state.context.update(initial_input=current_input, original_query=current_input)
+        environment = {
+            key: self.state.context[key]
+            for key in RUNTIME_ENVIRONMENT_CONTEXT_KEYS
+            if key in self.state.context
+        }
         self.state.context.update(context)
-        self.state.context.update(assembled)
+        self.state.context.update(environment)
+        self.state.context.update(self._validated_session_context(assembled))
+        self.state.context.update(
+            current_input=current_input,
+            initial_input=current_input,
+            original_query=current_input,
+        )
         self.state.current_agent = start_agent
         self._run_prepared = True
 
@@ -143,11 +234,51 @@ class AgentRuntime:
         if self.session_context_service is None:
             return {}
         context = initial_context or {}
+        policy = dict(context.get("runtime_policy") or {})
+        snapshot_ref = context.get("context_snapshot")
+        if isinstance(snapshot_ref, dict):
+            policy["context_snapshot"] = snapshot_ref
         assembled = self.session_context_service.assemble(
-            self.session_id, str(context.get("run_id") or ""), current_input,
-            context.get("runtime_policy") or {},
+            self.session_id, str(context.get("run_id") or ""),
+            str(context.get("owner_id") or ""), current_input, policy,
         )
         return self._validated_context(assembled)
+
+    @staticmethod
+    def _validated_session_context(context: Dict[str, Any]) -> Dict[str, Any]:
+        value = AgentRuntime._validated_context(context)
+        AgentRuntime._validate_history(value.get("conversation_history", []))
+        AgentRuntime._validate_optional_text(value.get("session_summary"), "session_summary")
+        AgentRuntime._validate_memory_references(value.get("relevant_memories", []))
+        AgentRuntime._validate_snapshot_metadata(value.get("context_snapshot"))
+        return value
+
+    @staticmethod
+    def _validate_history(history: Any) -> None:
+        if not isinstance(history, (list, tuple)):
+            raise TypeError("conversation_history must be a list or tuple")
+        for item in history:
+            if not isinstance(item, dict) or item.get("role") not in {"user", "assistant"}:
+                raise ValueError("conversation_history contains an invalid message")
+            if not isinstance(item.get("content"), str):
+                raise ValueError("conversation_history message content must be text")
+
+    @staticmethod
+    def _validate_optional_text(value: Any, name: str) -> None:
+        if value is not None and not isinstance(value, str):
+            raise TypeError(f"{name} must be text or None")
+
+    @staticmethod
+    def _validate_memory_references(memories: Any) -> None:
+        if not isinstance(memories, (list, tuple)):
+            raise TypeError("relevant_memories must be a list or tuple")
+        if any(not isinstance(item, dict) or not item.get("memory_id") for item in memories):
+            raise ValueError("relevant_memories contains an invalid reference")
+
+    @staticmethod
+    def _validate_snapshot_metadata(metadata: Any) -> None:
+        if metadata is not None and not isinstance(metadata, dict):
+            raise TypeError("context_snapshot must be a dictionary")
 
     async def _run_loop(self, current_input: Any, stream_callback=None) -> RuntimeState:
         while self.state.status == RuntimeStatus.RUNNING:
@@ -188,7 +319,7 @@ class AgentRuntime:
         return {
             key: value
             for key, value in self.state.context.items()
-            if key in PRESERVED_CONTEXT_KEYS
+            if key in RUNTIME_ENVIRONMENT_CONTEXT_KEYS
         }
 
     def _pending_payload(self, name, result) -> Dict[str, Any]:
@@ -196,6 +327,10 @@ class AgentRuntime:
         payload = {
             "pending_id": str(uuid.uuid4()),
             "agent": name,
+            "run_id": self.state.context.get("run_id", ""),
+            "session_id": self.state.context.get("session_id") or self.session_id or "",
+            "owner_id": self.state.context.get("owner_id", ""),
+            "client_id": self.state.context.get("client_id", ""),
             "tool": data.get("tool", ""),
             "task": data.get("task", ""),
             "arguments": data.get("arguments", {}),
@@ -205,9 +340,16 @@ class AgentRuntime:
             "expires_at": None,
             "resume_strategy": "resume_after_decision",
         }
-        for key in ("action", "provider", "resource_metadata", "safety", "scope", "scopes", "authorize_url", "state", "redirect_uri", "effect", "operation", "arguments_fingerprint", "tool_schema_version", "expires_at", "request_correlation_id"):
+        for key in ("action", "provider", "resource_metadata", "safety", "scope", "scopes", "authorize_url", "state", "redirect_uri", "effect", "operation", "arguments_fingerprint", "tool_schema_version", "tool_identity_fingerprint", "expires_at", "request_correlation_id"):
             if key in data and data.get(key) not in (None, ""):
                 payload[key] = data[key]
+        agent = self.agents.get(name)
+        registered_tools = getattr(agent, "tools", {})
+        tool_info = registered_tools.get(payload["tool"]) if isinstance(registered_tools, dict) else None
+        identity_builder = getattr(agent, "_tool_identity_fingerprint", None)
+        if isinstance(tool_info, dict) and callable(identity_builder):
+            payload["tool_identity_fingerprint"] = identity_builder(tool_info)
+            payload.setdefault("tool_schema_version", str(tool_info.get("schema_version") or "1"))
         if "scope" not in payload and "scopes" in payload:
             payload["scope"] = payload.pop("scopes")
         else:
@@ -217,8 +359,29 @@ class AgentRuntime:
     def _client_pending_payload(self, name, result) -> Dict[str, Any]:
         data = result.data if isinstance(result.data, dict) else {}
         pending_id = str(uuid.uuid4())
+        try:
+            ttl = float(os.getenv("CLIENT_EXECUTION_PENDING_TTL_SECONDS", "900"))
+            if not math.isfinite(ttl) or ttl <= 0:
+                ttl = 900.0
+        except (TypeError, ValueError):
+            ttl = 900.0
+        ttl = min(max(ttl, 1.0), 86400.0)
+        current_task = self.state.context.get("current_task")
+        task_id = (
+            data.get("task_id")
+            or self.state.context.get("active_task_id")
+            or self.state.context.get("current_task_id")
+            or self.state.context.get("task_id")
+            or (current_task.get("task_id") if isinstance(current_task, dict) else None)
+            or name
+        )
         payload = {
             "pending_id": pending_id, "execution_id": pending_id, "agent": name,
+            "run_id": self.state.context.get("run_id", ""),
+            "session_id": self.state.context.get("session_id") or self.session_id or "",
+            "owner_id": self.state.context.get("owner_id", ""),
+            "client_id": self.state.context.get("client_id", ""),
+            "task_id": str(task_id),
             "tool": data.get("tool") or data.get("tool_name") or "",
             "task": data.get("task") or data.get("description") or "",
             "arguments": data.get("arguments") or {"description": data.get("description", "")},
@@ -227,7 +390,9 @@ class AgentRuntime:
             "action": data.get("action") or "client_execution_required",
             "execution_location": "client",
             "client_capabilities": list(self.state.context.get("client_capabilities") or []),
-            "status": "pending", "expires_at": None, "resume_strategy": "resume_after_client_result",
+            "status": "pending",
+            "expires_at": time.time() + ttl,
+            "resume_strategy": "resume_after_client_result",
         }
         self._copy_optional(data, payload, ("backend_available", "reason", "required_capability"))
         return payload
@@ -276,7 +441,7 @@ class AgentRuntime:
 
     async def _on_failure(self, result: AgentResult) -> Any:
         self.state.status = RuntimeStatus.FAILED
-        self.state.error_message = result.message
+        self.state.error_message = redact_persisted_text(result.message or "")
         return result.data
 
     async def _on_human_required(self, result: AgentResult) -> Any:
@@ -307,40 +472,61 @@ class AgentRuntime:
         self.state.error_message = f"AgentNotFound: {name}"
 
     def _save_current_state(self):
-        if not (self.session_id and self.context_storage):
+        if not self.context_storage:
+            return
+        run_id = str(self.state.context.get("run_id") or "")
+        if not run_id:
             return
         try:
-            data = self.state.to_dict()
+            data = dict(self.state.to_dict())
+            data["run_id"] = run_id
+            data["session_id"] = self.session_id
             ctx = data.get("context")
             if isinstance(ctx, dict):
-                ctx.pop("mcp_registry", None)
-            data = self._json_safe_snapshot(data)
-            self.context_storage.save(self.session_id, data)
+                ctx = dict(ctx)
+                data["context"] = ctx
+                for key in RUNTIME_ENVIRONMENT_CONTEXT_KEYS:
+                    ctx.pop(key, None)
+                for key in ("conversation_history", "session_summary", "relevant_memories"):
+                    ctx.pop(key, None)
+            data = redact_persisted_data(self._json_safe_snapshot(data))
+            self.context_storage.save(run_id, data)
         except Exception:
-            self.logger.exception("Failed to save runtime state")
+            self.logger.error("Failed to save runtime state")
 
     @staticmethod
     def _json_safe_snapshot(value: Any, depth: int = 0) -> Any:
         if depth > 6:
-            return str(value)
-        if value is None or isinstance(value, (str, int, float, bool)):
+            return redact_persisted_text(str(value))
+        if isinstance(value, str):
+            return redact_persisted_text(value)
+        if value is None or isinstance(value, (int, float, bool)):
             return value
         if isinstance(value, dict):
             out = {}
-            for k, v in value.items():
-                key = str(k)
-                if key in {"mcp_registry", "registry", "transport", "process", "client"} and not isinstance(v, (str, int, float, bool, list, dict)):
+            for key, item in value.items():
+                name = str(key)
+                if is_sensitive_key(name) or name in {
+                    "authorization_context",
+                    "client_identity",
+                    "credentials",
+                    "headers",
+                    "mcp_env",
+                    "mcp_headers",
+                }:
                     continue
-                out[key] = AgentRuntime._json_safe_snapshot(v, depth + 1)
+                if name in {"mcp_registry", "registry", "transport", "process", "client"} and not isinstance(item, (str, int, float, bool, list, dict)):
+                    continue
+                out[name] = AgentRuntime._json_safe_snapshot(item, depth + 1)
             return out
         if isinstance(value, (list, tuple, set)):
-            return [AgentRuntime._json_safe_snapshot(v, depth + 1) for v in list(value)]
+            return [AgentRuntime._json_safe_snapshot(item, depth + 1) for item in list(value)]
         try:
             import json as _json
             _json.dumps(value)
             return value
         except Exception:
-            return str(value)
+            return redact_persisted_text(str(value))
 
     ALLOWED_DECISIONS = {"approve", "reject", "authorization_completed", "cancel", "mark_completed", "confirm_retry"}
     PENDING_DECISIONS = {
@@ -378,6 +564,7 @@ class AgentRuntime:
             self._validate_registered_pending(pending)
         if action == "mark_completed":
             self._validate_operation_pending(pending)
+            self._validate_registered_pending(pending)
         self._record_decision(pending, action, feedback, data)
         self.state.context.pop("pending_human_tool", None)
         self.state.status = RuntimeStatus.RUNNING
@@ -444,6 +631,7 @@ class AgentRuntime:
         return arguments_fingerprint(value)
 
     def _validate_registered_pending(self, pending: Dict[str, Any]) -> None:
+        self._validate_pending_identity(pending)
         agent_name = str(pending.get("agent") or "")
         tool_name = str(pending.get("tool") or "")
         agent = self.agents.get(agent_name)
@@ -457,6 +645,12 @@ class AgentRuntime:
         schema_version = str(tool_info.get("schema_version") or "1")
         if schema_version != str(pending.get("tool_schema_version") or "1"):
             raise ValueError("registered tool schema changed while pending")
+        identity_fingerprint = str(pending.get("tool_identity_fingerprint") or "")
+        identity_builder = getattr(agent, "_tool_identity_fingerprint", None)
+        if not identity_fingerprint or not callable(identity_builder):
+            raise ValueError("pending tool identity is missing or cannot be verified")
+        if identity_builder(tool_info) != identity_fingerprint:
+            raise ValueError("registered tool identity changed while pending")
         arguments = pending.get("arguments")
         if arguments is None:
             arguments = {"description": pending.get("task", "")}
@@ -470,6 +664,24 @@ class AgentRuntime:
                 raise ValueError("pending operation cannot be verified by the registered tool")
             if builder(tool_name, arguments) != saved_operation:
                 raise ValueError("pending operation does not match registered tool definition")
+
+    def _validate_pending_identity(self, pending, context=None):
+        current = context if isinstance(context, dict) else self.state.context
+        fields = {
+            "run_id": current.get("run_id", ""),
+            "session_id": current.get("session_id") or self.session_id or "",
+            "owner_id": current.get("owner_id", ""),
+            "client_id": current.get("client_id", ""),
+        }
+        for key, value in fields.items():
+            pending_value = pending.get(key)
+            if not value or not pending_value or pending_value == value:
+                continue
+            if key == "client_id":
+                raise ValueError("pending decision identity mismatch")
+            if key == "owner_id":
+                raise ValueError("pending decision owner mismatch")
+            raise ValueError("pending decision belongs to another Run identity")
 
     def _validate_operation_pending(self, pending: Dict[str, Any]) -> None:
         arguments = pending.get("arguments")
@@ -547,6 +759,7 @@ class AgentRuntime:
         return approval
 
     async def _execute_pending(self, pending: Dict[str, Any], data: Any, approval_required: bool = False) -> Any:
+        self._validate_pending_identity(pending)
         tool = str(pending.get("tool") or "")
         agent_name = str(pending.get("agent") or "")
         agent = self.agents.get(agent_name)
@@ -561,6 +774,12 @@ class AgentRuntime:
         tool_info = tool_registry.get(tool)
         if not isinstance(tool_info, dict):
             raise ValueError("pending tool is no longer registered")
+        identity_fingerprint = str(pending.get("tool_identity_fingerprint") or "")
+        identity_builder = getattr(agent, "_tool_identity_fingerprint", None)
+        if not identity_fingerprint or not callable(identity_builder):
+            raise ValueError("pending tool identity is missing or cannot be verified")
+        if identity_builder(tool_info) != identity_fingerprint:
+            raise ValueError("registered tool identity changed while pending")
         if str(tool_info.get("effect") or "unknown") != str(pending.get("effect") or "unknown"):
             raise ValueError("registered tool effect changed while pending")
         if str(tool_info.get("schema_version") or "1") != str(pending.get("tool_schema_version") or "1"):
@@ -576,8 +795,12 @@ class AgentRuntime:
             approvals[pending["pending_id"]] = {
                 "run_id": self.state.context.get("run_id", ""),
                 "session_id": self.session_id or "",
+                "owner_id": self.state.context.get("owner_id", ""),
+                "client_id": self.state.context.get("client_id", ""),
+                "agent": agent_name,
                 "pending_id": pending["pending_id"],
                 "tool": tool,
+                "tool_identity_fingerprint": identity_fingerprint,
                 "arguments_fingerprint": self._canonical_fingerprint(arguments),
                 "issued_at": time.time(),
                 "expires_at": time.time() + 600,
@@ -585,18 +808,32 @@ class AgentRuntime:
                 "consumed_for_execution": True,
             }
         context = self._replay_context(pending)
+        try:
+            self._validate_pending_identity(pending, context)
+        except ValueError as error:
+            self.state.status = RuntimeStatus.FAILED
+            self.state.error_message = redact_persisted_text(str(error))
+            return AgentResult(AgentStatus.FAILURE, None, self.state.error_message)
         if approval_required:
             context["_active_operation_approval"] = pending["pending_id"]
         recovery_pending = None
-        if approval_required and tool_info.get("transport") == "rest" and tool_info.get("effect") == "non_idempotent_write" and callable(self._persist_callback):
+        if approval_required and tool_info.get("transport") in {"rest", "skill", "mcp"} and tool_info.get("effect") == "non_idempotent_write":
+            if not callable(self._persist_callback):
+                self.state.status = RuntimeStatus.FAILED
+                self.state.error_message = "Unable to persist non-idempotent write recovery checkpoint"
+                return AgentResult(AgentStatus.FAILURE, None, self.state.error_message)
             if not isinstance(saved_operation, dict):
                 self.state.status = RuntimeStatus.FAILED
-                self.state.error_message = "Non-idempotent REST operation cannot be checkpointed without an operation snapshot"
+                self.state.error_message = "Non-idempotent operation cannot be checkpointed without an operation snapshot"
                 return AgentResult(AgentStatus.FAILURE, None, self.state.error_message)
             now = time.time()
             correlation_id = str(uuid.uuid4())
             recovery_pending = {
                 "pending_id": str(uuid.uuid4()),
+                "run_id": self.state.context.get("run_id", ""),
+                "session_id": self.state.context.get("session_id") or self.session_id or "",
+                "owner_id": self.state.context.get("owner_id", ""),
+                "client_id": self.state.context.get("client_id", ""),
                 "kind": "write_outcome_confirmation",
                 "action": "write_outcome_confirmation",
                 "agent": agent_name,
@@ -608,6 +845,7 @@ class AgentRuntime:
                 "operation": saved_operation,
                 "arguments_fingerprint": self._canonical_fingerprint(arguments),
                 "tool_schema_version": tool_info.get("schema_version", "1"),
+                "tool_identity_fingerprint": agent._tool_identity_fingerprint(tool_info),
                 "request_correlation_id": correlation_id,
                 "approval_pending_id": pending.get("pending_id"),
                 "created_at": now,
@@ -650,18 +888,29 @@ class AgentRuntime:
     def _assert_authorized(self, pending: Dict[str, Any]) -> None:
         provider = str(pending.get("provider") or "")
         if not provider:
-            return
+            raise ValueError("provider identity is missing; authorization resume is blocked")
         from infrastructure.mcp_transport.headers import AuthHeaders
 
-        status = str(AuthHeaders(provider).token_info().get("status") or "missing")
+        token_info = AuthHeaders(provider).token_info()
+        status = str(token_info.get("status") or "missing")
         if status != "connected":
             raise ValueError(f"provider {provider} is not authorized: {status}")
+        required_scopes = pending.get("scopes") or pending.get("scope") or []
+        if isinstance(required_scopes, str):
+            required_scopes = required_scopes.split()
+        if not isinstance(required_scopes, (list, tuple, set)):
+            raise ValueError("pending oauth scopes are invalid")
+        granted_scopes = set(str(token_info.get("scope") or "").split())
+        missing_scopes = {str(scope) for scope in required_scopes if str(scope)} - granted_scopes
+        if missing_scopes:
+            raise ValueError(f"provider {provider} is missing required scopes: {', '.join(sorted(missing_scopes))}")
 
     def _replay_context(self, pending: Dict[str, Any]) -> Dict[str, Any]:
         context = dict(self.state.context)
         arguments = pending.get("arguments")
         context["tool_arguments"] = arguments if arguments is not None else {"description": pending.get("task", "")}
         context["original_query"] = pending.get("original_query", "")
+        context["approval_agent"] = pending.get("agent", "")
         return context
 
     def _after_replay(self, result, data: Any, replay_context: Optional[Dict[str, Any]] = None) -> Any:
@@ -673,7 +922,7 @@ class AgentRuntime:
             self.state.current_agent = result.next_agent
         if result.status == AgentStatus.FAILURE:
             self.state.status = RuntimeStatus.FAILED
-            self.state.error_message = result.message
+            self.state.error_message = redact_persisted_text(result.message or "")
         return result.data if result.data is not None else self._fallback_input(data)
 
     def _fallback_input(self, data: Any) -> Any:
@@ -696,12 +945,19 @@ class AgentRuntime:
         self._assert_client_session(session_id)
         if self._is_duplicate_client_result(exec_id, pending, success, result_data, error):
             return self.state
+        self._validate_pending_identity(pending)
+        self._assert_client_execution(exec_id, session_id, pending)
         if self.state.status != RuntimeStatus.WAITING_CLIENT:
             raise Exception("Agent is not waiting for client execution result")
-        self._assert_client_execution(exec_id, session_id, pending)
         self._validate_client_result(pending, success, result_data, error)
         self._store_client_result(exec_id, result_data, success, error)
-        current_input = result_data if success else f"Error from client: {error}"
+        from clients.agents.untrusted_context import UntrustedContextFormatter
+        formatter = UntrustedContextFormatter()
+        current_input = (
+            formatter.format_data("client_execution", result_data)
+            if success
+            else formatter.format_data("client_execution_error", error)
+        )
         self.state.status = RuntimeStatus.RUNNING
         result = await self._run_loop(current_input)
         self._save_current_state()
@@ -751,6 +1007,26 @@ class AgentRuntime:
             raise ValueError("no pending client execution")
         if execution_id != current:
             raise ValueError("execution_id does not match current pending client execution")
+        pending_run = str(pending.get("run_id") or "")
+        current_run = str(self.state.context.get("run_id") or "")
+        if pending_run and current_run and pending_run != current_run:
+            raise ValueError("pending client execution Run identity mismatch")
+        pending_client = str(pending.get("client_id") or "")
+        current_client = str(self.state.context.get("client_id") or "")
+        if pending_client and current_client and pending_client != current_client:
+            raise ValueError("pending client execution identity mismatch")
+        pending_owner = str(pending.get("owner_id") or "")
+        current_owner = str(self.state.context.get("owner_id") or "")
+        if pending_owner and current_owner and pending_owner != current_owner:
+            raise ValueError("pending client execution owner mismatch")
+        expires_at = pending.get("expires_at")
+        if expires_at is not None:
+            try:
+                expired = time.time() >= float(expires_at)
+            except (TypeError, ValueError):
+                raise ValueError("pending client execution expiry is invalid")
+            if expired:
+                raise ValueError("pending client execution expired")
         self._assert_client_session(session_id)
 
     def _validate_client_result(self, pending: Dict[str, Any], success: bool, result_data: Any, error: str) -> None:

@@ -32,7 +32,7 @@ class MongoConversationSessionRepository(ConversationSessionRepository):
         return self._to_session(record) if record else None
 
     def list_for_owner(
-        self, owner_id: str, limit: int, offset: int, status: SessionStatus | None
+        self, owner_id: str, limit: int, offset: int, status: SessionStatus | None = None
     ) -> tuple[ConversationSession, ...]:
         query = self._owner_query(owner_id, status)
         records = self._sessions.find(query).sort(
@@ -45,7 +45,18 @@ class MongoConversationSessionRepository(ConversationSessionRepository):
         query = {"owner_id": owner_id}
         if status is not None:
             query["status"] = status.value
+        else:
+            query["status"] = {"$ne": SessionStatus.DELETED.value}
         return query
+
+    def set_legal_hold(self, session_id: str, enabled: bool):
+        now = datetime.now(timezone.utc)
+        self._sessions.update_one(
+            {"_id": session_id},
+            {"$set": {"legal_hold": bool(enabled), "updated_at": now}},
+        )
+        record = self._sessions.find_one({"_id": session_id})
+        return self._to_session(record) if record else None
 
     def update_status(
         self, session_id: str, owner_id: str, expected: SessionStatus,
@@ -68,6 +79,7 @@ class MongoConversationSessionRepository(ConversationSessionRepository):
             "status": session.status.value,
             "created_at": session.created_at,
             "updated_at": session.updated_at,
+            "legal_hold": session.legal_hold,
         }
 
     @staticmethod
@@ -78,6 +90,7 @@ class MongoConversationSessionRepository(ConversationSessionRepository):
             session_id=record["_id"], owner_id=record["owner_id"],
             owner_type=record["owner_type"], status=SessionStatus(record["status"]),
             created_at=created_at, updated_at=updated_at,
+            legal_hold=bool(record.get("legal_hold", False)),
         )
 
     @staticmethod

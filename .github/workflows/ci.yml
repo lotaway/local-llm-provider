@@ -2,8 +2,12 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, feature/agent-session-domain-model]
   pull_request:
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   targeted-tests:
@@ -57,14 +61,65 @@ jobs:
             tests/test_tts_regression_scheduler.py \
             tests/test_tts_regression_wiring.py \
             tests/test_external_auth.py \
+            tests/test_auth_credentials_security.py \
+            tests/test_runtime_factory_authorization.py \
+            tests/test_sensitive_data.py \
+            tests/test_runtime_snapshot_redaction.py \
+            tests/test_trace_redaction.py \
+            tests/test_conversation_service_redaction.py \
+            tests/test_untrusted_context_redaction.py \
+            tests/test_memory_extraction_redaction.py \
+            tests/test_conversation_quotas.py \
+            tests/test_async_task_scheduler_quotas.py \
+            tests/test_agent_session_performance.py \
+            tests/test_context_storage.py \
+            tests/test_mongo_memory_repository.py \
+            tests/test_session_data_deletion_repositories.py \
+            tests/test_session_deletion_repository.py \
+            tests/test_session_deletion_service.py \
+            tests/test_agent_run_quotas.py \
+            tests/test_agent_request_quotas.py \
+            tests/test_context_snapshot_quotas.py \
+            tests/test_http_request_limits.py \
             tests/test_mcp_auth_transport.py \
             tests/test_mcp_policy_negotiation.py \
             tests/test_auth_routes.py \
             tests/test_mcp_approval_replay.py \
             tests/test_mcp_loader_auth.py \
             tests/test_mcp_oauth_discovery.py \
+            tests/test_agent_task_dag.py \
+            tests/test_agent_plan_validation.py \
+            tests/test_agent_task_dag_scheduler.py \
+            tests/test_agent_task_context.py \
+            tests/test_agent_llm_budget.py \
+            tests/test_tool_execution_authorization.py \
+            tests/test_resource_lock.py \
+            tests/test_agent_task_pending.py \
+            tests/test_agent_result_aggregator.py \
+            tests/test_agent_task_cancellation.py \
+            tests/test_agent_task_observability.py \
+            tests/test_agent_host_boundaries.py \
+            tests/test_health_checks.py \
+            tests/test_agent_runtime_cleanup.py \
+            tests/test_agent_run_store_versioning.py \
+            tests/test_skill_run_scope.py \
             tests/test_agent_host_api.py \
             tests/test_runtime_initialization.py \
+            tests/test_session_context_assembly.py \
+            tests/test_session_memory_context.py \
+            tests/test_memory_extraction_policy.py \
+            tests/test_memory_extraction_service.py \
+            tests/test_ltm_memory_indexer.py \
+            tests/test_untrusted_context.py \
+            tests/test_version_manager.py \
+            tests/test_scoped_memory_retrieval.py \
+            tests/test_ltm_index.py \
+            tests/test_runtime_context_boundaries.py \
+            tests/test_session_context_snapshot_api.py \
+            tests/test_context_policy.py \
+            tests/test_session_summary_domain.py \
+            tests/test_session_summary_repository.py \
+            tests/test_session_summary_service.py \
             tests/test_conversation_message.py \
             tests/test_conversation_service.py \
             tests/test_conversation_repository.py \

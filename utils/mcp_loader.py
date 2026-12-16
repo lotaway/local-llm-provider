@@ -1,5 +1,10 @@
+import asyncio
+import copy
+import hashlib
+import inspect
 import json
 import logging
+import math
 import os
 import subprocess
 import time
@@ -14,13 +19,38 @@ from infrastructure.external_auth.credentials import CredentialStore
 from infrastructure.mcp_transport.headers import AuthHeaders
 from infrastructure.mcp_transport.http_transport import HttpMCPTransport
 from utils.mcp_negotiation import discover_tools, negotiate
-from utils.mcp_policy import ToolPolicy, filter_specs, parse_tool_policies, permission_for
+from utils.mcp_policy import ToolPolicy, filter_specs, is_dangerous_tool, parse_tool_policies, permission_for
 from utils.mcp_protocol import JsonRpcTransport, MCPError
+from domain.sensitive_data import is_sensitive_key, redact_sensitive_data
 
 logger = logging.getLogger(__name__)
 
 INITIALIZE_TIMEOUT_SECONDS = 3.0
+DEFAULT_MCP_REQUEST_TIMEOUT_SECONDS = 30.0
+DEFAULT_MCP_MAX_RESPONSE_CHARS = 1048576
 TRANSPORT_TYPES = ("stdio", "http", "sse")
+
+
+def _mcp_request_timeout() -> float:
+    try:
+        value = float(os.getenv("MCP_REQUEST_TIMEOUT_SECONDS", "30"))
+    except (TypeError, ValueError):
+        return DEFAULT_MCP_REQUEST_TIMEOUT_SECONDS
+    if not math.isfinite(value) or value <= 0:
+        return DEFAULT_MCP_REQUEST_TIMEOUT_SECONDS
+    return min(value, 300.0)
+
+
+def _mcp_max_response_chars(cfg: Dict[str, Any]) -> int:
+    value = cfg.get("max_response_chars")
+    if value is None:
+        try:
+            value = int(os.getenv("MCP_MAX_RESPONSE_CHARS", str(DEFAULT_MCP_MAX_RESPONSE_CHARS)))
+        except (TypeError, ValueError):
+            value = DEFAULT_MCP_MAX_RESPONSE_CHARS
+    if isinstance(value, bool) or not isinstance(value, int):
+        value = DEFAULT_MCP_MAX_RESPONSE_CHARS
+    return min(max(value, 1), 10485760)
 
 
 class ConnectionStatus(Enum):
@@ -78,6 +108,7 @@ class MCPConnection:
 class MCPConnectionRegistry:
     def __init__(self) -> None:
         self._connections: Dict[str, MCPConnection] = {}
+        self._closed = False
 
     def __getitem__(self, name: str) -> MCPConnection:
         return self._connections[name]
@@ -89,10 +120,38 @@ class MCPConnectionRegistry:
         return self._connections.get(name)
 
     def set(self, conn: MCPConnection) -> None:
+        if self._closed:
+            _close_connection(conn)
+            raise RuntimeError("MCP connection registry is closed")
+        previous = self._connections.get(conn.name)
+        if previous is not None and previous is not conn:
+            _close_connection(previous)
         self._connections[conn.name] = conn
 
+    def remove(self, name: str) -> Optional[MCPConnection]:
+        conn = self._connections.pop(name, None)
+        if conn is not None:
+            _close_connection(conn)
+        return conn
+
     def clear(self) -> None:
+        connections = tuple(self._connections.values())
+        try:
+            for conn in connections:
+                _close_connection(conn)
+        finally:
+            self._connections.clear()
+
+    def close(self) -> None:
+        self._closed = True
+        self.clear()
+
+    async def aclose(self) -> None:
+        self._closed = True
+        connections = tuple(self._connections.values())
         self._connections.clear()
+        for conn in connections:
+            await _aclose_connection(conn)
 
     def list(self) -> Dict[str, MCPConnection]:
         return dict(self._connections)
@@ -137,7 +196,7 @@ def _load_config_file(path: str) -> List[Dict[str, Any]]:
             text = handle.read()
         data = yaml.safe_load(text) if path.endswith((".yml", ".yaml")) else json.loads(text)
     except (OSError, ValueError, yaml.YAMLError) as error:
-        logger.warning("failed to read MCP config", extra={"path": path, "error": str(error)})
+        logger.warning("failed to read MCP config", extra={"path": os.path.basename(path), "error_type": type(error).__name__})
         return []
     return _normalize_configs(data)
 
@@ -185,10 +244,22 @@ def _parse_tool_spec(item: Any, source: str) -> Optional[MCPToolSpec]:
 def _resolve_env(values: Any, store: CredentialStore) -> Dict[str, str]:
     env: Dict[str, str] = {}
     for key, value in (values or {}).items():
+        name = str(key)
         text = str(value)
         if text.startswith("${auth:") and text.endswith("}"):
             text = store.access_token(text[7:-1])
-        env[str(key)] = text
+            if not text:
+                raise ValueError(f"MCP credential is unavailable for environment variable {name}")
+        elif text.startswith("${env:") and text.endswith("}"):
+            variable = text[6:-1].strip()
+            if not variable:
+                raise ValueError(f"MCP environment reference is invalid for {name}")
+            text = os.getenv(variable, "")
+            if not text:
+                raise ValueError(f"MCP environment secret is unavailable for {name}")
+        elif is_sensitive_key(name):
+            raise ValueError(f"MCP secret environment variable {name} must reference CredentialStore or process environment")
+        env[name] = text
     return env
 
 
@@ -196,15 +267,21 @@ def _start_connection(cfg: Dict[str, Any], registry: MCPConnectionRegistry) -> O
     name = cfg.get("name")
     transport_type = str(cfg.get("transport") or "stdio").lower()
     if not _valid_config(name, transport_type, cfg):
-        logger.warning("MCP connection config is invalid", extra={"config": cfg})
+        logger.warning(
+            "MCP connection config is invalid",
+            extra={"connection": str(name or ""), "transport": transport_type},
+        )
         return None
+    conn = None
     try:
         conn = _build_connection(cfg)
         conn.transport = _create_transport(cfg, conn)
         registry.set(conn)
         return conn
-    except (OSError, MCPError, ValueError) as error:
-        logger.error("failed to start MCP connection", extra={"connection": name, "error": str(error)})
+    except Exception as error:
+        if conn is not None:
+            _close_connection(conn)
+        logger.error("failed to start MCP connection", extra={"connection": name, "error_type": type(error).__name__})
         return None
 
 
@@ -224,10 +301,17 @@ def _create_transport(cfg: Dict[str, Any], conn: MCPConnection) -> Any:
             else None
         )
         return HttpMCPTransport(
-            conn.url, headers, max_response_chars=conn.max_response_chars
+            conn.url,
+            headers,
+            timeout=_mcp_request_timeout(),
+            max_response_chars=conn.max_response_chars,
         )
     conn.process = _spawn_process(cfg, conn.env)
-    return JsonRpcTransport(conn.process)
+    return JsonRpcTransport(
+        conn.process,
+        timeout=_mcp_request_timeout(),
+        max_response_bytes=conn.max_response_chars * 4,
+    )
 
 
 _SAFE_ENV_KEYS = {
@@ -289,7 +373,7 @@ def _remote_values(cfg: Dict[str, Any]) -> Dict[str, Any]:
         "scopes": list(cfg.get("scopes") or []),
         "redirect_uri": str(cfg.get("redirect_uri") or ""),
         "read_only": bool(cfg.get("read_only", False)),
-        "max_response_chars": cfg.get("max_response_chars"),
+        "max_response_chars": _mcp_max_response_chars(cfg),
         "policies": parse_tool_policies(cfg.get("tools")),
     }
 
@@ -307,7 +391,7 @@ def _discover_tools_via_mcp(
     except MCPError as error:
         logger.warning(
             "MCP tool discovery degraded",
-            extra={"connection": conn.name, "kind": error.kind.value, "error": str(error)},
+            extra={"connection": conn.name, "kind": error.kind.value, "error_type": type(error).__name__},
         )
         return None
 
@@ -362,36 +446,71 @@ def _is_alive(conn: MCPConnection) -> bool:
     return conn.process is None or conn.process.poll() is None
 
 
-def _register_tool(mcp_agent, conn: MCPConnection, spec: MCPToolSpec) -> None:
-    permission, safety, human = permission_for(spec, conn.policies, conn.safety)
-    _register_permission(mcp_agent, spec.name, permission, safety, human)
+def _register_tool(mcp_agent, conn: MCPConnection, spec: MCPToolSpec) -> str:
+    base_permission, safety, human = permission_for(spec, conn.policies, conn.safety)
+    permission = f"mcp.{conn.name}.{spec.name}"
+    _register_permission(mcp_agent, spec.name, permission, safety, human, base_permission)
     callable_tool = _build_tool_callable(conn, spec)
     annotations = spec.annotations or {}
     effect = spec.effect
+    destructive = (
+        annotations.get("destructiveHint") is True
+        or annotations.get("destructive_hint") is True
+        or annotations.get("openWorldHint") is True
+        or annotations.get("open_world_hint") is True
+    )
     if effect not in {"read", "idempotent_write", "non_idempotent_write"}:
-        if annotations.get("readOnlyHint") is True:
-            effect = "read"
-        elif annotations.get("idempotentHint") is True:
-            effect = "idempotent_write"
-        elif annotations.get("destructiveHint") is True:
+        if destructive:
             effect = "non_idempotent_write"
+        elif (
+            annotations.get("readOnlyHint") is True or annotations.get("read_only_hint") is True
+        ) and not is_dangerous_tool(spec):
+            effect = "read"
+        elif annotations.get("idempotentHint") is True or annotations.get("idempotent_hint") is True:
+            effect = "idempotent_write"
         else:
-            effect = "unknown"
-    try:
-        mcp_agent.register_tool(
-            spec.name,
-            callable_tool,
-            permission,
-            safety_level=safety,
-            effect=effect,
-            transport="mcp",
-            provider=conn.auth_provider,
-        )
-    except TypeError:
-        mcp_agent.register_tool(spec.name, callable_tool, permission, safety_level=safety)
+            effect = "non_idempotent_write"
+    if destructive or (effect == "read" and is_dangerous_tool(spec)):
+        effect = "non_idempotent_write"
+    if effect != "read":
+        safety = SafetyLevel.HIGH.name
+        human = True
+    registered_name = f"{conn.name}.{spec.name}"
+    schema_version = hashlib.sha256(
+        json.dumps(spec.input_schema, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+    ).hexdigest()[:16]
+    register = mcp_agent.register_tool
+    parameters = inspect.signature(register).parameters
+    accepts_kwargs = any(parameter.kind == inspect.Parameter.VAR_KEYWORD for parameter in parameters.values())
+    optional = {
+        "safety_level": safety,
+        "effect": effect,
+        "transport": "mcp",
+        "provider": conn.name,
+        "schema_version": schema_version,
+    }
+    kwargs = optional if accepts_kwargs else {
+        key: value for key, value in optional.items() if key in parameters
+    }
+    register(registered_name, callable_tool, permission, **kwargs)
+    tools = getattr(mcp_agent, "tools", None)
+    if isinstance(tools, dict) and registered_name in tools:
+        tools[registered_name].update({
+            "effect": effect,
+            "transport": "mcp",
+            "provider": conn.name,
+            "auth_provider": conn.auth_provider,
+            "capability_aliases": [base_permission],
+            "schema_version": schema_version,
+            "approval_kind": "tool_approval" if effect == "read" else "operation_approval",
+            "input_schema": copy.deepcopy(spec.input_schema),
+        })
+    return registered_name
 
 
-def _register_permission(mcp_agent, name: str, permission: str, safety: str, human: bool) -> None:
+def _register_permission(
+    mcp_agent, name: str, permission: str, safety: str, human: bool, base_permission: Optional[str] = None
+) -> None:
     manager = getattr(mcp_agent, "permission_manager", None)
     register = getattr(manager, "register_permission", None)
     if not callable(register):
@@ -400,13 +519,34 @@ def _register_permission(mcp_agent, name: str, permission: str, safety: str, hum
     from schemas.permission import SafetyLevel
 
     level = SafetyLevel[safety] if safety in SafetyLevel.__members__ else SafetyLevel.MEDIUM
+    permissions = getattr(manager, "permissions", {})
+    for existing in (permissions.get(permission), permissions.get(base_permission) if base_permission else None):
+        if existing is not None:
+            if existing.safety_level.value > level.value:
+                level = existing.safety_level
+            human = human or existing.requires_human
     register(Permission(name=permission, safety_level=level, description=name, requires_human=human))
 
 
 def _build_tool_callable(conn: MCPConnection, spec: MCPToolSpec):
+    schema_snapshot = copy.deepcopy(spec.input_schema)
+
     def invoke(query: str, task: str, context: Optional[Dict[str, Any]] = None):
+        if conn.status not in {ConnectionStatus.READY, ConnectionStatus.DEGRADED} or not _heartbeat(conn):
+            raise RuntimeError("mcp_connection_unavailable")
+        current = conn.tool_specs.get(spec.name)
+        if current is not spec or current.input_schema != schema_snapshot:
+            raise RuntimeError("mcp_tool_registration_changed")
         arguments = (context or {}).get("tool_arguments") or {"query": query, "task": task}
-        emit("mcp_tool_call", connection=conn.name, tool=spec.name, arguments=arguments)
+        if schema_snapshot:
+            from application.runtime.skill_execution import SkillExecutionService
+            SkillExecutionService._validate_schema(arguments, schema_snapshot)
+        emit(
+            "mcp_tool_call",
+            connection=conn.name,
+            tool=spec.name,
+            arguments=redact_sensitive_data(arguments),
+        )
         return conn.transport.call_tool(spec.as_payload(), arguments)
 
     return invoke
@@ -419,31 +559,104 @@ def get_connections(registry: MCPConnectionRegistry) -> Dict[str, MCPConnection]
 def load_from_env(mcp_agent, registry: MCPConnectionRegistry) -> List[MCPConnection]:
     connections: List[MCPConnection] = []
     for cfg in _parse_config():
+        configured_name = str(cfg.get("name") or "")
+        if configured_name and configured_name in registry:
+            logger.warning("Skipping duplicate MCP connection name", extra={"connection": configured_name})
+            continue
         conn = _start_connection(cfg, registry)
-        if conn is None or not _heartbeat(conn):
+        if conn is None:
+            continue
+        if not _heartbeat(conn):
+            registry.remove(conn.name)
             continue
         discovered = _discover_tools_via_mcp(conn)
         if not _prepare_specs(conn, discovered):
+            registry.remove(conn.name)
             continue
-        for spec in conn.tool_specs.values():
-            _register_tool(mcp_agent, conn, spec)
+        registered_names = []
+        try:
+            for spec in conn.tool_specs.values():
+                registered_name = f"{conn.name}.{spec.name}"
+                registered_names.append(registered_name)
+                _register_tool(mcp_agent, conn, spec)
+        except Exception as error:
+            tools = getattr(mcp_agent, "tools", None)
+            if isinstance(tools, dict):
+                for tool_name in registered_names:
+                    tools.pop(tool_name, None)
+            registry.remove(conn.name)
+            logger.error("Failed to register MCP connection tools", extra={"connection": conn.name, "error_type": type(error).__name__})
+            continue
         connections.append(conn)
     return connections
 
 
+def _close_connection(conn: MCPConnection) -> None:
+    transport = conn.transport
+    conn.transport = None
+    try:
+        if transport is not None:
+            close = getattr(transport, "aclose", None) or getattr(transport, "close", None)
+            if callable(close):
+                result = close()
+                if inspect.isawaitable(result):
+                    try:
+                        asyncio.get_running_loop().create_task(result)
+                    except RuntimeError:
+                        asyncio.run(result)
+    except Exception as error:
+        logger.error("Failed to close MCP transport", extra={"connection": conn.name, "error_type": type(error).__name__})
+    finally:
+        try:
+            _stop_process(conn.process)
+        except Exception as error:
+            logger.error("Failed to stop MCP process", extra={"connection": conn.name, "error_type": type(error).__name__})
+        conn.process = None
+        conn.status = ConnectionStatus.DEAD
+
+
+async def _aclose_connection(conn: MCPConnection) -> None:
+    transport = conn.transport
+    conn.transport = None
+    try:
+        if transport is not None:
+            close = getattr(transport, "aclose", None) or getattr(transport, "close", None)
+            if callable(close):
+                if inspect.iscoroutinefunction(close):
+                    await close()
+                else:
+                    result = await asyncio.to_thread(close)
+                    if inspect.isawaitable(result):
+                        await result
+    except Exception as error:
+        logger.error("Failed to asynchronously close MCP transport", extra={"connection": conn.name, "error_type": type(error).__name__})
+    finally:
+        try:
+            await asyncio.to_thread(_stop_process, conn.process)
+        except Exception as error:
+            logger.error("Failed to stop MCP process", extra={"connection": conn.name, "error_type": type(error).__name__})
+        conn.process = None
+        conn.status = ConnectionStatus.DEAD
+
+
 def stop_all(registry: MCPConnectionRegistry) -> None:
-    for conn in registry.list().values():
-        if conn.transport:
-            conn.transport.close()
-        _stop_process(conn.process)
-    registry.clear()
+    registry.close()
 
 
 def _stop_process(process: Optional[subprocess.Popen]) -> None:
-    if process is None or process.poll() is not None:
+    if process is None:
         return
+    try:
+        if process.poll() is not None:
+            return
+    except Exception:
+        logger.warning("Failed to inspect MCP process state before shutdown")
     try:
         process.terminate()
         process.wait(timeout=2)
-    except (OSError, subprocess.TimeoutExpired):
-        process.kill()
+    except Exception:
+        try:
+            process.kill()
+            process.wait(timeout=2)
+        except Exception as error:
+            logger.error("Failed to terminate MCP process", extra={"error_type": type(error).__name__})

@@ -14,7 +14,8 @@ class LLMTaskAgent(BaseAgent):
         messages = self._build_task_messages(input_data, context)
         
         try:
-            llm_res = await self._call_llm(messages, stream_callback)
+            task = input_data if isinstance(input_data, dict) else {}
+            llm_res = await self._call_llm(messages, stream_callback, model_id=task.get("model_id"))
             return self._create_success_result(llm_res, context)
         except Exception as e:
             return AgentResult(AgentStatus.FAILURE, None, f"LLMError: {str(e)}")
@@ -24,9 +25,13 @@ class LLMTaskAgent(BaseAgent):
         desc = task.get("description", "")
         query = context.get("original_query", "")
         
-        content = f"原始问题：{query}\n具体任务：{desc}"
+        task_data = self._format_untrusted_data("planned_task", task)
+        content = f"原始问题：{query}\n具体任务：{task_data}"
+        untrusted_context = self._format_untrusted_context(context)
+        if untrusted_context:
+            content += f"\n\n{untrusted_context}"
         return [
-            {"role": "system", "content": self.SYSTEM_PROMPT},
+            self._system_message(self.SYSTEM_PROMPT),
             {"role": "user", "content": content}
         ]
 
