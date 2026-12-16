@@ -1,13 +1,18 @@
 import json
 import logging
 import math
-import time
 import os
 import tempfile
+import time
 from typing import Any, Dict, Optional
 
 from clients.agents.agent_runtime import RUNTIME_ENVIRONMENT_CONTEXT_KEYS
-from domain.sensitive_data import is_sensitive_key, redact_persisted_data, redact_persisted_text, redact_public_data, redact_public_data
+from domain.sensitive_data import (
+    is_sensitive_key,
+    redact_persisted_data,
+    redact_persisted_text,
+    redact_public_data,
+)
 
 
 logger = logging.getLogger(__name__)
