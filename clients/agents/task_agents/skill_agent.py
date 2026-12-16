@@ -6,7 +6,7 @@ from clients.agents.callable_tool_agent import CallableToolAgent
 from clients.agents.agent_base import AgentResult, AgentStatus
 from application.runtime.skill_execution import SkillExecutionService
 from permission_manager import Permission
-from schemas.permission import SafetyLevel
+from schemas.permission import SafetyLevel, normalize_safety_level
 
 
 class SkillTaskAgent(CallableToolAgent):
@@ -28,19 +28,27 @@ class SkillTaskAgent(CallableToolAgent):
                 tool_key = f"{manifest.stable_id}.{skill_tool.name}"
                 effect = "read" if skill_tool.read_only else "non_idempotent_write"
                 permission_name = (skill_tool.required_permissions or manifest.required_permissions or [tool_key])[0]
-                safety_level = skill_tool.safety_level if skill_tool.read_only else SafetyLevel.HIGH.name
+                permission_level = normalize_safety_level(
+                    skill_tool.safety_level if skill_tool.read_only else SafetyLevel.HIGH
+                )
+                safety_level = permission_level.name
 
                 if self.permission_manager:
                     existing = self.permission_manager.permissions.get(permission_name)
-                    if not skill_tool.read_only or existing is None:
-                        self.permission_manager.register_permission(
-                            Permission(
-                                permission_name,
-                                SafetyLevel.LOW if skill_tool.read_only else SafetyLevel.HIGH,
-                                f"Skill permission for {manifest.name}.{skill_tool.name}",
-                                requires_human=not skill_tool.read_only,
-                            )
+                    if existing:
+                        if existing.safety_level.value > permission_level.value:
+                            permission_level = existing.safety_level
+                        requires_human = existing.requires_human or not skill_tool.read_only
+                    else:
+                        requires_human = not skill_tool.read_only
+                    self.permission_manager.register_permission(
+                        Permission(
+                            permission_name,
+                            permission_level,
+                            f"Skill permission for {manifest.name}.{skill_tool.name}",
+                            requires_human=requires_human,
                         )
+                    )
 
                 async def invoke(query, task, context, skill_name=manifest.name, tool_name=skill_tool.name):
                     return await self.execution_service.execute(
