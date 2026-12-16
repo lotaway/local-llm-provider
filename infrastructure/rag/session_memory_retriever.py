@@ -23,9 +23,9 @@ class LtmIndexSessionMemoryRetriever(SessionMemoryRetriever):
             limit=limit,
             timeout_seconds=timeout_seconds,
         )
-        return self._merge_graph_records(query, scope, records, limit)
+        return self._merge_graph_records(query, scope, records, limit, timeout_seconds)
 
-    def _merge_graph_records(self, query, scope, records, limit):
+    def _merge_graph_records(self, query, scope, records, limit, timeout_seconds):
         if self._neo4j_repo is None or not self._uses_graph(query):
             return records
         try:
@@ -35,6 +35,7 @@ class LtmIndexSessionMemoryRetriever(SessionMemoryRetriever):
                 owner_id=scope.owner_id,
                 session_id=scope.session_id,
                 visibility=scope.visibility,
+                timeout_seconds=timeout_seconds,
             )
         except Exception as error:
             logger.warning("Scoped graph memory retrieval failed", extra={"error_type": type(error).__name__})
