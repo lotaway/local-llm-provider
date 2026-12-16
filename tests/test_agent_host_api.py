@@ -406,7 +406,7 @@ def test_waiting_run_can_be_rehydrated_after_restart(monkeypatch, tmp_path):
     app = FastAPI()
     app.include_router(agent_routes.router)
     c = TestClient(app)
-    created = c.post("/v1/agents/runs", json={"query": "hello", "session_id": "s1", "start_agent": "task_mcp", "background": False}).json()
+    created = c.post("/v1/agents/runs", json={"query": "hello", "session_id": "s1", "start_agent": "task_mcp", "background": False, "idempotency_key": "restart-initial"}).json()
     assert created["status"] == "waiting_human"
     run_id = created["run_id"]
     pending_id = created["pending"]["pending_id"]
@@ -624,7 +624,7 @@ def test_restarted_waiting_session_does_not_crash_new_run(monkeypatch, tmp_path)
     app2.include_router(agent_routes.router)
     c2 = TestClient(app2)
     # same session new run: waiting_human is active => 409, but must not crash
-    res = c2.post("/v1/agents/runs", json={"query": "new", "session_id": "s1", "background": False})
+    res = c2.post("/v1/agents/runs", json={"query": "new", "session_id": "s1", "background": False, "idempotency_key": "restart-follow-up"})
     assert res.status_code == 409
 
 
