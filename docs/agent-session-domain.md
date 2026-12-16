@@ -618,3 +618,28 @@ Sensitive-data handling:
 - MCP transport objects, credentials, authorization context and client identity are excluded from Runtime snapshots. Raw tool arguments remain in process memory only where execution requires them; public responses and persisted copies are redacted.
 - OAuth credentials are the only intentional token-persistence exception. The credential file is encrypted with Fernet using LLP_AUTH_ENCRYPTION_KEY supplied by an external secret manager or protected environment. The file is atomically written with owner-only permissions. Saving credentials without a valid key fails closed; environment-provided tokens are not copied to disk. A legacy plaintext credential file is encrypted on first access when a key is configured.
 - Do not place API keys, OAuth tokens, MCP headers or system secrets in Run context, Conversation metadata, tool descriptions or source-controlled configuration. Local paths in user messages are preserved when needed for the task; paths in traces, errors and snapshots are redacted.
+
+
+## Runtime quotas and timeouts
+
+The Agent Host applies independent payload, concurrency, execution and retrieval limits. These limits protect one Run from consuming resources reserved for other Sessions and prevent unbounded background work.
+
+| Resource | Default | Configuration / hard bound |
+| --- | ---: | --- |
+| HTTP request body | 64 MiB | `MAX_HTTP_REQUEST_BODY_BYTES`, capped at 64 MiB |
+| Run input / context / full request | 128 KiB / 256 KiB / 1 MiB | `AGENT_RUN_INPUT_MAX_BYTES`, `AGENT_RUN_CONTEXT_MAX_BYTES`, `AGENT_RUN_REQUEST_MAX_BYTES` |
+| HITL decision / client result | 64 KiB / 256 KiB | `AGENT_DECISION_DATA_MAX_BYTES`, `AGENT_CLIENT_RESULT_MAX_BYTES` |
+| Conversation message / metadata | 64 KiB / 16 KiB | `CONVERSATION_MESSAGE_MAX_BYTES`, `CONVERSATION_METADATA_MAX_BYTES` |
+| Session page / Conversation history page | 100 records | API validation; Session offset is capped by `MAX_SESSION_PAGE_OFFSET` |
+| Context Snapshot | 512 KiB, 100 history messages | Domain validation |
+| Session Summary | 64 KiB text, 4 KiB per assertion, 100 assertions and 200 source messages | Domain validation |
+| Scoped Memory retrieval | 8 results requested, 32 maximum candidates, 1.5-second timeout | `MEMORY_RETRIEVAL_MAX_RESULTS` (1–128), `MEMORY_RETRIEVAL_TIMEOUT_SECONDS` (0.1–30) |
+| Active Runs | 4 per client, 64 per process | `MAX_ACTIVE_RUNS_PER_CLIENT`, `MAX_ACTIVE_RUNS_GLOBAL` |
+| Agent DAG | 12 tasks, 36 dependencies, depth 8, 24 total attempts | Server-side planning policy |
+| Concurrent DAG tasks | 4 per Run, 32 across Runs in one process | `MAX_AGENT_TASK_CONCURRENCY_PER_RUN`, `MAX_AGENT_TASK_CONCURRENCY_GLOBAL` |
+| LLM calls | 40 requests, 32,768 tokens, 4 concurrent per Run, 16 per process | `MAX_LLM_REQUESTS_PER_RUN`, `MAX_LLM_TOKENS_PER_RUN`, `MAX_LLM_CONCURRENCY_PER_RUN`, `MAX_LLM_CONCURRENCY_GLOBAL` |
+| LLM output / call timeout | 2,048 tokens / 120 seconds | `MAX_LLM_OUTPUT_TOKENS`, `LLM_CALL_TIMEOUT_SECONDS` |
+| Agent iterations | 100 per Run | `MAX_ITERATIONS`, capped at 1,000 |
+| Client execution Pending | 900 seconds | `CLIENT_EXECUTION_PENDING_TTL_SECONDS` |
+
+Oversized payloads are rejected with stable validation errors rather than silently truncated. Context assembly may omit or truncate individual history items only according to its recorded token-budget policy. Memory retrieval is bounded and may degrade to Conversation context when unavailable. Per-process concurrency limits do not provide cross-instance coordination; multi-instance deployments require shared leases and admission control.
