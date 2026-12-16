@@ -664,6 +664,13 @@ async def get_client_me(request: Request):
     return get_manager().get_client_registration(_client_id(request), identity)
 
 
+class MemoryCorrectionRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    content: str = Field(min_length=1, max_length=1000)
+    source_message_id: str = Field(min_length=1, max_length=128)
+    run_id: str = Field(min_length=1, max_length=128)
+
+
 @router.delete("/memories/{memory_id}")
 async def forget_memory(memory_id: str, request: Request):
     owner_id = _client_id(request)
@@ -672,3 +679,21 @@ async def forget_memory(memory_id: str, request: Request):
     service = get_manager()._memory_extraction_service()
     invalidated = service.forget(memory_id, owner_id)
     return {"invalidated": invalidated}
+
+
+@router.put("/memories/{memory_id}")
+async def correct_memory(memory_id: str, payload: MemoryCorrectionRequest, request: Request):
+    owner_id = _client_id(request)
+    if not owner_id:
+        raise HTTPException(status_code=401, detail="Authenticated owner is required")
+    corrected = get_manager()._memory_extraction_service().correct(
+        memory_id, owner_id, payload.content, payload.source_message_id, payload.run_id
+    )
+    if corrected is None:
+        raise HTTPException(status_code=404, detail="Memory not found")
+    return {
+        "memory_id": corrected["memory_id"],
+        "topic_version": corrected["topic_version"],
+        "status": corrected["status"],
+        "supersedes_id": corrected.get("supersedes_id"),
+    }
