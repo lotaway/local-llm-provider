@@ -102,7 +102,7 @@ class AgentRunStoreMixin:
             "cookie", "set_cookie",
         }
         return normalized in sensitive or normalized.endswith(
-            ("_token", "_client_secret", "_api_key", "_password", "_secret")
+            ("_token", "_client_secret", "_api_key", "_password", "_secret", "_secret_key", "_private_key", "_credential", "_cookie", "_authorization")
         )
 
     @staticmethod
