@@ -43,6 +43,8 @@ logging.basicConfig(
     format="%(asctime)s - %(name)s - %(levelname)s - %(message)s",
     datefmt="%Y-%m-%d %H:%M:%S",
 )
+from infrastructure.logging.sensitive_data_filter import install_sensitive_data_log_filter
+install_sensitive_data_log_filter()
 logger = logging.getLogger(__name__)
 
 import globals as backend_globals
