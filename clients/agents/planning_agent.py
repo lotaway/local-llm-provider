@@ -8,9 +8,9 @@ from .plan_validator import AgentPlanValidator, PlanValidationError
 class PlanningAgent(BaseAgent):
     SYSTEM_PROMPT = """You are a Task Planning Assistant.
 Decompose the user's goal into a bounded list of independent or explicitly dependent tasks.
-Use only these agent_type values: llm, rag, mcp, rest.
+Use only these agent_type values: llm, rag, mcp, rest, skill.
 Every task must include task_id, description, agent_type, dependencies, and output_schema.
-For mcp and rest tasks, tool_name and arguments are required and must match an available capability.
+For mcp, rest, and skill tasks, tool_name and arguments are required and must match an available capability. Skill tasks must also use the exact skill_name from that capability.
 Declare execution_location as client for all local machine actions.
 Use explicit dependency IDs. Never rely on natural-language ordering.
 Do not invent tools, permissions, capabilities, or approval state.
@@ -19,7 +19,7 @@ Return only JSON:
   "plan": [{
     "task_id": "T1",
     "description": "Task description",
-    "agent_type": "llm|rag|mcp|rest",
+    "agent_type": "llm|rag|mcp|rest|skill",
     "tool_name": "registered tool name when required",
     "execution_location": "server|client",
     "arguments": {},
@@ -66,8 +66,10 @@ Return only JSON:
         return [self._system_message(self.SYSTEM_PROMPT), {"role": "user", "content": content}]
 
     def _get_env_info(self, context: Dict[str, Any]) -> str:
-        from skills import registry
-        skills = [f"- {item.name}: {item.description}" for item in registry.list_skills()]
+        skills = [
+            f"- {item.get('name')}: {item.get('description')}"
+            for item in context.get("available_skills") or []
+        ]
         capabilities = context.get("capabilities") or []
         return (
             f"Available Skills:\n{chr(10).join(skills)}\n"
