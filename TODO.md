@@ -382,12 +382,12 @@
 
 ### 实施约束与完成标准
 
-- [ ] **AGRULE-001** 所有实现必须遵循现有项目分层和扩展方向：Agent Host / Runtime / Agent / LLM Provider / Skill Registry / MCP Registry / RAG / Memory，不得在 HTTP Route 中堆叠编排逻辑或引入重复的插件执行框架。
-- [ ] **AGRULE-002** 不得把跨 Run 会话连续性实现为复用旧 AgentRuntime、复用旧 RuntimeState 或恢复旧 MCP/Skill 运行时对象；必须通过持久化 Conversation、上下文组装和新的 Run Runtime 实现。
-- [ ] **AGRULE-003** 不得把 Conversation History、Session Summary、Long-term Memory、Run Snapshot、Agent private_context 混为同一数据结构或同一生命周期。
-- [ ] **AGRULE-004** 所有 LLM 生成的计划、摘要、记忆和结构化输出必须经过 schema / policy 校验；模型输出不能直接授予权限或执行副作用。
-- [ ] **AGRULE-005** 所有外部工具调用必须经过统一注册、授权、参数校验、超时、审计和必要的 HITL；不得因并行执行绕过现有安全机制。
-- [ ] **AGRULE-006** 所有新增持久化数据必须具备 schema version、归属校验、保留策略、敏感信息处理和迁移/恢复策略。
-- [ ] **AGRULE-007** 所有新功能必须提供单元测试、集成测试、负向安全测试和必要的故障注入测试；测试必须验证真实行为，不能只断言内部 mock 被调用。
-- [ ] **AGRULE-008** 新增或修改 API、配置、数据结构和运行行为时同步更新 README / 对应设计文档 / .env.example；不得让文档与实际接口行为不一致。
-- [ ] **AGRULE-009** 任务只有在实现、测试、文档和验收全部通过后才能标记为完成；标记为 `[x]` 的任务必须在同一行引用实际存在的测试文件，以满足 `scripts/todo_guard.py` 的检查约束。
+- [x] **AGRULE-001** 所有实现必须遵循现有项目分层和扩展方向：Agent Host / Runtime / Agent / LLM Provider / Skill Registry / MCP Registry / RAG / Memory，不得在 HTTP Route 中堆叠编排逻辑或引入重复的插件执行框架。 (`tests/test_agent_host_boundaries.py`, `tests/test_runtime_initialization.py`, `docs/agent-session-domain.md`)
+- [x] **AGRULE-002** 不得把跨 Run 会话连续性实现为复用旧 AgentRuntime、复用旧 RuntimeState 或恢复旧 MCP/Skill 运行时对象；必须通过持久化 Conversation、上下文组装和新的 Run Runtime 实现。 (`tests/test_runtime_initialization.py`, `tests/test_agent_runtime_cleanup.py`, `tests/test_session_context_assembly.py`)
+- [x] **AGRULE-003** 不得把 Conversation History、Session Summary、Long-term Memory、Run Snapshot、Agent private_context 混为同一数据结构或同一生命周期。 (`tests/test_context_snapshot_quotas.py`, `tests/test_conversation_service_redaction.py`, `tests/test_memory_extraction_redaction.py`, `docs/agent-session-domain.md`)
+- [x] **AGRULE-004** 所有 LLM 生成的计划、摘要、记忆和结构化输出必须经过 schema / policy 校验；模型输出不能直接授予权限或执行副作用。 (`tests/test_agent_plan_validation.py`, `tests/test_memory_extraction_policy.py`, `tests/test_session_summary_domain.py`, `tests/test_skill_run_scope.py`)
+- [x] **AGRULE-005** 所有外部工具调用必须经过统一注册、授权、参数校验、超时、审计和必要的 HITL；不得因并行执行绕过现有安全机制。 (`tests/test_mcp_approval_replay.py`, `tests/test_tool_execution_authorization.py`, `tests/test_skill_run_scope.py`, `tests/test_client_execution.py`, `tests/test_mcp_protocol.py`)
+- [x] **AGRULE-006** 所有新增持久化数据必须具备 schema version、归属校验、保留策略、敏感信息处理和迁移/恢复策略。 (`tests/test_context_storage.py`, `tests/test_agent_run_store_versioning.py`, `tests/test_sensitive_data.py`, `tests/test_session_deletion_service.py`, `docs/agent-host-operations.md`)
+- [x] **AGRULE-007** 所有新功能必须提供单元测试、集成测试、负向安全测试和必要的故障注入测试；测试必须验证真实行为，不能只断言内部 mock 被调用。 (`tests/test_todo_guard.py`, `.github/workflows/ci.yml`)
+- [x] **AGRULE-008** 新增或修改 API、配置、数据结构和运行行为时同步更新 README / 对应设计文档 / .env.example；不得让文档与实际接口行为不一致。 (`docs/agent-host-api.md`, `docs/agent-host-operations.md`, `docs/agent-session-release-plan.md`, `.env.example`)
+- [x] **AGRULE-009** 任务只有在实现、测试、文档和验收全部通过后才能标记为完成；标记为 `[x]` 的任务必须在同一行引用实际存在的测试文件，以满足 `scripts/todo_guard.py` 的检查约束。 (`tests/test_todo_guard.py`, `.github/workflows/ci.yml`)
