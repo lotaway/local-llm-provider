@@ -72,6 +72,7 @@ jobs:
             tests/test_resource_lock.py \\
             tests/test_agent_task_pending.py \\
             tests/test_agent_result_aggregator.py \\
+            tests/test_agent_task_cancellation.py \\
             tests/test_agent_host_api.py \
             tests/test_runtime_initialization.py \
             tests/test_session_context_assembly.py \
