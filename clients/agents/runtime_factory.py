@@ -277,6 +277,11 @@ class RuntimeFactory:
     @staticmethod
     def _skill_to_cap(skill, tool, authorized_capabilities=None) -> Dict | None:
         required = set(skill.required_permissions) | set(tool.required_permissions)
+        if authorized_capabilities is not None and (
+            not isinstance(authorized_capabilities, (list, tuple, set))
+            or any(not isinstance(item, str) or not item.strip() for item in authorized_capabilities)
+        ):
+            raise ValueError("authorized skill capabilities must be non-empty strings")
         authorized = None if authorized_capabilities is None else set(authorized_capabilities)
         if authorized is not None and "*" not in authorized and required and not required.issubset(authorized):
             return None
