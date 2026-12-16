@@ -1,0 +1,143 @@
+import asyncio
+
+from application.conversation.session_deletion import SessionDeletionService
+
+
+class Sessions:
+    def __init__(self):
+        self.deleted = []
+
+    def delete(self, session_id, owner_id):
+        self.deleted.append((session_id, owner_id))
+
+
+class Jobs:
+    def __init__(self):
+        self.job = None
+
+    def enqueue(self, session_id, owner_id):
+        if self.job is None:
+            self.job = {
+                "job_id": "job-1",
+                "session_id": session_id,
+                "owner_id": owner_id,
+                "status": "awaiting_runs",
+                "attempts": 0,
+            }
+        return dict(self.job)
+
+    def mark_runs_cleared(self, job_id):
+        self.job["status"] = "pending"
+
+    def claim_next(self):
+        if self.job and self.job["status"] in {"pending", "retry"}:
+            self.job["status"] = "processing"
+            self.job["attempts"] += 1
+            return dict(self.job)
+        return None
+
+    def complete(self, job_id):
+        self.job["status"] = "completed"
+
+    def retry(self, job, error_type):
+        self.job["status"] = "retry"
+        self.job["last_error_type"] = error_type
+
+    def get_for_session(self, session_id, owner_id):
+        if self.job and self.job["session_id"] == session_id and self.job["owner_id"] == owner_id:
+            return dict(self.job)
+        return None
+
+
+class RunManager:
+    def __init__(self):
+        self.deleted = []
+
+    async def delete_session_runs(self, session_id, owner_id):
+        self.deleted.append((session_id, owner_id))
+
+
+class Repository:
+    def __init__(self, fail=False):
+        self.fail = fail
+        self.deleted = []
+
+    def delete_for_session(self, session_id, owner_id):
+        if self.fail:
+            raise ConnectionError("temporary storage failure")
+        self.deleted.append((session_id, owner_id))
+        return 1
+
+
+class Indexer:
+    def __init__(self):
+        self.calls = 0
+
+    def delete_scope(self, owner_id, session_id):
+        self.calls += 1
+        if self.calls == 1:
+            raise ConnectionError("index unavailable")
+        return {"milvus": 1, "elasticsearch": 1, "neo4j": 1}
+
+
+def build_service(indexer=None, messages=None):
+    sessions = Sessions()
+    jobs = Jobs()
+    run_manager = RunManager()
+    summaries = Repository()
+    memories = Repository()
+    memory_jobs = Repository()
+    messages = messages or Repository()
+    service = SessionDeletionService(
+        sessions,
+        jobs,
+        messages,
+        summaries,
+        memories,
+        memory_jobs,
+        run_manager,
+        indexer,
+    )
+    return service, sessions, jobs, run_manager, messages, summaries, memories, memory_jobs
+
+
+def test_session_deletion_retries_index_failure_before_removing_source_records():
+    indexer = Indexer()
+    service, sessions, jobs, runs, messages, summaries, memories, memory_jobs = build_service(indexer)
+
+    result = asyncio.run(service.delete("session-1", "owner-1"))
+
+    assert result["status"] == "retry"
+    assert sessions.deleted == [("session-1", "owner-1")]
+    assert runs.deleted == [("session-1", "owner-1")]
+    assert messages.deleted == []
+    assert summaries.deleted == []
+    assert memories.deleted == []
+
+    assert service.process_next() is True
+
+    assert jobs.job["status"] == "completed"
+    assert messages.deleted == [("session-1", "owner-1")]
+    assert summaries.deleted == [("session-1", "owner-1")]
+    assert memories.deleted == [("session-1", "owner-1")]
+    assert memory_jobs.deleted == [("session-1", "owner-1")]
+
+
+def test_session_deletion_is_idempotent_for_completed_jobs():
+    service, sessions, jobs, runs, *_ = build_service()
+
+    first = asyncio.run(service.delete("session-1", "owner-1"))
+    second = asyncio.run(service.delete("session-1", "owner-1"))
+
+    assert first["job_id"] == second["job_id"]
+    assert jobs.job["status"] == "completed"
+    assert len(runs.deleted) == 1
+
+
+def test_session_deletion_status_is_owner_scoped():
+    service, sessions, jobs, *_ = build_service()
+
+    asyncio.run(service.delete("session-1", "owner-1"))
+
+    assert service.get_status("session-1", "owner-1")["status"] == "completed"
+    assert service.get_status("session-1", "owner-2")["status"] == "not_requested"
