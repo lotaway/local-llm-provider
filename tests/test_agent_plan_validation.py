@@ -102,8 +102,10 @@ def test_planner_requires_client_capability_for_local_actions():
         execution_location="client",
         arguments={},
     )
-    with pytest.raises(PlanValidationError, match="registered capability"):
-        AgentPlanValidator().validate(plan([local]), context(), "run-1")
+    restricted = context()
+    restricted["client_capabilities"] = []
+    with pytest.raises(PlanValidationError, match="client capability"):
+        AgentPlanValidator().validate(plan([local]), restricted, "run-1")
 
     local = plan_task(
         agent_type="mcp",
@@ -143,11 +145,12 @@ def test_planner_rejects_invalid_output_schema_and_unbounded_retry():
 def test_planning_agent_persists_versioned_plan_and_returns_first_ready_task():
     agent = PlanningAgent(object())
     data = plan([plan_task("T1"), plan_task("T2", ["T1"])])
-    result = agent._handle_response({"response": __import__("json").dumps(data), "thought": ""}, context())
+    runtime_context = context()
+    result = agent._handle_response({"response": __import__("json").dumps(data), "thought": ""}, runtime_context)
 
     assert result.data["task_id"] == "T1"
     assert result.next_agent == "router"
-    assert context()["current_plan"]["version"] == 1
+    assert runtime_context["current_plan"]["version"] == 1
 
 
 def test_planning_agent_fails_closed_for_invalid_completed_response():
