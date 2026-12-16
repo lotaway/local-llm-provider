@@ -116,3 +116,18 @@ def test_skill_agent_requires_current_run_owner_and_client_identity():
                 "authorized_capabilities": ["skill.demo"],
             },
         ))
+
+
+
+def test_skill_required_permissions_are_not_bypassed_by_skill_identifier():
+    source = SkillRegistry()
+    source.clear()
+    protected = SkillManifest(
+        name="protected",
+        description="protected skill",
+        required_permissions=["filesystem.write"],
+        tools=[SkillTool("write", "write", required_permissions=["filesystem.write"])],
+    )
+    source.register(protected, instance_factory=Skill)
+    assert source.create_run_scope(["skill.protected"]).get_manifest("protected") is None
+    assert source.create_run_scope(["filesystem.write"]).get_manifest("protected") is not None
