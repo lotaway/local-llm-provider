@@ -233,6 +233,27 @@ class Container:
             lambda c: SessionSummaryService(c.conversation_summary_repository()),
         )
 
+
+    def conversation_memory_repository(self):
+        from domain.conversation.memory_extraction import ConversationMemoryRepository
+        from infrastructure.conversation.mongo_memory_repository import MongoConversationMemoryRepository
+        return self._get_or_create(
+            ConversationMemoryRepository,
+            lambda c: MongoConversationMemoryRepository(
+                c.mongo_client()[c.settings.rag.mongo_db_name]
+            ),
+        )
+
+    def memory_extraction_job_repository(self):
+        from domain.conversation.memory_extraction import MemoryExtractionJobRepository
+        from infrastructure.conversation.mongo_memory_repository import MongoMemoryExtractionJobRepository
+        return self._get_or_create(
+            MemoryExtractionJobRepository,
+            lambda c: MongoMemoryExtractionJobRepository(
+                c.mongo_client()[c.settings.rag.mongo_db_name]
+            ),
+        )
+
     def runtime_clock(self):
         from domain.runtime.ports import RuntimeClock
         from infrastructure.runtime.monotonic_clock import MonotonicRuntimeClock
