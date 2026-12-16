@@ -92,6 +92,8 @@ def test_registry_decisions_are_idempotent_and_bound_to_execution_subject():
         record, replay = await registry.claim_decision(
             "run-1", "a", "task_mcp", "p-a", "client-1", "client_result", "d-1", {"success": True}
         )
+        with pytest.raises(TaskPendingConflictError, match="differs from claimed result"):
+            await registry.complete("p-a", "d-1", {"success": False})
         await registry.complete("p-a", "d-1", {"success": True})
         completed, replay = await registry.claim_decision(
             "run-1", "a", "task_mcp", "p-a", "client-1", "client_result", "d-1", {"success": True}
