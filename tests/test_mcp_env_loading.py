@@ -30,6 +30,6 @@ def test_mcp_env_loading(monkeypatch, tmp_path):
     assert conns
     conn = conns[0]
     assert conn.safety == "HIGH"
-    assert "dummy_tool" in agent.tools
+    assert "test_mcp.dummy_tool" in agent.tools
     # safety passed through
-    assert agent.tools["dummy_tool"]["safety_level"] == "HIGH"
+    assert agent.tools["test_mcp.dummy_tool"]["safety_level"] == "HIGH"
