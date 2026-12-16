@@ -40,7 +40,7 @@ Do not raise limits solely to remove a quota error. Check active work, queue bac
 
 ## Logs, traces and metrics
 
-Use `session_id`, `run_id`, and `task_id` as correlation identifiers. Context assembly emits history count, summary/memory inclusion, token breakdown, Conversation version, and assembly duration. Tool execution emits transport, tool name, effect, duration, and success/failure type without arguments or output. TaskObservability records queue wait, task lifecycle, retries, pending state, tool calls, LLM requests, token use, and duration. The shared logging filter redacts credentials and local paths from messages, exception text, and structured fields.
+Use the admin-only `GET /v1/agents/metrics` endpoint for process-local Run status counts, active Runs, online Clients, and aggregated task counters. Use `session_id`, `run_id`, and `task_id` as correlation identifiers. Context assembly emits history count, summary/memory inclusion, token breakdown, Conversation version, and assembly duration. Tool execution emits transport, tool name, effect, duration, and success/failure type without arguments or output. TaskObservability records queue wait, task lifecycle, retries, pending state, tool calls, LLM requests, token use, and duration. The shared logging filter redacts credentials and local paths from messages, exception text, and structured fields.
 
 Suggested deployment alerts:
 
