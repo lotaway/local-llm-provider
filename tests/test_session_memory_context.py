@@ -10,7 +10,7 @@ class FakeRetriever:
         self.records = records
         self.scope = None
 
-    def retrieve_scoped(self, query, scope, limit):
+    def retrieve_scoped(self, query, scope, limit, timeout_seconds=1.5):
         self.scope = (query, scope, limit)
         return self.records
 
@@ -40,6 +40,7 @@ def memory(memory_id, owner_id="owner-1", session_id="session-1", visibility="pr
         "visibility": visibility,
         "source_type": source_type,
         "content": f"memory {memory_id}",
+        "score": 0.8,
     }
 
 
@@ -55,13 +56,13 @@ def test_memory_context_rejects_foreign_legacy_and_non_private_records():
     ])
     service = ScopedMemoryContextService(retriever)
 
-    result = service.retrieve("question", "owner-1", "session-1")
+    result = service.retrieve("find private memory about retrieval architecture", "owner-1", "session-1")
 
     assert [item["memory_id"] for item in result] == ["private", "user-wide"]
     query, scope, limit = retriever.scope
-    assert query == "question"
+    assert query == "find private memory about retrieval architecture"
     assert scope == MemoryRetrievalScope(owner_id="owner-1", session_id="session-1")
-    assert limit == 10
+    assert limit == 16
 
 
 def test_session_context_injects_scoped_memory_and_tracks_token_usage():
@@ -80,7 +81,9 @@ def test_session_context_injects_scoped_memory_and_tracks_token_usage():
         "memory_id": "memory-1",
         "source_id": "memory-1",
         "source_type": "long_term_memory",
+        "source_chunk_ids": [],
         "content": "memory memory-1",
+        "score": 0.8,
     }]
     assert result["context_snapshot"]["memory_ids"] == ["memory-1"]
     assert result["context_snapshot"]["token_breakdown"]["memory"] > 0
@@ -109,3 +112,39 @@ def test_memory_scope_rejects_shared_visibility_without_acl():
         assert "private visibility" in str(error)
     else:
         raise AssertionError("shared visibility must require an ACL implementation")
+
+
+def test_smalltalk_skips_retrieval():
+    retriever = FakeRetriever([memory("memory-1")])
+    service = ScopedMemoryContextService(retriever)
+
+    assert service.retrieve("thanks", "owner-1", "session-1") == ()
+    assert retriever.scope is None
+
+
+def test_task_plan_and_recent_context_expand_retrieval_query():
+    retriever = FakeRetriever([memory("memory-1")])
+    service = ScopedMemoryContextService(retriever)
+
+    service.retrieve(
+        "continue",
+        "owner-1",
+        "session-1",
+        task_plan={"goal": "implement memory retrieval"},
+        recent_context=[{"role": "user", "content": "previous retrieval requirements"}],
+    )
+
+    query, _, limit = retriever.scope
+    assert "Task plan" in query
+    assert "implement memory retrieval" in query
+    assert "Recent context" in query
+    assert limit == 16
+
+
+def test_relevance_threshold_excludes_low_score_records():
+    retriever = FakeRetriever([memory("low") | {"score": 0.01}])
+    service = ScopedMemoryContextService(retriever)
+
+    result = service.retrieve("find relevant long term memory", "owner-1", "session-1")
+
+    assert result == ()

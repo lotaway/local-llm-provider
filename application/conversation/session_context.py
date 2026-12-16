@@ -66,7 +66,7 @@ class ConversationSessionContextService:
         reason = self._truncation_reason(
             messages, run_id, history_limit, truncated, has_more, message_truncated
         )
-        memories, memory_tokens = self._resolve_memories(current_input, owner_id, session_id, budget - used, history_limit)
+        memories, memory_tokens = self._resolve_memories(current_input, owner_id, session_id, budget - used, history_limit, history)
         return self._create_snapshot(
             session_id, run_id, version, policy, context_window, input_tokens,
             history, sources, used, reason, started_at, current_source,
@@ -154,12 +154,16 @@ class ConversationSessionContextService:
         )
 
 
-    def _resolve_memories(self, current_input, owner_id, session_id, budget, history_limit):
+    def _resolve_memories(self, current_input, owner_id, session_id, budget, history_limit, recent_context):
         if self._memory_context is None or history_limit == 0 or budget < 1:
             return (), 0
         query = self._current_message(current_input)["content"]
         try:
-            records = self._memory_context.retrieve(query, owner_id, session_id)
+            task_plan = current_input.get("task_plan") if isinstance(current_input, dict) else None
+            records = self._memory_context.retrieve(
+                query, owner_id, session_id, task_plan=task_plan,
+                recent_context=recent_context, token_budget=budget,
+            )
         except Exception as error:
             logger.warning("Session memory retrieval failed", extra={"session_id": session_id, "error_type": type(error).__name__})
             return (), 0
@@ -168,7 +172,7 @@ class ConversationSessionContextService:
     def _select_memories(self, records, budget):
         selected, used = [], 0
         for record in records:
-            item = {key: record[key] for key in ("memory_id", "source_id", "source_type", "content")}
+            item = {key: record[key] for key in ("memory_id", "source_id", "source_type", "source_chunk_ids", "content", "score")}
             cost = self._tokens.count_messages([{"role": "assistant", "content": item["content"]}])
             if used + cost > budget:
                 continue
