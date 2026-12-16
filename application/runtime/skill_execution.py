@@ -97,6 +97,7 @@ class SkillExecutionService:
             raise SkillExecutionError("skill_schema_validation_failed")
         supported = {
             "type", "properties", "required", "additionalProperties", "items", "enum", "const",
+            "anyOf", "oneOf", "allOf", "not",
             "minLength", "maxLength", "pattern", "minimum", "maximum", "exclusiveMinimum",
             "exclusiveMaximum", "multipleOf", "minItems", "maxItems", "uniqueItems",
             "minProperties", "maxProperties", "title", "description", "default", "examples",
@@ -104,8 +105,36 @@ class SkillExecutionService:
         }
         if set(schema) - supported:
             raise SkillExecutionError("skill_schema_unsupported_keyword")
+        for keyword in ("anyOf", "oneOf", "allOf"):
+            branches = schema.get(keyword)
+            if branches is None:
+                continue
+            if not isinstance(branches, list) or not branches:
+                raise SkillExecutionError("skill_schema_validation_failed")
+            matches = []
+            for branch in branches:
+                try:
+                    cls._validate_schema(value, branch)
+                    matches.append(True)
+                except SkillExecutionError:
+                    matches.append(False)
+            if keyword == "anyOf" and not any(matches):
+                raise SkillExecutionError("skill_schema_validation_failed")
+            if keyword == "oneOf" and sum(matches) != 1:
+                raise SkillExecutionError("skill_schema_validation_failed")
+            if keyword == "allOf" and not all(matches):
+                raise SkillExecutionError("skill_schema_validation_failed")
+        if "not" in schema:
+            try:
+                cls._validate_schema(value, schema["not"])
+            except SkillExecutionError:
+                pass
+            else:
+                raise SkillExecutionError("skill_schema_validation_failed")
         expected = schema.get("type")
-        if not cls._matches_type(value, expected):
+        if isinstance(expected, list):
+            expected = next((item for item in expected if cls._matches_type(value, item)), None)
+        if expected is not None and not cls._matches_type(value, expected):
             raise SkillExecutionError("skill_schema_validation_failed")
         if "enum" in schema:
             if not isinstance(schema["enum"], list) or not any(
@@ -243,4 +272,6 @@ class SkillExecutionService:
             "boolean": lambda item: isinstance(item, bool),
             "null": lambda item: item is None,
         }
+        if isinstance(expected, list):
+            return any(item in checks and checks[item](value) for item in expected)
         return expected in checks and checks[expected](value)
