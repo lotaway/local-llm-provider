@@ -88,6 +88,14 @@ def test_session_context_injects_scoped_memory_and_tracks_token_usage():
         "score": 0.8,
     }]
     assert result["context_snapshot"]["memory_ids"] == ["memory-1"]
+    assert result["context_snapshot"]["memory_sources"] == [{
+        "memory_id": "memory-1",
+        "source_id": "memory-1",
+        "source_type": "long_term_memory",
+        "source_chunk_ids": [],
+        "source_message_ids": [],
+        "score": 0.8,
+    }]
     assert result["context_snapshot"]["token_breakdown"]["memory"] > 0
 
 
