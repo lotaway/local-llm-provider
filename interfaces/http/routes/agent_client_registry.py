@@ -97,7 +97,7 @@ class ClientRegistryMixin:
         if not client_id and not client_identity:
             return None
         identity = client_identity or {}
-        if str(identity.get("role") or "") == "admin" or client_id == "admin":
+        if str(identity.get("role") or "") == "admin":
             return ["*"]
         entry = self.client_registry.get(client_id)
         if not entry or entry.get("status") != "online":
@@ -123,7 +123,7 @@ class ClientRegistryMixin:
 
     def _assert_client_online(self, client_id: str, identity: Optional[Dict[str, Any]]) -> None:
         identity = identity or {}
-        if not client_id or str(identity.get("role") or "") == "admin" or client_id == "admin":
+        if not client_id or str(identity.get("role") or "") == "admin":
             return
         entry = self.client_registry.get(client_id)
         if not entry:
