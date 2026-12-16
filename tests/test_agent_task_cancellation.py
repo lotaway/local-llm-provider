@@ -380,3 +380,54 @@ def test_cancellation_preserves_known_side_effect_state(side_effect_state):
 
     assert updated.status == AgentTaskStatus.CANCELLED
     assert updated.side_effect_state == side_effect_state
+
+
+def test_cancelled_run_ignores_late_success_from_cancellation_suppressing_handler():
+    async def run():
+        from application.runtime.task_pending import TaskPendingRegistry
+
+        registry = TaskPendingRegistry()
+        scheduler = TaskDAGScheduler(pending_registry=registry)
+        item = replace(task("write"), input={"effect": "non_idempotent_write"})
+
+        async def initial(current):
+            return TaskExecutionOutcome(
+                AgentTaskStatus.WAITING_HUMAN,
+                pending_id="pending-write",
+                agent_name="task_llm",
+                execution_subject="client-1",
+                pending_kind="operation_approval",
+                pending_payload={"tool": "write", "effect": "non_idempotent_write"},
+            )
+
+        result = await scheduler.execute(dag(item), initial)
+        started = asyncio.Event()
+
+        async def resume_handler(current, pending, decision, result_data):
+            started.set()
+            try:
+                await asyncio.Event().wait()
+            except asyncio.CancelledError:
+                return success(current.task_id)
+
+        resume = asyncio.create_task(
+            scheduler.resume_pending(
+                result.dag,
+                "pending-write",
+                "client-1",
+                "approve",
+                "decision-write",
+                resume_handler,
+            )
+        )
+        await started.wait()
+        cancelled = await scheduler.cancel_run("run-1", result.dag)
+        resumed = await resume
+        return cancelled, resumed, await registry.get("pending-write")
+
+    cancelled, resumed, pending = asyncio.run(run())
+
+    assert cancelled.dag.task_map["write"].status == AgentTaskStatus.CANCELLED
+    assert cancelled.dag.task_map["write"].side_effect_state == "committed"
+    assert resumed.dag.task_map["write"].status == AgentTaskStatus.CANCELLED
+    assert pending.status == "completed"
