@@ -62,6 +62,7 @@ class AgentRuntime:
         self.task_pending_registry = TaskPendingRegistry()
         from application.runtime.task_observability import TaskObservability
         self.task_observability = TaskObservability()
+        self.skill_registry = None
         self._initialized = False
         self._run_prepared = False
         self._closed = False
@@ -106,6 +107,8 @@ class AgentRuntime:
             if registry is not None:
                 from utils.mcp_loader import stop_all
                 stop_all(registry)
+            if self.skill_registry is not None:
+                self.skill_registry.close()
         except Exception:
             self.logger.exception("Failed to close runtime resources")
         finally:
