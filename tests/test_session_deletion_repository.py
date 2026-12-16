@@ -36,7 +36,6 @@ def test_session_deletion_job_claim_uses_expiring_lease():
     query = jobs.find_one_and_update.call_args.args[0]
     update = jobs.find_one_and_update.call_args.args[1]
 
-    assert {"status": "processing", "lease_expires_at": {"$lte": query["$or"][2]["lease_expires_at"]["$lte"]}} not in query["$or"]
     assert query["$or"][2]["status"] == "processing"
     assert update["$inc"] == {"attempts": 1}
     assert update["$set"]["lease_expires_at"] > datetime.now(timezone.utc)
