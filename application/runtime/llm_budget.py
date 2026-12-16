@@ -103,6 +103,7 @@ class LLMCallBudget:
         self._reserved_cost = 0.0
         self._active_calls = 0
         self._metrics = []
+        self._unpriced_calls = 0
 
     async def execute(self, messages, invoke: Callable, model_id: str):
         self._validate_model(model_id)
@@ -157,10 +158,12 @@ class LLMCallBudget:
             self._reserved_tokens -= reservation
             self._used_tokens += total
             self._reserved_cost -= self._cost(reservation, model_id)
+            priced = self._has_pricing(model_id)
             cost = self._cost(total, model_id)
             self._estimated_cost += cost
+            self._unpriced_calls += 0 if priced else 1
             self._active_calls -= 1
-            self._append_metric(model_id, prompt_tokens, completion_tokens, started, "success", None, cost if self._has_pricing(model_id) else None)
+            self._append_metric(model_id, prompt_tokens, completion_tokens, started, "success", None, cost if priced else None)
 
     async def _release(self, reservation, model_id, prompt_tokens, started, error):
         async with self._lock:
