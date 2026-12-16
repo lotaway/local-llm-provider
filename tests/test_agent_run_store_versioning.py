@@ -157,3 +157,62 @@ def test_run_snapshot_omits_nested_credentials():
     assert "inline-secret" not in serialized
     assert "second-secret" not in serialized
     assert sanitized["context"]["tool_result"]["nested"]["safe_value"] == "visible"
+
+
+def test_terminal_run_snapshot_keeps_result_reference_without_copying_conversation_payload():
+    store = Store("unused")
+    store.runs["run-1"] = {
+        "run_id": "run-1",
+        "session_id": "session-1",
+        "client_id": "client-1",
+        "final_message_id": "message-1",
+        "runtime": None,
+        "runtime_state": {
+            "status": "completed",
+            "current_agent": "qa",
+            "iteration_count": 3,
+            "max_iterations": 10,
+            "context": {"task_results": [{"content": "internal"}]},
+            "private_contexts": {"qa": {"secret": "private"}},
+            "history": [{"agent": "qa", "data": {"content": "large"}}],
+            "final_result": "user-visible final answer",
+        },
+    }
+
+    snapshot = store._build_snapshot(store.runs["run-1"])
+    state = snapshot["runtime_state"]
+
+    assert snapshot["final_message_id"] == "message-1"
+    assert state["final_result_available"] is True
+    assert "final_result" not in state
+    assert "history" not in state
+    assert "private_contexts" not in state
+    assert state["context"] == {}
+
+
+def test_waiting_run_snapshot_preserves_only_recovery_context():
+    store = Store("unused")
+    store.runs["run-1"] = {
+        "run_id": "run-1",
+        "session_id": "session-1",
+        "client_id": "client-1",
+        "runtime": None,
+        "runtime_state": {
+            "status": "waiting_client",
+            "context": {
+                "run_id": "run-1",
+                "pending_client_execution": {"execution_id": "exec-1"},
+                "conversation_history": [{"role": "user", "content": "hello"}],
+            },
+            "private_contexts": {"task_mcp": {"resume_token": "opaque"}},
+            "history": [{"agent": "task_mcp", "data": "large"}],
+        },
+    }
+
+    snapshot = store._build_snapshot(store.runs["run-1"])
+    state = snapshot["runtime_state"]
+
+    assert state["context"]["pending_client_execution"]["execution_id"] == "exec-1"
+    assert state["private_contexts"] == {"task_mcp": {"resume_token": "opaque"}}
+    assert "history" not in state
+    assert "conversation_history" not in state["context"]
