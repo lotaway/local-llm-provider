@@ -153,10 +153,13 @@ class SkillExecutionService:
         if not isinstance(unique_items, bool):
             raise SkillExecutionError("skill_schema_validation_failed")
         if unique_items:
-            fingerprints = [
-                json.dumps(item, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False)
-                for item in value
-            ]
+            try:
+                fingerprints = [
+                    json.dumps(item, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False)
+                    for item in value
+                ]
+            except (TypeError, ValueError) as error:
+                raise SkillExecutionError("skill_schema_validation_failed") from error
             if len(fingerprints) != len(set(fingerprints)):
                 raise SkillExecutionError("skill_schema_validation_failed")
         items = schema.get("items")
@@ -176,15 +179,21 @@ class SkillExecutionService:
             raise SkillExecutionError("skill_schema_validation_failed")
         pattern = schema.get("pattern")
         if pattern is not None:
+            if not isinstance(pattern, str):
+                raise SkillExecutionError("skill_schema_validation_failed")
             try:
                 if re.search(pattern, value) is None:
                     raise SkillExecutionError("skill_schema_validation_failed")
-            except re.error as error:
+            except (re.error, TypeError) as error:
                 raise SkillExecutionError("skill_schema_validation_failed") from error
 
     @staticmethod
     def _validate_number(value, schema):
-        if not math.isfinite(value):
+        try:
+            finite = math.isfinite(value)
+        except OverflowError:
+            finite = False
+        if not finite:
             raise SkillExecutionError("skill_schema_validation_failed")
         for key, operator in (
             ("minimum", lambda left, right: left < right),
