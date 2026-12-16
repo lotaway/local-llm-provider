@@ -861,3 +861,13 @@ def test_run_scope_excludes_individually_unauthorized_tools():
     assert manifest is not None
     assert [tool.name for tool in manifest.tools] == ["inspect"]
     assert set(agent.tools) == {"skill.mixed.inspect"}
+
+
+def test_skill_registry_instances_are_isolated_while_global_accessor_is_stable():
+    first = SkillRegistry()
+    second = SkillRegistry()
+    first.register(manifest(), instance_factory=Skill)
+
+    assert first.get_manifest("demo") is not None
+    assert second.get_manifest("demo") is None
+    assert get_registry() is get_registry()
