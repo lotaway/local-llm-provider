@@ -164,6 +164,17 @@ def test_authorization_resume_accepts_scope_string(monkeypatch):
 
     runtime._assert_authorized({"provider": "github", "scope": "repo workflow"})
 
+
+def test_authorization_resume_without_provider_identity_fails_closed():
+    agent, manager, calls = _agent(effect="read", safety=SafetyLevel.LOW)
+    runtime, pending = _runtime_with_pending(agent, "mcp_auth_required", {"owner": "o"}, "read")
+
+    with pytest.raises(ValueError, match="provider identity is missing"):
+        asyncio.run(runtime.handle_decision(decision="authorization_completed", pending_id="pending-1"))
+
+    assert runtime.state.context["pending_human_tool"] == pending
+    assert calls == []
+
 def test_auth_completion_for_read_resumes_without_business_approval(monkeypatch):
     agent, manager, calls = _agent(effect="read", safety=SafetyLevel.LOW)
     runtime, pending = _runtime_with_pending(agent, "mcp_auth_required", {"owner": "o"}, "read")
