@@ -32,7 +32,7 @@ class MongoConversationSessionRepository(ConversationSessionRepository):
         return self._to_session(record) if record else None
 
     def list_for_owner(
-        self, owner_id: str, limit: int, offset: int, status: SessionStatus | None
+        self, owner_id: str, limit: int, offset: int, status: SessionStatus | None = None
     ) -> tuple[ConversationSession, ...]:
         query = self._owner_query(owner_id, status)
         records = self._sessions.find(query).sort(
