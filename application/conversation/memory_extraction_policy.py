@@ -1,0 +1,152 @@
+import hashlib
+import re
+from datetime import datetime, timedelta, timezone
+from typing import Any
+
+from domain.conversation.memory_candidate import ConversationMemoryCandidate
+from services.feedback_judge import FeedbackJudge
+
+
+class ConversationMemoryExtractionPolicy:
+    PREFERENCE_MARKERS = ("以后", "默认", "总是", "记住", "我喜欢", "我偏好", "我不喜欢", "prefer", "always", "from now on")
+    CORRECTION_MARKERS = ("不对", "错误", "应该是", "正确的是", "改成", "记错了", "that's incorrect", "it should be")
+    POSITIVE_OUTCOMES = ("解决了", "有帮助", "满意", "成功", "完成了", "works", "that worked", "thank you")
+    SENSITIVE_PATTERN = re.compile(
+        r"(password|passwd|api[_ -]?key|access[_ -]?token|secret|private key|"
+        r"sk-[a-z0-9]{20,}|[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}|"
+        r"\b\+?\d[\d ()-]{7,}\d\b)",
+        re.IGNORECASE,
+    )
+
+    def __init__(self, feedback_judge: FeedbackJudge | None = None):
+        self._feedback_judge = feedback_judge or FeedbackJudge()
+
+    def extract(
+        self, run_messages: list[Any], recent_messages: list[Any],
+        owner_id: str, session_id: str, run_id: str, run_status: str,
+    ) -> tuple[ConversationMemoryCandidate, ...]:
+        users = [item for item in run_messages if self._field(item, "role") == "user"]
+        assistants = [item for item in run_messages if self._field(item, "role") == "assistant"]
+        assistant_text = self._field(assistants[-1], "content") if assistants else ""
+        recent_users = [item for item in recent_messages if self._field(item, "role") == "user"]
+        candidates = []
+        for message in users:
+            candidates.extend(self._extract_message(
+                message, recent_users, assistant_text, owner_id, session_id, run_id, run_status
+            ))
+        return self._deduplicate(candidates)
+
+    def _extract_message(self, message, recent_users, assistant_text, owner_id, session_id, run_id, run_status):
+        content = str(self._field(message, "content") or "").strip()
+        message_id = str(self._field(message, "message_id") or "")
+        if not content or not message_id or self.SENSITIVE_PATTERN.search(content):
+            return []
+        feedback = self._feedback_judge.evaluate(content, assistant_text, [])
+        candidates = []
+        if self._contains(content, self.PREFERENCE_MARKERS):
+            candidates.append(self._candidate(
+                owner_id, session_id, run_id, message_id, "preference",
+                self._preference_topic(content), content, 0.9, 0.85, None, feedback,
+            ))
+        correction = self._correction_content(content)
+        if correction:
+            candidates.append(self._candidate(
+                owner_id, session_id, run_id, message_id, "correction",
+                self._topic("correction", correction), correction, 0.88, 0.9,
+                timedelta(days=180), feedback,
+            ))
+        repeated = self._repeated_sources(content, recent_users)
+        if len(repeated) >= 2 and len(content) >= 20:
+            candidates.append(self._candidate(
+                owner_id, session_id, run_id, repeated, "repeated_fact",
+                self._topic("fact", content), content, 0.72, 0.65,
+                timedelta(days=90), feedback,
+            ))
+        if run_status == "completed" and feedback.get("type") == "positive" and self._contains(content, self.POSITIVE_OUTCOMES):
+            candidates.append(self._candidate(
+                owner_id, session_id, run_id, message_id, "task_outcome",
+                f"task_outcome:{run_id}", f"User confirmed task outcome: {content}",
+                0.75, 0.65, timedelta(days=30), feedback,
+            ))
+        return [item for item in candidates if item.confidence >= 0.65]
+
+    def _candidate(self, owner_id, session_id, run_id, source_ids, category, topic, content, confidence, importance, ttl, feedback):
+        now = datetime.now(timezone.utc)
+        sources = (source_ids,) if isinstance(source_ids, str) else tuple(source_ids)
+        digest = hashlib.sha256(f"{owner_id}|{session_id}|{run_id}|{category}|{content}".encode()).hexdigest()
+        signal = {
+            "type": feedback.get("type"),
+            "confidence": feedback.get("confidence"),
+            "targets": ",".join(feedback.get("targets") or []),
+            "action_hint": ",".join(feedback.get("action_hint") or []),
+        }
+        return ConversationMemoryCandidate(
+            owner_id=owner_id,
+            session_id=session_id,
+            run_id=run_id,
+            topic=topic,
+            category=category,
+            content=content[:1000],
+            source_message_ids=sources,
+            confidence=confidence,
+            importance=importance,
+            idempotency_key=digest,
+            expires_at=now + ttl if ttl else None,
+            feedback_signal=signal,
+            created_at=now,
+        )
+
+    @staticmethod
+    def _field(message, name):
+        if isinstance(message, dict):
+            return message.get(name)
+        return getattr(message, name, None)
+
+    @staticmethod
+    def _contains(content, markers):
+        normalized = content.lower()
+        return any(marker.lower() in normalized for marker in markers)
+
+    def _repeated_sources(self, content, messages):
+        normalized = self._normalize(content)
+        matches = [
+            str(self._field(item, "message_id"))
+            for item in messages
+            if self._normalize(str(self._field(item, "content") or "")) == normalized
+            and self._field(item, "message_id")
+        ]
+        return tuple(dict.fromkeys(matches))
+
+    @staticmethod
+    def _normalize(content):
+        return re.sub(r"[^\w\u4e00-\u9fff]+", "", content.lower())
+
+    def _correction_content(self, content):
+        for marker in self.CORRECTION_MARKERS:
+            index = content.lower().find(marker.lower())
+            if index >= 0:
+                corrected = content[index + len(marker):].strip(" ，,。:：")
+                return corrected or content
+        return None
+
+    def _preference_topic(self, content):
+        if self._contains(content, ("简洁", "详细", "风格", "语气", "口吻", "concise", "verbose")):
+            return "preference:response_style"
+        if self._contains(content, ("工具", "搜索", "检索", "浏览器", "tool", "search")):
+            return "preference:tool_usage"
+        if self._contains(content, ("中文", "英文", "英语", "语言", "chinese", "english")):
+            return "preference:language"
+        return "preference:general"
+
+    @staticmethod
+    def _topic(category, content):
+        terms = re.findall(r"[a-z0-9]{3,}|[\u4e00-\u9fff]{2,}", content.lower())
+        key = "-".join(terms[:3]) or "general"
+        return f"{category}:{key}"
+
+    @staticmethod
+    def _deduplicate(candidates):
+        unique = {}
+        for candidate in candidates:
+            unique[(candidate.topic, candidate.content)] = candidate
+        return tuple(unique.values())
