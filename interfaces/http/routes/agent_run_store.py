@@ -115,7 +115,21 @@ class AgentRunStoreMixin:
         if not isinstance(safe, dict):
             return {}
         self._remove_runtime_context(safe)
-        self._bound_history(safe)
+        final_result = safe.pop("final_result", None)
+        safe["final_result_available"] = (
+            final_result is not None or bool(safe.get("final_result_available"))
+        )
+        safe.pop("history", None)
+        context = safe.get("context")
+        status = str(safe.get("status") or "")
+        pending = isinstance(context, dict) and bool(
+            context.get("pending_human_tool") or context.get("pending_client_execution")
+        )
+        if status not in {"running", "waiting_human", "waiting_client"}:
+            safe["context"] = {}
+            safe.pop("private_contexts", None)
+        elif status == "running" and not pending:
+            safe.pop("private_contexts", None)
         return safe
 
     @staticmethod
@@ -324,7 +338,7 @@ class AgentRunStoreMixin:
             "iteration_count_round": state.get("iteration_count_round", 0),
             "max_iterations": state.get("max_iterations", 0),
             "error_message": state.get("error_message") or "",
-            "has_final_result": state.get("final_result") is not None,
+            "has_final_result": state.get("final_result") is not None or bool(state.get("final_result_available")),
         }
 
     @staticmethod
