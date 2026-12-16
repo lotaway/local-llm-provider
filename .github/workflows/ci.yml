@@ -70,6 +70,7 @@ jobs:
             tests/test_agent_llm_budget.py \
             tests/test_tool_execution_authorization.py \\
             tests/test_resource_lock.py \\
+            tests/test_agent_task_pending.py \\
             tests/test_agent_host_api.py \
             tests/test_runtime_initialization.py \
             tests/test_session_context_assembly.py \
