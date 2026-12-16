@@ -20,6 +20,10 @@ class SkillExecutionService:
         self._timeout_seconds = float(timeout_seconds)
 
     async def execute(self, skill_name, tool_name, arguments, context):
+        if not isinstance(skill_name, str) or not skill_name.strip() or not isinstance(tool_name, str) or not tool_name.strip():
+            raise SkillExecutionError("skill_tool_identity_invalid")
+        if not isinstance(context, Mapping):
+            raise SkillExecutionError("skill_execution_context_invalid")
         manifest, tool = self._resolve_tool(skill_name, tool_name)
         self._authorize(manifest, tool, context)
         if not tool.read_only and context.get("_approved_tool_execution") is not True:
