@@ -8,6 +8,7 @@ import pytest
 from utils.mcp_loader import MCPConnection, MCPToolSpec, _select_tool_specs
 from utils.mcp_protocol import (
     JsonRpcTransport,
+    MCPTimeoutError,
     MCPRemoteError,
     MCPToolExecutionError,
     MCPValidationError,
@@ -126,3 +127,31 @@ class TestToolSpecPriority:
         selected = _select_tool_specs(connection, {})
 
         assert list(selected) == ["configured"]
+
+
+def test_mcp_tool_calls_disable_automatic_transport_retries():
+    from unittest.mock import Mock
+
+    transport = object.__new__(JsonRpcTransport)
+    transport.request = Mock(return_value={"content": []})
+
+    transport.call_tool({"name": "write", "inputSchema": {"type": "object"}}, {})
+
+    transport.request.assert_called_once_with(
+        "tools/call",
+        {"name": "write", "arguments": {}},
+        retryable=False,
+    )
+
+
+def test_non_retryable_mcp_request_attempts_only_once():
+    from unittest.mock import Mock
+
+    transport = object.__new__(JsonRpcTransport)
+    transport._max_retries = 3
+    transport._request_once = Mock(side_effect=MCPTimeoutError("timeout"))
+
+    with pytest.raises(MCPTimeoutError):
+        transport.request("tools/call", {}, retryable=False)
+
+    assert transport._request_once.call_count == 1
