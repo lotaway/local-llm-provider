@@ -47,3 +47,29 @@ def test_conversation_service_accepts_content_at_configured_limit():
     stored = service.append(draft("x" * 1024))
 
     assert len(stored.content.encode("utf-8")) == 1024
+
+
+def test_conversation_mongo_operations_use_bounded_timeouts(monkeypatch):
+    from types import SimpleNamespace
+    from bootstrap.container import Container
+
+    options = {}
+
+    class MongoClient:
+        def __init__(self, uri, **kwargs):
+            options.update(kwargs)
+
+    monkeypatch.setattr("pymongo.MongoClient", MongoClient)
+    monkeypatch.setenv("CONVERSATION_STORE_TIMEOUT_SECONDS", "3")
+    container = Container(SimpleNamespace(
+        rag=SimpleNamespace(mongo_uri="mongodb://localhost:27017")
+    ))
+
+    container.mongo_client()
+
+    assert options == {
+        "serverSelectionTimeoutMS": 3000,
+        "connectTimeoutMS": 3000,
+        "socketTimeoutMS": 3000,
+        "waitQueueTimeoutMS": 3000,
+    }
