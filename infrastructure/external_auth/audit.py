@@ -4,7 +4,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from domain.sensitive_data import redact_sensitive_data
+from domain.sensitive_data import redact_persisted_data
 
 
 AUDIT_SENSITIVE_KEYS = {"state", "code", "authorization_code", "device_code", "user_code", "oauth_state"}
