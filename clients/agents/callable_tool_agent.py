@@ -3,8 +3,8 @@ import os
 import time
 from typing import Any, Dict, Optional
 
-from clients.agents.agent_base import AgentResult, AgentStatus
-from domain.sensitive_data import redact_persisted_text, BaseAgent
+from clients.agents.agent_base import AgentResult, AgentStatus, BaseAgent
+from domain.sensitive_data import redact_persisted_text
 from clients.agents.operation_fingerprint import arguments_fingerprint
 from clients.agents.tool_registry import CallableToolRegistry
 from schemas.evolution_trace import ToolCallTrace
