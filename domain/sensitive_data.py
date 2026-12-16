@@ -13,6 +13,7 @@ SENSITIVE_KEYS = {
     "accesstoken",
     "refreshtoken",
     "authorization",
+    "headers",
     "proxy_authorization",
     "authorization_header",
     "password",
@@ -64,6 +65,7 @@ SENSITIVE_SUFFIXES = (
     "_credential",
     "_cookie",
     "_authorization",
+    "_headers",
     "_connection_string",
     "_database_url",
     "_db_url",
@@ -111,6 +113,7 @@ SENSITIVE_TEXT_PATTERNS = (
 LOCAL_PATH_PATTERNS = (
     re.compile(r"(?i)\b[A-Z]:\\[^\s,;:'\"<>|?*]+"),
     re.compile(r"(?<![A-Za-z0-9])/(?:Users|home|Volumes|private/var|var/folders)/[^/\s]+(?:/[^\s,;:'\"<>]+)*"),
+    re.compile(r"(?<![A-Za-z0-9])/(?:root|tmp|workspace|app|srv|opt|etc|run/user|mnt|proc|sys)/[^/\s]+(?:/[^\s,;:'\"<>]+)*"),
     re.compile(r"(?<![A-Za-z0-9])~/[^\s,;:'\"<>]+"),
     re.compile(r"(?<![A-Za-z0-9])/mnt/[a-z]/Users/[^/\s]+(?:/[^\s,;:'\"<>]+)*", re.IGNORECASE),
 )
