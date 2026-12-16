@@ -5,6 +5,7 @@ import re
 import importlib.util
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional, Type
+from schemas.permission import normalize_safety_level
 import os
 from constants import (
     LLP_SKILLS_DIRS,
@@ -28,7 +29,18 @@ class SkillTool:
     input_schema: Dict[str, Any] = field(default_factory=dict)
     output_schema: Dict[str, Any] = field(default_factory=dict)
     required_permissions: List[str] = field(default_factory=list)
-    safety_level: str = "LOW"
+
+    def __post_init__(self):
+        if not isinstance(self.name, str) or not self.name.strip():
+            raise ValueError("skill tool name is required")
+        if not isinstance(self.read_only, bool):
+            raise ValueError("skill tool read_only must be a boolean")
+        self.safety_level = normalize_safety_level(self.safety_level).name
+        if not isinstance(self.required_permissions, list) or any(
+            not isinstance(permission, str) or not permission.strip()
+            for permission in self.required_permissions
+        ):
+            raise ValueError("skill tool permissions must be non-empty strings")
 
     def to_dict(self):
         return {
