@@ -1,4 +1,5 @@
 import inspect
+import logging
 import time
 import uuid
 from contextvars import ContextVar
@@ -8,6 +9,8 @@ from typing import Any, Callable, Mapping
 
 
 TASK_TRACE_CONTEXT = ContextVar("task_trace_context", default={})
+logger = logging.getLogger("agent.task_observability")
+
 SAFE_METADATA_KEYS = frozenset({
     "model_id", "tool_name", "error_code", "attempt", "dependency_count",
     "prompt_tokens", "completion_tokens", "total_tokens", "estimated_cost",
@@ -77,9 +80,15 @@ class TaskObservability:
     async def _send(self, event):
         if not self._event_sink:
             return
-        result = self._event_sink(event)
-        if inspect.isawaitable(result):
-            await result
+        try:
+            result = self._event_sink(event)
+            if inspect.isawaitable(result):
+                await result
+        except Exception:
+            logger.exception(
+                "Task observability event sink failed",
+                extra={"event_type": event.event_type},
+            )
 
     def _task_event(self, event_type, task, session_id, metadata):
         safe = {key: value for key, value in metadata.items() if key in SAFE_METADATA_KEYS}
