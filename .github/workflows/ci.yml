@@ -5,6 +5,10 @@ on:
     branches: [main, feature/agent-session-domain-model]
   pull_request:
 
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   targeted-tests:
     name: Targeted tests + TODO consistency
