@@ -82,18 +82,105 @@ class MilvusEsLtmIndex(ILtmIndexRepository):
     def retrieve_scoped(
         self, query: str, owner_id: str, session_id: str,
         visibility: str = "private", source_types: Optional[List[str]] = None,
-        limit: int = 10,
+        limit: int = 10, timeout_seconds: float = 1.5,
     ) -> List[Dict[str, Any]]:
         source_types = source_types or ["long_term_memory"]
         if not owner_id or not session_id or visibility != "private" or not source_types:
             raise ValueError("A complete private memory scope is required")
-        self._ensure_index()
-        response = self._es.search(
-            index=self._index_name,
-            query=self._scoped_memory_query(query, owner_id, session_id, source_types),
-            size=max(1, min(int(limit), 100)),
+        vector_hits = self._vector_memory_hits(
+            query, owner_id, session_id, source_types, limit, timeout_seconds
         )
-        return [self._memory_hit(hit) for hit in response["hits"]["hits"]]
+        keyword_hits = self._keyword_memory_hits(
+            query, owner_id, session_id, source_types, limit, timeout_seconds
+        )
+        return self._merge_memory_hits(vector_hits, keyword_hits, limit)
+
+    def _vector_memory_hits(self, query, owner_id, session_id, source_types, limit, timeout_seconds):
+        if not self._milvus.has_collection(self._collection_name):
+            return []
+        try:
+            vector = list(self._embedding.embed(query))
+            response = self._milvus.search(
+                collection_name=self._collection_name,
+                data=[vector],
+                limit=max(1, min(int(limit), 100)),
+                filter=self._scope_expression(owner_id, session_id, source_types),
+                output_fields=["topic", "owner_id", "session_id", "visibility", "source_type", "source_id", "metadata"],
+                timeout=timeout_seconds,
+            )
+            return [self._vector_memory_hit(hit) for hit in (response[0] if response else [])]
+        except Exception as error:
+            logger.warning("Scoped LTM vector retrieval failed", extra={"error_type": type(error).__name__})
+            return []
+
+    def _keyword_memory_hits(self, query, owner_id, session_id, source_types, limit, timeout_seconds):
+        try:
+            response = self._es.search(
+                index=self._index_name,
+                query=self._scoped_memory_query(query, owner_id, session_id, source_types),
+                size=max(1, min(int(limit), 100)),
+                request_timeout=timeout_seconds,
+            )
+            return [self._memory_hit(hit) for hit in response["hits"]["hits"]]
+        except Exception as error:
+            logger.warning("Scoped LTM keyword retrieval failed", extra={"error_type": type(error).__name__})
+            return []
+
+    @staticmethod
+    def _scope_expression(owner_id, session_id, source_types):
+        owner = json.dumps(owner_id)
+        session = json.dumps(session_id)
+        types = ", ".join(json.dumps(item) for item in source_types)
+        return (
+            f"owner_id == {owner} and visibility == \"private\" "
+            f"and source_type in [{types}] and (session_id == {session} or session_id == \"\")"
+        )
+
+    @staticmethod
+    def _vector_memory_hit(hit):
+        entity = hit.get("entity") or hit.get("fields") or {}
+        metadata = entity.get("metadata") or {}
+        if isinstance(metadata, str):
+            try:
+                metadata = json.loads(metadata)
+            except (TypeError, ValueError):
+                metadata = {}
+        record = {**metadata, **entity}
+        return {
+            "memory_id": record.get("id") or hit.get("id"),
+            "source_id": record.get("source_id") or record.get("id") or hit.get("id"),
+            "source_type": record.get("source_type"),
+            "owner_id": record.get("owner_id"),
+            "session_id": record.get("session_id"),
+            "visibility": record.get("visibility"),
+            "content": record.get("conclusion", ""),
+            "source_chunk_ids": record.get("source_chunk_ids", []),
+            "score": float(hit.get("distance") or hit.get("score") or 0.0),
+        }
+
+    @staticmethod
+    def _normalize_memory_scores(records):
+        scores = [float(item.get("score") or 0.0) for item in records]
+        if not scores:
+            return []
+        minimum, maximum = min(scores), max(scores)
+        if minimum == maximum:
+            return [1.0] * len(scores)
+        return [(score - minimum) / (maximum - minimum) for score in scores]
+
+    def _merge_memory_hits(self, vector_hits, keyword_hits, limit):
+        merged = {}
+        for records, weight in ((vector_hits, 0.65), (keyword_hits, 0.35)):
+            normalized = self._normalize_memory_scores(records)
+            for index, record in enumerate(records):
+                memory_id = record.get("memory_id")
+                if not memory_id:
+                    continue
+                item = merged.setdefault(memory_id, {**record, "score": 0.0})
+                item["score"] += normalized[index] * weight
+                if not item.get("source_chunk_ids"):
+                    item["source_chunk_ids"] = record.get("source_chunk_ids", [])
+        return sorted(merged.values(), key=lambda item: item["score"], reverse=True)[:limit]
 
     @staticmethod
     def _scoped_memory_query(query, owner_id, session_id, source_types):
