@@ -262,6 +262,7 @@ Current implementation constraints:
 9. PostgreSQL uses a bounded ThreadedConnectionPool configured by POSTGRES_CONTEXT_POOL_MIN and POSTGRES_CONTEXT_POOL_MAX. Run snapshots live in agent_run_contexts with a run_id primary key, JSONB state and updated_at index. Upserts are single-statement atomic writes.
 10. The legacy agent_contexts table is not renamed or repurposed because its session_id values cannot be reliably mapped to Run IDs. Existing rows remain untouched; new Run snapshots use agent_run_contexts. Waiting HITL recovery continues to come from the versioned Agent Run Store, not legacy ContextStorage rows.
 11. Back up the Agent Run Store and the configured ContextStorage backend independently. Redis TTL must exceed the expected recovery window when Redis is used; PostgreSQL backups must include agent_run_contexts and its indexes. ContextStorage failure is reported to Runtime logs and does not replace the Host's authoritative Run Store persistence result.
+12. Redis SET/SETEX and PostgreSQL upserts use bounded retries because the writes are idempotent. CONTEXT_STORAGE_RETRY_ATTEMPTS controls retries (0–5) and CONTEXT_STORAGE_RETRY_BACKOFF_SECONDS controls linear backoff (0–5 seconds). Non-idempotent external tool calls are never retried by this policy.
 
 
 
