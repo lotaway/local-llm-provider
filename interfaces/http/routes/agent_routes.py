@@ -1,4 +1,5 @@
 import asyncio
+import json
 import logging
 import os
 import threading
@@ -8,7 +9,7 @@ import uuid
 from typing import Any, Dict, Literal, Optional
 
 from fastapi import APIRouter, Header, HTTPException, Query, Request
-from pydantic import BaseModel, ConfigDict, Field, PrivateAttr
+from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, model_validator
 
 from clients.agents.agent_runtime import AgentRuntime
 from domain.sensitive_data import redact_persisted_data, RUNTIME_ENVIRONMENT_CONTEXT_KEYS
@@ -33,22 +34,48 @@ class ContextPolicyRequest(BaseModel):
     history_limit: int = Field(default=100, ge=1, le=100, strict=True)
 
 
+def _quota_bytes(value: Any, name: str, default: int) -> None:
+    try:
+        maximum = int(os.getenv(name, str(default)))
+    except (TypeError, ValueError):
+        maximum = default
+    maximum = min(max(maximum, 1024), 16 * 1024 * 1024)
+    size = len(json.dumps(value, ensure_ascii=False, separators=(",", ":"), default=str).encode("utf-8"))
+    if size > maximum:
+        raise ValueError(f"{name.lower()}_exceeded")
+
+
 class RunRequest(BaseModel):
     query: Any = None
     messages: Optional[list] = None
-    session_id: Optional[str] = None
-    idempotency_key: Optional[str] = None
+    session_id: Optional[str] = Field(default=None, max_length=128)
+    idempotency_key: Optional[str] = Field(default=None, min_length=1, max_length=128)
     _idempotency_fingerprint: Optional[str] = PrivateAttr(default=None)
-    start_agent: str = "qa"
+    start_agent: str = Field(default="qa", min_length=1, max_length=128)
     context: Dict[str, Any] = Field(default_factory=dict)
-    client_capabilities: list[str] = Field(default_factory=list)
+    client_capabilities: list[str] = Field(default_factory=list, max_length=64)
     context_policy: ContextPolicyRequest = Field(default_factory=ContextPolicyRequest)
     background: bool = True
 
+    @model_validator(mode="after")
+    def validate_request_quotas(self):
+        if self.messages is not None and len(self.messages) > 100:
+            raise ValueError("run_message_count_exceeded")
+        _quota_bytes(
+            self.query if self.query is not None else self.messages,
+            "AGENT_RUN_INPUT_MAX_BYTES",
+            131072,
+        )
+        _quota_bytes(self.context, "AGENT_RUN_CONTEXT_MAX_BYTES", 262144)
+        _quota_bytes(self.model_dump(exclude={"_idempotency_fingerprint"}), "AGENT_RUN_REQUEST_MAX_BYTES", 1048576)
+        if any(not item or len(item) > 128 for item in self.client_capabilities):
+            raise ValueError("client_capability_invalid")
+        return self
+
 
 class DecisionRequest(BaseModel):
-    session_id: str = Field(min_length=1)
-    pending_id: str = Field(min_length=1)
+    session_id: str = Field(min_length=1, max_length=128)
+    pending_id: str = Field(min_length=1, max_length=128)
     decision: Literal[
         "approve",
         "reject",
@@ -57,16 +84,26 @@ class DecisionRequest(BaseModel):
         "mark_completed",
         "confirm_retry",
     ] = Field(description="Decision allowed by the current pending kind")
-    feedback: str = ""
+    feedback: str = Field(default="", max_length=8192)
     data: Any = None
+
+    @model_validator(mode="after")
+    def validate_data_quota(self):
+        _quota_bytes(self.data, "AGENT_DECISION_DATA_MAX_BYTES", 65536)
+        return self
 
 
 class ClientExecutionResultRequest(BaseModel):
-    session_id: str = Field(min_length=1)
-    execution_id: str = Field(min_length=1)
+    session_id: str = Field(min_length=1, max_length=128)
+    execution_id: str = Field(min_length=1, max_length=128)
     success: bool = True
     data: Any = None
-    error: str = ""
+    error: str = Field(default="", max_length=8192)
+
+    @model_validator(mode="after")
+    def validate_data_quota(self):
+        _quota_bytes(self.data, "AGENT_CLIENT_RESULT_MAX_BYTES", 262144)
+        return self
 
 
 class AgentRunManager(AgentRunAcceptanceMixin, AgentRunStoreMixin, AgentRunConversationMixin, ClientRegistryMixin):
