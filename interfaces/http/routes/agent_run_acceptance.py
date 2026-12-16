@@ -35,10 +35,10 @@ class AgentRunAcceptanceMixin:
             self._assert_owner(record, client_id)
             if record.get("idempotency_fingerprint") != fingerprint:
                 raise HTTPException(status_code=409, detail="Idempotency payload mismatch")
-            previous_message_id = record.get("final_message_id")
-            self._persist_final_message(record)
-            if record.get("final_message_id") != previous_message_id:
-                self._save_store()
+            if not self._persist_final_message(record):
+                raise HTTPException(status_code=503, detail="Final Conversation message persistence failed")
+            if self.store_enabled and not self._save_store():
+                raise HTTPException(status_code=503, detail="Run state persistence failed")
             return self._response(record)
         return None
 
@@ -137,13 +137,23 @@ class AgentRunAcceptanceMixin:
     async def _execute_foreground(
         self, record: Dict[str, Any], query: Any, start_agent: str, context: Dict[str, Any]
     ) -> Dict[str, Any]:
-        self._save_store()
         state = await record["runtime"].execute(
             query, start_agent=start_agent, initial_context=context
         )
         record["state"] = state
         await self._cleanup_runtime_mcp_if_terminal(record)
-        self._persist_final_message(record)
-        self._save_store()
+        message_saved = self._persist_final_message(record)
+        store_saved = not self.store_enabled or self._save_store()
+        if not message_saved or not store_saved:
+            state.status = RuntimeStatus.FAILED
+            state.error_message = (
+                "Final Conversation message persistence failed"
+                if not message_saved
+                else "Run state persistence failed"
+            )
+            record["state"] = state
+            if self.store_enabled:
+                self._save_store()
+            raise HTTPException(status_code=503, detail=state.error_message)
         return self._response(record)
 

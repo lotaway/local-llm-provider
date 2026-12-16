@@ -113,3 +113,33 @@ def test_acceptance_failure_does_not_register_run():
 
     assert manager.runs == {}
     assert manager.session_latest == {}
+
+
+def test_save_updated_record_returns_503_when_run_store_write_fails():
+    manager = build_manager()
+    manager.store_enabled = True
+    manager._save_store = lambda: False
+    record = {
+        "run_id": "run-1",
+        "session_id": "session-1",
+        "client_id": "client-1",
+        "state": FakeRuntimeState(),
+        "runtime": None,
+    }
+
+    with pytest.raises(HTTPException) as error:
+        asyncio.run(manager._save_updated_record(record))
+
+    assert error.value.status_code == 503
+
+
+def test_final_message_persistence_reports_missing_run_owner():
+    manager = build_manager()
+    record = {
+        "run_id": "run-1",
+        "session_id": "session-1",
+        "client_id": "",
+        "runtime_state": {"status": "completed", "final_result": "done"},
+    }
+
+    assert manager._persist_final_message(record) is False

@@ -332,7 +332,6 @@ class AgentRunManager(AgentRunAcceptanceMixin, AgentRunStoreMixin, AgentRunConve
         task = asyncio.create_task(self._run_background(record, query, start_agent, context))
         self.tasks[run_id] = task
         task.add_done_callback(lambda _: self.tasks.pop(run_id, None))
-        self._save_store()
         return self._response(record)
 
     async def _run_background(self, record: Dict[str, Any], query: Any, start_agent: str, context: Dict[str, Any]) -> None:
@@ -353,8 +352,19 @@ class AgentRunManager(AgentRunAcceptanceMixin, AgentRunStoreMixin, AgentRunConve
             record["state"] = state
         finally:
             await self._cleanup_runtime_mcp_if_terminal(record)
-            self._persist_final_message(record)
-            self._save_store()
+            message_saved = self._persist_final_message(record)
+            store_saved = not self.store_enabled or self._save_store()
+            if not message_saved or not store_saved:
+                state = runtime.get_state()
+                state.status = RuntimeStatus.FAILED
+                state.error_message = (
+                    "Final Conversation message persistence failed"
+                    if not message_saved
+                    else "Run state persistence failed"
+                )
+                record["state"] = state
+                if self.store_enabled:
+                    self._save_store()
 
     def _record(self, run_id: str, session_id: str, runtime: AgentRuntime, state, client_id: str = "") -> Dict[str, Any]:
         return {"run_id": run_id, "session_id": session_id, "runtime": runtime, "state": state, "client_id": client_id, "decisions": [], "client_results": []}
@@ -599,8 +609,10 @@ class AgentRunManager(AgentRunAcceptanceMixin, AgentRunStoreMixin, AgentRunConve
 
     async def _save_updated_record(self, record: Dict[str, Any]) -> Dict[str, Any]:
         await self._cleanup_runtime_mcp_if_terminal(record)
-        self._persist_final_message(record)
-        self._save_store()
+        if not self._persist_final_message(record):
+            raise HTTPException(status_code=503, detail="Final Conversation message persistence failed")
+        if self.store_enabled and not self._save_store():
+            raise HTTPException(status_code=503, detail="Run state persistence failed")
         return self._response(record)
 
     async def submit_client_result(

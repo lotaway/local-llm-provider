@@ -19,17 +19,17 @@ class AgentRunConversationMixin:
         if callable(enqueue):
             enqueue(record)
 
-    def _persist_final_message(self, record: Dict[str, Any]) -> None:
+    def _persist_final_message(self, record: Dict[str, Any]) -> bool:
         state = self._final_state(record)
         if not self._is_successful_final_state(state):
-            return
+            return True
         content, content_type = self._serialize_final_result(state.get("final_result"))
         if content is None:
-            return
+            return True
         if record.get("final_message_id"):
             self._enqueue_memory_extraction_if_available(record)
-            return
-        self._append_final_message(record, content, content_type)
+            return True
+        return self._append_final_message(record, content, content_type)
 
     @staticmethod
     def _final_state(record: Dict[str, Any]) -> Optional[Dict[str, Any]]:
@@ -53,19 +53,20 @@ class AgentRunConversationMixin:
 
     def _append_final_message(
         self, record: Dict[str, Any], content: str, content_type: ConversationMessageContentType
-    ) -> None:
+    ) -> bool:
         owner_id = str(record.get("client_id") or "")
         if not owner_id:
             logger.error("Cannot persist final message without a Run owner")
-            return
+            return False
         draft = self._final_message_draft(record, owner_id, content, content_type)
         try:
             message = session_routes._message_service().append(draft)
         except Exception:
             logger.exception("Failed to persist final Conversation message")
-            return
+            return False
         record["final_message_id"] = message.message_id
         self._enqueue_memory_extraction_if_available(record)
+        return True
 
     @staticmethod
     def _final_message_draft(
