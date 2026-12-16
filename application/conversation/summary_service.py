@@ -70,7 +70,7 @@ class SessionSummaryService:
         )
         return replace(
             summary,
-            summary_text=redact_sensitive_text(summary.summary_text),
+            summary_text=redact_persisted_text(summary.summary_text),
             facts=redact_assertions(summary.facts),
             preferences=redact_assertions(summary.preferences),
             open_tasks=redact_assertions(summary.open_tasks),
