@@ -1,4 +1,5 @@
 import json
+import os
 from dataclasses import replace
 
 from domain.conversation.message import (
@@ -11,12 +12,28 @@ from domain.conversation.ports import ConversationMessagePage, ConversationMessa
 
 
 class ConversationMessageService:
-    def __init__(self, repository: ConversationMessageRepository):
+    def __init__(
+        self,
+        repository: ConversationMessageRepository,
+        max_content_bytes: int | None = None,
+        max_metadata_bytes: int | None = None,
+    ):
         self._repository = repository
+        self._max_content_bytes = self._configured_limit(
+            max_content_bytes, "CONVERSATION_MESSAGE_MAX_BYTES", 65536
+        )
+        self._max_metadata_bytes = self._configured_limit(
+            max_metadata_bytes, "CONVERSATION_METADATA_MAX_BYTES", 16384
+        )
 
     def append(self, draft: ConversationMessageDraft) -> ConversationMessage:
         if not isinstance(draft, ConversationMessageDraft):
             raise ValueError("draft must be a ConversationMessageDraft")
+        if len(draft.content.encode("utf-8")) > self._max_content_bytes:
+            raise ValueError("conversation_message_size_exceeded")
+        metadata_size = len(json.dumps(dict(draft.metadata), ensure_ascii=False, default=str).encode("utf-8"))
+        if metadata_size > self._max_metadata_bytes:
+            raise ValueError("conversation_metadata_size_exceeded")
         content = draft.content
         if draft.content_type is ConversationMessageContentType.TEXT:
             content = redact_persisted_text(content)
@@ -104,6 +121,17 @@ class ConversationMessageService:
         cls._validate_direction(direction)
         cls._validate_run_id(run_id)
         cls._validate_limit(limit)
+
+    @staticmethod
+    def _configured_limit(value: int | None, name: str, default: int) -> int:
+        if value is None:
+            try:
+                value = int(os.getenv(name, str(default)))
+            except (TypeError, ValueError):
+                value = default
+        if isinstance(value, bool) or not isinstance(value, int) or value < 1024:
+            raise ValueError(f"{name} must be at least 1024 bytes")
+        return min(value, 16 * 1024 * 1024)
 
     @staticmethod
     def _validate_identity(session_id: str, owner_id: str) -> None:
