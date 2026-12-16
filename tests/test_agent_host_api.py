@@ -385,6 +385,7 @@ def test_cancel_run(monkeypatch):
 
 
 def test_waiting_run_can_be_rehydrated_after_restart(monkeypatch, tmp_path):
+    _stub_session_service(monkeypatch)
     store = tmp_path / "runs.json"
     monkeypatch.setenv("AGENT_RUN_STORE_PATH", str(store))
 
@@ -443,6 +444,7 @@ def test_waiting_run_can_be_rehydrated_after_restart(monkeypatch, tmp_path):
 
 
 def test_waiting_client_run_rehydrated_after_restart(monkeypatch, tmp_path):
+    _stub_session_service(monkeypatch)
     store = tmp_path / "runs.json"
     monkeypatch.setenv("AGENT_RUN_STORE_PATH", str(store))
 
@@ -620,6 +622,7 @@ def test_handle_client_result_rejects_unauthorized_pending_capability():
 
 
 def test_restarted_waiting_session_does_not_crash_new_run(monkeypatch, tmp_path):
+    _stub_session_service(monkeypatch)
     store = tmp_path / "runs.json"
     monkeypatch.setenv("AGENT_RUN_STORE_PATH", str(store))
     class WaitMcp(ReplayAgent):
