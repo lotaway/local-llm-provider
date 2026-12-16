@@ -180,3 +180,25 @@ def test_discovery_and_audit_helpers(auth_files):
     assert (auth_files / "audit.jsonl").is_file()
     flows_file = auth_files / "flows.json"
     assert not flows_file.is_file() or json.loads(flows_file.read_text()) == {}
+
+
+def test_auth_audit_redacts_credentials_and_oauth_secrets(auth_files):
+    audit.emit(
+        "oauth_web_started",
+        provider="github",
+        access_token="access-secret",
+        refresh_token="refresh-secret",
+        state="state-secret",
+        code="authorization-code-secret",
+        metadata={"api_key": "nested-api-secret", "safe": "visible"},
+    )
+
+    record = audit.tail()[-1]
+
+    assert record["access_token"] == "[REDACTED]"
+    assert record["refresh_token"] == "[REDACTED]"
+    assert record["state"] == "[REDACTED]"
+    assert record["code"] == "[REDACTED]"
+    assert record["metadata"]["api_key"] == "[REDACTED]"
+    assert record["metadata"]["safe"] == "visible"
+    assert "access-secret" not in (auth_files / "audit.jsonl").read_text()

@@ -63,16 +63,22 @@ def redact_sensitive_text(value: str) -> str:
     return result
 
 
-def redact_sensitive_data(value):
+def redact_sensitive_data(value, additional_sensitive_keys=()):
+    additional = {
+        str(key).strip().lower().replace("-", "_")
+        for key in additional_sensitive_keys
+    }
     if isinstance(value, Mapping):
         return {
-            str(key): "[REDACTED]" if is_sensitive_key(key) else redact_sensitive_data(item)
+            str(key): "[REDACTED]"
+            if is_sensitive_key(key) or str(key).strip().lower().replace("-", "_") in additional
+            else redact_sensitive_data(item, additional)
             for key, item in value.items()
         }
     if isinstance(value, (list, tuple)):
-        return [redact_sensitive_data(item) for item in value]
+        return [redact_sensitive_data(item, additional) for item in value]
     if isinstance(value, str):
         return redact_sensitive_text(value)
     if hasattr(value, "model_dump"):
-        return redact_sensitive_data(value.model_dump())
+        return redact_sensitive_data(value.model_dump(), additional)
     return value

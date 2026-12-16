@@ -113,6 +113,8 @@ Each Run resolves the client's current authorized capabilities and registered on
 
 MCP registries and transports are created per Run. Registered tool names are Server-namespaced. A tool call rechecks connection status, registration identity, input schema, current authorization, and PermissionManager policy. MCP transports and child processes are not serialized into Run snapshots or Conversation data. Terminal Run states, cancellation, initialization rollback, and host shutdown trigger resource cleanup. Non-idempotent tool calls are not automatically retried after uncertain transport failures.
 
+Audit events use the same credential redaction rules as Run snapshots and model context. OAuth state, authorization codes, device codes, and user codes are additionally redacted in audit records and when reading older audit entries. MCP configuration and transport errors are logged without raw credential-bearing configuration or exception text.
+
 ## Runtime Context Storage Boundary
 
 Runtime context snapshots are keyed by `run_id`, not `session_id`, so concurrent Runs in one Session cannot overwrite each other's execution state. They retain only Run execution context and remove transient runtime resources, conversation history, Session summaries, and retrieved memories. Credential-bearing fields and common inline bearer or key-value secrets are redacted before persistence and before untrusted tool data is added to model context.
