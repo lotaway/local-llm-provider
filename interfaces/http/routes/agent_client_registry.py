@@ -15,7 +15,7 @@ class ClientRegistrationRequest(BaseModel):
 
 class ClientRegistryMixin:
     def register_client(self, client_id: str, identity: Dict[str, Any], req: ClientRegistrationRequest) -> Dict[str, Any]:
-        if not client_id or client_id == "admin":
+        if not client_id or str(identity.get("role") or "") == "admin":
             raise HTTPException(status_code=400, detail="Client registration requires client identity")
         allowed = self._authorized_client_capabilities(client_id, identity)
         requested = [str(c).strip() for c in (req.capabilities or [])]
@@ -59,8 +59,10 @@ class ClientRegistryMixin:
         return dict(entry)
 
     def get_client_registration(self, client_id: str, identity: Dict[str, Any]) -> Dict[str, Any]:
-        if not client_id or client_id == "admin":
-            return {"client_id": client_id or "admin", "role": str(identity.get("role") or "admin"), "authorized_capabilities": ["*"]}
+        if str(identity.get("role") or "") == "admin":
+            return {"client_id": client_id or "admin", "role": "admin", "authorized_capabilities": ["*"]}
+        if not client_id:
+            raise HTTPException(status_code=401, detail="Client identity required")
         entry = self.client_registry.get(client_id)
         return {
             "client_id": client_id,
@@ -70,7 +72,7 @@ class ClientRegistryMixin:
         }
 
     def _require_registered_client(self, client_id: str) -> Dict[str, Any]:
-        if not client_id or client_id == "admin":
+        if not client_id:
             raise HTTPException(status_code=400, detail="Client identity required")
         entry = self.client_registry.get(client_id)
         if not entry:
