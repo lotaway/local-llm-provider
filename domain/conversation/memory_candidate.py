@@ -26,7 +26,7 @@ class ConversationMemoryCandidate:
         object.__setattr__(self, "source_message_ids", tuple(dict.fromkeys(self.source_message_ids)))
         object.__setattr__(self, "feedback_signal", MappingProxyType(dict(self.feedback_signal or {})))
         if any(not isinstance(value, str) or not value.strip() for value in (
-            self.owner_id, self.session_id, self.run_id, self.topic, self.category,
+            self.owner_id, self.run_id, self.topic, self.category,
             self.content, self.idempotency_key,
         )):
             raise ValueError("memory candidate identity and content are required")

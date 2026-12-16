@@ -80,9 +80,10 @@ class ConversationMemoryExtractionPolicy:
             "targets": ",".join(feedback.get("targets") or []),
             "action_hint": ",".join(feedback.get("action_hint") or []),
         }
+        memory_session_id = "" if category in {"preference", "correction", "repeated_fact"} else session_id
         return ConversationMemoryCandidate(
             owner_id=owner_id,
-            session_id=session_id,
+            session_id=memory_session_id,
             run_id=run_id,
             topic=topic,
             category=category,
