@@ -2,6 +2,8 @@
 
 ## Deployment topology
 
+Production must enable `AGENT_RUN_STORE_ENABLED=true` and set `AGENT_RUN_STORE_PATH` to a durable, backed-up volume. The default in-memory ContextStorage is suitable only for development; production should select Redis or PostgreSQL and configure its timeout, retry and pool settings.
+
 The Agent Host currently supports one active application process and one active instance. It rejects known multi-worker settings greater than one through `WEB_CONCURRENCY`, `UVICORN_WORKERS`, and `GUNICORN_WORKERS`.
 
 Do not assume Redis or PostgreSQL ContextStorage makes the Host multi-instance safe. Run admission locks, Run locks, client registrations, reservations, and active asyncio tasks are process-local. A future multi-instance deployment requires a shared Run repository, per-Session leases, atomic idempotency reservations, monotonically increasing fencing tokens, and stale-worker rejection.
