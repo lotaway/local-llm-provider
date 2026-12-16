@@ -1,10 +1,12 @@
 import hashlib
 import logging
+from dataclasses import replace
 from datetime import datetime, timezone
 from typing import Any
 
 from application.conversation.memory_extraction_policy import ConversationMemoryExtractionPolicy
 from domain.conversation.memory_extraction import ConversationMemoryIndexer, ConversationMemoryRepository, MemoryExtractionJobRepository
+from domain.sensitive_data import redact_persisted_text
 
 logger = logging.getLogger(__name__)
 
@@ -50,7 +52,11 @@ class ConversationMemoryExtractionService:
             "permanent", "version", "created_at", "updated_at",
         )
         return [
-            {key: record.get(key) for key in fields}
+            {
+                key: redact_persisted_text(record.get(key) or "")
+                if key in {"topic", "content"} else record.get(key)
+                for key in fields
+            }
             for record in self._memories.list_active(owner_id, limit)
         ]
 
@@ -64,7 +70,7 @@ class ConversationMemoryExtractionService:
         source_message_id: str, run_id: str,
     ) -> dict | None:
         current = self._memories.get_by_id(memory_id, owner_id)
-        normalized = content.strip() if isinstance(content, str) else ""
+        normalized = redact_persisted_text(content.strip()) if isinstance(content, str) else ""
         if current is None:
             return None
         if not normalized or not source_message_id or not run_id:
@@ -115,6 +121,11 @@ class ConversationMemoryExtractionService:
             job["session_id"], job["run_id"], job["run_status"],
         )
         for candidate in candidates:
+            candidate = replace(
+                candidate,
+                topic=redact_persisted_text(candidate.topic),
+                content=redact_persisted_text(candidate.content),
+            )
             memory = self._memories.save_or_supersede(candidate)
             if self._indexer is not None:
                 self._indexer.index(memory)
