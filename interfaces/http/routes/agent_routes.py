@@ -720,7 +720,7 @@ class AgentRunManager(AgentRunAcceptanceMixin, AgentRunStoreMixin, AgentRunConve
                 decision=req.decision, pending_id=req.pending_id,
             )
         except ValueError as error:
-            raise HTTPException(status_code=409, detail=str(error)) from error
+            raise HTTPException(status_code=409, detail=redact_persisted_text(str(error))) from error
         except Exception as error:
             raise HTTPException(status_code=400, detail=str(error)) from error
 
