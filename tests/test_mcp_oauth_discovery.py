@@ -140,6 +140,7 @@ def test_replay_audit_events(tmp_path, monkeypatch):
 
     class ReplayAgent:
         name = "task_mcp"
+        _tool_identity_fingerprint = staticmethod(CallableToolAgent._tool_identity_fingerprint)
         tools = {"push": {"effect": "read", "schema_version": "1"}}
 
         async def execute(self, *args, **kwargs):
@@ -147,6 +148,7 @@ def test_replay_audit_events(tmp_path, monkeypatch):
 
     class FailAgent:
         name = "task_mcp"
+        _tool_identity_fingerprint = staticmethod(CallableToolAgent._tool_identity_fingerprint)
         tools = {"push": {"effect": "read", "schema_version": "1"}}
 
         async def execute(self, *args, **kwargs):
