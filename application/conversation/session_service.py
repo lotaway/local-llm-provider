@@ -61,6 +61,8 @@ class ConversationSessionService:
         session = self.get(session_id, owner_id)
         if session.status is SessionStatus.DELETED:
             return session
+        if session.legal_hold:
+            raise SessionStateConflict("Session is under legal hold")
         updated = self._repository.update_status(
             session_id, owner_id, session.status,
             SessionStatus.DELETED, datetime.now(timezone.utc),
