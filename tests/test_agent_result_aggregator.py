@@ -191,3 +191,22 @@ def test_finalization_rejects_incomplete_aggregation():
 
     with pytest.raises(ValueError, match="fully validated"):
         asyncio.run(TaskResultAggregator(lambda ref: None).finalize(report, lambda value: "answer"))
+
+
+
+def test_uncertain_side_effect_prevents_automatic_task_retry_or_finalization():
+    item = AgentTask(
+        "write", "run-1", "task_mcp", {},
+        status=AgentTaskStatus.FAILED,
+        error="task_timeout",
+        retry_count=0,
+        created_at=datetime.now(timezone.utc),
+        started_at=datetime.now(timezone.utc),
+        finished_at=datetime.now(timezone.utc),
+        input_schema={"type": "object"},
+        side_effect_state="uncertain",
+    )
+    report = asyncio.run(TaskResultAggregator(lambda ref: None).aggregate(AgentTaskDAG("run-1", (item,))))
+
+    assert report.failures["write"] == "side_effect_uncertain"
+    assert report.retryable_task_ids == ()
