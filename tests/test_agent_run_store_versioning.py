@@ -303,3 +303,14 @@ def test_recovery_failure_response_survives_run_store_roundtrip(tmp_path):
     restored._load_store()
 
     assert restored.runs["run-1"]["stored_response"]["error"] == "Runtime reconstruction failed"
+
+
+def test_pending_run_without_execution_identity_fails_closed():
+    restored = AgentRunStoreMixin._normalize_runtime_state({
+        "status": "waiting_client",
+        "context": {"pending_client_execution": {"task": "run local action"}},
+    })
+
+    assert restored["status"] == "failed"
+    assert restored["error_message"] == "Pending recovery payload is invalid"
+    assert "pending_client_execution" not in restored["context"]
