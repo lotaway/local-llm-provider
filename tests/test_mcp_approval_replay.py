@@ -209,7 +209,7 @@ def test_write_outcome_mark_completed_never_replays_tool():
         ("safety_level", "LOW"),
         ("transport", "http"),
         ("provider", "attacker"),
-        ("approval_kind", "tool_approval"),
+        ("approval_kind", "elevated_approval"),
     ],
 )
 def test_pending_rejects_changed_tool_registration_identity(field, value):
