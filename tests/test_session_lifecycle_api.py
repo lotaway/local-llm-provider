@@ -420,3 +420,36 @@ def test_admin_conversation_debug_fails_closed_when_audit_storage_is_unavailable
     response = client.get(f"/v1/agents/sessions/{session['session_id']}/messages/debug")
 
     assert response.status_code == 503
+
+
+def test_session_delete_is_owner_scoped_idempotent_and_respects_legal_hold():
+    from datetime import datetime, timezone
+    import pytest
+
+    from domain.conversation.session import ConversationSession, SessionStatus
+    from domain.conversation.session_errors import SessionNotFound, SessionStateConflict
+
+    repository = MemorySessionRepository()
+    service = ConversationSessionService(repository)
+    session = service.create("owner-a", "client")
+
+    deleted = service.delete(session.session_id, "owner-a")
+
+    assert deleted.status is SessionStatus.DELETED
+    assert service.delete(session.session_id, "owner-a").status is SessionStatus.DELETED
+    with pytest.raises(SessionNotFound):
+        service.get(session.session_id, "owner-b")
+
+    held = ConversationSession(
+        session_id="held-session",
+        owner_id="owner-a",
+        owner_type="client",
+        status=SessionStatus.ACTIVE,
+        created_at=datetime.now(timezone.utc),
+        updated_at=datetime.now(timezone.utc),
+        legal_hold=True,
+    )
+    repository.create(held)
+
+    with pytest.raises(SessionStateConflict, match="legal hold"):
+        service.delete("held-session", "owner-a")
