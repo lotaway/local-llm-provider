@@ -648,3 +648,32 @@ def test_malicious_history_cannot_authorize_write_tool_execution():
     assert result.status == AgentStatus.NEEDS_HUMAN
     assert calls == []
     assert manager.audit_log[-1]["needs_human"] is True
+
+
+def test_mcp_non_idempotent_write_failure_requires_outcome_confirmation():
+    agent = MCPTaskAgent(None)
+
+    def fail(query, task, context):
+        raise TimeoutError("provider response lost")
+
+    agent.register_tool(
+        "server.write",
+        fail,
+        "mcp.server.write",
+        safety_level="HIGH",
+        effect="non_idempotent_write",
+        transport="mcp",
+        provider="server",
+    )
+    context = {
+        "tool_arguments": {"path": "file.txt", "content": "data"},
+        "request_correlation_id": "request-1",
+        "_approved_tool_execution": True,
+    }
+
+    result = asyncio.run(agent._invoke_tool("server.write", "write", context))
+
+    assert result.status == AgentStatus.NEEDS_HUMAN
+    assert result.data["kind"] == "write_outcome_confirmation"
+    assert result.data["effect"] == "non_idempotent_write"
+    assert result.data["request_correlation_id"] == "request-1"
