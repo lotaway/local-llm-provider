@@ -61,7 +61,9 @@ def test_waiting_run_restore_replaces_stale_environment_with_fresh_runtime_value
 def test_run_snapshot_removes_runtime_environment_without_removing_conversation_snapshot():
     store = object.__new__(AgentRunStoreMixin)
     state = {
+        "status": "waiting_client",
         "context": {
+            "pending_client_execution": {"execution_id": "exec-1"},
             "mcp_registry": {"connection": "runtime"},
             "available_skills": [{"name": "old"}],
             "capabilities": [{"id": "old"}],
