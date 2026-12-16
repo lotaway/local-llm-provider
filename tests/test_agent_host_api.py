@@ -410,6 +410,10 @@ def test_waiting_run_can_be_rehydrated_after_restart(monkeypatch, tmp_path):
     monkeypatch.setattr(manager, "create_runtime", factory)
     monkeypatch.setattr(agent_routes, "manager", manager)
     app = FastAPI()
+    @app.middleware("http")
+    async def inject_admin_identity(request, call_next):
+        request.state.client_identity = {"client_id": "admin", "token_id": "admin", "role": "admin"}
+        return await call_next(request)
     app.include_router(agent_routes.router)
     c = TestClient(app)
     created = c.post("/v1/agents/runs", json={"query": "hello", "session_id": "s1", "start_agent": "task_mcp", "background": False, "idempotency_key": "restart-initial"}).json()
@@ -422,6 +426,10 @@ def test_waiting_run_can_be_rehydrated_after_restart(monkeypatch, tmp_path):
     monkeypatch.setattr(manager2, "create_runtime", factory)
     monkeypatch.setattr(agent_routes, "manager", manager2)
     app2 = FastAPI()
+    @app2.middleware("http")
+    async def inject_admin_identity_after_restart(request, call_next):
+        request.state.client_identity = {"client_id": "admin", "token_id": "admin", "role": "admin"}
+        return await call_next(request)
     app2.include_router(agent_routes.router)
     c2 = TestClient(app2)
 
@@ -457,9 +465,14 @@ def test_waiting_client_run_rehydrated_after_restart(monkeypatch, tmp_path):
     manager = agent_routes.AgentRunManager()
     monkeypatch.setattr(manager, "create_runtime", factory)
     monkeypatch.setattr(agent_routes, "manager", manager)
-    app = FastAPI(); app.include_router(agent_routes.router)
+    app = FastAPI()
+    @app.middleware("http")
+    async def inject_admin_identity(request, call_next):
+        request.state.client_identity = {"client_id": "admin", "token_id": "admin", "role": "admin"}
+        return await call_next(request)
+    app.include_router(agent_routes.router)
     c = TestClient(app)
-    created = c.post("/v1/agents/runs", json={"query": "hello", "session_id": "s1", "background": False}).json()
+    created = c.post("/v1/agents/runs", json={"query": "hello", "session_id": "s1", "background": False, "idempotency_key": "client-restart-initial"}).json()
     assert created["status"] == "waiting_client"
     run_id = created["run_id"]
     exec_id = created["pending"]["execution_id"]
@@ -467,7 +480,12 @@ def test_waiting_client_run_rehydrated_after_restart(monkeypatch, tmp_path):
     manager2 = agent_routes.AgentRunManager()
     monkeypatch.setattr(manager2, "create_runtime", factory)
     monkeypatch.setattr(agent_routes, "manager", manager2)
-    app2 = FastAPI(); app2.include_router(agent_routes.router)
+    app2 = FastAPI()
+    @app2.middleware("http")
+    async def inject_admin_identity_after_restart(request, call_next):
+        request.state.client_identity = {"client_id": "admin", "token_id": "admin", "role": "admin"}
+        return await call_next(request)
+    app2.include_router(agent_routes.router)
     c2 = TestClient(app2)
 
     got = c2.get(f"/v1/agents/runs/{run_id}").json()
