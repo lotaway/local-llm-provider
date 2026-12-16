@@ -130,6 +130,8 @@ def test_replay_audit_events(tmp_path, monkeypatch):
     audit_path = tmp_path / "audit.jsonl"
     monkeypatch.setenv("LLP_AUTH_AUDIT_FILE", str(audit_path))
 
+    from clients.agents.callable_tool_agent import CallableToolAgent
+
     class CompleteAgent:
         name = "verification"
 
@@ -167,7 +169,7 @@ def test_replay_audit_events(tmp_path, monkeypatch):
             "effect": "read",
             "tool_schema_version": "1",
         }
-        pending["tool_identity_fingerprint"] = agent._tool_identity_fingerprint(agent.tools["push"])
+        pending["tool_identity_fingerprint"] = CallableToolAgent._tool_identity_fingerprint(agent.tools["push"])
         runtime.state.context["pending_human_tool"] = pending
         return runtime
 
