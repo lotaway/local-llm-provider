@@ -224,3 +224,45 @@ def test_scheduler_uses_bounded_environment_concurrency(monkeypatch):
     scheduler = TaskDAGScheduler()
 
     assert scheduler._max_concurrency == 64
+
+
+def test_multiple_run_schedulers_share_process_wide_task_limit():
+    from application.runtime.llm_budget import AsyncGlobalLimiter
+
+    active = 0
+    peak = 0
+    limiter = AsyncGlobalLimiter(1)
+
+    async def handler(item):
+        nonlocal active, peak
+        active += 1
+        peak = max(peak, active)
+        await asyncio.sleep(0.01)
+        active -= 1
+        return success(item.task_id)
+
+    async def execute():
+        first = TaskDAGScheduler(max_concurrency=4, global_semaphore=limiter)
+        second = TaskDAGScheduler(max_concurrency=4, global_semaphore=limiter)
+        return await asyncio.gather(
+            first.execute(dag(task("a")), handler),
+            second.execute(dag(task("b")), handler),
+        )
+
+    results = asyncio.run(execute())
+
+    assert peak == 1
+    assert all(result.completed for result in results)
+
+
+def test_global_task_concurrency_configuration_is_bounded(monkeypatch):
+    from application.runtime.task_dag_scheduler import _global_task_concurrency
+
+    monkeypatch.setenv("MAX_AGENT_TASK_CONCURRENCY_GLOBAL", "0")
+    assert _global_task_concurrency() == 1
+
+    monkeypatch.setenv("MAX_AGENT_TASK_CONCURRENCY_GLOBAL", "9999")
+    assert _global_task_concurrency() == 512
+
+    monkeypatch.setenv("MAX_AGENT_TASK_CONCURRENCY_GLOBAL", "invalid")
+    assert _global_task_concurrency() == 32
