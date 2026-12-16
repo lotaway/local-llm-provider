@@ -1,4 +1,5 @@
 import asyncio
+import logging
 import os
 import time
 from typing import Any, Dict, Optional
@@ -9,6 +10,9 @@ from clients.agents.operation_fingerprint import arguments_fingerprint
 from clients.agents.tool_registry import CallableToolRegistry
 from schemas.evolution_trace import ToolCallTrace
 from schemas.permission import PermissionNames
+
+
+logger = logging.getLogger(__name__)
 
 
 class CallableToolAgent(BaseAgent):
@@ -274,10 +278,30 @@ class CallableToolAgent(BaseAgent):
             arguments = context.get("tool_arguments") or {}
             trace = ToolCallTrace(tool_name=name, arguments=arguments, raw_observation=observation, latency_ms=latency)
             transport = str(tool.get("transport") or "callable")
+            logger.info(
+                "agent_tool_call_completed",
+                extra={
+                    "run_id": str(context.get("run_id") or ""),
+                    "tool_name": name,
+                    "transport": transport,
+                    "effect": tool.get("effect"),
+                    "latency_ms": latency,
+                },
+            )
             context["last_agent_type"] = transport
             context.setdefault("skills_used", []).append(f"{transport}:{name}")
             return AgentResult(AgentStatus.SUCCESS, observation, f"Tool {name} executed", next_agent="verification", tool_calls=[trace])
         except Exception as error:
+            logger.warning(
+                "agent_tool_call_failed",
+                extra={
+                    "run_id": str(context.get("run_id") or ""),
+                    "tool_name": name,
+                    "transport": str(tool.get("transport") or "callable"),
+                    "error_type": type(error).__name__,
+                    "latency_ms": (time.time() - started) * 1000,
+                },
+            )
             return AgentResult(AgentStatus.FAILURE, None, redact_persisted_text(f"Execution error: {error}"))
 
     async def _call_tool_with_lock(self, tool, name, desc, context):
