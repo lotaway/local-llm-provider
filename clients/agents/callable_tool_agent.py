@@ -57,6 +57,7 @@ class CallableToolAgent(BaseAgent):
             "effect": tool_info.get("effect", "unknown"),
             "transport": tool_info.get("transport", "callable"),
             "provider": tool_info.get("provider", ""),
+            "auth_provider": tool_info.get("auth_provider"),
             "schema_version": tool_info.get("schema_version", "1"),
             "approval_kind": tool_info.get("approval_kind", "tool_approval"),
             "input_schema": tool_info.get("input_schema"),
