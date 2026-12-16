@@ -68,3 +68,20 @@ def test_run_reservations_prevent_concurrent_quota_overbooking(monkeypatch):
         assert manager.run_reservations == {}
 
     asyncio.run(run())
+
+
+def test_agent_host_rejects_multiple_server_workers(monkeypatch):
+    monkeypatch.setenv("WEB_CONCURRENCY", "2")
+
+    with pytest.raises(RuntimeError, match="process-local"):
+        AgentRunManager()
+
+
+def test_agent_host_accepts_single_server_worker(monkeypatch):
+    monkeypatch.setenv("WEB_CONCURRENCY", "1")
+    monkeypatch.delenv("UVICORN_WORKERS", raising=False)
+    monkeypatch.delenv("GUNICORN_WORKERS", raising=False)
+
+    manager = AgentRunManager()
+
+    assert manager.runs == {}
