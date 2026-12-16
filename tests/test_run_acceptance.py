@@ -11,6 +11,8 @@ class FakeRuntimeState:
     def __init__(self):
         self.status = RuntimeStatus.RUNNING
         self.context = {}
+        self.error_message = ""
+        self.final_result = None
 
 
 class FakeRuntime:
