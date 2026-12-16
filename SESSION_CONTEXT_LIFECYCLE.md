@@ -98,11 +98,12 @@ If one history message exceeds the remaining budget, the active tokenizer may re
 
 - Conversation 原始消息仍是对话事实源；默认不将整段 transcript 或 assistant 输出提升为长期记忆。
 - 提炼仅接受明确稳定偏好、明确更正、至少两条不同消息重复出现的较长事实，以及由 FeedbackJudge 确认并关联到前一 Run 的正向任务结果。
+- 多次同目标的正向或负向反馈通过 EvolutionDispatcher 聚合；至少两条一致反馈才可推断为偏好。只使用聚合信号筛选持久化候选，不把 M1/M2/M3 的临时调整状态直接写入长期记忆。
 - 稳定偏好、事实和更正使用 owner 私有的跨 Session 范围；任务结果默认限制在产生它的 Session。
 - 每条 MongoDB 记忆记录包含 topic/version、source_message_ids、confidence、importance、visibility、expires_at、status、idempotency_key、feedback_signal 和 supersession lineage。
 - 有效期策略：稳定偏好永久有效；更正 180 天；重复事实 90 天；任务结果 30 天。低于 0.65 置信度、包含凭证或明显个人联系信息的候选不入库。
 - MongoDB conversation_memories 是权威来源；Milvus、Elasticsearch 和 Neo4j 是派生索引。检索前通过 MongoDB active_memory_ids 再次验证状态和有效期。
 - 同一 owner/topic 的新版本先显式 supersede 旧版本，保留 supersedes_id 和 Neo4j 版本关系；相同内容幂等返回，不静默覆盖。
-- PUT /memories/{memory_id} 使用原 topic 创建更正版本；DELETE /memories/{memory_id} 将记忆标记为 invalidated。失效或过期记录即使仍残留在派生索引中也不会进入上下文。
+- GET /memories 列出当前 owner 的有效记忆；PUT /memories/{memory_id} 使用原 topic 创建更正版本；DELETE /memories/{memory_id} 将记忆标记为 invalidated。失效或过期记录即使仍残留在派生索引中也不会进入上下文。
 - Run 完成后只持久化一个幂等提炼 Job；后台 worker 使用租约、最多 5 次指数退避重试和过期租约恢复。提炼不调用 LLM，不阻塞 Run 主执行。
 - 派生索引失败会重试；MongoDB 已保存的记忆保持可追溯，检索只接受 MongoDB 中仍 active 且未过期的 source_id。
