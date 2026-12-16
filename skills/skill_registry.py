@@ -30,8 +30,8 @@ class SkillTool:
     required_permissions: List[str] = field(default_factory=list)
 
     def __post_init__(self):
-        if not isinstance(self.name, str) or not self.name.strip():
-            raise ValueError("skill tool name is required")
+        if not isinstance(self.name, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}", self.name):
+            raise ValueError("skill tool name is invalid")
         if not isinstance(self.read_only, bool):
             raise ValueError("skill tool read_only must be a boolean")
         self.safety_level = normalize_safety_level(self.safety_level).name
@@ -72,9 +72,10 @@ class SkillManifest:
     schema_version: int = 1
 
     def __post_init__(self):
-        if not isinstance(self.name, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}", self.name):
+        if not isinstance(self.name, str) or not self.name.strip() or len(self.name) > 128:
             raise ValueError("skill name is invalid")
-        self.stable_id = self.stable_id or f"skill.{self.name}"
+        normalized_name = re.sub(r"[^A-Za-z0-9_.-]+", "-", self.name.strip())
+        self.stable_id = self.stable_id or f"skill.{normalized_name}"
         if not isinstance(self.stable_id, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,191}", self.stable_id):
             raise ValueError("skill stable_id is invalid")
         if not isinstance(self.version, str) or not self.version.strip():
