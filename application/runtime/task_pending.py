@@ -126,6 +126,8 @@ class TaskPendingRegistry:
             self._validate_decision(record, decision)
             if record.status == "expired":
                 raise TaskPendingExpiredError("task pending has expired")
+            if record.status == "cancelled":
+                raise TaskPendingConflictError("task pending was cancelled")
             if record.status == "completed":
                 self._assert_replay(record, decision_id, fingerprint)
                 return record, True
@@ -177,6 +179,23 @@ class TaskPendingRegistry:
             updated = replace(record, status=status, decision_id=None, decision=None, decision_fingerprint=None)
             self._records[pending_id] = updated
             return updated
+
+    async def cancel_run(self, run_id: str) -> tuple[TaskPending, ...]:
+        async with self._lock:
+            cancelled = []
+            for pending_id, record in tuple(self._records.items()):
+                if record.run_id != run_id or record.status not in {"pending", "claimed"}:
+                    continue
+                updated = replace(
+                    record,
+                    status="cancelled",
+                    decision_id=None,
+                    decision=None,
+                    decision_fingerprint=None,
+                )
+                self._records[pending_id] = updated
+                cancelled.append(updated)
+            return tuple(cancelled)
 
     async def get(self, pending_id: str) -> TaskPending:
         async with self._lock:
