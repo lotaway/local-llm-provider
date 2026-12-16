@@ -60,6 +60,8 @@ class SessionSummaryService:
         return target
 
     def list_versions(self, session_id: str, owner_id: str, limit: int = 20):
+        if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 100:
+            raise ValueError("summary version limit must be between 1 and 100")
         return self._repository.list_versions(session_id, owner_id, limit)
 
     @staticmethod
