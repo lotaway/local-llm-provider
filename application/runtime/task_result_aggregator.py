@@ -244,6 +244,7 @@ class TaskResultAggregator:
                 "priority": task.priority,
                 "side_effect_state": task.side_effect_state,
                 "effect": task.input.get("effect"),
+                "effect": task.input.get("effect"),
             },
         )
 
