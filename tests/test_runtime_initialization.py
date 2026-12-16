@@ -237,3 +237,23 @@ def test_run_context_metadata_is_owner_scoped_and_excludes_context_body():
     with pytest.raises(HTTPException) as error:
         manager.get_context_metadata("run-1", "other-owner")
     assert error.value.status_code == 403
+
+
+
+def test_client_initial_context_cannot_override_server_runtime_environment():
+    runtime = AgentRuntime(None, max_iterations=5)
+    runtime.register_agent("qa", object())
+    runtime.state.context["planning_policy"] = {"max_tasks": 12}
+    runtime.state.context["capabilities"] = [{"name": "trusted"}]
+    runtime.initialize()
+    runtime.initialize_run(
+        "run-1",
+        "hello",
+        initial_context={
+            "planning_policy": {"max_tasks": 999},
+            "capabilities": [{"name": "attacker"}],
+        },
+    )
+
+    assert runtime.state.context["planning_policy"] == {"max_tasks": 12}
+    assert runtime.state.context["capabilities"] == [{"name": "trusted"}]
