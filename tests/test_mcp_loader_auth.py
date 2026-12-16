@@ -234,3 +234,35 @@ def test_registry_replacement_closes_previous_connection():
     assert previous.transport is None
     assert replacement.transport is not None
     assert previous.status == ConnectionStatus.DEAD
+
+
+def test_start_connection_cleans_process_when_transport_creation_fails(monkeypatch):
+    class Process:
+        def __init__(self):
+            self.returncode = None
+            self.terminated = 0
+
+        def poll(self):
+            return self.returncode
+
+        def terminate(self):
+            self.terminated += 1
+            self.returncode = 0
+
+        def wait(self, timeout=None):
+            return self.returncode
+
+        def kill(self):
+            self.returncode = -9
+
+    process = Process()
+    conn = MCPConnection(name="server", process=process)
+    monkeypatch.setattr("utils.mcp_loader._build_connection", lambda cfg: conn)
+    monkeypatch.setattr(
+        "utils.mcp_loader._create_transport",
+        lambda cfg, current: (_ for _ in ()).throw(RuntimeError("transport failed")),
+    )
+
+    assert _start_connection({"name": "server", "command": "mcp"}, MCPConnectionRegistry()) is None
+    assert process.terminated == 1
+    assert conn.status == ConnectionStatus.DEAD
