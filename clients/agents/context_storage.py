@@ -11,6 +11,7 @@ import os
 import json
 import logging
 import math
+import time
 from contextlib import contextmanager
 from abc import ABC, abstractmethod
 from typing import Dict, Any, Optional
@@ -133,6 +134,37 @@ def _positive_integer(name: str, default: int, maximum: int) -> int:
     return value
 
 
+def _nonnegative_integer(name: str, default: int, maximum: int) -> int:
+    try:
+        value = int(os.getenv(name, str(default)))
+    except (TypeError, ValueError):
+        raise ValueError(f"{name} must be a non-negative integer")
+    if value < 0 or value > maximum:
+        raise ValueError(f"{name} must be between 0 and {maximum}")
+    return value
+
+
+def _retry_backoff() -> float:
+    try:
+        value = float(os.getenv("CONTEXT_STORAGE_RETRY_BACKOFF_SECONDS", "0.1"))
+    except (TypeError, ValueError):
+        raise ValueError("CONTEXT_STORAGE_RETRY_BACKOFF_SECONDS must be a finite number")
+    if not math.isfinite(value) or value < 0 or value > 5:
+        raise ValueError("CONTEXT_STORAGE_RETRY_BACKOFF_SECONDS must be between 0 and 5")
+    return value
+
+
+def _retry_storage_call(operation, attempts: int, backoff: float):
+    for attempt in range(attempts + 1):
+        try:
+            return operation()
+        except Exception:
+            if attempt >= attempts:
+                raise
+            if backoff:
+                time.sleep(backoff * (attempt + 1))
+
+
 class RedisContextStorage(ContextStorage):
     def __init__(self, redis_url: str = None, prefix: str = None):
         try:
@@ -143,6 +175,8 @@ class RedisContextStorage(ContextStorage):
         self.redis_url = redis_url or os.getenv("REDIS_URL", "redis://localhost:6379")
         self.prefix = prefix or os.getenv("REDIS_CONTEXT_PREFIX", "agent_context:")
         self.timeout = _positive_timeout("CONTEXT_STORAGE_TIMEOUT_SECONDS", 5)
+        self.retry_attempts = _nonnegative_integer("CONTEXT_STORAGE_RETRY_ATTEMPTS", 2, 5)
+        self.retry_backoff = _retry_backoff()
         try:
             self.ttl = int(os.getenv("REDIS_CONTEXT_TTL", "0"))
         except (TypeError, ValueError):
@@ -167,10 +201,12 @@ class RedisContextStorage(ContextStorage):
         try:
             key = self._make_key(session_id)
             json_data = json.dumps(state_data, ensure_ascii=False, allow_nan=False)
-            if self.ttl:
-                self.client.setex(key, self.ttl, json_data)
-            else:
-                self.client.set(key, json_data)
+            def write():
+                if self.ttl:
+                    return self.client.setex(key, self.ttl, json_data)
+                return self.client.set(key, json_data)
+
+            _retry_storage_call(write, self.retry_attempts, self.retry_backoff)
             return True
         except Exception as error:
             logger.error("Failed to save Run snapshot to Redis", extra={"error_type": type(error).__name__})
@@ -221,6 +257,8 @@ class PostgreSQLContextStorage(ContextStorage):
         if not self.postgres_url:
             raise ValueError("POSTGRES_URL or DATABASE_URL is required for PostgreSQLContextStorage")
         self.timeout = _positive_timeout("CONTEXT_STORAGE_TIMEOUT_SECONDS", 5)
+        self.retry_attempts = _nonnegative_integer("CONTEXT_STORAGE_RETRY_ATTEMPTS", 2, 5)
+        self.retry_backoff = _retry_backoff()
         minimum = _positive_integer("POSTGRES_CONTEXT_POOL_MIN", 1, 16)
         maximum = _positive_integer("POSTGRES_CONTEXT_POOL_MAX", 5, 64)
         if minimum > maximum:
@@ -241,11 +279,18 @@ class PostgreSQLContextStorage(ContextStorage):
     @contextmanager
     def _connection(self):
         connection = self.pool.getconn()
+        failed = False
         try:
             connection.autocommit = True
             yield connection
+        except Exception:
+            failed = True
+            raise
         finally:
-            self.pool.putconn(connection, close=bool(getattr(connection, "closed", False)))
+            self.pool.putconn(
+                connection,
+                close=failed or bool(getattr(connection, "closed", False)),
+            )
 
     def _create_table_if_not_exists(self):
         with self._connection() as connection:
@@ -267,16 +312,19 @@ class PostgreSQLContextStorage(ContextStorage):
     def save(self, session_id: str, state_data: Dict[str, Any]) -> bool:
         try:
             run_id = self._validate_run_id(session_id)
-            with self._connection() as connection:
-                with connection.cursor() as cursor:
-                    cursor.execute("""
-                        INSERT INTO agent_run_contexts (run_id, state_data, updated_at)
-                        VALUES (%s, %s, CURRENT_TIMESTAMP)
-                        ON CONFLICT (run_id)
-                        DO UPDATE SET
-                            state_data = EXCLUDED.state_data,
-                            updated_at = CURRENT_TIMESTAMP
-                    """, (run_id, self._json_adapter(state_data)))
+            def write():
+                with self._connection() as connection:
+                    with connection.cursor() as cursor:
+                        cursor.execute("""
+                            INSERT INTO agent_run_contexts (run_id, state_data, updated_at)
+                            VALUES (%s, %s, CURRENT_TIMESTAMP)
+                            ON CONFLICT (run_id)
+                            DO UPDATE SET
+                                state_data = EXCLUDED.state_data,
+                                updated_at = CURRENT_TIMESTAMP
+                        """, (run_id, self._json_adapter(state_data)))
+
+            _retry_storage_call(write, self.retry_attempts, self.retry_backoff)
             return True
         except Exception as error:
             logger.error("Failed to save Run snapshot to PostgreSQL", extra={"error_type": type(error).__name__})
