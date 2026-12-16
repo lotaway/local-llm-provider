@@ -101,8 +101,10 @@ class AgentTask:
             raise ValueError("task timestamps must be timezone-aware")
         if self.started_at and self.started_at < self.created_at:
             raise ValueError("started_at cannot precede created_at")
-        if self.finished_at and (self.started_at is None or self.finished_at < self.started_at):
+        if self.finished_at and self.started_at and self.finished_at < self.started_at:
             raise ValueError("finished_at must follow started_at")
+        if self.finished_at and self.started_at is None and self.status != AgentTaskStatus.SKIPPED:
+            raise ValueError("finished_at requires started_at for executed tasks")
 
     def transition(self, status: AgentTaskStatus, error: str | None = None, result_ref: str | None = None):
         self._validate_transition(status, error, result_ref)
@@ -118,6 +120,20 @@ class AgentTask:
             retry_count=retry_count,
             started_at=self.started_at or (now if status == AgentTaskStatus.RUNNING else None),
             finished_at=now if status in {AgentTaskStatus.SUCCEEDED, AgentTaskStatus.FAILED, AgentTaskStatus.CANCELLED, AgentTaskStatus.SKIPPED} else None,
+        )
+
+    def invalidate_success(self, error: str):
+        if self.status != AgentTaskStatus.SUCCEEDED or not isinstance(error, str) or not error.strip():
+            raise ValueError("only successful tasks can be invalidated with an error")
+        if self.retry_count + 1 >= self.retry_policy.max_attempts:
+            raise ValueError("task retry limit has been reached")
+        return replace(
+            self,
+            status=AgentTaskStatus.FAILED,
+            error=error,
+            result_ref=None,
+            retry_count=self.retry_count + 1,
+            finished_at=datetime.now(timezone.utc),
         )
 
     def _validate_transition(self, status, error, result_ref):
