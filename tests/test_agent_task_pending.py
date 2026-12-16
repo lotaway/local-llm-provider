@@ -110,6 +110,101 @@ def test_registry_decisions_are_idempotent_and_bound_to_execution_subject():
 def test_registry_rejects_expired_pending_and_wrong_decision_kind():
     async def run():
         registry = TaskPendingRegistry()
+        await registry.register("run-1", "a", "task_mcp", "p-a", "client-1", "operation_approval", {}, time.time() + 0.01)
+        await asyncio.sleep(0.02)
+        with pytest.raises(TaskPendingExpiredError):
+            await registry.claim_decision("run-1", "a", "task_mcp", "p-a", "client-1", "approve", "d-1")
+        await registry.register("run-1", "b", "task_mcp", "p-b", "client-1", "client_execution_required", {})
+        with pytest.raises(ValueError, match="not allowed"):
+            await registry.claim_decision("run-1", "b", "task_mcp", "p-b", "client-1", "approve", "d-2")
+
+    asyncio.run(run())
+
+
+def test_rejecting_pending_cancels_only_target_task():
+    registry = TaskPendingRegistry()
+    scheduler = TaskDAGScheduler(pending_registry=registry)
+
+    async def initial(item):
+        return waiting(item.task_id)
+
+    result = asyncio.run(scheduler.execute(
+        AgentTaskDAG("run-1", (task("a"), task("b"))),
+        initial,
+    ))
+
+    async def resume():
+        async def unused(*args):
+            raise AssertionError("rejected tasks must not be executed")
+
+        return await scheduler.resume_pending(
+            result.dag, "pending-a", "client-1", "reject", "decision-a", unused
+        )
+
+    updated = asyncio.run(resume())
+
+    assert updated.dag.task_map["a"].status == AgentTaskStatus.FAILED
+    assert updated.dag.task_map["b"].status == AgentTaskStatus.WAITING_HUMANdef test_scheduler_registers_multiple_pending_tasks_and_resumes_only_target_task():
+    registry = TaskPendingRegistry()
+    scheduler = TaskDAGScheduler(max_concurrency=2, pending_registry=registry)
+
+    async def run():
+        async def handler(item):
+            return waiting(item.task_id)
+
+        result = await scheduler.execute(
+            AgentTaskDAG("run-1", (task("a"), task("b"), task("c"))),
+            handler,
+        )
+
+        async def resume_handler(item, pending, decision, result_data):
+            return TaskExecutionOutcome(AgentTaskStatus.SUCCEEDED, result_ref=f"result://{item.task_id}")
+
+        resumed = await scheduler.resume_pending(
+            result.dag,
+            "pending-a",
+            "client-1",
+            "approve",
+            "decision-a",
+            resume_handler,
+        )
+        return result, resumed
+
+    result, resumed = asyncio.run(run())
+
+    assert result.dag.task_map["a"].status == AgentTaskStatus.WAITING_HUMAN
+    assert resumed.dag.task_map["a"].status == AgentTaskStatus.SUCCEEDED
+    assert resumed.dag.task_map["b"].status == AgentTaskStatus.WAITING_HUMAN
+    assert resumed.dag.task_map["c"].status == AgentTaskStatus.PENDING
+
+def test_registry_decisions_are_idempotent_and_bound_to_execution_subject():
+    async def run():
+        registry = TaskPendingRegistry()
+        await registry.register("run-1", "a", "task_mcp", "p-a", "client-1", "client_execution_required", {"tool": "filesystem"})
+        with pytest.raises(TaskPendingAuthorizationError):
+            await registry.claim_decision("run-1", "a", "task_mcp", "p-a", "client-2", "client_result", "d-1", {"success": True})
+        record, replay = await registry.claim_decision(
+            "run-1", "a", "task_mcp", "p-a", "client-1", "client_result", "d-1", {"success": True}
+        )
+        await registry.complete("p-a", "d-1", {"success": True})
+        completed, replay = await registry.claim_decision(
+            "run-1", "a", "task_mcp", "p-a", "client-1", "client_result", "d-1", {"success": True}
+        )
+
+        assert record.status == "claimed"
+        assert completed.status == "completed"
+        assert replay is True
+        with pytest.raises(TaskPendingConflictError):
+            await registry.claim_decision(
+                "run-1", "a", "task_mcp", "p-a", "client-1", "client_result", "d-2", {"success": False}
+            )
+
+    asyncio.run(run())
+
+
+def test_registry_rejects_expired_pending_and_wrong_decision_kind():
+    async def run():
+        registry = TaskPendingRegistry()
         await registry.register("run-1", "a", "task_mcp", "p-a", "client-1", "operation_approval", {}, time.time() - 1)
         with pytest.raises(TaskPendingExpiredError):
             await registry.claim_decision("run-1", "a", "task_mcp", "p-a", "client-1", "approve", "d-1")
