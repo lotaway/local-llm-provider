@@ -7,6 +7,9 @@ import tempfile
 from typing import Any, Dict, Optional
 
 logger = logging.getLogger(__name__)
+AGENT_RUN_STORE_SCHEMA_VERSION = 2
+AGENT_RUN_STORE_SERIALIZATION_VERSION = 1
+AGENT_RUNTIME_STATE_SCHEMA_VERSION = 1
 
 
 class AgentRunStoreMixin:
@@ -27,7 +30,12 @@ class AgentRunStoreMixin:
             return False
 
     def _build_store_payload(self) -> Dict[str, Any]:
-        payload = {"session_latest": self.session_latest, "runs": []}
+        payload = {
+            "schema_version": AGENT_RUN_STORE_SCHEMA_VERSION,
+            "serialization_version": AGENT_RUN_STORE_SERIALIZATION_VERSION,
+            "session_latest": self.session_latest,
+            "runs": [],
+        }
         for record in self.runs.values():
             snapshot = self._snapshot_record(record)
             if snapshot is None and self._has_runtime_state(record):
@@ -127,6 +135,8 @@ class AgentRunStoreMixin:
 
     def _build_snapshot(self, record: Dict[str, Any]) -> Dict[str, Any]:
         return {
+            "schema_version": AGENT_RUN_STORE_SCHEMA_VERSION,
+            "runtime_state_schema_version": AGENT_RUNTIME_STATE_SCHEMA_VERSION,
             "run_id": record.get("run_id"),
             "session_id": record.get("session_id"),
             "client_id": record.get("client_id", ""),
@@ -159,10 +169,39 @@ class AgentRunStoreMixin:
         try:
             with open(path, "r", encoding="utf-8") as stream:
                 data = json.load(stream)
+            data = self._migrate_store_payload(data)
             self.session_latest = data.get("session_latest") or {}
             self._restore_run_records(data.get("runs") or [])
         except Exception:
             logger.exception("Failed to load agent run store")
+
+    @staticmethod
+    def _migrate_store_payload(data: Dict[str, Any]) -> Dict[str, Any]:
+        if not isinstance(data, dict):
+            raise ValueError("Run Store payload must be an object")
+        version = int(data.get("schema_version", 1))
+        serialization_version = int(data.get("serialization_version", 1))
+        if version < 1 or version > AGENT_RUN_STORE_SCHEMA_VERSION:
+            raise ValueError(f"Unsupported Run Store schema version: {version}")
+        if serialization_version != AGENT_RUN_STORE_SERIALIZATION_VERSION:
+            raise ValueError(f"Unsupported Run Store serialization version: {serialization_version}")
+        if version == 1:
+            migrated = dict(data)
+            migrated["schema_version"] = AGENT_RUN_STORE_SCHEMA_VERSION
+            migrated["serialization_version"] = AGENT_RUN_STORE_SERIALIZATION_VERSION
+            migrated["runs"] = [
+                {
+                    **item,
+                    "schema_version": AGENT_RUN_STORE_SCHEMA_VERSION,
+                    "runtime_state_schema_version": item.get(
+                        "runtime_state_schema_version", AGENT_RUNTIME_STATE_SCHEMA_VERSION
+                    ),
+                }
+                for item in data.get("runs") or []
+                if isinstance(item, dict)
+            ]
+            return migrated
+        return data
 
     def _restore_run_records(self, records: list[Dict[str, Any]]) -> None:
         for item in records:
@@ -173,7 +212,19 @@ class AgentRunStoreMixin:
     def _restore_run_record(self, item: Dict[str, Any]) -> Optional[Dict[str, Any]]:
         run_id = str(item.get("run_id") or "")
         session_id = str(item.get("session_id") or "")
-        if not run_id or not session_id:
+        try:
+            schema_version = int(item.get("schema_version", AGENT_RUN_STORE_SCHEMA_VERSION))
+            runtime_state_version = int(
+                item.get("runtime_state_schema_version", AGENT_RUNTIME_STATE_SCHEMA_VERSION)
+            )
+        except (TypeError, ValueError):
+            return None
+        if (
+            not run_id
+            or not session_id
+            or schema_version != AGENT_RUN_STORE_SCHEMA_VERSION
+            or runtime_state_version != AGENT_RUNTIME_STATE_SCHEMA_VERSION
+        ):
             return None
         response = self._normalize_stored_response(item.get("response") or {})
         return {
