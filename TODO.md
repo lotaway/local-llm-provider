@@ -210,7 +210,7 @@
   - 决策/客户端结果只恢复对应 Task，不得错误恢复整个 DAG 或其他等待中的 Task。
   - 维持 pending_id / execution_id 幂等、过期校验、身份授权和现有 409 冲突语义。
   - 定义 Run 在仍有其他任务运行时遇到 HITL 的继续执行策略；禁止未授权任务因其他任务获批而自动执行。
-- [ ] **AGPAR-008** 实现结果聚合与最终验证
+- [x] **AGPAR-008** 实现结果聚合与最终验证 (`tests/test_agent_result_aggregator.py`)
   - 根据 DAG 定义的输出 schema 收集 TaskResult，禁止依赖任务完成先后顺序决定语义。
   - 对重复、缺失、冲突和低质量输出执行明确的聚合策略。
   - 由指定的 Aggregator / Verification Agent 检查最终结果完整性和约束。
