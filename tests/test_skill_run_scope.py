@@ -1,5 +1,6 @@
 import asyncio
 import time
+import re
 
 import pytest
 
@@ -561,3 +562,19 @@ def test_claude_skill_display_names_are_normalized_for_tool_identity(tmp_path):
     assert parsed.name == "My Skill"
     assert parsed.stable_id == "skill.My-Skill"
     assert parsed.tools[0].name == "My-Skill"
+
+
+def test_claude_skill_non_latin_name_gets_stable_tool_identity(tmp_path):
+    skill_dir = tmp_path / "chinese-skill"
+    skill_dir.mkdir()
+    (skill_dir / "SKILL.md").write_text(
+        "---\nname: 数据分析\ndescription: 数据分析技能\n---\nInstructions",
+        encoding="utf-8",
+    )
+
+    parsed = parse_claude_skill(str(skill_dir))
+
+    assert parsed is not None
+    assert parsed.stable_id.startswith("skill.")
+    assert parsed.tools[0].name
+    assert re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}", parsed.tools[0].name)
