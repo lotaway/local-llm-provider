@@ -140,12 +140,8 @@ class SkillRegistry:
                 raise ValueError("skill stable_id is already registered")
         previous = self._skill_instances.pop(manifest.name, None)
         self._skill_factories.pop(manifest.name, None)
-        if previous is not None:
-            close = getattr(previous, "close", None) or getattr(previous, "aclose", None)
-            if callable(close):
-                result = close()
-                if hasattr(result, "__await__"):
-                    self._schedule_close(result)
+        if previous is not None and previous is not instance:
+            self._close_instance(previous)
         self._skills[manifest.name] = manifest
         if instance is not None:
             self._skill_instances[manifest.name] = instance
@@ -192,7 +188,11 @@ class SkillRegistry:
         factory = self._skill_factories.get(manifest.name)
         if factory:
             try:
-                scope.register(manifest, instance=factory(), instance_factory=factory)
+                instance = factory()
+                if instance is None:
+                    scope._load_errors.append({"skill": manifest.name, "error_type": "skill_instance_unavailable"})
+                    return
+                scope.register(manifest, instance=instance, instance_factory=factory)
             except Exception as error:
                 scope._load_errors.append({"skill": manifest.name, "error_type": type(error).__name__})
             return
@@ -232,12 +232,12 @@ class SkillRegistry:
         return None
 
     def clear(self):
+        self.close()
         self._skills = {}
         self._skill_instances = {}
         self._skill_factories = {}
         self._load_errors = []
         self._closed = False
-        self._close_tasks = []
         logger.info("Skill registry cleared")
 
     def load_errors(self):
@@ -249,15 +249,26 @@ class SkillRegistry:
             return
         self._closed = True
         for instance in self._skill_instances.values():
-            close = getattr(instance, "close", None)
-            if not callable(close):
-                continue
-            if inspect.iscoroutinefunction(close):
-                self._schedule_close(close())
-                continue
-            result = close()
-            if inspect.isawaitable(result):
-                self._schedule_close(result)
+            try:
+                close = getattr(instance, "aclose", None) or getattr(instance, "close", None)
+                if not callable(close):
+                    continue
+                result = close()
+                if inspect.isawaitable(result):
+                    self._schedule_close(result)
+            except Exception:
+                logger.exception("Failed to close skill instance")
+
+    def _close_instance(self, instance):
+        import inspect
+        try:
+            close = getattr(instance, "aclose", None) or getattr(instance, "close", None)
+            if callable(close):
+                result = close()
+                if inspect.isawaitable(result):
+                    self._schedule_close(result)
+        except Exception:
+            logger.exception("Failed to close replaced skill instance")
 
     def _schedule_close(self, awaitable):
         import asyncio
@@ -268,19 +279,20 @@ class SkillRegistry:
 
     async def aclose(self):
         import asyncio
+        if not self._closed:
+            self._closed = True
+            for instance in self._skill_instances.values():
+                try:
+                    close = getattr(instance, "aclose", None) or getattr(instance, "close", None)
+                    if callable(close):
+                        result = close()
+                        if hasattr(result, "__await__"):
+                            self._close_tasks.append(asyncio.create_task(result))
+                except Exception:
+                    logger.exception("Failed to close skill instance")
         if self._close_tasks:
             await asyncio.gather(*self._close_tasks, return_exceptions=True)
             self._close_tasks.clear()
-            return
-        if self._closed:
-            return
-        self._closed = True
-        for instance in self._skill_instances.values():
-            close = getattr(instance, "aclose", None) or getattr(instance, "close", None)
-            if callable(close):
-                result = close()
-                if hasattr(result, "__await__"):
-                    await result
 
 
 def parse_claude_skill(skill_path: str) -> Optional[SkillManifest]:
