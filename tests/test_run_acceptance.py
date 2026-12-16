@@ -146,3 +146,58 @@ def test_final_message_persistence_reports_missing_run_owner():
     }
 
     assert manager._persist_final_message(record) is False
+
+
+def test_final_message_failure_does_not_rewrite_completed_run_as_failed():
+    class CompletedRuntime(FakeRuntime):
+        async def execute(self, *args, **kwargs):
+            self.state.status = RuntimeStatus.COMPLETED
+            return self.state
+
+    manager = build_manager()
+    runtime = CompletedRuntime()
+    runtime.state.final_result = "answer"
+    manager.store_enabled = True
+    manager._persist_final_message = lambda record: False
+    manager._save_store = lambda: True
+    record = {
+        "run_id": "run-1",
+        "session_id": "session-1",
+        "client_id": "client-1",
+        "runtime": runtime,
+        "state": runtime.state,
+    }
+
+    with pytest.raises(HTTPException) as error:
+        asyncio.run(manager._execute_foreground(record, "hello", "qa", {}))
+
+    assert error.value.status_code == 503
+    assert runtime.state.status is RuntimeStatus.COMPLETED
+    assert runtime.state.error_message == ""
+
+
+def test_background_final_message_failure_keeps_completed_run_retriable():
+    class CompletedRuntime(FakeRuntime):
+        async def execute(self, *args, **kwargs):
+            self.state.status = RuntimeStatus.COMPLETED
+            return self.state
+
+        async def aclose(self):
+            return None
+
+    manager = build_manager()
+    runtime = CompletedRuntime()
+    manager.store_enabled = True
+    manager._persist_final_message = lambda record: False
+    manager._save_store = lambda: True
+    record = {
+        "run_id": "run-1",
+        "session_id": "session-1",
+        "client_id": "client-1",
+        "runtime": runtime,
+        "state": runtime.state,
+    }
+
+    asyncio.run(manager._run_background(record, "hello", "qa", {}))
+
+    assert runtime.state.status is RuntimeStatus.COMPLETED
