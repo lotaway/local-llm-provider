@@ -16,6 +16,11 @@ class FakeMilvus:
         self.rows = []
         self.search_args = None
         self.search_hits = []
+        self.delete_args = None
+
+    def delete(self, **kwargs):
+        self.delete_args = kwargs
+        return {"delete_count": 2}
 
     def search(self, **kwargs):
         self.search_args = kwargs
@@ -48,6 +53,11 @@ class FakeElasticsearch:
         self.documents = {}
         self.search_args = None
         self.search_hits = []
+        self.delete_args = None
+
+    def delete_by_query(self, **kwargs):
+        self.delete_args = kwargs
+        return {"deleted": 3}
 
     def index(self, index, id, document):
         self.documents[id] = document
@@ -202,3 +212,21 @@ class TestMilvusEsLtmIndex:
         assert 'owner_id == "owner-1"' in milvus.search_args["filter"]
         assert milvus.search_args["timeout"] == 0.7
         assert es.search_args["request_timeout"] == 0.7
+
+
+def test_session_scope_deletion_filters_owner_session_and_private_ltm():
+    index, milvus, es = build_index()
+    milvus.collections["ltm_vectors"] = {}
+
+    result = index.delete_scope("owner-1", "session-1")
+
+    assert result == {"milvus": 2, "elasticsearch": 3}
+    assert 'owner_id == "owner-1"' in milvus.delete_args["filter"]
+    assert 'session_id == "session-1"' in milvus.delete_args["filter"]
+    assert 'visibility == "private"' in milvus.delete_args["filter"]
+    assert 'source_type == "long_term_memory"' in milvus.delete_args["filter"]
+    filters = es.delete_args["query"]["bool"]["filter"]
+    assert {"term": {"owner_id": "owner-1"}} in filters
+    assert {"term": {"session_id": "session-1"}} in filters
+    assert {"term": {"visibility": "private"}} in filters
+    assert {"term": {"source_type": "long_term_memory"}} in filters
