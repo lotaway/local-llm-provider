@@ -67,3 +67,25 @@ def test_skill_scope_reports_missing_instance_factory_without_reusing_instance()
 
     assert scoped.get_manifest("demo") is None
     assert scoped.load_errors()[0]["error_type"] == "run_factory_missing"
+
+
+
+def test_run_scope_async_cleanup_is_idempotent():
+    closed = []
+
+    class AsyncSkill:
+        async def close(self):
+            closed.append("closed")
+
+    source = SkillRegistry()
+    source.clear()
+    source.register(manifest(), instance_factory=AsyncSkill)
+    scoped = source.create_run_scope(["skill.demo"])
+
+    async def run():
+        await scoped.aclose()
+        await scoped.aclose()
+
+    asyncio.run(run())
+
+    assert closed == ["closed"]
