@@ -181,7 +181,7 @@ class MCPTaskAgent(CallableToolAgent):
             latency = (time.time() - started) * 1000
             trace = ToolCallTrace(
                 tool_name=name,
-                arguments=arguments,
+                arguments=redact_sensitive_data(arguments),
                 raw_observation=untrusted_observation,
                 latency_ms=latency,
             )
