@@ -217,9 +217,11 @@ class RuntimeFactory:
         run_registry = registry.create_run_scope(runtime.state.context.get("authorized_capabilities"))
         runtime.skill_registry = run_registry
         from application.runtime.resource_lock import get_global_resource_lock_manager
-        runtime.agents["task_skill"].configure_registry(
-            run_registry, perm, get_global_resource_lock_manager()
-        )
+        skill_agent = runtime.agents.get("task_skill")
+        if skill_agent is not None:
+            skill_agent.configure_registry(
+                run_registry, perm, get_global_resource_lock_manager()
+            )
         skills = run_registry.list_skills()
         runtime.state.context["available_skills"] = [s.to_dict() for s in skills]
         runtime.state.context["skill_load_errors"] = list(run_registry.load_errors())
