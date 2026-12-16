@@ -343,6 +343,13 @@ class AgentRuntime:
         for key in ("action", "provider", "resource_metadata", "safety", "scope", "scopes", "authorize_url", "state", "redirect_uri", "effect", "operation", "arguments_fingerprint", "tool_schema_version", "tool_identity_fingerprint", "expires_at", "request_correlation_id"):
             if key in data and data.get(key) not in (None, ""):
                 payload[key] = data[key]
+        agent = self.agents.get(name)
+        registered_tools = getattr(agent, "tools", {})
+        tool_info = registered_tools.get(payload["tool"]) if isinstance(registered_tools, dict) else None
+        identity_builder = getattr(agent, "_tool_identity_fingerprint", None)
+        if isinstance(tool_info, dict) and callable(identity_builder):
+            payload["tool_identity_fingerprint"] = identity_builder(tool_info)
+            payload.setdefault("tool_schema_version", str(tool_info.get("schema_version") or "1"))
         if "scope" not in payload and "scopes" in payload:
             payload["scope"] = payload.pop("scopes")
         else:
@@ -1002,15 +1009,15 @@ class AgentRuntime:
             raise ValueError("execution_id does not match current pending client execution")
         pending_run = str(pending.get("run_id") or "")
         current_run = str(self.state.context.get("run_id") or "")
-        if pending_run and pending_run != current_run:
+        if pending_run and current_run and pending_run != current_run:
             raise ValueError("pending client execution Run identity mismatch")
         pending_client = str(pending.get("client_id") or "")
         current_client = str(self.state.context.get("client_id") or "")
-        if pending_client and pending_client != current_client:
+        if pending_client and current_client and pending_client != current_client:
             raise ValueError("pending client execution identity mismatch")
         pending_owner = str(pending.get("owner_id") or "")
         current_owner = str(self.state.context.get("owner_id") or "")
-        if pending_owner and pending_owner != current_owner:
+        if pending_owner and current_owner and pending_owner != current_owner:
             raise ValueError("pending client execution owner mismatch")
         expires_at = pending.get("expires_at")
         if expires_at is not None:
