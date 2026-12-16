@@ -24,6 +24,20 @@ class SkillTool:
     parameters: Dict[str, Any] = field(default_factory=dict)
     category: str = "general"
     read_only: bool = False
+    input_schema: Dict[str, Any] = field(default_factory=dict)
+    output_schema: Dict[str, Any] = field(default_factory=dict)
+    required_permissions: List[str] = field(default_factory=list)
+
+    def to_dict(self):
+        return {
+            "name": self.name,
+            "description": self.description,
+            "category": self.category,
+            "read_only": self.read_only,
+            "input_schema": self.input_schema or {"type": "object", "properties": self.parameters},
+            "output_schema": self.output_schema,
+            "required_permissions": list(self.required_permissions),
+        }
 
 
 @dataclass
@@ -34,22 +48,28 @@ class SkillManifest:
     category: str = "general"
     tools: List[SkillTool] = field(default_factory=list)
     module_path: str = ""
+    stable_id: str = ""
+    source: str = ""
+    required_permissions: List[str] = field(default_factory=list)
+    input_schema: Dict[str, Any] = field(default_factory=dict)
+    output_schema: Dict[str, Any] = field(default_factory=dict)
+
+    def __post_init__(self):
+        self.stable_id = self.stable_id or f"skill.{self.name}"
+        self.source = self.source or self.module_path or self.category
 
     def to_dict(self) -> Dict[str, Any]:
         return {
+            "id": self.stable_id,
             "name": self.name,
             "description": self.description,
             "version": self.version,
             "category": self.category,
-            "tools": [
-                {
-                    "name": t.name,
-                    "description": t.description,
-                    "category": t.category,
-                    "read_only": t.read_only,
-                }
-                for t in self.tools
-            ],
+            "source": self.source,
+            "required_permissions": list(self.required_permissions),
+            "input_schema": self.input_schema,
+            "output_schema": self.output_schema,
+            "tools": [tool.to_dict() for tool in self.tools],
         }
 
 
@@ -63,13 +83,48 @@ class SkillRegistry:
             cls._instance = super().__new__(cls)
             cls._instance._skills = {}
             cls._instance._skill_instances = {}
+            cls._instance._skill_factories = {}
+            cls._instance._load_errors = []
         return cls._instance
 
-    def register(self, manifest: SkillManifest, instance: Any = None):
+    def register(self, manifest: SkillManifest, instance: Any = None, instance_factory=None):
         self._skills[manifest.name] = manifest
-        if instance:
+        if instance is not None:
             self._skill_instances[manifest.name] = instance
-        logger.info(f"Registered skill: {manifest.name} v{manifest.version}")
+        if callable(instance_factory):
+            self._skill_factories[manifest.name] = instance_factory
+        logger.info("Registered skill: %s v%s", manifest.name, manifest.version)
+
+    def create_run_scope(self, authorized_capabilities=None):
+        scope = object.__new__(SkillRegistry)
+        scope._skills, scope._skill_instances = {}, {}
+        scope._skill_factories, scope._load_errors = {}, []
+        allowed = None if authorized_capabilities is None else set(authorized_capabilities)
+        for manifest in self._skills.values():
+            if not self._authorized(manifest, allowed):
+                continue
+            self._register_run_skill(scope, manifest)
+        return scope
+
+    @staticmethod
+    def _authorized(manifest, allowed):
+        if allowed is None or "*" in allowed:
+            return True
+        required = set(manifest.required_permissions)
+        return bool(required.issubset(allowed) if required else manifest.stable_id in allowed)
+
+    def _register_run_skill(self, scope, manifest):
+        factory = self._skill_factories.get(manifest.name)
+        if factory:
+            try:
+                scope.register(manifest, instance=factory(), instance_factory=factory)
+            except Exception as error:
+                scope._load_errors.append({"skill": manifest.name, "error_type": type(error).__name__})
+            return
+        if manifest.name in self._skill_instances:
+            scope._load_errors.append({"skill": manifest.name, "error_type": "run_factory_missing"})
+            return
+        scope.register(manifest)
 
     def get_manifest(self, skill_name: str) -> Optional[SkillManifest]:
         return self._skills.get(skill_name)
@@ -101,7 +156,28 @@ class SkillRegistry:
     def clear(self):
         self._skills = {}
         self._skill_instances = {}
+        self._skill_factories = {}
+        self._load_errors = []
         logger.info("Skill registry cleared")
+
+    def load_errors(self):
+        return tuple(self._load_errors)
+
+    def close(self):
+        for instance in self._skill_instances.values():
+            close = getattr(instance, "close", None)
+            if callable(close):
+                result = close()
+                if hasattr(result, "__await__"):
+                    self._load_errors.append({"skill": type(instance).__name__, "error_type": "async_close_requires_aclose"})
+
+    async def aclose(self):
+        for instance in self._skill_instances.values():
+            close = getattr(instance, "aclose", None) or getattr(instance, "close", None)
+            if callable(close):
+                result = close()
+                if hasattr(result, "__await__"):
+                    await result
 
 
 def parse_claude_skill(skill_path: str) -> Optional[SkillManifest]:
@@ -144,6 +220,11 @@ def parse_claude_skill(skill_path: str) -> Optional[SkillManifest]:
             category="claude-skill",
             tools=tools,
             module_path=skill_path,
+            stable_id=f"skill.{name}",
+            source=skill_path,
+            required_permissions=list(metadata.get("permissions") or []),
+            input_schema=dict(metadata.get("input_schema") or {}),
+            output_schema=dict(metadata.get("output_schema") or {}),
         )
     except Exception as e:
         logger.error(f"Error parsing Claude skill at {skill_path}: {e}")
@@ -156,6 +237,10 @@ def create_skill_manifest(
     version: str = "1.0.0",
     category: str = "general",
     tools: Optional[List[SkillTool]] = None,
+    required_permissions: Optional[List[str]] = None,
+    input_schema: Optional[Dict[str, Any]] = None,
+    output_schema: Optional[Dict[str, Any]] = None,
+    source: str = "project",
 ) -> SkillManifest:
     return SkillManifest(
         name=name,
@@ -163,15 +248,20 @@ def create_skill_manifest(
         version=version,
         category=category,
         tools=tools or [],
+        source=source,
+        required_permissions=required_permissions or [],
+        input_schema=input_schema or {},
+        output_schema=output_schema or {},
     )
 
 
-def register_skill(manifest: SkillManifest, instance: Any = None):
-    registry = SkillRegistry()
-    registry.register(manifest, instance)
+def register_skill(manifest: SkillManifest, instance: Any = None, registry_instance=None, instance_factory=None):
+    target = registry_instance or registry
+    target.register(manifest, instance, instance_factory)
 
 
-def load_skills_from_directory(directory: str) -> List[SkillManifest]:
+def load_skills_from_directory(directory: str, registry_instance=None) -> List[SkillManifest]:
+    target = registry_instance or registry
     manifests = []
     if not os.path.exists(directory):
         logger.warning(f"Skills directory not found: {directory}")
@@ -203,13 +293,8 @@ def load_skills_from_directory(directory: str) -> List[SkillManifest]:
 
                     if hasattr(module, "SKILL_MANIFEST"):
                         manifest = module.SKILL_MANIFEST
-                        instance = None
-                        if hasattr(module, "get_skill_instance"):
-                            try:
-                                instance = module.get_skill_instance()
-                            except Exception:
-                                pass
-                        register_skill(manifest, instance)
+                        factory = getattr(module, "get_skill_instance", None)
+                        register_skill(manifest, registry_instance=target, instance_factory=factory)
                         manifests.append(manifest)
                         logger.info(f"Loaded skill: {manifest.name}")
 
@@ -220,7 +305,7 @@ def load_skills_from_directory(directory: str) -> List[SkillManifest]:
             elif os.path.isdir(module_path):
                 manifest = parse_claude_skill(module_path)
                 if manifest:
-                    register_skill(manifest)
+                    register_skill(manifest, registry_instance=target)
                     manifests.append(manifest)
                     logger.info(f"Loaded Claude skill: {manifest.name}")
                 else:
@@ -234,13 +319,8 @@ def load_skills_from_directory(directory: str) -> List[SkillManifest]:
 
                             if hasattr(module, "SKILL_MANIFEST"):
                                 manifest = module.SKILL_MANIFEST
-                                instance = None
-                                if hasattr(module, "get_skill_instance"):
-                                    try:
-                                        instance = module.get_skill_instance()
-                                    except Exception:
-                                        pass
-                                register_skill(manifest, instance)
+                                factory = getattr(module, "get_skill_instance", None)
+                                register_skill(manifest, registry_instance=target, instance_factory=factory)
                                 manifests.append(manifest)
                                 logger.info(f"Loaded directory skill: {manifest.name}")
                     except Exception as e:
@@ -262,13 +342,14 @@ def get_registry() -> SkillRegistry:
     return registry
 
 
-def init_skills(force: bool = False):
+def init_skills(force: bool = False, registry_instance=None):
+    target = registry_instance or registry
     if force:
-        registry.clear()
+        target.clear()
     skills_dir = os.path.dirname(__file__)
     all_manifests: List[SkillManifest] = []
     loaded_names: set = set()
-    project_manifests = load_skills_from_directory(skills_dir)
+    project_manifests = load_skills_from_directory(skills_dir, target)
     for m in project_manifests:
         if m.name in loaded_names:
             logger.warning(f"Duplicate skill skipped: {m.name}")
@@ -278,7 +359,7 @@ def init_skills(force: bool = False):
     env_dirs = os.getenv("LLP_SKILLS_DIRS", LLP_SKILLS_DIRS)
     if env_dirs:
         for d in [p for p in env_dirs.split(":") if p]:
-            env_manifests = load_skills_from_directory(d)
+            env_manifests = load_skills_from_directory(d, target)
             for m in env_manifests:
                 if m.name in loaded_names:
                     logger.warning(f"Duplicate skill skipped: {m.name}")
@@ -293,7 +374,7 @@ def init_skills(force: bool = False):
         else:
             claude_dir = os.path.join(skills_dir, "claude-skills", "skills")
         if os.path.exists(claude_dir):
-            claude_manifests = load_skills_from_directory(claude_dir)
+            claude_manifests = load_skills_from_directory(claude_dir, target)
             for m in claude_manifests:
                 if m.name in loaded_names:
                     logger.warning(f"Duplicate skill skipped: {m.name}")
@@ -308,7 +389,7 @@ def init_skills(force: bool = False):
         for subdir in ["skills", "extensions"]:
             oc_dir = os.path.join(openclaw_root, subdir)
             if os.path.exists(oc_dir):
-                oc_manifests = load_skills_from_directory(oc_dir)
+                oc_manifests = load_skills_from_directory(oc_dir, target)
                 for m in oc_manifests:
                     if m.name in loaded_names:
                         logger.warning(f"Duplicate OpenClaw skill skipped: {m.name}")
