@@ -34,6 +34,7 @@
     "tests/test_ltm_index.py",
     "tests/test_version_manager.py",
     "tests/test_session_context_assembly.py",
-    "tests/test_scoped_memory_retrieval.py"
+    "tests/test_scoped_memory_retrieval.py",
+    "tests/test_untrusted_context.py"
   ]
 }
