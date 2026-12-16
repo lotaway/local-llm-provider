@@ -498,3 +498,50 @@ def test_replaying_completed_decision_returns_stored_task_outcome():
     assert first.dag.task_map["a"].status == AgentTaskStatus.SUCCEEDED
     assert replay.dag.task_map["a"].status == AgentTaskStatus.SUCCEEDED
     assert replay.dag.task_map["a"].result_ref == "result://a"
+
+
+def test_scheduler_rejects_pending_task_or_agent_mismatch():
+    async def run():
+        registry = TaskPendingRegistry()
+        scheduler = TaskDAGScheduler(pending_registry=registry)
+        await registry.register(
+            "run-1",
+            "task-a",
+            "task_mcp",
+            "pending-a",
+            "client-1",
+            "operation_approval",
+            {},
+        )
+        with pytest.raises(ValueError, match="not part of the Run DAG"):
+            await scheduler.resume_pending(
+                AgentTaskDAG("run-1", (task("task-b"),)),
+                "pending-a",
+                "client-1",
+                "approve",
+                "decision-a",
+                lambda *args: None,
+            )
+
+        registry = TaskPendingRegistry()
+        scheduler = TaskDAGScheduler(pending_registry=registry)
+        await registry.register(
+            "run-1",
+            "task-a",
+            "task_figma",
+            "pending-a",
+            "client-1",
+            "operation_approval",
+            {},
+        )
+        with pytest.raises(ValueError, match="Agent does not match"):
+            await scheduler.resume_pending(
+                AgentTaskDAG("run-1", (task("task-a"),)),
+                "pending-a",
+                "client-1",
+                "approve",
+                "decision-a",
+                lambda *args: None,
+            )
+
+    asyncio.run(run())
