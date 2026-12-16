@@ -32,11 +32,17 @@ _LTM_MERGE_QUERY = (
     "    l.confidence = $confidence, "
     "    l.sources = $sources, "
     "    l.source_chunk_ids = $source_chunk_ids, "
+    "    l.source_message_ids = $source_message_ids, "
     "    l.owner_id = $owner_id, "
     "    l.session_id = $session_id, "
     "    l.visibility = $visibility, "
     "    l.source_type = $source_type, "
     "    l.source_id = $source_id, "
+    "    l.status = $status, "
+    "    l.supersedes_id = $supersedes_id, "
+    "    l.importance = $importance, "
+    "    l.expires_at = $expires_at, "
+    "    l.permanent = $permanent, "
     "    l.properties = $properties, "
     "    l.created_at = $created_at, "
     "    l.updated_at = $updated_at "
@@ -62,12 +68,18 @@ def _ltm_params(ltm: LTMNode, topic_version: str) -> Dict[str, Any]:
         "confidence": ltm.confidence,
         "sources": ltm.sources,
         "source_chunk_ids": ltm.source_chunk_ids,
+        "source_message_ids": ltm.source_message_ids,
         "owner_id": ltm.owner_id,
         "session_id": ltm.session_id or "",
         "visibility": ltm.visibility,
         "source_type": ltm.source_type,
         "source_id": ltm.source_id,
-        "properties": ltm.properties,
+        "status": ltm.status,
+        "supersedes_id": ltm.supersedes_id,
+        "importance": ltm.importance,
+        "expires_at": ltm.expires_at.isoformat() if ltm.expires_at else None,
+        "permanent": ltm.permanent,
+        "properties": json.dumps(ltm.properties, ensure_ascii=False),
         "created_at": ltm.created_at.isoformat(),
         "updated_at": ltm.updated_at.isoformat(),
     }
@@ -415,6 +427,8 @@ class Neo4jRepository:
             query = (
                 "MATCH (l:LTMNode) "
                 "WHERE any(term IN $terms WHERE l.conclusion CONTAINS term OR l.topic CONTAINS term) "
+                "AND coalesce(l.status, 'active') = 'active' "
+                "AND (l.expires_at IS NULL OR l.expires_at >= $now) "
                 "AND " + scope_filter + " "
                 "RETURN l ORDER BY l.confidence DESC LIMIT $limit"
             )
@@ -422,6 +436,7 @@ class Neo4jRepository:
                 Query(query, timeout=timeout_seconds),
                 terms=terms, limit=max(1, min(limit, 10)),
                 owner_id=owner_id, session_id=session_id or "", visibility=visibility,
+                now=datetime.now(timezone.utc).isoformat(),
             )
             return [dict(record["l"]) for record in result]
 
