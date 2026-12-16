@@ -93,6 +93,7 @@ class TaskDAGScheduler:
         self._pending_registry = pending_registry
         self._run_tasks = {}
         self._resume_tasks = {}
+        self._resume_states = {}
         self._state_persister = None
         self._observability = observability
         self._session_id = session_id
@@ -312,6 +313,8 @@ class TaskDAGScheduler:
                 active.discard(current)
                 if not active:
                     self._resume_tasks.pop(dag.run_id, None)
+                    if not current.cancelling():
+                        self._resume_states.pop(dag.run_id, None)
 
     async def _pending_for_resume(self, dag, pending_id, subject, decision, decision_id, result):
         pending = await self._pending_registry.get(pending_id)
@@ -362,10 +365,18 @@ class TaskDAGScheduler:
 
     async def _execute_resumed_task(self, task, pending, decision, decision_id, handler, result):
         running = task.transition(AgentTaskStatus.RUNNING)
+        self._resume_states.setdefault(task.run_id, {})[task.task_id] = running
         try:
             outcome = await self._invoke_resume_handler(running, pending, decision, handler, result)
-            return await self._apply_outcome(running, outcome)
+            updated = await self._apply_outcome(running, outcome)
+            self._resume_states.setdefault(task.run_id, {})[task.task_id] = updated
+            return updated
         except asyncio.CancelledError:
+            cancelled = running.transition(
+                AgentTaskStatus.CANCELLED,
+                side_effect_state=self._uncertain_side_effect(running),
+            )
+            self._resume_states.setdefault(task.run_id, {})[task.task_id] = cancelled
             await self._pending_registry.release(pending.pending_id, decision_id)
             raise
         except Exception as error:
@@ -391,8 +402,11 @@ class TaskDAGScheduler:
                     expires_at=time.time() + 600,
                     side_effect_state="uncertain",
                 )
-                return await self._apply_outcome(running, outcome)
+                updated = await self._apply_outcome(running, outcome)
+                self._resume_states.setdefault(task.run_id, {})[task.task_id] = updated
+                return updated
             await self._pending_registry.release(pending.pending_id, decision_id)
+            self._resume_states.setdefault(task.run_id, {})[task.task_id] = task
             raise
 
     @staticmethod
@@ -504,9 +518,11 @@ class TaskDAGScheduler:
 
     async def cancel_dag(self, dag):
         states = dict(dag.task_map)
+        states.update(self._resume_states.get(dag.run_id, {}))
         self._cancel_states(states)
         await self._pending_registry.cancel_run(dag.run_id)
         await self._persist_cancelled(dag.run_id, states)
+        self._resume_states.pop(dag.run_id, None)
         return TaskDAGExecution(AgentTaskDAG(dag.run_id, tuple(states.values())))
 
     def set_state_persister(self, persister):
