@@ -1,6 +1,7 @@
 import asyncio
 
 from application.conversation.session_deletion import SessionDeletionService
+from domain.conversation.session_errors import SessionNotFound
 
 
 class Sessions:
@@ -12,7 +13,7 @@ class Sessions:
 
     def get(self, session_id, owner_id):
         if (session_id, owner_id) not in self.deleted:
-            raise ValueError("session not found")
+            raise SessionNotFound("Session not found")
         return object()
 
 
@@ -145,4 +146,9 @@ def test_session_deletion_status_is_owner_scoped():
     asyncio.run(service.delete("session-1", "owner-1"))
 
     assert service.get_status("session-1", "owner-1")["status"] == "completed"
-    assert service.get_status("session-1", "owner-2")["status"] == "not_requested"
+    try:
+        service.get_status("session-1", "owner-2")
+    except SessionNotFound:
+        pass
+    else:
+        raise AssertionError("foreign owner must not read deletion status")
