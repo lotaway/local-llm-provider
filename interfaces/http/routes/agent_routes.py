@@ -10,7 +10,8 @@ from typing import Any, Dict, Literal, Optional
 from fastapi import APIRouter, Header, HTTPException, Query, Request
 from pydantic import BaseModel, ConfigDict, Field, PrivateAttr
 
-from clients.agents.agent_runtime import AgentRuntime, RUNTIME_ENVIRONMENT_CONTEXT_KEYS
+from clients.agents.agent_runtime import AgentRuntime
+from domain.sensitive_data import redact_persisted_data, RUNTIME_ENVIRONMENT_CONTEXT_KEYS
 from clients.agents.context_storage import ContextStorage, MemoryContextStorage
 from clients.agents.runtime_factory import RuntimeFactory
 from clients.agents.runtime_state import RuntimeStatus
@@ -462,7 +463,10 @@ class AgentRunManager(AgentRunAcceptanceMixin, AgentRunStoreMixin, AgentRunConve
         self._assert_owner(record, client_id, client_identity)
         context = self._run_context(record)
         metadata = context.get("context_snapshot")
-        return {"run_id": run_id, "context_snapshot": dict(metadata) if isinstance(metadata, dict) else {}}
+        return redact_persisted_data({
+            "run_id": run_id,
+            "context_snapshot": dict(metadata) if isinstance(metadata, dict) else {},
+        })
 
     @staticmethod
     def _run_context(record: Dict[str, Any]) -> Dict[str, Any]:
