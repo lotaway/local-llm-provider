@@ -274,6 +274,8 @@ Retention policy:
 | Non-permanent Long-term Memory | 180 days |
 | Security and deletion audit events | 365 days minimum |
 
+The retention values are policy defaults for the deployment's scheduled retention process; the application currently provides the deletion workflow and retry worker but does not yet run age-based purges automatically. Until a scheduler is configured, data is not silently expired by age.
+
 User-requested Session deletion is not delayed by normal retention periods. It tombstones the Session immediately, cancels its Runs, then removes source messages, summaries, Session-derived memories, extraction jobs and Run snapshots after scoped vector, full-text and graph cleanup succeeds. Failed index cleanup remains visible in the deletion job status and is retried with bounded exponential backoff. Session-derived owner-level memories are deleted by source-message provenance, not only by session_id.
 
 A legal_hold Session cannot be deleted by its owner or by the automatic retention policy. Only an authenticated admin can change legal_hold, and each change is audited. Deletion audit events remain subject to the separate audit retention period and must not contain message bodies or memory content. The audit file is an operational security record and must be rotated/retained by the deployment's log-retention policy.
