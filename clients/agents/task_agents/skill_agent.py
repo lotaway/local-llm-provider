@@ -107,6 +107,12 @@ class SkillTaskAgent(CallableToolAgent):
             tool_name = self._skill_tool_keys.get((skill_name, skill_tool_name), "")
         if not tool_name or tool_name not in self.tools:
             return AgentResult(AgentStatus.FAILURE, None, "Unknown or unauthorized skill tool")
+        tool = self.tools[tool_name]
+        if (
+            self.permission_manager is None
+            and normalize_safety_level(tool.get("safety_level", "LOW")).value >= SafetyLevel.HIGH.value
+        ):
+            return AgentResult(AgentStatus.FAILURE, None, "PermissionManagerRequired")
 
         normalized = {
             "tool_name": tool_name,
