@@ -88,6 +88,13 @@ class CallableToolAgent(BaseAgent):
             self._apply_tool_arguments(task, context, desc)
         except (TypeError, ValueError) as error:
             return AgentResult(AgentStatus.FAILURE, None, f"Invalid tool arguments: {error}")
+        input_schema = self.tools[name].get("input_schema")
+        if input_schema:
+            try:
+                from application.runtime.skill_execution import SkillExecutionService
+                SkillExecutionService._validate_schema(context.get("tool_arguments") or {}, input_schema)
+            except Exception as error:
+                return AgentResult(AgentStatus.FAILURE, None, f"Invalid tool arguments: {error}")
         permission_error = self._check_permissions(name, desc, context)
         if permission_error:
             return permission_error
