@@ -5,6 +5,9 @@ from utils.mcp_loader import (
     MCPConnectionRegistry,
     MCPToolSpec,
     _connection_values,
+    _build_tool_callable,
+    _register_tool,
+    ConnectionStatus,
     _heartbeat,
     _parse_tool_spec,
     _prepare_specs,
@@ -112,3 +115,53 @@ def test_discovered_annotations_are_parsed():
     assert spec.source == "discovered"
     assert spec.annotations == {"readOnlyHint": True}
     assert spec.as_payload()["inputSchema"] == {"type": "object"}
+
+
+def test_mcp_tools_are_namespaced_by_connection():
+    class Agent:
+        def __init__(self):
+            self.tools = {}
+
+        def register_tool(self, name, callable_tool, permission_name=None, **kwargs):
+            self.tools[name] = {"callable": callable_tool, "permission": permission_name, **kwargs}
+
+    agent = Agent()
+    spec_a = MCPToolSpec(name="search", input_schema={"type": "object"})
+    spec_b = MCPToolSpec(name="search", input_schema={"type": "object"})
+
+    name_a = _register_tool(agent, MCPConnection(name="github"), spec_a)
+    name_b = _register_tool(agent, MCPConnection(name="gitlab"), spec_b)
+
+    assert name_a == "github.search"
+    assert name_b == "gitlab.search"
+    assert set(agent.tools) == {"github.search", "gitlab.search"}
+
+
+def test_mcp_tool_callable_revalidates_connection_and_schema():
+    class Transport:
+        def call_tool(self, spec, arguments):
+            return arguments
+
+    spec = MCPToolSpec(
+        name="echo",
+        input_schema={
+            "type": "object",
+            "required": ["value"],
+            "properties": {"value": {"type": "string"}},
+            "additionalProperties": False,
+        },
+    )
+    conn = MCPConnection(
+        name="server",
+        status=ConnectionStatus.READY,
+        transport=Transport(),
+        tool_specs={"echo": spec},
+    )
+    invoke = _build_tool_callable(conn, spec)
+
+    assert invoke("", "", {"tool_arguments": {"value": "ok"}}) == {"value": "ok"}
+    with pytest.raises(Exception, match="skill_schema_validation_failed"):
+        invoke("", "", {"tool_arguments": {"value": 1}})
+    conn.status = ConnectionStatus.DEAD
+    with pytest.raises(RuntimeError, match="mcp_connection_unavailable"):
+        invoke("", "", {"tool_arguments": {"value": "ok"}})
