@@ -93,6 +93,8 @@ class ConversationMemoryExtractionPolicy:
             if previous_user is None or not previous_run_id:
                 continue
             previous_content = str(self._field(previous_user, "content") or "").strip()
+            if not previous_content or not self._field(message, "message_id") or not self._field(previous_user, "message_id"):
+                continue
             feedback = self._feedback_judge.evaluate(content, self._field(assistant, "content") or "", [previous_content])
             if feedback.get("type") != "positive":
                 continue

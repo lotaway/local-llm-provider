@@ -57,21 +57,55 @@ def test_repeated_fact_requires_distinct_source_messages():
     assert repeated_candidates[0].expires_at is not None
 
 
-def test_positive_feedback_signal_records_short_lived_task_outcome():
+def test_positive_feedback_is_attributed_to_the_previous_completed_run():
     policy = ConversationMemoryExtractionPolicy()
+    recent = [
+        {
+            "message_id": "previous-user",
+            "role": "user",
+            "content": "Please configure the database connection",
+            "run_id": "previous-run",
+            "sequence": 1,
+        },
+        {
+            "message_id": "previous-assistant",
+            "role": "assistant",
+            "content": "The database connection is configured",
+            "run_id": "previous-run",
+            "sequence": 2,
+        },
+        {
+            "message_id": "feedback-user",
+            "role": "user",
+            "content": "谢谢，已经解决了",
+            "run_id": "current-run",
+            "sequence": 3,
+        },
+        {
+            "message_id": "current-assistant",
+            "role": "assistant",
+            "content": "不客气",
+            "run_id": "current-run",
+            "sequence": 4,
+        },
+    ]
 
     candidates = policy.extract(
-        [message("user-1", "user", "谢谢，已经解决了")],
-        [message("user-1", "user", "谢谢，已经解决了")],
-        "owner-1", "session-1", "run-1", "completed",
+        recent[2:],
+        recent,
+        "owner-1",
+        "session-1",
+        "current-run",
+        "completed",
     )
 
     outcomes = [item for item in candidates if item.category == "task_outcome"]
     assert len(outcomes) == 1
+    assert outcomes[0].run_id == "previous-run"
+    assert outcomes[0].source_message_ids == ("previous-user", "feedback-user")
     assert outcomes[0].session_id == "session-1"
     assert outcomes[0].expires_at is not None
     assert outcomes[0].feedback_signal["type"] == "positive"
-
 
 def test_generic_messages_and_sensitive_content_are_not_extracted():
     policy = ConversationMemoryExtractionPolicy()
