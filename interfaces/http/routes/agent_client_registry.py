@@ -138,7 +138,7 @@ class ClientRegistryMixin:
             timeout = 90
         if not math.isfinite(timeout) or timeout <= 0:
             timeout = 90
-        timeout = min(timeout, 3600)
+        timeout = min(max(timeout, 1.0), 3600.0)
         if time.time() - last_seen > timeout:
             entry["status"] = "offline"
             entry["updated_at"] = time.time()
