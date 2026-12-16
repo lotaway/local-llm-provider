@@ -489,6 +489,11 @@ class AgentRunManager(AgentRunAcceptanceMixin, AgentRunStoreMixin, AgentRunConve
                 return str(runtime.get_state().status.value)
             except Exception:
                 pass
+        runtime_state = record.get("runtime_state")
+        if isinstance(runtime_state, dict):
+            status = str(runtime_state.get("status") or "")
+            if status:
+                return status
         stored = record.get("stored_response") or {}
         return str(stored.get("status") or "")
 
