@@ -174,7 +174,7 @@
   - 校验 DAG 无环、依赖引用有效、Agent 已注册、输入符合任务 schema。
   - 定义 pending、ready、running、waiting_human、waiting_client、succeeded、failed、cancelled、skipped 等任务状态及转换。
   - 任务执行记录与最终 Run 结果分离，避免把多个 Agent 输出直接覆盖在同一 context 字段。
-- [ ] **AGPAR-002** 将 Planning Agent 输出收敛为结构化任务计划
+- [x] **AGPAR-002** 将 Planning Agent 输出收敛为结构化任务计划 (`tests/test_agent_plan_validation.py`)
   - Planner 负责任务拆解、依赖关系、执行顺序和预期输出 schema。
   - 对无法并行的依赖关系显式声明，不依赖自然语言推断执行顺序。
   - 对任务数量、嵌套深度、总预算和允许 Agent 集合设置服务端上限。
