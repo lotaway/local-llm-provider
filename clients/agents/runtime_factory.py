@@ -140,6 +140,11 @@ class RuntimeFactory:
 
         figma = FigmaRestAgent(llm)
         figma.configure_permissions(perm)
+        from application.runtime.resource_lock import get_global_resource_lock_manager
+        resource_locks = get_global_resource_lock_manager()
+        for agent in (mcp, figma):
+            agent.require_run_identity = True
+            agent.resource_lock_manager = resource_locks
         runtime.register_agent("task_figma", figma)
 
         RuntimeFactory._load_mcp(mcp, runtime)
