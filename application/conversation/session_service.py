@@ -57,6 +57,21 @@ class ConversationSessionService:
             return self._resolve_archive_race(session_id, owner_id)
         return updated
 
+    def delete(self, session_id: str, owner_id: str) -> ConversationSession:
+        session = self.get(session_id, owner_id)
+        if session.status is SessionStatus.DELETED:
+            return session
+        updated = self._repository.update_status(
+            session_id, owner_id, session.status,
+            SessionStatus.DELETED, datetime.now(timezone.utc),
+        )
+        if updated is not None:
+            return updated
+        current = self.get(session_id, owner_id)
+        if current.status is SessionStatus.DELETED:
+            return current
+        raise SessionStateConflict("Session state changed during deletion")
+
     def _resolve_archive_race(self, session_id: str, owner_id: str) -> ConversationSession:
         current = self.get(session_id, owner_id)
         if current.status is SessionStatus.ARCHIVED:
