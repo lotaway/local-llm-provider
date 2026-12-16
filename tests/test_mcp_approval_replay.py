@@ -677,3 +677,36 @@ def test_mcp_non_idempotent_write_failure_requires_outcome_confirmation():
     assert result.data["kind"] == "write_outcome_confirmation"
     assert result.data["effect"] == "non_idempotent_write"
     assert result.data["request_correlation_id"] == "request-1"
+
+
+def test_callable_tool_schema_rejects_invalid_arguments_before_execution():
+    agent = MCPTaskAgent(None)
+    calls = []
+
+    def invoke(query, task, context):
+        calls.append(context.get("tool_arguments"))
+        return {"ok": True}
+
+    agent.register_tool(
+        "server.echo",
+        invoke,
+        "mcp.server.echo",
+        safety_level="LOW",
+        effect="read",
+        transport="mcp",
+        provider="server",
+    )
+    agent.tools["server.echo"]["input_schema"] = {
+        "type": "object",
+        "required": ["value"],
+        "properties": {"value": {"type": "string"}},
+        "additionalProperties": False,
+    }
+
+    result = asyncio.run(agent.execute(
+        {"tool_name": "server.echo", "arguments": {"value": 123}},
+        {},
+    ))
+
+    assert result.status == AgentStatus.FAILURE
+    assert calls == []
