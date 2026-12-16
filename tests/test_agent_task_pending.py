@@ -146,3 +146,40 @@ def test_rejecting_pending_cancels_only_target_task():
 
     assert updated.dag.task_map["a"].status == AgentTaskStatus.FAILED
     assert updated.dag.task_map["b"].status == AgentTaskStatus.WAITING_HUMAN
+
+
+@pytest.mark.parametrize("expires_at", [float("nan"), float("inf"), True])
+def test_registry_rejects_non_finite_or_boolean_expiry(expires_at):
+    async def run():
+        registry = TaskPendingRegistry()
+        with pytest.raises(TaskPendingError, match="finite timestamp"):
+            await registry.register(
+                "run-1",
+                "task-a",
+                "task_mcp",
+                "pending-a",
+                "client-1",
+                "operation_approval",
+                {},
+                expires_at,
+            )
+
+    asyncio.run(run())
+
+
+def test_registry_rejects_zero_expiry_instead_of_defaulting_it():
+    async def run():
+        registry = TaskPendingRegistry()
+        with pytest.raises(TaskPendingExpiredError):
+            await registry.register(
+                "run-1",
+                "task-a",
+                "task_mcp",
+                "pending-a",
+                "client-1",
+                "operation_approval",
+                {},
+                0,
+            )
+
+    asyncio.run(run())
