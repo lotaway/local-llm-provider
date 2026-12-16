@@ -335,6 +335,9 @@ class RuntimeFactory:
             permission=permission,
         ).to_dict()
         capability["skill_name"] = skill.name
+        capability["skill_version"] = skill.version
+        capability["skill_source"] = skill.source
+        capability["skill_schema_version"] = skill.schema_version
         capability["required_permissions"] = list(set(skill.required_permissions + tool.required_permissions))
         capability["effect"] = tool.effect
         capability["safety_level"] = tool.safety_level if tool.effect == "read" else SafetyLevel.HIGH.name
