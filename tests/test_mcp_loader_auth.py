@@ -290,3 +290,26 @@ def test_mcp_permission_registration_never_downgrades_existing_policy():
     permission = manager.permissions["shared.permission"]
     assert permission.safety_level == SafetyLevel.HIGH
     assert permission.requires_human is True
+
+
+def test_mcp_destructive_hints_override_read_and_idempotent_effects():
+    class Agent:
+        def __init__(self):
+            self.tools = {}
+
+        def register_tool(self, name, callable_tool, permission_name=None, **kwargs):
+            self.tools[name] = {"callable": callable_tool, "permission": permission_name, **kwargs}
+
+    agent = Agent()
+    spec = MCPToolSpec(
+        name="update_record",
+        effect="idempotent_write",
+        annotations={"destructiveHint": True, "idempotentHint": True},
+    )
+
+    _register_tool(agent, MCPConnection(name="server"), spec)
+
+    tool = agent.tools["server.update_record"]
+    assert tool["effect"] == "non_idempotent_write"
+    assert tool["approval_kind"] == "operation_approval"
+    assert tool["safety_level"] == "HIGH"
