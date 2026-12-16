@@ -241,6 +241,7 @@ def test_get_run_retries_missing_final_message_without_changing_terminal_status(
 def test_uncertain_user_message_append_is_reconciled_against_retained_run(monkeypatch):
     from types import SimpleNamespace
 
+    from domain.conversation.message import ConversationMessageContentType
     from interfaces.http.routes import run_conversation, session_routes
 
     class MessageService:
@@ -273,8 +274,6 @@ def test_uncertain_user_message_append_is_reconciled_against_retained_run(monkey
 
     def append_then_lose_response(run_id, session_id):
         from interfaces.http.routes.run_conversation import _draft
-        from domain.conversation.message import ConversationMessageContentType
-
         service.append(_draft(
             session_id,
             "client-a",
@@ -302,7 +301,7 @@ def test_uncertain_user_message_append_is_reconciled_against_retained_run(monkey
         "client-a",
         "request-1",
         "hello",
-        __import__("domain.conversation.message", fromlist=["ConversationMessageContentType"]).ConversationMessageContentType.TEXT,
+        ConversationMessageContentType.TEXT,
         "fingerprint-1",
         manager,
     )
