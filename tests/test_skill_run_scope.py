@@ -521,3 +521,27 @@ def test_module_registration_hook_receives_custom_registry(tmp_path):
 
     assert target.get_manifest("custom_hook_skill") is not None
     assert get_registry().get_manifest("custom_hook_skill") is None
+
+
+def test_package_registration_hook_receives_custom_registry(tmp_path):
+    package = tmp_path / "custom_package"
+    package.mkdir()
+    (package / "__init__.py").write_text(
+        "from skills.skill_registry import SkillManifest, SkillTool\n"
+        "class Skill:\n"
+        "    async def execute_tool(self, tool_name, arguments):\n"
+        "        return arguments\n"
+        "def register_skill(registry_instance):\n"
+        "    registry_instance.register(\n"
+        "        SkillManifest(name='custom_package_skill', description='custom', tools=[SkillTool('run', 'run')]),\n"
+        "        instance_factory=Skill,\n"
+        "    )\n",
+        encoding="utf-8",
+    )
+    target = SkillRegistry()
+    target.clear()
+
+    load_skills_from_directory(str(tmp_path), target)
+
+    assert target.get_manifest("custom_package_skill") is not None
+    assert get_registry().get_manifest("custom_package_skill") is None
