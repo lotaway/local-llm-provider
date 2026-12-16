@@ -281,6 +281,13 @@ class AgentRunManager(AgentRunAcceptanceMixin, AgentRunStoreMixin, AgentRunConve
 
     def _prepared_context(self, req: RunRequest, client_id: str, client_identity: Optional[Dict[str, Any]]) -> Dict[str, Any]:
         context = dict(req.context or {})
+        for key in {
+            "operation_approvals", "_active_operation_approval",
+            "_approved_tool_execution", "pending_human_tool",
+            "pending_client_execution", "permission_grants",
+            "tool_permissions", "authorization_context", "approval_token",
+        }:
+            context.pop(key, None)
         context["owner_id"] = client_id
         context["runtime_policy"] = self._resolve_context_policy(req.context_policy)
         context.pop("client_capabilities", None)
