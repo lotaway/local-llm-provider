@@ -108,9 +108,25 @@ class AgentRunManager(AgentRunAcceptanceMixin, AgentRunStoreMixin, AgentRunConve
                 extra={"error_type": type(error).__name__},
             )
             summary_service = None
+        memory_context_service = self._session_memory_context_service()
         return ConversationSessionContextService(
-            message_service, ModelTokenCounter(model), summary_service
+            message_service, ModelTokenCounter(model), summary_service, memory_context_service
         )
+
+    @staticmethod
+    def _session_memory_context_service():
+        try:
+            from globals import local_rag
+            from application.conversation.memory_context import ScopedMemoryContextService
+            from infrastructure.rag.session_memory_retriever import ElasticsearchSessionMemoryRetriever
+
+            retriever = getattr(local_rag, "es_retriever", None)
+            if retriever is None:
+                return None
+            return ScopedMemoryContextService(ElasticsearchSessionMemoryRetriever(retriever))
+        except Exception as error:
+            logger.warning("Session memory retriever initialization failed", extra={"error_type": type(error).__name__})
+            return None
 
     def _bind_runtime_persistence(self, runtime: AgentRuntime) -> None:
         if self.store_enabled:

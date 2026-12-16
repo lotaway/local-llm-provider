@@ -26,10 +26,11 @@ class SessionContextService(Protocol):
 
 
 class ConversationSessionContextService:
-    def __init__(self, message_service: Any, token_counter: TokenCounter, summary_service: Any = None):
+    def __init__(self, message_service: Any, token_counter: TokenCounter, summary_service: Any = None, memory_context_service: Any = None):
         self._messages = message_service
         self._tokens = token_counter
         self._summaries = summary_service
+        self._memory_context = memory_context_service
 
     def assemble(
         self, session_id: str, run_id: str, owner_id: str,
@@ -65,10 +66,11 @@ class ConversationSessionContextService:
         reason = self._truncation_reason(
             messages, run_id, history_limit, truncated, has_more, message_truncated
         )
+        memories, memory_tokens = self._resolve_memories(current_input, owner_id, session_id, budget - used, history_limit)
         return self._create_snapshot(
             session_id, run_id, version, policy, context_window, input_tokens,
             history, sources, used, reason, started_at, current_source,
-            history_limit, summary, summary_tokens, omitted_reason,
+            history_limit, summary, summary_tokens, omitted_reason, memories, memory_tokens,
         )
 
     def _resolve_summary(self, session_id, owner_id, version, budget):
@@ -127,7 +129,7 @@ class ConversationSessionContextService:
     def _create_snapshot(
         self, session_id, run_id, version, policy, context_window,
         input_tokens, history, sources, used, reason, started_at, current_source,
-        history_limit, summary, summary_tokens, omitted_reason,
+        history_limit, summary, summary_tokens, omitted_reason, memories, memory_tokens,
     ) -> ContextSnapshot:
         source_ids = self._source_ids(summary, sources, current_source)
         return ContextSnapshot(
@@ -144,10 +146,35 @@ class ConversationSessionContextService:
             summary_coverage_end_sequence=summary.coverage_end_sequence if summary else None,
             session_summary=summary.summary_text if summary else None,
             summary_omitted_reason=omitted_reason,
+            relevant_memories=tuple(memories),
+            memory_ids=tuple(item["memory_id"] for item in memories),
             truncation_reason=reason,
-            **self._snapshot_metrics(started_at, input_tokens, used, summary_tokens),
+            **self._snapshot_metrics(started_at, input_tokens, used, summary_tokens, memory_tokens),
             context_policy={"mode": policy.get("mode", "continue"), "history_limit": history_limit},
         )
+
+
+    def _resolve_memories(self, current_input, owner_id, session_id, budget, history_limit):
+        if self._memory_context is None or history_limit == 0 or budget < 1:
+            return (), 0
+        query = self._current_message(current_input)["content"]
+        try:
+            records = self._memory_context.retrieve(query, owner_id, session_id)
+        except Exception as error:
+            logger.warning("Session memory retrieval failed", extra={"session_id": session_id, "error_type": type(error).__name__})
+            return (), 0
+        return self._select_memories(records, budget)
+
+    def _select_memories(self, records, budget):
+        selected, used = [], 0
+        for record in records:
+            item = {key: record[key] for key in ("memory_id", "source_id", "source_type", "content")}
+            cost = self._tokens.count_messages([{"role": "assistant", "content": item["content"]}])
+            if used + cost > budget:
+                continue
+            selected.append(item)
+            used += cost
+        return tuple(selected), used
 
     @staticmethod
     def _source_ids(summary, history_sources, current_source):
@@ -155,14 +182,14 @@ class ConversationSessionContextService:
         return tuple(dict.fromkeys((*summary_sources, *history_sources, *([current_source] if current_source else []))))
 
     @staticmethod
-    def _snapshot_metrics(started_at, input_tokens, history_tokens, summary_tokens):
+    def _snapshot_metrics(started_at, input_tokens, history_tokens, summary_tokens, memory_tokens):
         return {
             "assembly_duration_ms": max(0.0, (time.perf_counter() - started_at) * 1000),
             "token_breakdown": {
                 "input": input_tokens,
                 "history": history_tokens,
                 "summary": summary_tokens,
-                "memory": 0,
+                "memory": memory_tokens,
             },
             "consistency_strategy": "fixed_read",
         }
