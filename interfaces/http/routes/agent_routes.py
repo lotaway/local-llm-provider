@@ -538,7 +538,7 @@ class AgentRunManager(AgentRunAcceptanceMixin, AgentRunStoreMixin, AgentRunConve
 
     def _cleanup_runtime_mcp_if_terminal(self, record: Dict[str, Any]) -> None:
         status = self._record_status(record)
-        if status in {"completed", "failed", "max_iterations"}:
+        if status in {"completed", "failed", "max_iterations", "cancelled"}:
             self._cleanup_runtime_mcp(record)
 
     async def cancel_run(self, run_id: str, client_id: str = "") -> Dict[str, Any]:
