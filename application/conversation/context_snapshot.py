@@ -1,3 +1,4 @@
+import json
 from dataclasses import dataclass
 from datetime import datetime
 from types import MappingProxyType
@@ -31,6 +32,22 @@ class ContextSnapshot:
     context_policy: Mapping[str, Any] = None
 
     def __post_init__(self) -> None:
+        if len(self.conversation_history) > 100:
+            raise ValueError("Context Snapshot history count exceeds the limit")
+        if len(self.source_message_ids) > 300 or len(self.memory_ids) > 100:
+            raise ValueError("Context Snapshot reference count exceeds the limit")
+        if len(self.memory_sources) > 100 or len(self.relevant_memories) > 100:
+            raise ValueError("Context Snapshot memory count exceeds the limit")
+        payload = {
+            "conversation_history": [dict(item) for item in self.conversation_history],
+            "session_summary": self.session_summary,
+            "memory_sources": [dict(item) for item in self.memory_sources],
+            "relevant_memories": [dict(item) for item in self.relevant_memories],
+            "context_policy": dict(self.context_policy or {}),
+        }
+        size = len(json.dumps(payload, ensure_ascii=False, default=str).encode("utf-8"))
+        if size > 524288:
+            raise ValueError("Context Snapshot size exceeds the limit")
         object.__setattr__(
             self, "conversation_history",
             tuple(MappingProxyType(dict(message)) for message in self.conversation_history),
