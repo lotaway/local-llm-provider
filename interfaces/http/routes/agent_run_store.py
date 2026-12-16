@@ -143,7 +143,6 @@ class AgentRunStoreMixin:
             "idempotency_key": record.get("idempotency_key"),
             "idempotency_fingerprint": record.get("idempotency_fingerprint"),
             "final_message_id": record.get("final_message_id"),
-            "response": self._json_safe(self._response(record)),
             "runtime_state": self._snapshot_runtime_state(record),
             "decisions": self._json_safe(list(record.get("decisions") or [])),
             "client_results": self._json_safe(list(record.get("client_results") or [])),
@@ -226,6 +225,9 @@ class AgentRunStoreMixin:
             or runtime_state_version != AGENT_RUNTIME_STATE_SCHEMA_VERSION
         ):
             return None
+        runtime_state = item.get("runtime_state")
+        if isinstance(runtime_state, dict):
+            runtime_state = self._normalize_runtime_state(runtime_state)
         response = self._normalize_stored_response(item.get("response") or {})
         return {
             "run_id": run_id,
@@ -237,10 +239,18 @@ class AgentRunStoreMixin:
             "runtime": None,
             "state": None,
             "stored_response": response,
-            "runtime_state": item.get("runtime_state"),
+            "runtime_state": runtime_state,
             "decisions": list(item.get("decisions") or []),
             "client_results": list(item.get("client_results") or []),
         }
+
+    @staticmethod
+    def _normalize_runtime_state(state: Dict[str, Any]) -> Dict[str, Any]:
+        normalized = dict(state)
+        if str(normalized.get("status") or "") == "running":
+            normalized["status"] = "failed"
+            normalized["error_message"] = "Interrupted by server restart"
+        return normalized
 
     @staticmethod
     def _normalize_stored_response(response: Dict[str, Any]) -> Dict[str, Any]:
@@ -265,9 +275,42 @@ class AgentRunStoreMixin:
 
     def _response(self, record: Dict[str, Any]) -> Dict[str, Any]:
         runtime = record.get("runtime")
-        if runtime is None:
-            return self._stored_response(record)
-        return self._runtime_response(record, runtime)
+        if runtime is not None:
+            return self._runtime_response(record, runtime)
+        runtime_state = record.get("runtime_state")
+        if isinstance(runtime_state, dict):
+            return self._runtime_state_response(record, runtime_state)
+        return self._stored_response(record)
+
+    def _runtime_state_response(
+        self, record: Dict[str, Any], state: Dict[str, Any]
+    ) -> Dict[str, Any]:
+        context = state.get("context") or {}
+        pending_human = self._with_ids(context.get("pending_human_tool"), record)
+        pending_client = self._with_ids(context.get("pending_client_execution"), record)
+        return {
+            "run_id": record["run_id"],
+            "session_id": record["session_id"],
+            "final_message_id": record.get("final_message_id"),
+            "status": str(state.get("status") or "failed"),
+            "current_agent": state.get("current_agent"),
+            "pending": pending_human or pending_client,
+            "pending_human": pending_human,
+            "pending_client_execution": pending_client,
+            "state": self._public_state_from_dict(state),
+        }
+
+    @staticmethod
+    def _public_state_from_dict(state: Dict[str, Any]) -> Dict[str, Any]:
+        return {
+            "status": str(state.get("status") or "failed"),
+            "current_agent": state.get("current_agent"),
+            "iteration_count": state.get("iteration_count", 0),
+            "iteration_count_round": state.get("iteration_count_round", 0),
+            "max_iterations": state.get("max_iterations", 0),
+            "error_message": state.get("error_message") or "",
+            "has_final_result": state.get("final_result") is not None,
+        }
 
     @staticmethod
     def _stored_response(record: Dict[str, Any]) -> Dict[str, Any]:
