@@ -210,7 +210,10 @@ class RuntimeFactory:
         init_skills()
         run_registry = registry.create_run_scope(runtime.state.context.get("authorized_capabilities"))
         runtime.skill_registry = run_registry
-        runtime.agents["task_skill"].configure_registry(run_registry)
+        from application.runtime.resource_lock import get_global_resource_lock_manager
+        runtime.agents["task_skill"].configure_registry(
+            run_registry, perm, get_global_resource_lock_manager()
+        )
         skills = run_registry.list_skills()
         runtime.state.context["available_skills"] = [s.to_dict() for s in skills]
         runtime.state.context["skill_load_errors"] = list(run_registry.load_errors())
@@ -292,6 +295,8 @@ class RuntimeFactory:
         capability["skill_name"] = skill.name
         capability["required_permissions"] = list(set(skill.required_permissions + tool.required_permissions))
         capability["effect"] = "read" if tool.read_only else "non_idempotent_write"
+        capability["safety_level"] = tool.safety_level if tool.read_only else SafetyLevel.HIGH.name
+        capability["requires_approval"] = not tool.read_only
         return capability
 
     @staticmethod
