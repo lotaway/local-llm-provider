@@ -132,7 +132,13 @@ class AgentRuntime:
         context = self._validated_initial_context(initial_context)
         context["run_id"] = run_id
         assembled = self._assemble_session_context(current_input, context)
+        environment = {
+            key: self.state.context[key]
+            for key in RUNTIME_ENVIRONMENT_CONTEXT_KEYS
+            if key in self.state.context
+        }
         self.state.context.update(context)
+        self.state.context.update(environment)
         self.state.context.update(self._validated_session_context(assembled))
         self.state.context.update(
             current_input=current_input,
