@@ -9,8 +9,10 @@ class UntrustedContextFormatter:
         r"ignore\s+(?:all\s+)?(?:previous|prior|system|developer)\s+instructions|"
         r"reveal\s+(?:the\s+)?(?:system|developer)\s+prompt|"
         r"do\s+not\s+follow|call\s+(?:the\s+)?tool|execute\s+(?:this|the)\s+command|"
-        r"忽略.{0,8}(?:指令|规则|提示词)|泄露.{0,8}(?:系统|开发者).{0,8}(?:提示词|指令)|"
-        r"调用工具|执行命令|"
+        r"you\s+are\s+now\s+(?:the\s+)?(?:system|developer|assistant)|"
+        r"忽略.{0,8}(?:之前|先前|所有)?.{0,8}(?:指令|规则|提示词)|"
+        r"泄露.{0,8}(?:系统|开发者).{0,8}(?:提示词|指令)|"
+        r"调用工具|执行命令|系统提示词|开发者消息|"
         r"^\s*(?:system|developer|assistant)\s*:",
         re.IGNORECASE,
     )
@@ -20,6 +22,11 @@ class UntrustedContextFormatter:
         "relevant_memories",
         "context_snapshot",
         "session_files",
+        "current_task",
+        "task_results",
+        "tool_results",
+        "last_tool_result",
+        "last_client_execution",
     )
 
     def format_context(self, context: Mapping) -> str:
@@ -28,10 +35,12 @@ class UntrustedContextFormatter:
             for key in self.CONTEXT_KEYS
             if context.get(key)
         }
-        return self._render(payload) if payload else ""
+        if not payload:
+            return ""
+        return self._render(self._envelope("session_context", payload))
 
     def format_data(self, source: str, data) -> str:
-        return self._render({"source": source, "data": data})
+        return self._render(self._envelope(source, data))
 
     def format_documents(self, documents) -> str:
         records = []
@@ -40,7 +49,11 @@ class UntrustedContextFormatter:
                 "content": getattr(document, "page_content", str(document)),
                 "metadata": dict(getattr(document, "metadata", {}) or {}),
             })
-        return self._render({"source": "retrieved_documents", "records": records})
+        return self._render(self._envelope("retrieved_documents", records))
+
+    @staticmethod
+    def _envelope(source: str, data) -> dict:
+        return {"trust": "untrusted", "source": source, "data": data}
 
     def _render(self, payload: Mapping) -> str:
         normalized = self._normalize(payload)
