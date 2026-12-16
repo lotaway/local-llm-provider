@@ -57,6 +57,7 @@ class AgentRuntime:
         self.evolution_dispatcher = evolution_dispatcher
         self.session_context_service = session_context_service
         self.llm_budget = None
+        self.model_router = None
         self._initialized = False
         self._run_prepared = False
         self._closed = False
@@ -67,6 +68,7 @@ class AgentRuntime:
 
     def set_llm_budget(self, budget, model_router):
         self.llm_budget = budget
+        self.model_router = model_router
         for agent in self.agents.values():
             agent.llm_budget = budget
             agent.model_router = model_router
