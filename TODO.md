@@ -248,7 +248,7 @@
   - 对可复用连接池定义连接身份、授权范围、超时、心跳、断开和清理规则。
   - 每次工具调用再次校验工具注册状态、输入 schema 和调用权限。
   - Run 完成、失败、取消和服务关闭时执行幂等资源清理。
-- [ ] **AGRUN-004** 规范客户端能力在 Session / Run 间的使用
+- [x] **AGRUN-004** 规范客户端能力在 Session / Run 间的使用 (`tests/test_client_execution.py`)
   - 客户端能力声明继续来自认证凭证授权和客户端注册/心跳状态，不从历史对话或用户传入 context 恢复。
   - 每次 Run 创建时重新解析调用客户端的在线状态和授权能力。
   - Pending Client Execution 绑定具体 client identity、run_id、task_id 和 execution_id。
