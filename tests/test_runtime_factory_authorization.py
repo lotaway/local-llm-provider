@@ -93,3 +93,21 @@ def test_run_identity_refresh_rebuilds_skill_scope(monkeypatch):
 
     assert old_scope.closed is True
     assert runtime.skill_registry is new_scope
+
+
+def test_mcp_initialization_errors_do_not_log_exception_secrets(monkeypatch, caplog):
+    class MCPAgent:
+        def get_available_tools(self):
+            return []
+
+    def fail_load(agent, registry):
+        raise OSError("apiKey=runtime-private-secret")
+
+    monkeypatch.setattr("utils.mcp_loader.load_from_env", fail_load)
+    runtime = AgentRuntime(None, max_iterations=2)
+
+    RuntimeFactory._load_mcp(MCPAgent(), runtime)
+
+    assert "runtime-private-secret" not in caplog.text
+    assert "apiKey" not in caplog.text
+    assert "OSError" in caplog.text
