@@ -210,9 +210,10 @@ class LLMCallBudget:
 
     @staticmethod
     def _validate_cost(max_cost, rate):
-        if (max_cost is None) != (rate is None):
-            raise ValueError("max_cost and cost_per_1k_tokens must be configured together")
-        if max_cost is not None:
-            rates = rate.values() if isinstance(rate, dict) else (rate,)
-            if max_cost <= 0 or any(isinstance(item, bool) or not isinstance(item, (int, float)) or item <= 0 for item in rates):
-                raise ValueError("LLM cost limits must be positive")
+        if max_cost is not None and rate is None:
+            raise ValueError("provider pricing is required for a cost-capped Run")
+        if max_cost is not None and max_cost <= 0:
+            raise ValueError("LLM cost limit must be positive")
+        rates = rate.values() if isinstance(rate, dict) else (() if rate is None else (rate,))
+        if any(isinstance(item, bool) or not isinstance(item, (int, float)) or item <= 0 for item in rates):
+            raise ValueError("LLM cost rates must be positive")
