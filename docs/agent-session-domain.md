@@ -264,6 +264,20 @@ Current implementation constraints:
 11. Back up the Agent Run Store and the configured ContextStorage backend independently. Redis TTL must exceed the expected recovery window when Redis is used; PostgreSQL backups must include agent_run_contexts and its indexes. ContextStorage failure is reported to Runtime logs and does not replace the Host's authoritative Run Store persistence result.
 12. Redis SET/SETEX and PostgreSQL upserts use bounded retries because the writes are idempotent. CONTEXT_STORAGE_RETRY_ATTEMPTS controls retries (0–5) and CONTEXT_STORAGE_RETRY_BACKOFF_SECONDS controls linear backoff (0–5 seconds). Non-idempotent external tool calls are never retried by this policy.
 
+Retention policy:
+
+| Data | Retention |
+|---|---:|
+| Inactive Conversation Session and its messages | 365 days |
+| Terminal Run recovery snapshots | 30 days |
+| Session Summaries | 90 days |
+| Non-permanent Long-term Memory | 180 days |
+| Security and deletion audit events | 365 days minimum |
+
+User-requested Session deletion is not delayed by normal retention periods. It tombstones the Session immediately, cancels its Runs, then removes source messages, summaries, Session-derived memories, extraction jobs and Run snapshots after scoped vector, full-text and graph cleanup succeeds. Failed index cleanup remains visible in the deletion job status and is retried with bounded exponential backoff. Session-derived owner-level memories are deleted by source-message provenance, not only by session_id.
+
+A legal_hold Session cannot be deleted by its owner or by the automatic retention policy. Only an authenticated admin can change legal_hold, and each change is audited. Deletion audit events remain subject to the separate audit retention period and must not contain message bodies or memory content. The audit file is an operational security record and must be rotated/retained by the deployment's log-retention policy.
+
 
 
 ## 6. Lifecycle Boundaries
