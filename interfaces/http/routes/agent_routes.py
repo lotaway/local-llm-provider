@@ -1,6 +1,7 @@
 import asyncio
 import logging
 import os
+import threading
 from types import SimpleNamespace
 import time
 import uuid
@@ -82,6 +83,7 @@ class AgentRunManager(AgentRunAcceptanceMixin, AgentRunStoreMixin, AgentRunConve
         self._memory_dependencies = None
         self._memory_extraction_service_instance = None
         self._memory_worker_task = None
+        self._store_lock = threading.RLock()
         self.store_path = os.getenv("AGENT_RUN_STORE_PATH", "").strip()
         self.store_enabled = os.getenv("AGENT_RUN_STORE_ENABLED", "").lower() in {"1","true","yes"} or bool(self.store_path)
         if self.store_enabled:
