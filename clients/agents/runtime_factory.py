@@ -170,7 +170,8 @@ class RuntimeFactory:
             if not isinstance(error, MCP_LOAD_FAILURES):
                 raise
             logging.getLogger(__name__).error(
-                "Failed to load MCP tools into runtime context",
+                "Failed to load MCP tools into runtime context (%s)",
+                type(error).__name__,
                 extra={"error_type": type(error).__name__},
             )
         runtime.state.context["available_mcp_tools"] = mcp.get_available_tools()
