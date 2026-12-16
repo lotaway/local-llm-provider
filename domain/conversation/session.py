@@ -17,6 +17,7 @@ class ConversationSession:
     status: SessionStatus
     created_at: datetime
     updated_at: datetime
+    legal_hold: bool = False
 
     def __post_init__(self) -> None:
         self._validate_identity()
