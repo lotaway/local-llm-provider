@@ -428,3 +428,30 @@ def test_synchronous_skill_tool_does_not_block_event_loop():
         return await execution
 
     assert asyncio.run(run()) == {"value": "ok"}
+
+
+def test_skill_execution_timeout_is_enforced():
+    class SlowSkill:
+        async def execute_tool(self, tool_name, arguments):
+            await asyncio.sleep(0.05)
+            return {"value": arguments["value"]}
+
+    source = SkillRegistry()
+    source.clear()
+    source.register(manifest(read_only=True), instance_factory=SlowSkill)
+    scoped = source.create_run_scope(["skill.demo.echo"])
+    service = SkillExecutionService(scoped, timeout_seconds=0.01)
+
+    with pytest.raises(SkillExecutionError, match="skill_execution_timeout"):
+        asyncio.run(service.execute(
+            "demo",
+            "echo",
+            {"value": "ok"},
+            {"authorized_capabilities": ["skill.demo.echo"]},
+        ))
+
+
+def test_skill_execution_rejects_invalid_timeout():
+    source = SkillRegistry()
+    with pytest.raises(ValueError, match="positive finite"):
+        SkillExecutionService(source, timeout_seconds=float("nan"))
