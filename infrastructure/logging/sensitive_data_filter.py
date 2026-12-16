@@ -16,7 +16,7 @@ class SensitiveDataLogFilter(logging.Filter):
         if record.stack_info:
             record.stack_info = redact_persisted_text(record.stack_info)
         for key in set(record.__dict__) - _STANDARD_RECORD_FIELDS:
-            setattr(record, key, redact_persisted_data(getattr(record, key)))
+            setattr(record, key, redact_persisted_data({key: getattr(record, key)})[key])
         return True
 
 
