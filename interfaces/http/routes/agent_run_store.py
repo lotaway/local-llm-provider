@@ -7,7 +7,7 @@ import tempfile
 from typing import Any, Dict, Optional
 
 from clients.agents.agent_runtime import RUNTIME_ENVIRONMENT_CONTEXT_KEYS
-from domain.sensitive_data import is_sensitive_key, redact_persisted_data, redact_persisted_text
+from domain.sensitive_data import is_sensitive_key, redact_persisted_data, redact_persisted_text, redact_public_data
 
 
 logger = logging.getLogger(__name__)
