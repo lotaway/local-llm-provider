@@ -56,3 +56,18 @@ def test_session_deletion_job_retries_with_bounded_backoff():
     assert update["$set"]["status"] == "retry"
     assert update["$set"]["last_error_type"] == "ConnectionError"
     assert update["$set"]["next_attempt_at"] > datetime.now(timezone.utc)
+
+
+def test_failed_session_deletion_job_can_be_requeued_by_owner():
+    jobs = Mock()
+    jobs.find_one.side_effect = [
+        {"job_id": "job-1", "status": "failed"},
+        {"job_id": "job-1", "status": "pending", "attempts": 0},
+    ]
+    repository = MongoSessionDeletionJobRepository({"conversation_session_deletion_jobs": jobs})
+
+    result = repository.enqueue("session-1", "owner-a")
+
+    assert result["status"] == "pending"
+    assert jobs.update_one.call_args.args[0] == {"job_id": "job-1", "status": "failed"}
+    assert jobs.update_one.call_args.args[1]["$set"]["attempts"] == 0
