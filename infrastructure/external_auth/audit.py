@@ -21,8 +21,16 @@ def emit(event: str, **fields: Any) -> None:
         },
         AUDIT_SENSITIVE_KEYS,
     )
-    with path.open("a", encoding="utf-8") as handle:
-        handle.write(json.dumps(record, sort_keys=True) + "\n")
+    descriptor = os.open(path, os.O_APPEND | os.O_CREAT | os.O_WRONLY, 0o600)
+    try:
+        if hasattr(os, "fchmod"):
+            os.fchmod(descriptor, 0o600)
+        with os.fdopen(descriptor, "a", encoding="utf-8") as handle:
+            handle.write(json.dumps(record, sort_keys=True) + "\n")
+        descriptor = -1
+    finally:
+        if descriptor >= 0:
+            os.close(descriptor)
 
 
 def tail(limit: int = 100) -> list:
