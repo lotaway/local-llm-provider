@@ -210,3 +210,21 @@ def test_uncertain_side_effect_prevents_automatic_task_retry_or_finalization():
 
     assert report.failures["write"] == "side_effect_uncertain"
     assert report.retryable_task_ids == ()
+
+
+
+def test_uncertain_side_effect_requires_reconciliation_before_replanning():
+    item = AgentTask(
+        "write", "run-1", "task_mcp", {},
+        status=AgentTaskStatus.FAILED,
+        error="task_timeout",
+        retry_count=1,
+        created_at=datetime.now(timezone.utc),
+        started_at=datetime.now(timezone.utc),
+        finished_at=datetime.now(timezone.utc),
+        input_schema={"type": "object"},
+        side_effect_state="uncertain",
+    )
+    report = asyncio.run(TaskResultAggregator(lambda ref: None).aggregate(AgentTaskDAG("run-1", (item,))))
+
+    assert report.can_replan is False
