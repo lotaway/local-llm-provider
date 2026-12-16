@@ -1,3 +1,6 @@
+import json
+import os
+
 import pytest
 from fastapi import HTTPException
 
@@ -57,3 +60,29 @@ def test_run_lookup_rejects_reused_key_with_different_payload():
         )
 
     assert error.value.status_code == 409
+
+
+def test_run_store_fsyncs_checkpoint_before_atomic_replace(monkeypatch, tmp_path):
+    manager = AgentRunManager()
+    manager.store_path = str(tmp_path / "agent_runs.json")
+    events = []
+    original_fsync = os.fsync
+    original_replace = os.replace
+
+    def tracked_fsync(descriptor):
+        events.append("fsync")
+        original_fsync(descriptor)
+
+    def tracked_replace(source, destination):
+        events.append("replace")
+        original_replace(source, destination)
+
+    monkeypatch.setattr(os, "fsync", tracked_fsync)
+    monkeypatch.setattr(os, "replace", tracked_replace)
+
+    manager._write_store_payload({"runs": []})
+
+    assert events.index("fsync") < events.index("replace")
+    if os.name != "nt":
+        assert events[-1] == "fsync"
+    assert json.loads((tmp_path / "agent_runs.json").read_text()) == {"runs": []}
