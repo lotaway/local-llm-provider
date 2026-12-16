@@ -168,7 +168,7 @@
 
 > 目标：在现有 Planning / Routing / Task Agent 体系内支持依赖感知的并行任务执行。并行是 Run 内的编排能力，不意味着每个子任务创建独立 Session，也不意味着绕过统一的 Agent Host、权限和 HITL。
 
-- [ ] **AGPAR-001** 定义 Agent Task DAG 数据模型
+- [x] **AGPAR-001** 定义 Agent Task DAG 数据模型 (`tests/test_agent_task_dag.py`)
   - Task 至少包含 task_id、run_id、agent_name、input、dependencies、status、result_ref、error、retry_count、created_at、started_at、finished_at。
   - 支持依赖边、任务优先级、超时、重试策略和必要的资源标签。
   - 校验 DAG 无环、依赖引用有效、Agent 已注册、输入符合任务 schema。
