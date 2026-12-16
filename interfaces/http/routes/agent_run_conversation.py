@@ -17,7 +17,13 @@ class AgentRunConversationMixin:
     def _enqueue_memory_extraction_if_available(self, record: Dict[str, Any]) -> None:
         enqueue = getattr(self, "_enqueue_memory_extraction", None)
         if callable(enqueue):
-            enqueue(record)
+            try:
+                enqueue(record)
+            except Exception as error:
+                logger.exception(
+                    "Failed to enqueue post-Run memory extraction",
+                    extra={"error_type": type(error).__name__},
+                )
 
     def _persist_final_message(self, record: Dict[str, Any]) -> bool:
         state = self._final_state(record)
