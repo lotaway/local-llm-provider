@@ -692,3 +692,23 @@ def test_skill_executor_rejects_non_mapping_context():
 
     with pytest.raises(SkillExecutionError, match="context_invalid"):
         asyncio.run(service.execute("demo", "echo", {"value": "ok"}, "*"))
+
+
+def test_registry_manifest_metadata_isolated_from_caller_mutation():
+    source = SkillRegistry()
+    source.clear()
+    original = manifest()
+    source.register(original, instance_factory=Skill)
+    original.tools[0].required_permissions.append("admin")
+    original.tools.append(SkillTool("delete", "delete"))
+
+    retrieved = source.get_manifest("demo")
+    retrieved.tools[0].required_permissions.append("mutated")
+    listed = source.list_skills()
+    listed[0].tools.clear()
+
+    stored = source.get_manifest("demo")
+
+    assert stored is not None
+    assert len(stored.tools) == 1
+    assert stored.tools[0].required_permissions == []
