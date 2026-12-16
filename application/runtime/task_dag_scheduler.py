@@ -196,6 +196,8 @@ class TaskDAGScheduler:
         async with semaphore:
             current = task
             await self._emit("task_started", current)
+            if current.input.get("tool_name"):
+                await self._emit("tool_call_started", current, tool_name=current.input.get("tool_name"))
             from application.runtime.task_observability import TASK_TRACE_CONTEXT
             token = TASK_TRACE_CONTEXT.set({
                 "run_id": task.run_id,
@@ -254,8 +256,12 @@ class TaskDAGScheduler:
             await self._emit("task_pending", updated, tool_name=task.input.get("tool_name"), effect=task.input.get("effect"))
         elif outcome.status == AgentTaskStatus.SUCCEEDED:
             await self._emit("task_completed", updated, model_id=task.model_id, tool_name=task.input.get("tool_name"), side_effect_state=updated.side_effect_state)
+            if task.input.get("tool_name"):
+                await self._emit("tool_call_completed", updated, tool_name=task.input.get("tool_name"))
         elif outcome.status == AgentTaskStatus.FAILED:
             await self._emit("task_failed", updated, error_code=updated.error, side_effect_state=updated.side_effect_state)
+            if task.input.get("tool_name"):
+                await self._emit("tool_call_failed", updated, tool_name=task.input.get("tool_name"), error_code=updated.error)
         elif outcome.status == AgentTaskStatus.CANCELLED:
             await self._emit("task_cancelled", updated, side_effect_state=updated.side_effect_state)
         return updated
