@@ -1,0 +1,95 @@
+from collections.abc import Mapping
+import inspect
+from typing import Any
+
+
+class SkillExecutionError(RuntimeError):
+    pass
+
+
+class SkillExecutionService:
+    def __init__(self, registry):
+        self._registry = registry
+
+    async def execute(self, skill_name, tool_name, arguments, context):
+        manifest, tool = self._resolve_tool(skill_name, tool_name)
+        self._authorize(manifest, tool, context)
+        self._validate_schema(arguments, tool.input_schema or {"type": "object", "properties": tool.parameters})
+        instance = self._registry.get_skill_instance(skill_name)
+        if instance is None:
+            raise SkillExecutionError("skill_instance_unavailable")
+        result = await self._invoke(instance, tool_name, arguments, context)
+        if tool.output_schema:
+            self._validate_schema(result, tool.output_schema)
+        return result
+
+    def _resolve_tool(self, skill_name, tool_name):
+        manifest = self._registry.get_manifest(skill_name)
+        if manifest is None:
+            raise SkillExecutionError("skill_not_registered")
+        tool = next((item for item in manifest.tools if item.name == tool_name), None)
+        if tool is None:
+            raise SkillExecutionError("skill_tool_not_registered")
+        return manifest, tool
+
+    @staticmethod
+    def _authorize(manifest, tool, context):
+        allowed = context.get("authorized_capabilities")
+        if not isinstance(allowed, list):
+            raise SkillExecutionError("skill_authorization_context_missing")
+        if "*" in allowed:
+            return
+        required = set(manifest.required_permissions) | set(tool.required_permissions)
+        capability_ids = {manifest.stable_id, f"{manifest.stable_id}.{tool.name}"}
+        if not required.issubset(set(allowed)) and not capability_ids.intersection(allowed):
+            raise SkillExecutionError("skill_capability_not_authorized")
+
+    @staticmethod
+    async def _invoke(instance, tool_name, arguments, context):
+        method = getattr(instance, "execute_tool", None)
+        if not callable(method):
+            method = getattr(instance, tool_name, None)
+            if not callable(method):
+                raise SkillExecutionError("skill_executor_missing")
+            result = method(**arguments)
+        else:
+            result = method(tool_name, arguments)
+        if inspect.isawaitable(result):
+            result = await result
+        return result
+
+    @classmethod
+    def _validate_schema(cls, value, schema):
+        if not isinstance(schema, Mapping) or not cls._matches_type(value, schema.get("type")):
+            raise SkillExecutionError("skill_schema_validation_failed")
+        if schema.get("type") == "object":
+            cls._validate_object(value, schema)
+        if schema.get("type") == "array" and schema.get("items"):
+            for item in value:
+                cls._validate_schema(item, schema["items"])
+        if "enum" in schema and value not in schema["enum"]:
+            raise SkillExecutionError("skill_schema_validation_failed")
+
+    @classmethod
+    def _validate_object(cls, value, schema):
+        properties = schema.get("properties") or {}
+        if any(key not in value for key in schema.get("required") or []):
+            raise SkillExecutionError("skill_schema_validation_failed")
+        if schema.get("additionalProperties") is False and set(value) - set(properties):
+            raise SkillExecutionError("skill_schema_validation_failed")
+        for key, item in value.items():
+            if key in properties:
+                cls._validate_schema(item, properties[key])
+
+    @staticmethod
+    def _matches_type(value, expected):
+        checks = {
+            "object": lambda item: isinstance(item, dict),
+            "array": lambda item: isinstance(item, list),
+            "string": lambda item: isinstance(item, str),
+            "integer": lambda item: isinstance(item, int) and not isinstance(item, bool),
+            "number": lambda item: isinstance(item, (int, float)) and not isinstance(item, bool),
+            "boolean": lambda item: isinstance(item, bool),
+            "null": lambda item: item is None,
+        }
+        return expected in checks and checks[expected](value)
