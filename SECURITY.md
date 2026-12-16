@@ -12,7 +12,9 @@
 
 ## Redaction boundaries
 
-Conversation messages, Run snapshots, API responses, Agent traces, tool observations, and OAuth audit events use the shared sensitive-data redaction utilities. Known credential keys, common token formats, authorization headers, private keys, and local filesystem paths are redacted before supported persistence boundaries.
+Conversation messages, Run snapshots, API responses, Agent traces, tool observations, and OAuth audit events use the shared sensitive-data redaction utilities. Known credential keys, common token formats, authorization headers, private keys, credentials embedded in database connection URLs, and local filesystem paths are redacted before supported persistence boundaries.
+
+The encrypted CredentialStore is the only supported persistence location for OAuth provider credentials. Access tokens, refresh tokens, API keys, MCP credentials, and other secrets must not be copied into Conversation messages, Session summaries, Long-term Memory, Context Snapshots, Run snapshots, Agent private context, traces, audit fields, logs, or API error details. The encrypted credential envelope is an intentional exception to the no-plaintext-persistence rule; its encryption key must remain outside the credential file and backups.
 
 Redaction is a defense-in-depth control, not a substitute for secret management. Do not place passwords, access tokens, private keys, database connection strings, or other secrets in user prompts, tool output, Agent descriptions, or metadata. New persistence and logging paths must use the shared redaction functions and add negative tests containing representative secrets.
 
