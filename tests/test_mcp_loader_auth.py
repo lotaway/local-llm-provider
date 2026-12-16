@@ -6,6 +6,7 @@ from utils.mcp_loader import (
     MCPToolSpec,
     _connection_values,
     _build_tool_callable,
+    _close_connection,
     _register_tool,
     ConnectionStatus,
     _heartbeat,
@@ -165,3 +166,71 @@ def test_mcp_tool_callable_revalidates_connection_and_schema():
     conn.status = ConnectionStatus.DEAD
     with pytest.raises(RuntimeError, match="mcp_connection_unavailable"):
         invoke("", "", {"tool_arguments": {"value": "ok"}})
+
+
+def test_registry_clear_closes_transport_and_process_even_if_transport_fails():
+    class Transport:
+        def __init__(self):
+            self.closed = 0
+
+        def close(self):
+            self.closed += 1
+            raise RuntimeError("close failed")
+
+    class Process:
+        def __init__(self):
+            self.terminated = 0
+            self.returncode = None
+
+        def poll(self):
+            return self.returncode
+
+        def terminate(self):
+            self.terminated += 1
+            self.returncode = 0
+
+        def wait(self, timeout=None):
+            return self.returncode
+
+        def kill(self):
+            self.returncode = -9
+
+    transport = Transport()
+    process = Process()
+    conn = MCPConnection(
+        name="server",
+        transport=transport,
+        process=process,
+        status=ConnectionStatus.READY,
+    )
+    registry = MCPConnectionRegistry()
+    registry.set(conn)
+
+    registry.clear()
+    registry.clear()
+
+    assert transport.closed == 1
+    assert process.terminated == 1
+    assert conn.transport is None
+    assert conn.process is None
+    assert conn.status == ConnectionStatus.DEAD
+    assert registry.list() == {}
+
+
+def test_registry_replacement_closes_previous_connection():
+    class Transport:
+        def __init__(self):
+            self.closed = 0
+
+        def close(self):
+            self.closed += 1
+
+    previous = MCPConnection(name="server", transport=Transport())
+    replacement = MCPConnection(name="server", transport=Transport())
+    registry = MCPConnectionRegistry()
+    registry.set(previous)
+    registry.set(replacement)
+
+    assert previous.transport is None
+    assert replacement.transport is not None
+    assert previous.status == ConnectionStatus.DEAD
