@@ -338,7 +338,14 @@ class AgentRunStoreMixin:
             pending = None
             failure = "Run recovery status is unsupported"
         if pending is not None:
-            if not isinstance(pending, dict):
+            pending_id = (
+                pending.get("pending_id")
+                if isinstance(pending, dict)
+                else None
+            )
+            if status == "waiting_client" and isinstance(pending, dict):
+                pending_id = pending.get("execution_id") or pending_id
+            if not isinstance(pending, dict) or not isinstance(pending_id, str) or not pending_id.strip():
                 failure = "Pending recovery payload is invalid"
             else:
                 expires_at = pending.get("expires_at")
