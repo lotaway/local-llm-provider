@@ -1,10 +1,13 @@
 import json
 import logging
 
-from clients.agents.agent_runtime import RUNTIME_ENVIRONMENT_CONTEXT_KEYS
 import os
 import tempfile
 from typing import Any, Dict, Optional
+
+from clients.agents.agent_runtime import RUNTIME_ENVIRONMENT_CONTEXT_KEYS
+from utils.sensitive_data import is_sensitive_key, redact_sensitive_text
+
 
 logger = logging.getLogger(__name__)
 AGENT_RUN_STORE_SCHEMA_VERSION = 2
@@ -76,7 +79,9 @@ class AgentRunStoreMixin:
     def _json_safe(self, value: Any, depth: int = 0) -> Any:
         if depth > 32:
             return str(value)
-        if value is None or isinstance(value, (str, int, float, bool)):
+        if isinstance(value, str):
+            return redact_sensitive_text(value)
+        if value is None or isinstance(value, (int, float, bool)):
             return value
         if isinstance(value, dict):
             return self._json_safe_mapping(value, depth)
