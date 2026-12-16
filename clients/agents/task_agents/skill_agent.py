@@ -124,6 +124,11 @@ class SkillTaskAgent(CallableToolAgent):
     async def _invoke_tool(self, name, desc, context):
         result = await super()._invoke_tool(name, desc, context)
         tool = self.tools[name]
+        if result.status == AgentStatus.SUCCESS:
+            untrusted = self._format_untrusted_data(f"skill:{name}", result.data)
+            result.data = untrusted
+            for trace in result.tool_calls:
+                trace.raw_observation = untrusted
         if (
             result.status == AgentStatus.FAILURE
             and tool.get("effect") == "non_idempotent_write"
