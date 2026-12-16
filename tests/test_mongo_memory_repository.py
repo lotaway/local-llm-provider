@@ -29,7 +29,9 @@ def build_candidate(owner_id="owner-a", idempotency_key="key-1"):
 def test_memory_idempotency_lookup_is_owner_scoped():
     memories = Mock()
     memories.find_one.return_value = None
-    database = {"conversation_memories": memories}
+    sessions = Mock()
+    sessions.find_one.return_value = {"_id": "session-1", "owner_id": "owner-a", "status": "active"}
+    database = {"conversation_memories": memories, "conversation_sessions": sessions}
     repository = MongoConversationMemoryRepository(database)
 
     repository.save_or_supersede(build_candidate())
@@ -46,7 +48,10 @@ def test_memory_idempotency_lookup_is_owner_scoped():
 def test_memory_active_id_lookup_requires_owner_and_private_visibility():
     memories = Mock()
     memories.find.return_value = [{"memory_id": "memory-1"}]
-    repository = MongoConversationMemoryRepository({"conversation_memories": memories})
+    repository = MongoConversationMemoryRepository({
+        "conversation_memories": memories,
+        "conversation_sessions": Mock(),
+    })
 
     result = repository.active_memory_ids("owner-a", ["memory-1", "memory-2"])
 
@@ -70,3 +75,19 @@ def test_memory_extraction_job_idempotency_is_owner_scoped():
     assert result["owner_id"] == "owner-a"
     assert query["owner_id"] == "owner-a"
     assert query["idempotency_key"].startswith("owner-a:")
+
+
+def test_memory_creation_rejects_deleted_or_foreign_session():
+    memories = Mock()
+    sessions = Mock()
+    sessions.find_one.return_value = None
+    repository = MongoConversationMemoryRepository({
+        "conversation_memories": memories,
+        "conversation_sessions": sessions,
+    })
+
+    import pytest
+    with pytest.raises(ValueError, match="missing or deleted Session"):
+        repository.save_or_supersede(build_candidate())
+
+    memories.insert_one.assert_not_called()
