@@ -40,6 +40,14 @@ SENSITIVE_KEYS = {
     "user_code",
     "verifier",
     "client_assertion",
+    "connection_string",
+    "database_url",
+    "db_url",
+    "dsn",
+    "mongo_uri",
+    "mongodb_uri",
+    "postgres_url",
+    "redis_url",
 }
 SENSITIVE_SUFFIXES = (
     "_token",
@@ -56,6 +64,14 @@ SENSITIVE_SUFFIXES = (
     "_credential",
     "_cookie",
     "_authorization",
+    "_connection_string",
+    "_database_url",
+    "_db_url",
+    "_dsn",
+    "_mongo_uri",
+    "_mongodb_uri",
+    "_postgres_url",
+    "_redis_url",
 )
 SENSITIVE_TEXT_PATTERNS = (
     (re.compile(r"(?i)\b(?:Bearer|Basic)\s+[A-Za-z0-9._~+/-]+=*"), "[REDACTED]"),
@@ -81,7 +97,7 @@ SENSITIVE_TEXT_PATTERNS = (
         "[REDACTED JWT]",
     ),
     (
-        re.compile(r"(?i)(https?://)[^:/\s]+:[^@/\s]+@"),
+        re.compile(r"(?i)([a-z][a-z0-9+.-]*://)[^:/\s]+:[^@/\s]+@"),
         r"\1[REDACTED]@",
     ),
     (
