@@ -254,7 +254,7 @@
   - Pending Client Execution 绑定具体 client identity、run_id、task_id 和 execution_id。
   - 客户端离线、能力撤销或凭证撤销后，未执行的任务必须停止或重新委派，不得继续使用旧授权。
   - 保留现有跨 client 隔离和 unauthorized capability 拒绝语义。
-- [ ] **AGRUN-005** 统一 Run Snapshot 与 Conversation 的持久化职责
+- [x] **AGRUN-005** 统一 Run Snapshot 与 Conversation 的持久化职责 (`tests/test_agent_run_store_versioning.py`, `tests/test_agent_run_conversation.py`, `tests/test_agent_run_idempotency.py`, `tests/test_memory_extraction_service.py`)
   - Run Store 仅保存执行恢复所需的状态、计划、Pending、幂等记录和必要的结果引用。
   - Conversation Store 保存用户可见消息和必要的结构化对话事件。
   - Memory Store 保存经策略提炼的长期记忆。
