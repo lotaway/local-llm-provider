@@ -98,6 +98,8 @@ class TaskResultAggregator:
         self._final_results = final_result_registry or RunFinalResultRegistry()
 
     async def aggregate(self, dag: AgentTaskDAG, plan_version: int = 1, replan_count: int = 0):
+        if isinstance(replan_count, bool) or not isinstance(replan_count, int) or replan_count < 0:
+            raise ValueError("replan_count must be a non-negative integer")
         results = tuple(self._task_result(task) for task in dag.tasks)
         if not self._all_terminal(dag):
             return self._report(dag, AggregationStatus.WAITING, results, {}, {}, (), False, plan_version)
@@ -204,7 +206,12 @@ class TaskResultAggregator:
         tasks = dag.task_map
         return tuple(
             task_id for task_id, reason in failures.items()
-            if task_id in tasks and tasks[task_id].retry_count < tasks[task_id].retry_policy.max_attempts
+            if task_id in tasks
+            and (
+                tasks[task_id].retry_count < tasks[task_id].retry_policy.max_attempts
+                if tasks[task_id].status == AgentTaskStatus.FAILED
+                else tasks[task_id].retry_count + 1 < tasks[task_id].retry_policy.max_attempts
+            )
             and reason != "duplicate_result_reference"
         )
 
