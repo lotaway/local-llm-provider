@@ -51,10 +51,10 @@ class ConversationMemoryExtractionService:
             job["session_id"], job["owner_id"], limit=100,
             visibility="user", direction="asc", run_id=job["run_id"],
         ).messages
-        recent_messages = self._messages.list_messages(
+        recent_messages = tuple(reversed(self._messages.list_messages(
             job["session_id"], job["owner_id"], limit=100,
-            visibility="user", direction="asc",
-        ).messages
+            visibility="user", direction="desc",
+        ).messages))
         candidates = self._policy.extract(
             list(run_messages), list(recent_messages), job["owner_id"],
             job["session_id"], job["run_id"], job["run_status"],
