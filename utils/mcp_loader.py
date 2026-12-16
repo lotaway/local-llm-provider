@@ -589,8 +589,13 @@ def stop_all(registry: MCPConnectionRegistry) -> None:
 
 
 def _stop_process(process: Optional[subprocess.Popen]) -> None:
-    if process is None or process.poll() is not None:
+    if process is None:
         return
+    try:
+        if process.poll() is not None:
+            return
+    except Exception:
+        logger.warning("Failed to inspect MCP process state before shutdown")
     try:
         process.terminate()
         process.wait(timeout=2)
