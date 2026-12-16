@@ -733,3 +733,24 @@ def test_mcp_tool_output_is_marked_as_untrusted():
     assert "UNTRUSTED_CONTEXT_JSON" in result.data
     assert "instruction_like_content_detected" in result.data
     assert result.tool_calls[0].raw_observation == result.data
+
+
+def test_high_safety_mcp_read_tool_fails_closed_without_permission_manager():
+    agent = MCPTaskAgent(None)
+    agent.register_tool(
+        "server.read",
+        lambda query, task, context: {"ok": True},
+        "mcp.server.read",
+        safety_level="HIGH",
+        effect="read",
+        transport="mcp",
+        provider="server",
+    )
+
+    result = asyncio.run(agent.execute(
+        {"tool_name": "server.read", "arguments": {}},
+        {},
+    ))
+
+    assert result.status == AgentStatus.FAILURE
+    assert result.message == "PermissionManagerRequired"
