@@ -602,7 +602,12 @@ def test_restarted_waiting_session_does_not_crash_new_run(monkeypatch, tmp_path)
     manager = agent_routes.AgentRunManager()
     monkeypatch.setattr(manager, "create_runtime", factory)
     monkeypatch.setattr(agent_routes, "manager", manager)
-    app = FastAPI(); app.include_router(agent_routes.router)
+    app = FastAPI()
+    @app.middleware("http")
+    async def inject_admin_identity(request, call_next):
+        request.state.client_identity = {"client_id": "admin", "token_id": "admin", "role": "admin"}
+        return await call_next(request)
+    app.include_router(agent_routes.router)
     c = TestClient(app)
     created = c.post("/v1/agents/runs", json={"query": "hello", "session_id": "s1", "start_agent": "task_mcp", "background": False}).json()
     assert created["status"] == "waiting_human"
@@ -611,7 +616,12 @@ def test_restarted_waiting_session_does_not_crash_new_run(monkeypatch, tmp_path)
     manager2 = agent_routes.AgentRunManager()
     monkeypatch.setattr(manager2, "create_runtime", factory)
     monkeypatch.setattr(agent_routes, "manager", manager2)
-    app2 = FastAPI(); app2.include_router(agent_routes.router)
+    app2 = FastAPI()
+    @app2.middleware("http")
+    async def inject_admin_identity_after_restart(request, call_next):
+        request.state.client_identity = {"client_id": "admin", "token_id": "admin", "role": "admin"}
+        return await call_next(request)
+    app2.include_router(agent_routes.router)
     c2 = TestClient(app2)
     # same session new run: waiting_human is active => 409, but must not crash
     res = c2.post("/v1/agents/runs", json={"query": "new", "session_id": "s1", "background": False})
