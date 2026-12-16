@@ -517,16 +517,25 @@ class AgentRunManager(AgentRunAcceptanceMixin, AgentRunStoreMixin, AgentRunConve
         runtime = record.get("runtime")
         close = getattr(runtime, "close", None)
         if callable(close):
-            close()
-            return
+            try:
+                close()
+                return
+            except Exception:
+                logger.exception("Failed to synchronously close Agent Runtime")
         aclose = getattr(runtime, "aclose", None)
         if callable(aclose):
             try:
                 asyncio.get_running_loop().create_task(aclose())
             except RuntimeError:
-                asyncio.run(aclose())
+                try:
+                    asyncio.run(aclose())
+                except Exception:
+                    logger.exception("Failed to asynchronously close Agent Runtime")
             return
-        self._cleanup_legacy_runtime_mcp(runtime)
+        try:
+            self._cleanup_legacy_runtime_mcp(runtime)
+        except Exception:
+            logger.exception("Failed to close legacy MCP runtime resources")
 
     def _cleanup_legacy_runtime_mcp(self, runtime: Any) -> None:
         context = getattr(getattr(runtime, "state", None), "context", {})
