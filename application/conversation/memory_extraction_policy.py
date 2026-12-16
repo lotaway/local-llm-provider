@@ -13,8 +13,8 @@ class ConversationMemoryExtractionPolicy:
     CORRECTION_MARKERS = ("不对", "错误", "应该是", "正确的是", "改成", "记错了", "that's incorrect", "it should be")
     POSITIVE_OUTCOMES = ("解决了", "有帮助", "满意", "成功", "完成了", "谢谢", "that worked", "thank you", "works now", "fixed it")
     SENSITIVE_PATTERN = re.compile(
-        r"(password|passwd|api[_ -]?key|access[_ -]?token|bearer\s+token|token\s*[:=]|authorization\s*[:=]|secret|private key|"
-        r"sk-[a-z0-9]{20,}|[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}|"
+        r"(password|passwd|api[_ -]?key|access[_ -]?token|refresh[_ -]?token|aws[_ -]?access[_ -]?key[_ -]?id|aws[_ -]?secret[_ -]?access[_ -]?key|bearer\s+token|token\s*[:=]|authorization\s*[:=]|secret|private key|"
+        r"sk-[a-z0-9]{20,}|github_pat_[a-z0-9_]{20,}|gh[pousr]_[a-z0-9]{20,}|AIza[0-9A-Za-z_-]{30,}|xox[baprs]-[0-9A-Za-z-]{20,}|[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}|"
         r"\b\+?\d[\d ()-]{7,}\d\b)",
         re.IGNORECASE,
     )
