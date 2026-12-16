@@ -118,7 +118,9 @@ class TaskResultAggregator:
         failures = {}
         refs = self._duplicate_refs(dag)
         for task in dag.tasks:
-            if task.status != AgentTaskStatus.SUCCEEDED:
+            if task.side_effect_state == "uncertain":
+                failures[task.task_id] = "side_effect_uncertain"
+            elif task.status != AgentTaskStatus.SUCCEEDED:
                 failures[task.task_id] = f"task_{task.status.value}"
             elif task.result_ref in refs:
                 failures[task.task_id] = "duplicate_result_reference"
@@ -213,6 +215,7 @@ class TaskResultAggregator:
                 else tasks[task_id].retry_count + 1 < tasks[task_id].retry_policy.max_attempts
             )
             and reason != "duplicate_result_reference"
+            and tasks[task_id].side_effect_state == "none"
         )
 
     @staticmethod
@@ -239,6 +242,7 @@ class TaskResultAggregator:
                 "dependencies": task.dependencies,
                 "model_id": task.model_id,
                 "priority": task.priority,
+                "side_effect_state": task.side_effect_state,
             },
         )
 
