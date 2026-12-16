@@ -46,7 +46,7 @@ class SkillTool:
             raise ValueError("read-only skill tools must use read effect")
         if self.effect == "read":
             self.read_only = True
-        self.safety_level = normalize_safety_level(self.safety_level).name
+        self.safety_level = normalize_safety_level(self.safety_level)
         if not isinstance(self.required_permissions, list) or any(
             not isinstance(permission, str) or not permission.strip()
             for permission in self.required_permissions
