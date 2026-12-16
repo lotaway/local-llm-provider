@@ -201,3 +201,22 @@ def test_planner_obeys_server_agent_allowlist_and_output_schema_contract():
     })
     with pytest.raises(PlanValidationError, match="required fields"):
         AgentPlanValidator().validate(plan([invalid_schema]), context(), "run-1")
+
+
+
+def test_planner_accepts_only_server_allowlisted_model_ids():
+    data = context()
+    data["default_model_id"] = "model-a"
+    data["planning_policy"]["allowed_model_ids"] = ["model-a", "model-b"]
+    selected = plan_task(model_id="model-b")
+    dag = AgentPlanValidator(data["planning_policy"]).validate(plan([selected]), data, "run-1")
+
+    assert dag.tasks[0].model_id == "model-b"
+    assert dag.tasks[0].input["model_id"] == "model-b"
+
+    with pytest.raises(PlanValidationError, match="model_id"):
+        AgentPlanValidator(data["planning_policy"]).validate(
+            plan([plan_task(model_id="model-c")]),
+            data,
+            "run-1",
+        )
