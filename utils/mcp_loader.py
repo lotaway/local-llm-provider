@@ -50,7 +50,7 @@ def _mcp_max_response_chars(cfg: Dict[str, Any]) -> int:
             value = DEFAULT_MCP_MAX_RESPONSE_CHARS
     if isinstance(value, bool) or not isinstance(value, int):
         value = DEFAULT_MCP_MAX_RESPONSE_CHARS
-    return min(max(value, 1024), 10485760)
+    return min(max(value, 1), 10485760)
 
 
 class ConnectionStatus(Enum):
