@@ -51,6 +51,8 @@ def auth_files(monkeypatch, tmp_path):
         ("LLP_AUTH_AUDIT_FILE", tmp_path / "audit.jsonl"),
     ):
         monkeypatch.setenv(name, str(path))
+    from cryptography.fernet import Fernet
+    monkeypatch.setenv("LLP_AUTH_ENCRYPTION_KEY", Fernet.generate_key().decode("ascii"))
     monkeypatch.delenv("GITHUB_TOKEN", raising=False)
     monkeypatch.delenv("GITHUB_PAT", raising=False)
     return tmp_path
@@ -68,6 +70,9 @@ def test_credential_store_env_fallback_and_persistence(monkeypatch, auth_files):
 
     store.save("github", {"access_token": "saved-token"})
     assert store.access_token("github") == "saved-token"
+    stored = (auth_files / "credentials.json").read_text()
+    assert "saved-token" not in stored
+    assert json.loads(stored)["format"] == "llp-credential-store"
     assert store.list() == ["github"]
 
     store.delete("github")
@@ -213,3 +218,30 @@ def test_auth_audit_file_permissions_are_private(auth_files):
     if os.name != "nt":
         mode = stat.S_IMODE((auth_files / "audit.jsonl").stat().st_mode)
         assert mode & 0o077 == 0
+
+
+def test_credential_store_requires_encryption_key_for_persistence(monkeypatch, auth_files):
+    from infrastructure.external_auth.credentials import CredentialEncryptionRequired
+
+    monkeypatch.delenv("LLP_AUTH_ENCRYPTION_KEY", raising=False)
+
+    with pytest.raises(CredentialEncryptionRequired):
+        CredentialStore().save("github", {"access_token": "must-not-be-written"})
+
+    assert not (auth_files / "credentials.json").exists()
+
+
+def test_credential_store_migrates_legacy_plaintext_file_when_key_is_configured(auth_files):
+    from cryptography.fernet import Fernet
+
+    path = auth_files / "credentials.json"
+    path.write_text(json.dumps({
+        "providers": {"github": {"access_token": "legacy-token"}},
+    }))
+    store = CredentialStore()
+
+    assert store.access_token("github") == "legacy-token"
+    stored = path.read_text()
+
+    assert "legacy-token" not in stored
+    assert json.loads(stored)["format"] == "llp-credential-store"
