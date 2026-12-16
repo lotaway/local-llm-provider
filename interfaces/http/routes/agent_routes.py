@@ -438,16 +438,26 @@ class AgentRunManager(AgentRunAcceptanceMixin, AgentRunStoreMixin, AgentRunConve
         state_dict = record.get("runtime_state")
         if not self._is_resumable_state(record, state_dict):
             return None
-        runtime = self.create_runtime(str(record.get("session_id") or ""))
+        try:
+            runtime = self.create_runtime(str(record.get("session_id") or ""))
+        except Exception as error:
+            logger.exception(
+                "Failed to reconstruct Run Runtime",
+                extra={"run_id": record.get("run_id"), "error_type": type(error).__name__},
+            )
+            self._mark_recovery_failed(record, f"Runtime reconstruction failed ({type(error).__name__})")
+            return None
         restored = self._restore_runtime_state(runtime, state_dict)
         if restored is None:
             runtime.close()
+            self._mark_recovery_failed(record, "Run recovery state could not be restored")
             return None
         runtime.state = restored
         snapshot_ref = runtime.state.context.get("context_snapshot")
         if isinstance(snapshot_ref, dict):
             if runtime.session_context_service is None:
                 runtime.close()
+                self._mark_recovery_failed(record, "Run Conversation context cannot be restored")
                 raise HTTPException(
                     status_code=409,
                     detail="Run Conversation context cannot be restored",
@@ -462,6 +472,7 @@ class AgentRunManager(AgentRunAcceptanceMixin, AgentRunStoreMixin, AgentRunConve
             except Exception as error:
                 runtime.close()
                 logger.exception("Failed to restore Run Conversation context")
+                self._mark_recovery_failed(record, "Run Conversation context snapshot is unavailable")
                 raise HTTPException(
                     status_code=409,
                     detail="Run Conversation context snapshot is unavailable",
@@ -477,10 +488,20 @@ class AgentRunManager(AgentRunAcceptanceMixin, AgentRunStoreMixin, AgentRunConve
         status = str(state_dict.get("status") or (record.get("stored_response") or {}).get("status") or "")
         return status in {"waiting_human", "waiting_client"}
 
+    def _mark_recovery_failed(self, record: Dict[str, Any], message: str) -> None:
+        record["runtime_state"] = None
+        record["stored_response"] = self._recovery_failure_response(
+            str(record.get("run_id") or ""),
+            str(record.get("session_id") or ""),
+            message,
+        )
+        if self.store_enabled:
+            self._save_store()
+
     def _restore_runtime_state(self, runtime: AgentRuntime, state_dict: Dict[str, Any]):
         try:
             restored = runtime.state.__class__.from_dict(state_dict)
-        except (TypeError, ValueError, KeyError):
+        except (TypeError, ValueError, KeyError, AttributeError):
             return None
         self._restore_preserved_context(runtime, restored)
         return restored
