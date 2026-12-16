@@ -496,7 +496,8 @@ class AgentRunManager(AgentRunAcceptanceMixin, AgentRunStoreMixin, AgentRunConve
         self._assert_session(record, req.session_id)
         async with self._lock_for(run_id):
             runtime = self._require_resumable_runtime(record)
-            self._refresh_runtime_client_context(runtime, client_id, client_identity)
+            if req.decision not in {"reject", "cancel", "mark_completed"}:
+                self._refresh_runtime_client_context(runtime, client_id, client_identity)
             await self._apply_decision(runtime, req)
             return await self._save_updated_record(record)
 
