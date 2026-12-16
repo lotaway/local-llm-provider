@@ -24,6 +24,7 @@ class SkillTool:
     parameters: Dict[str, Any] = field(default_factory=dict)
     category: str = "general"
     read_only: bool = False
+    safety_level: str = "LOW"
     input_schema: Dict[str, Any] = field(default_factory=dict)
     output_schema: Dict[str, Any] = field(default_factory=dict)
     required_permissions: List[str] = field(default_factory=list)
@@ -35,6 +36,7 @@ class SkillTool:
             "description": self.description,
             "category": self.category,
             "read_only": self.read_only,
+            "safety_level": self.safety_level,
             "input_schema": self.input_schema or {"type": "object", "properties": self.parameters},
             "output_schema": self.output_schema,
             "required_permissions": list(self.required_permissions),
