@@ -371,7 +371,7 @@ class AgentRuntime:
         payload = {
             "pending_id": pending_id, "execution_id": pending_id, "agent": name,
             "run_id": self.state.context.get("run_id", ""),
-            "session_id": self.session_id or "",
+            "session_id": self.state.context.get("session_id") or self.session_id or "",
             "owner_id": self.state.context.get("owner_id", ""),
             "client_id": self.state.context.get("client_id", ""),
             "task_id": str(task_id),
