@@ -247,6 +247,36 @@ async def list_session_debug_messages(
     return _history_page(session_id, owner_id, cursor, direction, limit, visibility, run_id)
 
 
+@router.put("/{session_id}/legal-hold")
+async def set_session_legal_hold(session_id: str, body: LegalHoldRequest, request: Request):
+    identity = getattr(getattr(request, "state", None), "client_identity", {})
+    if str(identity.get("role") or "") != "admin":
+        raise HTTPException(status_code=403, detail="Admin role is required")
+    from infrastructure.external_auth import audit
+
+    try:
+        audit.emit(
+            "conversation_session_legal_hold_changed",
+            admin_client_id=str(identity.get("client_id") or ""),
+            admin_token_id=str(identity.get("token_id") or ""),
+            session_id=session_id,
+            enabled=body.enabled,
+        )
+    except Exception as error:
+        logger.exception(
+            "Failed to audit Session legal hold change",
+            extra={"error_type": type(error).__name__},
+        )
+        raise HTTPException(status_code=503, detail="Legal hold audit is unavailable") from error
+    try:
+        session = _session_service().set_legal_hold(session_id, body.enabled, "admin")
+        return {"session_id": session.session_id, "legal_hold": session.legal_hold}
+    except SessionNotFound as error:
+        raise HTTPException(status_code=404, detail="Session not found") from error
+    except RuntimeError as error:
+        raise HTTPException(status_code=503, detail="Legal hold update is unavailable") from error
+
+
 @router.delete("/{session_id}")
 async def delete_session(session_id: str, request: Request):
     owner_id, _ = _session_owner(request)
