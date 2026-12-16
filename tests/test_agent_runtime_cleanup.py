@@ -146,3 +146,46 @@ def test_memory_context_storage_preserves_empty_snapshots():
 
     assert storage.exists("run-empty") is True
     assert storage.load("run-empty") == {}
+
+
+def test_session_deletion_cancels_and_removes_only_owner_runs():
+    from interfaces.http.routes.agent_routes import AgentRunManager
+
+    class Runtime:
+        def __init__(self):
+            self.closed = False
+
+        async def aclose(self):
+            self.closed = True
+
+    class Storage:
+        def __init__(self):
+            self.deleted = []
+
+        def delete(self, run_id):
+            self.deleted.append(run_id)
+            return True
+
+    manager = object.__new__(AgentRunManager)
+    first_runtime = Runtime()
+    foreign_runtime = Runtime()
+    manager.runs = {
+        "run-1": {"run_id": "run-1", "session_id": "session-1", "client_id": "owner-a", "runtime": first_runtime},
+        "run-2": {"run_id": "run-2", "session_id": "session-1", "client_id": "owner-b", "runtime": foreign_runtime},
+    }
+    manager.tasks = {}
+    manager.locks = {"run-1": asyncio.Lock(), "run-2": asyncio.Lock()}
+    manager.session_latest = {"session-1": "run-1"}
+    manager.store_enabled = True
+    manager._save_store = lambda: True
+    storage = Storage()
+    manager._shared_context_storage = storage
+
+    removed = asyncio.run(manager.delete_session_runs("session-1", "owner-a"))
+
+    assert removed == ["run-1"]
+    assert first_runtime.closed is True
+    assert foreign_runtime.closed is False
+    assert set(manager.runs) == {"run-2"}
+    assert storage.deleted == ["run-1"]
+    assert "session-1" not in manager.session_latest
