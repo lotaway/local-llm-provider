@@ -12,7 +12,7 @@ class SkillTaskAgent(BaseAgent):
 
     def configure_registry(self, registry):
         self.skill_registry = registry
-        self.execution_service = SkillExecutionService(registry)
+        self.execution_service = SkillExecutionService(registry, require_run_identity=True)
 
     async def execute(self, input_data: Any, context: Dict[str, Any], private_context: Dict[str, Any], stream_callback=None) -> AgentResult:
         if self.execution_service is None:
