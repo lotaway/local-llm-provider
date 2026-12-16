@@ -67,6 +67,7 @@ jobs:
             tests/test_agent_plan_validation.py \
             tests/test_agent_task_dag_scheduler.py \
             tests/test_agent_task_context.py \
+            tests/test_agent_llm_budget.py \
             tests/test_agent_host_api.py \
             tests/test_runtime_initialization.py \
             tests/test_session_context_assembly.py \
