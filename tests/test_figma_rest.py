@@ -291,6 +291,7 @@ def test_figma_write_requires_approval_and_rechecks_permission_gate():
         }
     )
 
+    runtime._persist_callback = lambda: True
     state = asyncio.run(runtime.handle_decision(decision="approve", pending_id="pending-1"))
 
     assert client.calls == [("POST", "/v1/files/file-1/comments", {"message": "hello"}, "non_idempotent_write", "")]
