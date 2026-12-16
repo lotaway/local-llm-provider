@@ -248,3 +248,19 @@ def test_credential_store_migrates_legacy_plaintext_file_when_key_is_configured(
 
     assert "legacy-token" not in stored
     assert json.loads(stored)["format"] == "llp-credential-store"
+
+
+def test_oauth_flow_state_file_uses_private_permissions(auth_files, monkeypatch):
+    import os
+    import stat
+
+    provider = FakeProvider()
+    monkeypatch.setattr(OAuthFlows, "_provider", staticmethod(lambda name, metadata=None: provider))
+    flows = OAuthFlows()
+    started = flows.start_web("github", "http://localhost/callback", ["repo"])
+    path = auth_files / "flows.json"
+
+    assert path.is_file()
+    assert json.loads(path.read_text())[started["state"]]["verifier"]
+    if os.name != "nt":
+        assert stat.S_IMODE(path.stat().st_mode) == 0o600
