@@ -583,3 +583,58 @@ def test_registry_supports_write_outcome_confirmation_decisions():
         assert replay is False
 
     asyncio.run(run())
+
+
+def test_scheduler_rejects_pending_resume_while_batch_is_still_active():
+    async def run():
+        registry = TaskPendingRegistry()
+        scheduler = TaskDAGScheduler(max_concurrency=2, pending_registry=registry)
+        started = asyncio.Event()
+        release = asyncio.Event()
+        dag = AgentTaskDAG("run-1", (task("a"), task("b")))
+
+        async def initial(item):
+            if item.task_id == "a":
+                return waiting(item.task_id)
+            started.set()
+            await release.wait()
+            return TaskExecutionOutcome(
+                AgentTaskStatus.SUCCEEDED,
+                result_ref="result://b",
+            )
+
+        execution = asyncio.create_task(scheduler.execute(dag, initial))
+        await started.wait()
+        await registry.list_pending("run-1")
+
+        async def resume_handler(item, pending, decision, result_data):
+            return TaskExecutionOutcome(
+                AgentTaskStatus.SUCCEEDED,
+                result_ref="result://a",
+            )
+
+        with pytest.raises(ValueError, match="scheduler is still active"):
+            await scheduler.resume_pending(
+                dag,
+                "pending-a",
+                "client-1",
+                "approve",
+                "decision-a",
+                resume_handler,
+            )
+
+        release.set()
+        completed = await execution
+        resumed = await scheduler.resume_pending(
+            completed.dag,
+            "pending-a",
+            "client-1",
+            "approve",
+            "decision-a",
+            resume_handler,
+        )
+
+        assert resumed.dag.task_map["a"].status == AgentTaskStatus.SUCCEEDED
+        assert resumed.dag.task_map["b"].status == AgentTaskStatus.SUCCEEDED
+
+    asyncio.run(run())
