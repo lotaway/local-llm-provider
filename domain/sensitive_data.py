@@ -78,8 +78,9 @@ SENSITIVE_TEXT_PATTERNS = (
     ),
 )
 LOCAL_PATH_PATTERNS = (
-    re.compile(r"(?i)\b[A-Z]:\\Users\\[^\\\s]+(?:\\[^\s,;:'\"<>|?*]+)*"),
-    re.compile(r"(?<![A-Za-z0-9])/(?:Users|home)/[^/\s]+(?:/[^\s,;:'\"<>]+)*"),
+    re.compile(r"(?i)\b[A-Z]:\\[^\s,;:'\"<>|?*]+"),
+    re.compile(r"(?<![A-Za-z0-9])/(?:Users|home|Volumes|private/var|var/folders)/[^/\s]+(?:/[^\s,;:'\"<>]+)*"),
+    re.compile(r"(?<![A-Za-z0-9])~/[^\s,;:'\"<>]+"),
     re.compile(r"(?<![A-Za-z0-9])/mnt/[a-z]/Users/[^/\s]+(?:/[^\s,;:'\"<>]+)*", re.IGNORECASE),
 )
 
