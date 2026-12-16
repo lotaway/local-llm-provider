@@ -945,6 +945,33 @@ class AgentRunManager(AgentRunAcceptanceMixin, AgentRunStoreMixin, AgentRunConve
             state["error_message"] = "Run cancelled"
         record["stored_response"] = stored
 
+    def metrics_snapshot(self) -> Dict[str, Any]:
+        statuses: Dict[str, int] = {}
+        task_metrics = {
+            key: 0 for key in (
+                "queued", "started", "completed", "failed", "cancelled",
+                "retries", "pending", "tool_calls", "llm_requests", "llm_tokens",
+            )
+        }
+        for record in self.runs.values():
+            status = self._record_status(record)
+            statuses[status] = statuses.get(status, 0) + 1
+            runtime = record.get("runtime")
+            observability = getattr(runtime, "task_observability", None)
+            if observability is None:
+                continue
+            metrics = observability.metrics(str(record.get("run_id") or ""))
+            for key in task_metrics:
+                task_metrics[key] += int(metrics.get(key, 0) or 0)
+        active = sum(statuses.get(status, 0) for status in ("running", "waiting_human", "waiting_client"))
+        return {
+            "runs_total": len(self.runs),
+            "runs_by_status": statuses,
+            "active_runs": active,
+            "online_clients": sum(item.get("status") == "online" for item in self.client_registry.values()),
+            "task_metrics": task_metrics,
+        }
+
     async def shutdown(self) -> None:
         for task in list(self.tasks.values()):
             if not task.done():
@@ -989,6 +1016,14 @@ def _client_identity(request: Request) -> Dict[str, Any]:
 
 def _client_id(request: Request) -> str:
     return str(_client_identity(request).get("client_id") or "")
+
+
+@router.get("/metrics")
+async def get_agent_metrics(request: Request):
+    identity = getattr(getattr(request, "state", None), "client_identity", None)
+    if not isinstance(identity, dict) or identity.get("role") != "admin":
+        raise HTTPException(status_code=403, detail="Agent metrics require admin role")
+    return manager.metrics_snapshot()
 
 
 @router.post("/runs")
