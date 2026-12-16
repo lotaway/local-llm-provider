@@ -18,13 +18,20 @@ class MongoConversationMemoryRepository(ConversationMemoryRepository):
 
     def _create_indexes(self) -> None:
         self._memories.create_index("memory_id", unique=True)
-        self._memories.create_index("idempotency_key", unique=True)
+        try:
+            self._memories.drop_index("idempotency_key_1")
+        except Exception:
+            pass
+        self._memories.create_index([("owner_id", 1), ("idempotency_key", 1)], unique=True)
         self._memories.create_index([("owner_id", 1), ("topic", 1), ("status", 1)])
         self._memories.create_index([("owner_id", 1), ("topic", 1)], unique=True, partialFilterExpression={"status": "active"})
         self._memories.create_index([("owner_id", 1), ("status", 1), ("expires_at", 1)])
 
     def save_or_supersede(self, candidate: ConversationMemoryCandidate) -> dict[str, Any]:
-        existing = self._memories.find_one({"idempotency_key": candidate.idempotency_key})
+        existing = self._memories.find_one({
+            "owner_id": candidate.owner_id,
+            "idempotency_key": candidate.idempotency_key,
+        })
         if existing:
             return existing
         for _ in range(3):
@@ -56,7 +63,10 @@ class MongoConversationMemoryRepository(ConversationMemoryRepository):
                 self._memories.insert_one(record)
                 return record
             except DuplicateKeyError:
-                existing = self._memories.find_one({"idempotency_key": candidate.idempotency_key})
+                existing = self._memories.find_one({
+                    "owner_id": candidate.owner_id,
+                    "idempotency_key": candidate.idempotency_key,
+                })
                 if existing:
                     return existing
         raise RuntimeError("conversation memory version conflict")
@@ -151,6 +161,7 @@ class MongoConversationMemoryRepository(ConversationMemoryRepository):
         now = datetime.now(timezone.utc)
         query = {
             "owner_id": owner_id,
+            "visibility": "private",
             "memory_id": {"$in": memory_ids},
             "status": "active",
             "$or": [
