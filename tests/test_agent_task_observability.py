@@ -182,3 +182,21 @@ def test_slow_observability_sink_does_not_consume_task_timeout():
 
     assert result.dag.task_map["a"].status == AgentTaskStatus.SUCCEEDED
     assert "task_completed" in received
+
+
+def test_observability_bounds_pending_sink_tasks():
+    async def blocked_sink(event):
+        await asyncio.Event().wait()
+
+    observability = TaskObservability(blocked_sink, max_pending_sinks=1)
+
+    async def run():
+        await TaskDAGScheduler(observability=observability).execute(
+            AgentTaskDAG("run-1", (task("a"), task("b"))),
+            success,
+        )
+        pending_count = len(observability._sink_tasks)
+        await observability.close()
+        return pending_count
+
+    assert asyncio.run(run()) <= 1
