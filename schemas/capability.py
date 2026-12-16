@@ -31,6 +31,7 @@ class Capability:
     when_to_use: Optional[str] = None
     requires_approval: bool = False
     execution_location: str = ExecutionLocation.SERVER.value
+    capability_aliases: List[str] = field(default_factory=list)
 
     def to_dict(self) -> Dict[str, Any]:
         return {
