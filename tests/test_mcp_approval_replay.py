@@ -175,6 +175,47 @@ def test_authorization_resume_without_provider_identity_fails_closed():
     assert runtime.state.context["pending_human_tool"] == pending
     assert calls == []
 
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("agent", "task_figma"),
+        ("tool_identity_fingerprint", "stale-identity"),
+    ],
+)
+def test_operation_approval_rejects_agent_or_tool_identity_mismatch(field, value):
+    agent, manager, calls = _agent()
+    arguments = {"owner": "o"}
+    approval = {
+        "run_id": "run-1",
+        "session_id": "session-1",
+        "owner_id": "owner-1",
+        "client_id": "client-1",
+        "agent": agent.name,
+        "pending_id": "pending-1",
+        "tool": "push_files",
+        "tool_identity_fingerprint": agent._tool_identity_fingerprint(agent.tools["push_files"]),
+        "arguments_fingerprint": agent._arguments_fingerprint(arguments),
+        "issued_at": 1,
+        "expires_at": 9999999999,
+        "consumed_at": 1,
+        "consumed_for_execution": True,
+    }
+    approval[field] = value
+    context = {
+        "run_id": "run-1",
+        "session_id": "session-1",
+        "owner_id": "owner-1",
+        "client_id": "client-1",
+        "tool_arguments": arguments,
+        "operation_approvals": {"pending-1": approval},
+    }
+
+    result = agent._consume_approval("push_files", context, "pending-1")
+
+    assert result.status == AgentStatus.FAILURE
+    assert calls == []
+
 def test_auth_completion_for_read_resumes_without_business_approval(monkeypatch):
     agent, manager, calls = _agent(effect="read", safety=SafetyLevel.LOW)
     runtime, pending = _runtime_with_pending(agent, "mcp_auth_required", {"owner": "o"}, "read")
