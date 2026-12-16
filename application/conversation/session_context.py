@@ -227,7 +227,7 @@ class ConversationSessionContextService:
         query = self._current_message(current_input)["content"]
         try:
             task_plan = current_input.get("task_plan") if isinstance(current_input, dict) else None
-            limit = max(8, len(memory_ids) * 8) if memory_ids else 8
+            limit = min(max(8, len(memory_ids) * 8), 32) if memory_ids else 8
             records = self._memory_context.retrieve(
                 query, owner_id, session_id, limit=limit, task_plan=task_plan,
                 recent_context=recent_context, token_budget=None if memory_ids else budget,
