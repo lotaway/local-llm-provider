@@ -10,7 +10,12 @@ from infrastructure.external_auth.audit import emit
 from application.conversation.session_context import SessionContextService
 from .agent_base import BaseAgent, AgentResult, AgentStatus
 from .context_storage import ContextStorage
-from domain.sensitive_data import is_sensitive_key, redact_sensitive_text
+from domain.sensitive_data import (
+    is_sensitive_key,
+    redact_persisted_data,
+    redact_persisted_text,
+    redact_sensitive_text,
+)
 from .runtime_state import RuntimeState, RuntimeStatus
 
 CLIENT_FORBIDDEN_CONTEXT_KEYS = frozenset({
@@ -473,7 +478,7 @@ class AgentRuntime:
                     ctx.pop(key, None)
                 for key in ("conversation_history", "session_summary", "relevant_memories", "context_snapshot"):
                     ctx.pop(key, None)
-            data = self._json_safe_snapshot(data)
+            data = redact_persisted_data(self._json_safe_snapshot(data))
             self.context_storage.save(run_id, data)
         except Exception:
             self.logger.exception("Failed to save runtime state")
@@ -481,16 +486,23 @@ class AgentRuntime:
     @staticmethod
     def _json_safe_snapshot(value: Any, depth: int = 0) -> Any:
         if depth > 6:
-            return redact_sensitive_text(str(value))
+            return redact_persisted_text(str(value))
         if isinstance(value, str):
-            return redact_sensitive_text(value)
+            return redact_persisted_text(value)
         if value is None or isinstance(value, (int, float, bool)):
             return value
         if isinstance(value, dict):
             out = {}
             for key, item in value.items():
                 name = str(key)
-                if is_sensitive_key(name):
+                if is_sensitive_key(name) or name in {
+                    "authorization_context",
+                    "client_identity",
+                    "credentials",
+                    "headers",
+                    "mcp_env",
+                    "mcp_headers",
+                }:
                     continue
                 if name in {"mcp_registry", "registry", "transport", "process", "client"} and not isinstance(item, (str, int, float, bool, list, dict)):
                     continue
@@ -503,7 +515,7 @@ class AgentRuntime:
             _json.dumps(value)
             return value
         except Exception:
-            return redact_sensitive_text(str(value))
+            return redact_persisted_text(str(value))
 
     ALLOWED_DECISIONS = {"approve", "reject", "authorization_completed", "cancel", "mark_completed", "confirm_retry"}
     PENDING_DECISIONS = {
