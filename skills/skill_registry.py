@@ -53,6 +53,7 @@ class SkillManifest:
     required_permissions: List[str] = field(default_factory=list)
     input_schema: Dict[str, Any] = field(default_factory=dict)
     output_schema: Dict[str, Any] = field(default_factory=dict)
+    schema_version: int = 1
 
     def __post_init__(self):
         self.stable_id = self.stable_id or f"skill.{self.name}"
@@ -69,6 +70,7 @@ class SkillManifest:
             "required_permissions": list(self.required_permissions),
             "input_schema": self.input_schema,
             "output_schema": self.output_schema,
+            "schema_version": self.schema_version,
             "tools": [tool.to_dict() for tool in self.tools],
         }
 
@@ -101,6 +103,9 @@ class SkillRegistry:
         scope._skill_factories, scope._load_errors = {}, []
         allowed = None if authorized_capabilities is None else set(authorized_capabilities)
         for manifest in self._skills.values():
+            if manifest.schema_version != 1:
+                scope._load_errors.append({"skill": manifest.name, "error_type": "schema_version_unsupported"})
+                continue
             if not self._authorized(manifest, allowed):
                 continue
             self._register_run_skill(scope, manifest)
@@ -111,7 +116,9 @@ class SkillRegistry:
         if allowed is None or "*" in allowed:
             return True
         required = set(manifest.required_permissions)
-        return bool(required.issubset(allowed) if required else manifest.stable_id in allowed)
+        if required:
+            return required.issubset(allowed)
+        return manifest.stable_id in allowed or any(value.startswith(f"{manifest.stable_id}.") for value in allowed)
 
     def _register_run_skill(self, scope, manifest):
         factory = self._skill_factories.get(manifest.name)
