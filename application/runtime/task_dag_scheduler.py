@@ -1,6 +1,6 @@
 import asyncio
 import inspect
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Awaitable, Callable
 
 from domain.runtime.task_dag import AgentTask, AgentTaskDAG, AgentTaskStatus
