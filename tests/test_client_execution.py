@@ -967,7 +967,7 @@ def test_client_result_is_wrapped_as_untrusted_input():
             return AgentResult(AgentStatus.COMPLETE, "completed")
 
     runtime = _runtime(ResumeAgent())
-    runtime.initialize_run("create file", start_agent="task_mcp")
+    runtime.initialize_run("run-1", "create file", start_agent="task_mcp")
     runtime.state.status = RuntimeStatus.WAITING_CLIENT
     runtime.state.context.update({
         "run_id": "run-1",
