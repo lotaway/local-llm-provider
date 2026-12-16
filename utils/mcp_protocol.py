@@ -209,6 +209,8 @@ class JsonRpcTransport:
                 break
             with self._buffer_lock:
                 self._buffer += chunk
+            self._drain_messages()
+            with self._buffer_lock:
                 oversized = len(self._buffer) > self._max_response_bytes
                 if oversized:
                     self._buffer = b""
@@ -216,7 +218,6 @@ class JsonRpcTransport:
                 self._fail_pending_requests()
                 self._running = False
                 break
-            self._drain_messages()
 
     def _fail_pending_requests(self) -> None:
         with self._responses_lock:
