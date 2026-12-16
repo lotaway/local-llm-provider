@@ -75,6 +75,7 @@ jobs:
             tests/test_agent_task_cancellation.py \\
             tests/test_agent_task_observability.py \\
             tests/test_agent_host_boundaries.py \\
+            tests/test_skill_run_scope.py \\
             tests/test_agent_host_api.py \
             tests/test_runtime_initialization.py \
             tests/test_session_context_assembly.py \
