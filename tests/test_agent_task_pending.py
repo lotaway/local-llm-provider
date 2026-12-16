@@ -223,3 +223,78 @@ def test_scheduler_releases_claim_when_pending_completion_fails():
 
     assert pending.status == "pending"
     assert pending.decision_id is None
+
+
+def test_scheduler_resume_handler_timeout_releases_claim():
+    registry = TaskPendingRegistry()
+    scheduler = TaskDAGScheduler(pending_registry=registry)
+
+    async def initial(item):
+        return waiting(item.task_id)
+
+    result = asyncio.run(scheduler.execute(
+        AgentTaskDAG("run-1", (task("a"),)),
+        initial,
+    ))
+
+    async def resume():
+        async def resume_handler(item, pending, decision, result_data):
+            await asyncio.sleep(0.03)
+            return TaskExecutionOutcome(
+                AgentTaskStatus.SUCCEEDED,
+                result_ref="result://a",
+            )
+
+        with pytest.raises(TimeoutError):
+            await scheduler.resume_pending(
+                result.dag,
+                "pending-a",
+                "client-1",
+                "approve",
+                "decision-timeout",
+                resume_handler,
+            )
+        return await registry.get("pending-a")
+
+    pending = asyncio.run(resume())
+
+    assert pending.status == "pending"
+
+
+def test_concurrent_resumes_share_global_semaphore():
+    async def run():
+        registry = TaskPendingRegistry()
+        scheduler = TaskDAGScheduler(
+            max_concurrency=2,
+            global_semaphore=asyncio.Semaphore(1),
+            pending_registry=registry,
+        )
+
+        async def initial(item):
+            return waiting(item.task_id)
+
+        result = await scheduler.execute(
+            AgentTaskDAG("run-1", (task("a"), task("b"))),
+            initial,
+        )
+        active = 0
+        peak = 0
+
+        async def resume_handler(item, pending, decision, result_data):
+            nonlocal active, peak
+            active += 1
+            peak = max(peak, active)
+            await asyncio.sleep(0.01)
+            active -= 1
+            return TaskExecutionOutcome(
+                AgentTaskStatus.SUCCEEDED,
+                result_ref=f"result://{item.task_id}",
+            )
+
+        await asyncio.gather(
+            scheduler.resume_pending(result.dag, "pending-a", "client-1", "approve", "decision-a", resume_handler),
+            scheduler.resume_pending(result.dag, "pending-b", "client-1", "approve", "decision-b", resume_handler),
+        )
+        return peak
+
+    assert asyncio.run(run()) == 1
