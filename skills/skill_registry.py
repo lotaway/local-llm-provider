@@ -327,9 +327,10 @@ def parse_claude_skill(skill_path: str) -> Optional[SkillManifest]:
             logger.warning(f"Missing name or description in {skill_md_path}")
             return None
 
+        tool_name = re.sub(r"[^A-Za-z0-9_.-]+", "-", name.strip())
         tools = [
             SkillTool(
-                name=name,
+                name=tool_name,
                 description=description,
                 category="claude-skill",
             )
@@ -342,7 +343,6 @@ def parse_claude_skill(skill_path: str) -> Optional[SkillManifest]:
             category="claude-skill",
             tools=tools,
             module_path=skill_path,
-            stable_id=f"skill.{name}",
             source=skill_path,
             required_permissions=list(metadata.get("permissions") or []),
             input_schema=dict(metadata.get("input_schema") or {}),
