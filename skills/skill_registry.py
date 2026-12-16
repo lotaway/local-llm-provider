@@ -27,6 +27,7 @@ class SkillTool:
     category: str = "general"
     read_only: bool = False
     safety_level: str = "LOW"
+    effect: str = ""
     input_schema: Dict[str, Any] = field(default_factory=dict)
     output_schema: Dict[str, Any] = field(default_factory=dict)
     required_permissions: List[str] = field(default_factory=list)
@@ -36,6 +37,14 @@ class SkillTool:
             raise ValueError("skill tool name is invalid")
         if not isinstance(self.read_only, bool):
             raise ValueError("skill tool read_only must be a boolean")
+        if not self.effect:
+            self.effect = "read" if self.read_only else "non_idempotent_write"
+        if self.effect not in {"read", "idempotent_write", "non_idempotent_write"}:
+            raise ValueError("skill tool effect is invalid")
+        if self.read_only and self.effect != "read":
+            raise ValueError("read-only skill tools must use read effect")
+        if self.effect == "read":
+            self.read_only = True
         self.safety_level = normalize_safety_level(self.safety_level).name
         if not isinstance(self.required_permissions, list) or any(
             not isinstance(permission, str) or not permission.strip()
@@ -52,6 +61,7 @@ class SkillTool:
             "category": self.category,
             "read_only": self.read_only,
             "safety_level": self.safety_level,
+            "effect": self.effect,
             "input_schema": self.input_schema or {"type": "object", "properties": self.parameters},
             "output_schema": self.output_schema,
             "required_permissions": list(self.required_permissions),
