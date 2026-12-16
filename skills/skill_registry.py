@@ -189,6 +189,12 @@ class SkillRegistry:
         if factory:
             try:
                 instance = factory()
+                if hasattr(instance, "__await__"):
+                    close = getattr(instance, "close", None)
+                    if callable(close):
+                        close()
+                    scope._load_errors.append({"skill": manifest.name, "error_type": "async_factory_unsupported"})
+                    return
                 if instance is None:
                     scope._load_errors.append({"skill": manifest.name, "error_type": "skill_instance_unavailable"})
                     return
