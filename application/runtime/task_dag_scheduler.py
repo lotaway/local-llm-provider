@@ -32,6 +32,8 @@ class TaskExecutionOutcome:
             raise ValueError("successful task outcome requires result_ref")
         if self.status == AgentTaskStatus.FAILED and not self._valid_text(self.error):
             raise ValueError("failed task outcome requires error")
+        if self.side_effect_state is not None and self.side_effect_state not in {"none", "not_started", "committed", "uncertain"}:
+            raise ValueError("task side effect state is invalid")
         if self.status in {AgentTaskStatus.WAITING_HUMAN, AgentTaskStatus.WAITING_CLIENT}:
             required = (self.pending_id, self.agent_name, self.execution_subject, self.pending_kind)
             if any(not self._valid_text(value) for value in required) or not isinstance(self.pending_payload, dict):
@@ -373,8 +375,8 @@ class TaskDAGScheduler:
 
     @staticmethod
     def _failure_code(error):
-        if isinstance(error, (ConnectionError, OSError)) or "MCP" in type(error).__name__:
-            return f"provider_disconnected:{type(error).__name__}"
         if "ClientOffline" in type(error).__name__:
             return "client_offline"
+        if isinstance(error, (ConnectionError, OSError)) or "MCP" in type(error).__name__:
+            return f"provider_disconnected:{type(error).__name__}"
         return f"task_execution_error:{type(error).__name__}"
