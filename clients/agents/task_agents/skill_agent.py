@@ -32,8 +32,13 @@ class SkillTaskAgent(CallableToolAgent):
                 tool_key = f"{manifest.stable_id}.{skill_tool.name}"
                 effect = skill_tool.effect
                 permission_name = (skill_tool.required_permissions or manifest.required_permissions or [tool_key])[0]
-                permission_level = normalize_safety_level(
-                    skill_tool.safety_level if effect == "read" else SafetyLevel.HIGH
+                permission_name_value = normalize_safety_level(
+                    skill_tool.safety_level if effect == "read" else SafetyLevel.HIGH.name
+                )
+                permission_level = (
+                    SafetyLevel[permission_name_value]
+                    if permission_name_value in SafetyLevel.__members__
+                    else SafetyLevel.HIGH
                 )
                 safety_level = permission_level.name
 
@@ -112,7 +117,7 @@ class SkillTaskAgent(CallableToolAgent):
         tool = self.tools[tool_name]
         if (
             self.permission_manager is None
-            and normalize_safety_level(tool.get("safety_level", "LOW")).value >= SafetyLevel.HIGH.value
+            and normalize_safety_level(tool.get("safety_level", "LOW")) in {"HIGH", "CRITICAL", "UNKNOWN"}
         ):
             return AgentResult(AgentStatus.FAILURE, None, "PermissionManagerRequired")
 
