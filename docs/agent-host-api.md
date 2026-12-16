@@ -26,6 +26,7 @@ Session list pagination uses `limit` and `offset`. Conversation history uses an 
 | POST | `/v1/agents/runs` | Accept a new Run in a Session |
 | GET | `/v1/agents/runs/{run_id}` | Read the caller's Run status |
 | GET | `/v1/agents/runs/{run_id}/context` | Read the safe context projection |
+| GET | `/v1/agents/metrics` | Read aggregate Run and task metrics; admin only |
 | POST | `/v1/agents/runs/{run_id}/decisions` | Submit a decision for the current pending action |
 | POST | `/v1/agents/runs/{run_id}/client-results` | Submit a result for the matching Client Execution |
 | POST | `/v1/agents/runs/{run_id}/cancel` | Cancel a Run |
@@ -78,5 +79,7 @@ Capabilities are explicit, non-empty values. Heartbeat expiry makes a client off
 | 410 | Session is deleted | Create a new Session |
 | 429 | Per-client/global Run quota exceeded | Retry with bounded backoff after capacity becomes available |
 | 503 | Authoritative Run/Conversation persistence unavailable | Retry with the same idempotency key; never create a new logical request key |
+
+The admin-only metrics endpoint returns aggregate Run status counts, active Runs, online Client count, and bounded TaskObservability counters. It does not return prompts, tool arguments, owners, or raw results.
 
 Health endpoints are public and intentionally small: `GET /health/live` reports process liveness; `GET /health/ready` checks Conversation Store readiness without invoking an LLM.
