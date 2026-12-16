@@ -85,6 +85,7 @@ async def create_session(request: Request):
         session = _session_service().create(owner_id, owner_type)
     except ValueError as error:
         raise HTTPException(status_code=400, detail=str(error)) from error
+    logger.info("agent_session_created", extra={"session_id": session.session_id})
     return _session_payload(session)
 
 
