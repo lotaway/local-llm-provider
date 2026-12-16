@@ -294,7 +294,9 @@ def test_figma_write_requires_approval_and_rechecks_permission_gate():
     runtime._persist_callback = lambda: True
     state = asyncio.run(runtime.handle_decision(decision="approve", pending_id="pending-1"))
 
-    assert client.calls == [("POST", "/v1/files/file-1/comments", {"message": "hello"}, "non_idempotent_write", "")]
+    assert len(client.calls) == 1
+    assert client.calls[0][:4] == ("POST", "/v1/files/file-1/comments", {"message": "hello"}, "non_idempotent_write")
+    assert client.calls[0][4]
     assert state.status == RuntimeStatus.COMPLETED
     assert state.context["operation_approvals"]["pending-1"]["consumed_at"] is not None
 
