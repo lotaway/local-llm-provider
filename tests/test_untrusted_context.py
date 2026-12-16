@@ -124,3 +124,22 @@ def test_context_envelope_keeps_source_provenance_for_retrieved_documents():
     assert '"source":"retrieved_documents"' in result
     assert '"source_id":"doc-1"' in result
     assert '"chunk_id":"chunk-1"' in result
+
+
+def test_untrusted_tool_data_redacts_nested_and_inline_credentials():
+    formatter = UntrustedContextFormatter()
+    formatted = formatter.format_data(
+        "mcp:server.search",
+        {
+            "authorization": "Bearer header-secret",
+            "metadata": {"api_token": "api-secret"},
+            "content": "access_token=inline-secret",
+            "safe": "ordinary value",
+        },
+    )
+
+    assert "header-secret" not in formatted
+    assert "api-secret" not in formatted
+    assert "inline-secret" not in formatted
+    assert "[REDACTED]" in formatted
+    assert "ordinary value" in formatted
