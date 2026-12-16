@@ -239,3 +239,50 @@ def test_rejecting_pending_cancels_only_target_task():
 
     assert updated.dag.task_map["a"].status == AgentTaskStatus.FAILED
     assert updated.dag.task_map["b"].status == AgentTaskStatus.WAITING_HUMAN
+
+
+def test_resumed_task_can_register_a_follow_up_pending_decision():
+    registry = TaskPendingRegistry()
+    scheduler = TaskDAGScheduler(pending_registry=registry)
+
+    async def initial(item):
+        return waiting(item.task_id)
+
+    result = asyncio.run(scheduler.execute(
+        AgentTaskDAG("run-1", (task("a"),)),
+        initial,
+    ))
+
+    async def resume():
+        async def resume_handler(item, pending, decision, result_data):
+            return TaskExecutionOutcome(
+                AgentTaskStatus.WAITING_HUMAN,
+                pending_id="pending-a-next",
+                agent_name="task_mcp",
+                execution_subject="client-1",
+                pending_kind="operation_approval",
+                pending_payload={"tool": "write-next"},
+                expires_at=time.time() + 60,
+            )
+
+        return await scheduler.resume_pending(
+            result.dag,
+            "pending-a",
+            "client-1",
+            "approve",
+            "decision-a",
+            resume_handler,
+        )
+
+    resumed = asyncio.run(resume())
+
+    assert resumed.dag.task_map["a"].status == AgentTaskStatus.WAITING_HUMAN
+    assert resumed.dag.task_map["a"].pending_id == "pending-a-next"
+
+    async def inspect():
+        previous = await registry.get("pending-a")
+        current = await registry.get("pending-a-next")
+        assert previous.status == "completed"
+        assert current.status == "pending"
+
+    asyncio.run(inspect())
