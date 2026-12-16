@@ -41,7 +41,7 @@ class TaskExecutionOutcome:
                 raise ValueError("waiting task outcome requires pending identity and payload")
             if self.status == AgentTaskStatus.WAITING_CLIENT and self.pending_kind != "client_execution_required":
                 raise ValueError("waiting client outcome requires client_execution_required pending kind")
-            if self.status == AgentTaskStatus.WAITING_HUMAN and self.pending_kind not in {"operation_approval", "tool_approval", "mcp_auth_required"}:
+            if self.status == AgentTaskStatus.WAITING_HUMAN and self.pending_kind not in {"operation_approval", "tool_approval", "mcp_auth_required", "write_outcome_confirmation"}:
                 raise ValueError("waiting human outcome requires a human approval pending kind")
 
     @staticmethod

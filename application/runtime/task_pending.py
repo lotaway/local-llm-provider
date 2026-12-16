@@ -56,6 +56,7 @@ class TaskPendingRegistry:
     ALLOWED_DECISIONS = {
         "operation_approval": {"approve", "reject", "cancel"},
         "tool_approval": {"approve", "reject", "cancel"},
+        "write_outcome_confirmation": {"mark_completed", "confirm_retry", "cancel"},
         "mcp_auth_required": {"authorization_completed", "reject", "cancel"},
         "client_execution_required": {"client_result", "cancel"},
     }

@@ -545,3 +545,41 @@ def test_scheduler_rejects_pending_task_or_agent_mismatch():
             )
 
     asyncio.run(run())
+
+
+def test_registry_supports_write_outcome_confirmation_decisions():
+    async def run():
+        registry = TaskPendingRegistry()
+        await registry.register(
+            "run-1",
+            "task-a",
+            "task_figma",
+            "pending-a",
+            "owner-1",
+            "write_outcome_confirmation",
+            {"effect": "non_idempotent_write"},
+        )
+        with pytest.raises(TaskPendingError, match="not allowed"):
+            await registry.claim_decision(
+                "run-1",
+                "task-a",
+                "task_figma",
+                "pending-a",
+                "owner-1",
+                "approve",
+                "decision-a",
+            )
+        claimed, replay = await registry.claim_decision(
+            "run-1",
+            "task-a",
+            "task_figma",
+            "pending-a",
+            "owner-1",
+            "mark_completed",
+            "decision-a",
+        )
+
+        assert claimed.status == "claimed"
+        assert replay is False
+
+    asyncio.run(run())
