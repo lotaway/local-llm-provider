@@ -30,6 +30,8 @@ class CallableToolAgent(BaseAgent):
         operation_builder=None,
         schema_version: str = "1",
         approval_kind: str = "tool_approval",
+        skill_version: str = "",
+        skill_source: str = "",
     ):
         self.tools.register(
             tool_name,
@@ -43,6 +45,8 @@ class CallableToolAgent(BaseAgent):
                 "operation_builder": operation_builder,
                 "schema_version": schema_version,
                 "approval_kind": approval_kind,
+                "skill_version": skill_version,
+                "skill_source": skill_source,
             },
         )
 
@@ -60,6 +64,8 @@ class CallableToolAgent(BaseAgent):
             "provider": tool_info.get("provider", ""),
             "auth_provider": tool_info.get("auth_provider"),
             "schema_version": tool_info.get("schema_version", "1"),
+            "skill_version": tool_info.get("skill_version", ""),
+            "skill_source": tool_info.get("skill_source", ""),
             "approval_kind": tool_info.get("approval_kind", "tool_approval"),
             "input_schema": tool_info.get("input_schema"),
         }
