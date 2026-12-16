@@ -530,9 +530,14 @@ def _close_connection(conn: MCPConnection) -> None:
     conn.transport = None
     try:
         if transport is not None:
-            close = getattr(transport, "close", None)
+            close = getattr(transport, "aclose", None) or getattr(transport, "close", None)
             if callable(close):
-                close()
+                result = close()
+                if inspect.isawaitable(result):
+                    try:
+                        asyncio.get_running_loop().create_task(result)
+                    except RuntimeError:
+                        asyncio.run(result)
     except Exception:
         logger.exception("Failed to close MCP transport", extra={"connection": conn.name})
     finally:
