@@ -701,3 +701,12 @@ async def correct_memory(memory_id: str, payload: MemoryCorrectionRequest, reque
         "status": corrected["status"],
         "supersedes_id": corrected.get("supersedes_id"),
     }
+
+
+@router.get("/memories")
+async def list_memories(request: Request, limit: int = Query(default=50, ge=1, le=100)):
+    owner_id = _client_id(request)
+    if not owner_id:
+        raise HTTPException(status_code=401, detail="Authenticated owner is required")
+    memories = get_manager()._memory_extraction_service().list_active(owner_id, limit)
+    return {"items": memories}

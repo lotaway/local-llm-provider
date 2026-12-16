@@ -41,6 +41,19 @@ class ConversationMemoryExtractionService:
             self._jobs.retry(job, type(error).__name__)
         return True
 
+    def list_active(self, owner_id: str, limit: int = 100) -> list[dict]:
+        if not owner_id:
+            raise ValueError("owner_id is required")
+        fields = (
+            "memory_id", "topic_version", "topic", "category", "content",
+            "source_message_ids", "confidence", "importance", "expires_at",
+            "permanent", "version", "created_at", "updated_at",
+        )
+        return [
+            {key: record.get(key) for key in fields}
+            for record in self._memories.list_active(owner_id, limit)
+        ]
+
     def forget(self, memory_id: str, owner_id: str, reason: str = "user_requested") -> bool:
         if not memory_id or not owner_id:
             raise ValueError("memory_id and owner_id are required")
