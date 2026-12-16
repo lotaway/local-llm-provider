@@ -4,6 +4,8 @@ import os
 import secrets
 import stat
 import logging
+
+from cryptography.fernet import Fernet, InvalidToken
 from typing import Any, Dict, List
 
 logger = logging.getLogger(__name__)
@@ -63,10 +65,28 @@ def load_client_credentials() -> List[Dict[str, Any]]:
         return []
     _assert_private_file(path)
     with open(path, "r", encoding="utf-8") as f:
-        data = json.load(f)
+        stored = json.load(f)
+    if isinstance(stored, dict) and stored.get("format") == "llp-client-credentials":
+        key = os.getenv("LLP_CLIENT_CREDENTIALS_ENCRYPTION_KEY", "").strip()
+        if not key:
+            key = os.getenv("LLP_AUTH_ENCRYPTION_KEY", "").strip()
+        if not key:
+            raise RuntimeError("Client credentials encryption key is required")
+        try:
+            data = json.loads(Fernet(key.encode("ascii")).decrypt(
+                str(stored.get("ciphertext") or "").encode("ascii")
+            ).decode("utf-8"))
+        except (InvalidToken, UnicodeEncodeError, ValueError) as error:
+            raise RuntimeError("Client credentials file cannot be decrypted") from error
+    elif os.getenv("LLP_ALLOW_PLAINTEXT_CLIENT_CREDENTIALS", "").strip().lower() in {"1", "true", "yes"}:
+        data = stored
+    else:
+        raise RuntimeError(
+            "Client credentials must use the encrypted format; set LLP_ALLOW_PLAINTEXT_CLIENT_CREDENTIALS=true only for migration"
+        )
     if isinstance(data, list):
         return [item for item in data if isinstance(item, dict)]
-    return []
+    raise ValueError("Client credentials payload must be a JSON array")
 
 
 def _authorized_capabilities(item: Dict[str, Any]) -> List[str]:
