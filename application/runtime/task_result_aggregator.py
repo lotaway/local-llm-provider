@@ -106,7 +106,8 @@ class TaskResultAggregator:
         outputs, failures = await self._collect_outputs(dag)
         retryable = self._retryable_tasks(dag, failures)
         status = AggregationStatus.READY if not failures and len(outputs) == len(dag.tasks) else AggregationStatus.INCOMPLETE
-        return self._report(dag, status, results, outputs, failures, retryable, bool(failures and replan_count < self._max_replans), plan_version)
+        can_replan = bool(failures and replan_count < self._max_replans and "side_effect_uncertain" not in failures.values())
+        return self._report(dag, status, results, outputs, failures, retryable, can_replan, plan_version)
 
     async def finalize(self, report: AggregationReport, finalizer):
         if report.status != AggregationStatus.READY:
