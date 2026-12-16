@@ -1,5 +1,7 @@
 import asyncio
 import inspect
+import time
+import uuid
 from datetime import datetime
 from dataclasses import dataclass, replace
 from typing import Awaitable, Callable
@@ -363,7 +365,33 @@ class TaskDAGScheduler:
         try:
             outcome = await self._invoke_resume_handler(running, pending, decision, handler, result)
             return await self._apply_outcome(running, outcome)
-        except BaseException:
+        except asyncio.CancelledError:
+            await self._pending_registry.release(pending.pending_id, decision_id)
+            raise
+        except Exception as error:
+            if task.input.get("effect") == "non_idempotent_write":
+                payload = {
+                    "tool": pending.payload.get("tool") or task.input.get("tool_name"),
+                    "effect": "non_idempotent_write",
+                    "operation": pending.payload.get("operation"),
+                    "arguments_fingerprint": pending.payload.get("arguments_fingerprint"),
+                    "tool_schema_version": pending.payload.get("tool_schema_version"),
+                    "tool_identity_fingerprint": pending.payload.get("tool_identity_fingerprint"),
+                    "request_correlation_id": pending.payload.get("request_correlation_id") or str(uuid.uuid4()),
+                    "previous_pending_id": pending.pending_id,
+                    "error_code": self._failure_code(error),
+                }
+                outcome = TaskExecutionOutcome(
+                    AgentTaskStatus.WAITING_HUMAN,
+                    pending_id=str(uuid.uuid4()),
+                    agent_name=task.agent_name,
+                    execution_subject=pending.execution_subject,
+                    pending_kind="write_outcome_confirmation",
+                    pending_payload=payload,
+                    expires_at=time.time() + 600,
+                    side_effect_state="uncertain",
+                )
+                return await self._apply_outcome(running, outcome)
             await self._pending_registry.release(pending.pending_id, decision_id)
             raise
 
