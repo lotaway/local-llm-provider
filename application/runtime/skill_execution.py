@@ -2,6 +2,7 @@ import asyncio
 from collections.abc import Mapping
 import inspect
 import math
+import re
 from typing import Any
 
 
@@ -84,26 +85,115 @@ class SkillExecutionService:
 
     @classmethod
     def _validate_schema(cls, value, schema):
-        if not isinstance(schema, Mapping) or not cls._matches_type(value, schema.get("type")):
+        if not isinstance(schema, Mapping):
             raise SkillExecutionError("skill_schema_validation_failed")
-        if schema.get("type") == "object":
+        supported = {
+            "type", "properties", "required", "additionalProperties", "items", "enum", "const",
+            "minLength", "maxLength", "pattern", "minimum", "maximum", "exclusiveMinimum",
+            "exclusiveMaximum", "multipleOf", "minItems", "maxItems", "uniqueItems",
+            "minProperties", "maxProperties", "title", "description", "default", "examples",
+            "deprecated", "readOnly", "writeOnly", "format", "$schema", "$id", "$comment",
+        }
+        if set(schema) - supported:
+            raise SkillExecutionError("skill_schema_unsupported_keyword")
+        expected = schema.get("type")
+        if not cls._matches_type(value, expected):
+            raise SkillExecutionError("skill_schema_validation_failed")
+        if "enum" in schema:
+            if not isinstance(schema["enum"], list) or not any(
+                type(value) is type(candidate) and value == candidate for candidate in schema["enum"]
+            ):
+                raise SkillExecutionError("skill_schema_validation_failed")
+        if "const" in schema and (type(value) is not type(schema["const"]) or value != schema["const"]):
+            raise SkillExecutionError("skill_schema_validation_failed")
+        if expected == "object":
             cls._validate_object(value, schema)
-        if schema.get("type") == "array" and schema.get("items"):
-            for item in value:
-                cls._validate_schema(item, schema["items"])
-        if "enum" in schema and value not in schema["enum"]:
-            raise SkillExecutionError("skill_schema_validation_failed")
+        elif expected == "array":
+            cls._validate_array(value, schema)
+        elif expected == "string":
+            cls._validate_string(value, schema)
+        elif expected in {"integer", "number"}:
+            cls._validate_number(value, schema)
 
     @classmethod
     def _validate_object(cls, value, schema):
         properties = schema.get("properties") or {}
-        if any(key not in value for key in schema.get("required") or []):
+        required = schema.get("required") or []
+        if not isinstance(properties, Mapping) or not isinstance(required, list) or any(
+            not isinstance(key, str) for key in required
+        ):
             raise SkillExecutionError("skill_schema_validation_failed")
-        if schema.get("additionalProperties") is False and set(value) - set(properties):
+        if any(key not in value for key in required):
+            raise SkillExecutionError("skill_schema_validation_failed")
+        if len(value) < schema.get("minProperties", 0):
+            raise SkillExecutionError("skill_schema_validation_failed")
+        if "maxProperties" in schema and len(value) > schema["maxProperties"]:
+            raise SkillExecutionError("skill_schema_validation_failed")
+        additional = schema.get("additionalProperties", True)
+        extras = set(value) - set(properties)
+        if additional is False and extras:
+            raise SkillExecutionError("skill_schema_validation_failed")
+        if isinstance(additional, Mapping):
+            for key in extras:
+                cls._validate_schema(value[key], additional)
+        elif not isinstance(additional, bool):
             raise SkillExecutionError("skill_schema_validation_failed")
         for key, item in value.items():
             if key in properties:
                 cls._validate_schema(item, properties[key])
+
+    @classmethod
+    def _validate_array(cls, value, schema):
+        if len(value) < schema.get("minItems", 0):
+            raise SkillExecutionError("skill_schema_validation_failed")
+        if "maxItems" in schema and len(value) > schema["maxItems"]:
+            raise SkillExecutionError("skill_schema_validation_failed")
+        if schema.get("uniqueItems"):
+            fingerprints = [repr(item) for item in value]
+            if len(fingerprints) != len(set(fingerprints)):
+                raise SkillExecutionError("skill_schema_validation_failed")
+        items = schema.get("items")
+        if isinstance(items, Mapping):
+            for item in value:
+                cls._validate_schema(item, items)
+        elif items is False and value:
+            raise SkillExecutionError("skill_schema_validation_failed")
+        elif items is not None and items is not True:
+            raise SkillExecutionError("skill_schema_validation_failed")
+
+    @staticmethod
+    def _validate_string(value, schema):
+        if len(value) < schema.get("minLength", 0):
+            raise SkillExecutionError("skill_schema_validation_failed")
+        if "maxLength" in schema and len(value) > schema["maxLength"]:
+            raise SkillExecutionError("skill_schema_validation_failed")
+        pattern = schema.get("pattern")
+        if pattern is not None:
+            try:
+                if re.search(pattern, value) is None:
+                    raise SkillExecutionError("skill_schema_validation_failed")
+            except re.error as error:
+                raise SkillExecutionError("skill_schema_validation_failed") from error
+
+    @staticmethod
+    def _validate_number(value, schema):
+        if not math.isfinite(value):
+            raise SkillExecutionError("skill_schema_validation_failed")
+        if "minimum" in schema and value < schema["minimum"]:
+            raise SkillExecutionError("skill_schema_validation_failed")
+        if "maximum" in schema and value > schema["maximum"]:
+            raise SkillExecutionError("skill_schema_validation_failed")
+        if "exclusiveMinimum" in schema and value <= schema["exclusiveMinimum"]:
+            raise SkillExecutionError("skill_schema_validation_failed")
+        if "exclusiveMaximum" in schema and value >= schema["exclusiveMaximum"]:
+            raise SkillExecutionError("skill_schema_validation_failed")
+        if "multipleOf" in schema:
+            divisor = schema["multipleOf"]
+            if not isinstance(divisor, (int, float)) or isinstance(divisor, bool) or divisor <= 0:
+                raise SkillExecutionError("skill_schema_validation_failed")
+            quotient = value / divisor
+            if not math.isclose(quotient, round(quotient), rel_tol=1e-9, abs_tol=1e-9):
+                raise SkillExecutionError("skill_schema_validation_failed")
 
     @staticmethod
     def _matches_type(value, expected):
