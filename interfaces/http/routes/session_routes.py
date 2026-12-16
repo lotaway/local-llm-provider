@@ -247,6 +247,50 @@ async def list_session_debug_messages(
     return _history_page(session_id, owner_id, cursor, direction, limit, visibility, run_id)
 
 
+@router.delete("/{session_id}")
+async def delete_session(session_id: str, request: Request):
+    owner_id, _ = _session_owner(request)
+    from infrastructure.external_auth import audit
+
+    try:
+        audit.emit(
+            "conversation_session_deletion_requested",
+            owner_id=owner_id,
+            session_id=session_id,
+        )
+    except Exception as error:
+        logger.exception(
+            "Failed to audit Session deletion request",
+            extra={"error_type": type(error).__name__},
+        )
+        raise HTTPException(status_code=503, detail="Session deletion audit is unavailable") from error
+    from interfaces.http.routes.agent_routes import get_manager
+
+    try:
+        return await get_manager().delete_session(session_id, owner_id)
+    except SessionNotFound as error:
+        raise HTTPException(status_code=404, detail="Session not found") from error
+    except SessionStateConflict as error:
+        raise HTTPException(status_code=409, detail=str(error)) from error
+    except ValueError as error:
+        raise HTTPException(status_code=400, detail=str(error)) from error
+    except RuntimeError as error:
+        raise HTTPException(status_code=503, detail="Session deletion is pending cleanup") from error
+
+
+@router.get("/{session_id}/deletion")
+async def get_session_deletion_status(session_id: str, request: Request):
+    owner_id, _ = _session_owner(request)
+    from interfaces.http.routes.agent_routes import get_manager
+
+    try:
+        return get_manager().get_session_deletion_status(session_id, owner_id)
+    except SessionNotFound as error:
+        raise HTTPException(status_code=404, detail="Session not found") from error
+    except ValueError as error:
+        raise HTTPException(status_code=400, detail=str(error)) from error
+
+
 @router.post("/{session_id}/archive")
 async def archive_session(session_id: str, request: Request):
     owner_id, _ = _session_owner(request)
