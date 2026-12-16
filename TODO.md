@@ -216,7 +216,7 @@
   - 由指定的 Aggregator / Verification Agent 检查最终结果完整性和约束。
   - 聚合失败时保留各 Task 结果和失败原因，支持有限次数重试或重规划。
   - 只有 Orchestrator 能将 Run 标记为 completed 并提交最终 assistant message。
-- [ ] **AGPAR-009** 支持取消、超时和部分失败
+- [x] **AGPAR-009** 支持取消、超时和部分失败 (`tests/test_agent_task_cancellation.py`)
   - Run 取消时向所有子任务传播取消信号并等待清理，避免后台协程泄漏。
   - 单 Task 超时不得无条件取消无关 Task；按 DAG 依赖和失败策略决定后续任务。
   - 处理 asyncio.CancelledError、Provider 异常、MCP 断连和客户端离线等不同失败类型。
