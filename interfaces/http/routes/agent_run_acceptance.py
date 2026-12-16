@@ -136,7 +136,14 @@ class AgentRunAcceptanceMixin:
         except Exception:
             self._cleanup_runtime_mcp({"runtime": runtime})
             raise
-        record = self._record(run_id, session_id, runtime, runtime.get_state(), client_id=client_id)
+        record = self._record(
+            run_id,
+            session_id,
+            runtime,
+            runtime.get_state(),
+            client_id=client_id,
+            owner_id=str(context.get("owner_id") or client_id),
+        )
         previous_run_id = self.session_latest.get(session_id)
         self._register_run_record(record, req, session_id)
         try:
