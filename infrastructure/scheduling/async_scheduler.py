@@ -117,21 +117,24 @@ class AsyncTaskScheduler(TaskScheduler):
 
     async def shutdown(self, graceful: bool = True) -> None:
         self._shutdown_event.set()
-
-        if graceful:
-            while self._active:
-                await asyncio.sleep(0.1)
-        else:
-            for task in self._active.values():
+        if not graceful:
+            async with self._lock:
+                queued = tuple(self._queue)
+                self._queue.clear()
+                active = tuple(self._active.values())
+                for item in queued:
+                    item.future.cancel()
+                    self._results.pop(item.task_id, None)
+                    self._stats["cancelled"] += 1
+            for task in active:
                 task.cancel()
-            await asyncio.gather(*self._active.values(), return_exceptions=True)
-
         if self._worker_task:
-            self._worker_task.cancel()
             try:
                 await self._worker_task
             except asyncio.CancelledError:
                 pass
+        if not graceful:
+            await asyncio.gather(*tuple(self._active.values()), return_exceptions=True)
 
     def stats(self) -> Dict[str, Any]:
         return {
@@ -141,49 +144,43 @@ class AsyncTaskScheduler(TaskScheduler):
         }
 
     async def _worker_loop(self):
-        """Worker loop."""
-        while not self._shutdown_event.is_set():
+        while True:
+            task = None
             async with self._lock:
-                if len(self._active) >= self._max_concurrent:
-                    await asyncio.sleep(0.01)
-                    continue
+                if self._shutdown_event.is_set() and not self._queue:
+                    return
+                if len(self._active) < self._max_concurrent and self._queue:
+                    task = heapq.heappop(self._queue)
 
-                if not self._queue:
-                    await asyncio.sleep(0.01)
-                    continue
-
-                task = heapq.heappop(self._queue)
-
-                async def execute():
-                    try:
-                        result = await task.handler()
-                        task.future.set_result(result)
-                        self._stats["completed"] += 1
-                    except asyncio.CancelledError:
-                        task.future.cancel()
-                        self._stats["cancelled"] += 1
-                        raise
-                    except Exception as e:
-                        task.future.set_exception(e)
-                        self._stats["failed"] += 1
-                    finally:
-                        async with self._lock:
-                            self._active.pop(task.task_id, None)
-                            if task.task_id in self._results:
-                                queue = self._results.pop(task.task_id)
-                                try:
-                                    if not task.future.cancelled():
-                                        if task.future.exception() is None:
+                    async def execute(task=task):
+                        try:
+                            result = await task.handler()
+                            task.future.set_result(result)
+                            self._stats["completed"] += 1
+                        except asyncio.CancelledError:
+                            task.future.cancel()
+                            self._stats["cancelled"] += 1
+                            raise
+                        except Exception as error:
+                            task.future.set_exception(error)
+                            self._stats["failed"] += 1
+                        finally:
+                            async with self._lock:
+                                self._active.pop(task.task_id, None)
+                                queue = self._results.pop(task.task_id, None)
+                                if queue is not None:
+                                    try:
+                                        if task.future.cancelled():
+                                            await queue.put(None)
+                                        elif task.future.exception() is None:
                                             await queue.put(task.future.result())
                                         else:
                                             await queue.put(None)
-                                except Exception:
-                                    pass
+                                    except Exception:
+                                        pass
 
-                exec_task = asyncio.create_task(execute())
-                self._active[task.task_id] = exec_task
-
-            await asyncio.sleep(0)
+                    self._active[task.task_id] = asyncio.create_task(execute())
+            await asyncio.sleep(0 if task is not None else 0.01)
 
 
 class AsyncBatchScheduler(BatchScheduler):
