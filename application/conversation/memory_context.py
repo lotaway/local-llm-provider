@@ -1,5 +1,6 @@
 import json
 import logging
+import os
 from datetime import datetime, timezone
 from typing import Any
 
@@ -14,9 +15,21 @@ class ScopedMemoryContextService:
 
     def __init__(
         self, retriever: SessionMemoryRetriever, reranker: Any = None,
-        min_relevance_score: float = 0.15, timeout_seconds: float = 1.5,
-        max_results: int = 32,
+        min_relevance_score: float = 0.15, timeout_seconds: float | None = None,
+        max_results: int | None = None,
     ):
+        if timeout_seconds is None:
+            try:
+                timeout_seconds = float(os.getenv("MEMORY_RETRIEVAL_TIMEOUT_SECONDS", "1.5"))
+            except (TypeError, ValueError):
+                timeout_seconds = 1.5
+            timeout_seconds = min(max(timeout_seconds, 0.1), 30.0)
+        if max_results is None:
+            try:
+                max_results = int(os.getenv("MEMORY_RETRIEVAL_MAX_RESULTS", "32"))
+            except (TypeError, ValueError):
+                max_results = 32
+            max_results = min(max(max_results, 1), 128)
         if isinstance(timeout_seconds, bool) or not isinstance(timeout_seconds, (int, float)) or not 0 < timeout_seconds <= 30:
             raise ValueError("memory retrieval timeout must be between 0 and 30 seconds")
         if isinstance(max_results, bool) or not isinstance(max_results, int) or not 1 <= max_results <= 128:
