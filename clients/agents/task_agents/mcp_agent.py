@@ -144,7 +144,7 @@ class MCPTaskAgent(CallableToolAgent):
         if operation:
             payload["operation"] = operation
         payload.update(auth)
-        emit("mcp_auth_required", tool=name, provider=provider, authorize_url=auth.get("authorize_url", ""))
+        emit("mcp_auth_required", tool=name, provider=provider)
         return AgentResult(
             AgentStatus.NEEDS_HUMAN,
             payload,
