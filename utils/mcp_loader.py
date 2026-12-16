@@ -171,7 +171,7 @@ def _load_config_file(path: str) -> List[Dict[str, Any]]:
             text = handle.read()
         data = yaml.safe_load(text) if path.endswith((".yml", ".yaml")) else json.loads(text)
     except (OSError, ValueError, yaml.YAMLError) as error:
-        logger.warning("failed to read MCP config", extra={"path": path, "error": str(error)})
+        logger.warning("failed to read MCP config", extra={"path": os.path.basename(path), "error_type": type(error).__name__})
         return []
     return _normalize_configs(data)
 
@@ -230,7 +230,7 @@ def _start_connection(cfg: Dict[str, Any], registry: MCPConnectionRegistry) -> O
     name = cfg.get("name")
     transport_type = str(cfg.get("transport") or "stdio").lower()
     if not _valid_config(name, transport_type, cfg):
-        logger.warning("MCP connection config is invalid", extra={"config": cfg})
+        logger.warning("MCP connection config is invalid", extra={"config": redact_sensitive_data(cfg)})
         return None
     conn = None
     try:
@@ -241,7 +241,7 @@ def _start_connection(cfg: Dict[str, Any], registry: MCPConnectionRegistry) -> O
     except Exception as error:
         if conn is not None:
             _close_connection(conn)
-        logger.error("failed to start MCP connection", extra={"connection": name, "error": str(error)})
+        logger.error("failed to start MCP connection", extra={"connection": name, "error_type": type(error).__name__})
         return None
 
 
@@ -344,7 +344,7 @@ def _discover_tools_via_mcp(
     except MCPError as error:
         logger.warning(
             "MCP tool discovery degraded",
-            extra={"connection": conn.name, "kind": error.kind.value, "error": str(error)},
+            extra={"connection": conn.name, "kind": error.kind.value, "error_type": type(error).__name__},
         )
         return None
 
@@ -532,13 +532,13 @@ def load_from_env(mcp_agent, registry: MCPConnectionRegistry) -> List[MCPConnect
                 registered_name = f"{conn.name}.{spec.name}"
                 registered_names.append(registered_name)
                 _register_tool(mcp_agent, conn, spec)
-        except Exception:
+        except Exception as error:
             tools = getattr(mcp_agent, "tools", None)
             if isinstance(tools, dict):
                 for tool_name in registered_names:
                     tools.pop(tool_name, None)
             registry.remove(conn.name)
-            logger.exception("Failed to register MCP connection tools", extra={"connection": conn.name})
+            logger.error("Failed to register MCP connection tools", extra={"connection": conn.name, "error_type": type(error).__name__})
             continue
         connections.append(conn)
     return connections
@@ -557,13 +557,13 @@ def _close_connection(conn: MCPConnection) -> None:
                         asyncio.get_running_loop().create_task(result)
                     except RuntimeError:
                         asyncio.run(result)
-    except Exception:
-        logger.exception("Failed to close MCP transport", extra={"connection": conn.name})
+    except Exception as error:
+        logger.error("Failed to close MCP transport", extra={"connection": conn.name, "error_type": type(error).__name__})
     finally:
         try:
             _stop_process(conn.process)
-        except Exception:
-            logger.exception("Failed to stop MCP process", extra={"connection": conn.name})
+        except Exception as error:
+            logger.error("Failed to stop MCP process", extra={"connection": conn.name, "error_type": type(error).__name__})
         conn.process = None
         conn.status = ConnectionStatus.DEAD
 
@@ -581,8 +581,8 @@ async def _aclose_connection(conn: MCPConnection) -> None:
                     result = await asyncio.to_thread(close)
                     if inspect.isawaitable(result):
                         await result
-    except Exception:
-        logger.exception("Failed to asynchronously close MCP transport", extra={"connection": conn.name})
+    except Exception as error:
+        logger.error("Failed to asynchronously close MCP transport", extra={"connection": conn.name, "error_type": type(error).__name__})
     finally:
         try:
             await asyncio.to_thread(_stop_process, conn.process)
@@ -611,5 +611,5 @@ def _stop_process(process: Optional[subprocess.Popen]) -> None:
         try:
             process.kill()
             process.wait(timeout=2)
-        except Exception:
-            logger.exception("Failed to terminate MCP process")
+        except Exception as error:
+            logger.error("Failed to terminate MCP process", extra={"error_type": type(error).__name__})

@@ -37,7 +37,7 @@ SENSITIVE_TEXT_PATTERNS = (
     (re.compile(r"(?i)\bBearer\s+[A-Za-z0-9._~+/-]+=*"), "Bearer [REDACTED]"),
     (
         re.compile(
-            r"""(?i)\b(access[_-]?token|refresh[_-]?token|api[_-]?key|api[_-]?token|client[_-]?secret|password)\b(\s*[:=]\s*)['"]?([^\s,'";]+)"""
+            r"""(?i)\b(access[_-]?token|refresh[_-]?token|api[_-]?key|api[_-]?token|client[_-]?secret|password|token|secret|credential)\b(\s*[:=]\s*)['"]?([^\s,'";]+)"""
         ),
         r"\1\2[REDACTED]",
     ),

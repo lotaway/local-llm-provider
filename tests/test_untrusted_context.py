@@ -133,7 +133,7 @@ def test_untrusted_tool_data_redacts_nested_and_inline_credentials():
         {
             "authorization": "Bearer header-secret",
             "metadata": {"api_token": "api-secret"},
-            "content": "access_token=inline-secret",
+            "content": "access_token=inline-secret token=generic-secret Basic basic-secret",
             "safe": "ordinary value",
         },
     )
@@ -141,5 +141,7 @@ def test_untrusted_tool_data_redacts_nested_and_inline_credentials():
     assert "header-secret" not in formatted
     assert "api-secret" not in formatted
     assert "inline-secret" not in formatted
+    assert "generic-secret" not in formatted
+    assert "basic-secret" not in formatted
     assert "[REDACTED]" in formatted
     assert "ordinary value" in formatted
