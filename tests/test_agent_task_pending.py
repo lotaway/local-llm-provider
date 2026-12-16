@@ -298,3 +298,24 @@ def test_concurrent_resumes_share_global_semaphore():
         return peak
 
     assert asyncio.run(run()) == 1
+
+
+def test_registry_expires_pending_records_during_listing_and_lookup():
+    async def run():
+        registry = TaskPendingRegistry()
+        await registry.register(
+            "run-1",
+            "task-a",
+            "task_mcp",
+            "pending-a",
+            "client-1",
+            "operation_approval",
+            {},
+            time.time() + 0.01,
+        )
+        await asyncio.sleep(0.02)
+
+        assert await registry.list_pending("run-1") == ()
+        assert (await registry.get("pending-a")).status == "expired"
+
+    asyncio.run(run())
