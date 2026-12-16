@@ -228,7 +228,14 @@ class RuntimeFactory:
             skills, runtime.agents.get("task_mcp"), perm, runtime.agents.get("task_figma"),
             runtime.state.context.get("authorized_capabilities"),
         )
-        runtime.state.context["available_figma_tools"] = runtime.agents.get("task_figma").get_available_tools()
+        runtime.state.context["available_mcp_tools"] = [
+            capability["name"] for capability in caps
+            if capability.get("kind") == CapabilityKind.MCP.value
+        ]
+        runtime.state.context["available_figma_tools"] = [
+            capability["name"] for capability in caps
+            if capability.get("kind") == CapabilityKind.REST.value
+        ]
         runtime.state.context["capabilities"] = caps
         runtime.state.context["planning_hints"] = {"capabilities": caps}
         runtime.state.context["planning_policy"] = {
@@ -262,10 +269,14 @@ class RuntimeFactory:
                     caps.append(capability)
 
         if mcp_agent:
-            for t_name, t in mcp_agent.tools.items():
-                caps.append(RuntimeFactory._mcp_to_cap(t_name, t, perm))
+            for t_name, tool in mcp_agent.tools.items():
+                if not RuntimeFactory._tool_authorized(t_name, tool, "mcp", authorized_capabilities):
+                    continue
+                caps.append(RuntimeFactory._mcp_to_cap(t_name, tool, perm))
         if rest_agent:
             for t_name, tool in rest_agent.tools.items():
+                if not RuntimeFactory._tool_authorized(t_name, tool, "rest", authorized_capabilities):
+                    continue
                 caps.append(Capability(
                     id=f"rest.{t_name}",
                     kind=CapabilityKind.REST,
@@ -274,9 +285,27 @@ class RuntimeFactory:
                     input_schema=tool.get("input_schema", {}),
                     safety_level=normalize_safety_level(tool.get("safety_level") or "UNKNOWN"),
                     permission=tool.get("permission"),
+                    capability_aliases=list(tool.get("capability_aliases") or []),
                     requires_approval=tool.get("effect") != "read",
                 ).to_dict())
         return caps
+
+    @staticmethod
+    def _tool_authorized(name, tool, transport, authorized_capabilities=None) -> bool:
+        if authorized_capabilities is None:
+            return True
+        if not isinstance(authorized_capabilities, (list, tuple, set)):
+            return False
+        authorized = set(authorized_capabilities)
+        if "*" in authorized:
+            return True
+        candidates = {
+            name,
+            f"{transport}.{name}",
+            tool.get("permission"),
+        }
+        candidates.update(tool.get("capability_aliases") or [])
+        return bool({item for item in candidates if isinstance(item, str)} & authorized)
 
     @staticmethod
     def _skill_to_cap(skill, tool, authorized_capabilities=None) -> Dict | None:
