@@ -225,8 +225,15 @@ def _resolve_env(values: Any, store: CredentialStore) -> Dict[str, str]:
             text = store.access_token(text[7:-1])
             if not text:
                 raise ValueError(f"MCP credential is unavailable for environment variable {name}")
+        elif text.startswith("${env:") and text.endswith("}"):
+            variable = text[6:-1].strip()
+            if not variable:
+                raise ValueError(f"MCP environment reference is invalid for {name}")
+            text = os.getenv(variable, "")
+            if not text:
+                raise ValueError(f"MCP environment secret is unavailable for {name}")
         elif is_sensitive_key(name):
-            raise ValueError(f"MCP secret environment variable {name} must reference CredentialStore")
+            raise ValueError(f"MCP secret environment variable {name} must reference CredentialStore or process environment")
         env[name] = text
     return env
 
