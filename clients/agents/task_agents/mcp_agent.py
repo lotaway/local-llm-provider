@@ -58,9 +58,10 @@ class MCPTaskAgent(CallableToolAgent):
         if context.get("last_client_execution"):
             last_exec = context.pop("last_client_execution")
             status = AgentStatus.SUCCESS if last_exec["success"] else AgentStatus.FAILURE
+            data = self._format_untrusted_data("client_execution", last_exec["data"])
             return AgentResult(
                 status,
-                last_exec["data"],
+                data,
                 f"Client tool execution result: {last_exec.get('error', 'Success')}",
                 next_agent="verification",
             )
@@ -168,15 +169,21 @@ class MCPTaskAgent(CallableToolAgent):
             if arguments is None:
                 arguments = {"description": desc}
             observation = await self._call_tool_with_lock(tool, name, desc, context)
+            untrusted_observation = self._format_untrusted_data(f"mcp:{name}", observation)
             latency = (time.time() - started) * 1000
-            trace = ToolCallTrace(tool_name=name, arguments=arguments, raw_observation=observation, latency_ms=latency)
+            trace = ToolCallTrace(
+                tool_name=name,
+                arguments=arguments,
+                raw_observation=untrusted_observation,
+                latency_ms=latency,
+            )
             context["last_agent_type"] = "mcp"
             context.setdefault("skills_used", []).append(f"mcp:{name}")
             if context.pop("_approved_tool_execution", False):
                 emit("mcp_tool_approved", tool=name, status="success")
             return AgentResult(
                 AgentStatus.SUCCESS,
-                observation,
+                untrusted_observation,
                 f"Tool {name} executed",
                 next_agent="verification",
                 tool_calls=[trace],
