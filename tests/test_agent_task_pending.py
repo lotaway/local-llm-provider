@@ -350,3 +350,42 @@ def test_releasing_claim_after_expiry_keeps_pending_expired():
         assert released.status == "expired"
 
     asyncio.run(run())
+
+
+def test_registry_binds_execution_ids_uniquely_to_pending_records():
+    async def run():
+        registry = TaskPendingRegistry()
+        await registry.register(
+            "run-1",
+            "task-a",
+            "task_mcp",
+            "pending-a",
+            "client-1",
+            "client_execution_required",
+            {},
+            execution_id="execution-a",
+        )
+        with pytest.raises(TaskPendingConflictError, match="execution_id"):
+            await registry.register(
+                "run-1",
+                "task-b",
+                "task_mcp",
+                "pending-b",
+                "client-1",
+                "client_execution_required",
+                {},
+                execution_id="execution-a",
+            )
+        with pytest.raises(TaskPendingConflictError, match="pending_id"):
+            await registry.register(
+                "run-1",
+                "task-a",
+                "task_mcp",
+                "pending-a",
+                "client-1",
+                "client_execution_required",
+                {},
+                execution_id="execution-b",
+            )
+
+    asyncio.run(run())
