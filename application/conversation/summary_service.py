@@ -1,4 +1,8 @@
+import json
+from dataclasses import replace
+
 from domain.conversation.summary import SessionSummary
+from domain.sensitive_data import redact_sensitive_data, redact_sensitive_text
 from domain.conversation.summary_errors import SessionSummaryConflict, SessionSummaryNotFound
 from domain.conversation.summary_ports import SessionSummaryRepository
 
@@ -11,6 +15,7 @@ class SessionSummaryService:
         return self._repository.next_version(session_id, owner_id)
 
     def create_version(self, summary: SessionSummary) -> SessionSummary:
+        summary = self._redacted(summary)
         existing = self._repository.get_by_idempotency(
             summary.session_id, summary.owner_id, summary.idempotency_key
         )
@@ -57,6 +62,14 @@ class SessionSummaryService:
 
     def list_versions(self, session_id: str, owner_id: str, limit: int = 20):
         return self._repository.list_versions(session_id, owner_id, limit)
+
+    @staticmethod
+    def _redacted(summary: SessionSummary) -> SessionSummary:
+        return replace(
+            summary,
+            content=redact_sensitive_text(summary.content),
+            metadata=redact_sensitive_data(dict(summary.metadata)),
+        )
 
     @staticmethod
     def _resolve_replay(existing: SessionSummary, requested: SessionSummary) -> SessionSummary:
