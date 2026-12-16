@@ -1,5 +1,6 @@
 import json
 import logging
+from datetime import datetime, timezone
 from typing import Any
 
 from domain.conversation.memory import MemoryRetrievalScope, SessionMemoryRetriever
@@ -80,6 +81,15 @@ class ScopedMemoryContextService:
             return None
         if record.get("owner_id") != scope.owner_id or record.get("visibility") != "private":
             return None
+        if record.get("status", "active") != "active":
+            return None
+        expires_at = record.get("expires_at")
+        if expires_at:
+            expires_at = datetime.fromisoformat(expires_at) if isinstance(expires_at, str) else expires_at
+            if expires_at.tzinfo is None:
+                expires_at = expires_at.replace(tzinfo=timezone.utc)
+            if expires_at <= datetime.now(timezone.utc):
+                return None
         if record.get("source_type") not in scope.source_types:
             return None
         if record.get("session_id") not in (None, "", scope.session_id):
@@ -95,6 +105,7 @@ class ScopedMemoryContextService:
             "source_id": str(record.get("source_id") or memory_id),
             "source_type": record["source_type"],
             "source_chunk_ids": list(record.get("source_chunk_ids") or []),
+            "source_message_ids": list(record.get("source_message_ids") or []),
             "content": content,
             "score": float(record.get("score") or 0.0),
         }

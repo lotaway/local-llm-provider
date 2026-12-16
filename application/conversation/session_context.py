@@ -172,7 +172,7 @@ class ConversationSessionContextService:
     def _select_memories(self, records, budget):
         selected, used = [], 0
         for record in records:
-            item = {key: record[key] for key in ("memory_id", "source_id", "source_type", "source_chunk_ids", "content", "score")}
+            item = {key: record[key] for key in ("memory_id", "source_id", "source_type", "source_chunk_ids", "source_message_ids", "content", "score")}
             cost = self._tokens.count_messages([{"role": "assistant", "content": item["content"]}])
             if used + cost > budget:
                 continue
