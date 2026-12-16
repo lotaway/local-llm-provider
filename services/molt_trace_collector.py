@@ -6,7 +6,7 @@ from dataclasses import replace
 from domain.sensitive_data import redact_persisted_data, redact_persisted_text
 
 class MoltTraceCollector(TraceCollector):
-    def __init__(self, repository: Any):
+    def __init__(self, repository: Any = None):
         self._repository = repository
         self._current_workflow: Optional[Dict] = None
 
@@ -41,13 +41,17 @@ class MoltTraceCollector(TraceCollector):
                 )
             )
 
-    def persist_workflow(self, final_answer: str) -> None:
+    def complete_workflow(self, final_answer: str) -> WorkflowTrace:
         if not self._is_workflow_active():
             raise RuntimeError("WorkflowNotStarted")
-        
         workflow = self._extract_workflow_trace(redact_persisted_text(final_answer))
-        self._repository.save_trace(workflow)
+        if self._repository is not None:
+            self._repository.save_trace(workflow)
         self._current_workflow = None
+        return workflow
+
+    def persist_workflow(self, final_answer: str) -> None:
+        self.complete_workflow(final_answer)
 
     def _is_workflow_active(self) -> bool:
         return self._current_workflow is not None
