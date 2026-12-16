@@ -806,7 +806,7 @@ class AgentRunManager(AgentRunAcceptanceMixin, AgentRunStoreMixin, AgentRunConve
                 pass
         self._memory_worker_task = None
         self._save_store()
-        storage = self._shared_context_storage
+        storage = getattr(self, "_shared_context_storage", None)
         close = getattr(storage, "close", None)
         if callable(close):
             try:
