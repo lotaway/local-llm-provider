@@ -73,9 +73,22 @@ def _runtime_with_pending(agent, kind, arguments, effect, operation=None):
     }
     if operation is not None:
         pending["operation"] = operation
+    runtime.session_id = "session-1"
     runtime.state.status = RuntimeStatus.WAITING_HUMAN
     runtime.state.current_agent = "planning"
-    runtime.state.context["pending_human_tool"] = pending
+    runtime.state.context.update({
+        "run_id": "run-1",
+        "session_id": "session-1",
+        "owner_id": "owner-1",
+        "client_id": "client-1",
+        "pending_human_tool": pending,
+    })
+    pending.update({
+        "run_id": "run-1",
+        "session_id": "session-1",
+        "owner_id": "owner-1",
+        "client_id": "client-1",
+    })
     return runtime, pending
 
 
