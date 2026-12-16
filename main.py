@@ -57,6 +57,7 @@ from controllers.base_controller import router as base_router
 from interfaces.http.routes.chat_routes import router as chat_router
 from interfaces.http.routes.rag_routes import router as rag_router
 from interfaces.http.routes.agent_routes import router as agent_router
+from interfaces.http.routes.health_routes import router as health_router
 from interfaces.http.routes.auth_routes import is_public_path, router as auth_router
 from interfaces.http.request_limits import request_size_limit
 import auth
@@ -281,6 +282,7 @@ app.add_middleware(
 app.include_router(chat_router)
 app.include_router(rag_router)
 app.include_router(agent_router)
+app.include_router(health_router)
 app.include_router(version_router)
 app.include_router(base_router)
 app.include_router(auth_router)
