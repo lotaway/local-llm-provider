@@ -1,4 +1,5 @@
 import asyncio
+import time
 
 import pytest
 from fastapi import HTTPException
@@ -266,6 +267,12 @@ def test_uncertain_user_message_append_is_reconciled_against_retained_run(monkey
     service = MessageService()
     monkeypatch.setattr(session_routes, "_message_service", lambda: service)
     manager = build_manager()
+    manager.client_registry["client-a"] = {
+        "client_id": "client-a",
+        "status": "online",
+        "capabilities": [],
+        "last_seen_at": time.time(),
+    }
     manager.store_enabled = True
     manager._save_store = lambda: True
     request = RunRequest(query="hello", session_id="session-1", background=True)
