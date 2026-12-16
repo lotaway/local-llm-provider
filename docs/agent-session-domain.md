@@ -257,6 +257,12 @@ Current implementation constraints:
 4. Runtime objects such as AgentRuntime, Skill instances, MCP registries, transports, subprocesses and active asyncio tasks are reconstructed or recreated; they are never restored from JSON.
 5. Recovery preserves valid waiting_human and waiting_client Runs. Running snapshots without a valid Pending operation, expired Pending records, malformed snapshots and incompatible runtime-state versions fail closed.
 6. The current Run Store file lock and per-Run asyncio locks are process-local. A shared Run Store must be deployed with one application worker until a durable lease and fencing-token mechanism is implemented. Multi-process or multi-instance recovery is not currently supported.
+7. ContextStorage retains the existing backend selector and URL variables. Runtime snapshots use run_id keys; a direct Runtime execution without a supplied run_id generates one. ContextStorage is not used to rehydrate waiting Runs; the Agent Run Store remains authoritative for HITL recovery.
+8. Redis uses REDIS_CONTEXT_PREFIX, REDIS_CONTEXT_TTL and CONTEXT_STORAGE_TIMEOUT_SECONDS. TTL 0 means no expiry; positive TTL is bounded to one year. Redis connection and socket timeouts are bounded.
+9. PostgreSQL uses a bounded ThreadedConnectionPool configured by POSTGRES_CONTEXT_POOL_MIN and POSTGRES_CONTEXT_POOL_MAX. Run snapshots live in agent_run_contexts with a run_id primary key, JSONB state and updated_at index. Upserts are single-statement atomic writes.
+10. The legacy agent_contexts table is not renamed or repurposed because its session_id values cannot be reliably mapped to Run IDs. Existing rows remain untouched; new Run snapshots use agent_run_contexts. Waiting HITL recovery continues to come from the versioned Agent Run Store, not legacy ContextStorage rows.
+11. Back up the Agent Run Store and the configured ContextStorage backend independently. Redis TTL must exceed the expected recovery window when Redis is used; PostgreSQL backups must include agent_run_contexts and its indexes. ContextStorage failure is reported to Runtime logs and does not replace the Host's authoritative Run Store persistence result.
+
 
 
 ## 6. Lifecycle Boundaries
