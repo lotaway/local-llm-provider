@@ -130,8 +130,9 @@ class TaskObservability:
     def _metrics_snapshot(events):
         task_events = [event for event in events if event.task_id]
         llm_events = [event for event in events if event.event_type == "llm_call"]
-        durations = [event.duration_ms for event in task_events if event.duration_ms is not None]
-        waits = [event.queue_wait_ms for event in task_events if event.queue_wait_ms is not None]
+        terminal_events = {"task_completed", "task_failed", "task_cancelled"}
+        durations = [event.duration_ms for event in task_events if event.event_type in terminal_events and event.duration_ms is not None]
+        waits = [event.queue_wait_ms for event in task_events if event.event_type == "task_started" and event.queue_wait_ms is not None]
         return {
             "queued": sum(event.event_type == "task_queued" for event in task_events),
             "started": sum(event.event_type == "task_started" for event in task_events),
@@ -140,6 +141,7 @@ class TaskObservability:
             "cancelled": sum(event.event_type == "task_cancelled" for event in task_events),
             "retries": sum(event.event_type == "task_retry" for event in task_events),
             "pending": sum(event.event_type == "task_pending" for event in task_events),
+            "tool_calls": sum(event.event_type == "tool_call_started" for event in task_events),
             "llm_requests": len(llm_events),
             "llm_tokens": sum(event.metadata.get("total_tokens", 0) for event in llm_events),
             "average_duration_ms": sum(durations) / len(durations) if durations else 0.0,
