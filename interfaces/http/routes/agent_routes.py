@@ -622,7 +622,7 @@ class AgentRunManager(AgentRunAcceptanceMixin, AgentRunStoreMixin, AgentRunConve
                 runtime.state.context.update(runtime._validated_session_context(assembled))
             except Exception as error:
                 runtime.close()
-                logger.exception("Failed to restore Run Conversation context")
+                logger.error("Failed to restore Run Conversation context", extra={"error_type": type(error).__name__})
                 self._mark_recovery_failed(record, "Run Conversation context snapshot is unavailable")
                 raise HTTPException(
                     status_code=409,
@@ -731,8 +731,8 @@ class AgentRunManager(AgentRunAcceptanceMixin, AgentRunStoreMixin, AgentRunConve
             if new_registry is not None and new_registry is not old_registry:
                 try:
                     new_registry.close()
-                except Exception:
-                    logger.exception("Failed to close incomplete Skill Run scope")
+                except Exception as error:
+                    logger.error("Failed to close incomplete Skill Run scope", extra={"error_type": type(error).__name__})
             runtime.skill_registry = old_registry
             skill_agent = runtime.agents.get("task_skill")
             if skill_agent is not None and old_registry is not None:
@@ -741,9 +741,9 @@ class AgentRunManager(AgentRunAcceptanceMixin, AgentRunStoreMixin, AgentRunConve
                     skill_agent.configure_registry(
                         old_registry, permission_manager, get_global_resource_lock_manager()
                     )
-                except Exception:
-                    logger.exception("Failed to restore previous Skill Run scope")
-            logger.exception("Failed to rebuild Run authorization context")
+                except Exception as error:
+                    logger.error("Failed to restore previous Skill Run scope", extra={"error_type": type(error).__name__})
+            logger.error("Failed to rebuild Run authorization context", extra={"error_type": type(error).__name__})
             raise HTTPException(
                 status_code=503,
                 detail="Run authorization context could not be refreshed",
@@ -751,8 +751,8 @@ class AgentRunManager(AgentRunAcceptanceMixin, AgentRunStoreMixin, AgentRunConve
         if old_registry is not None and old_registry is not runtime.skill_registry:
             try:
                 old_registry.close()
-            except Exception:
-                logger.exception("Failed to close previous Skill Run scope")
+            except Exception as error:
+                logger.error("Failed to close previous Skill Run scope", extra={"error_type": type(error).__name__})
 
     def _get_owned_record(
         self, run_id: str, client_id: str,
@@ -846,8 +846,8 @@ class AgentRunManager(AgentRunAcceptanceMixin, AgentRunStoreMixin, AgentRunConve
             try:
                 close()
                 return
-            except Exception:
-                logger.exception("Failed to synchronously close Agent Runtime")
+            except Exception as error:
+                logger.error("Failed to synchronously close Agent Runtime", extra={"error_type": type(error).__name__})
         aclose = getattr(runtime, "aclose", None)
         if callable(aclose):
             try:
@@ -855,13 +855,13 @@ class AgentRunManager(AgentRunAcceptanceMixin, AgentRunStoreMixin, AgentRunConve
             except RuntimeError:
                 try:
                     asyncio.run(aclose())
-                except Exception:
-                    logger.exception("Failed to asynchronously close Agent Runtime")
+                except Exception as error:
+                    logger.error("Failed to asynchronously close Agent Runtime", extra={"error_type": type(error).__name__})
             return
         try:
             self._cleanup_legacy_runtime_mcp(runtime)
-        except Exception:
-            logger.exception("Failed to close legacy MCP runtime resources")
+        except Exception as error:
+            logger.error("Failed to close legacy MCP runtime resources", extra={"error_type": type(error).__name__})
 
     def _cleanup_legacy_runtime_mcp(self, runtime: Any) -> None:
         context = getattr(getattr(runtime, "state", None), "context", {})
@@ -880,15 +880,15 @@ class AgentRunManager(AgentRunAcceptanceMixin, AgentRunStoreMixin, AgentRunConve
             try:
                 await aclose()
                 return
-            except Exception:
-                logger.exception("Failed to asynchronously close Agent Runtime")
+            except Exception as error:
+                logger.error("Failed to asynchronously close Agent Runtime", extra={"error_type": type(error).__name__})
         close = getattr(runtime, "close", None)
         if callable(close):
             try:
                 await asyncio.to_thread(close)
                 return
-            except Exception:
-                logger.exception("Failed to close Agent Runtime")
+            except Exception as error:
+                logger.error("Failed to close Agent Runtime", extra={"error_type": type(error).__name__})
         try:
             await asyncio.to_thread(self._cleanup_legacy_runtime_mcp, runtime)
         except Exception:
@@ -970,8 +970,8 @@ class AgentRunManager(AgentRunAcceptanceMixin, AgentRunStoreMixin, AgentRunConve
         if callable(close):
             try:
                 await asyncio.to_thread(close)
-            except Exception:
-                logger.exception("Failed to close shared Run ContextStorage")
+            except Exception as error:
+                logger.error("Failed to close shared Run ContextStorage", extra={"error_type": type(error).__name__})
         self._shared_context_storage = None
 
 
