@@ -34,7 +34,7 @@ def test_background_scheduler_executes_each_queued_handler_once():
         scheduler = AsyncTaskScheduler(max_concurrent=3, max_queue_size=20)
         await scheduler.start()
         queues = [
-            await scheduler.submit(f"task-{index}", _result(index))
+            await scheduler.submit(f"task-{index}", lambda index=index: _result(index))
             for index in range(10)
         ]
         results = await asyncio.gather(*(queue.get() for queue in queues))
@@ -53,7 +53,7 @@ def test_graceful_background_scheduler_shutdown_drains_queued_work():
         scheduler = AsyncTaskScheduler(max_concurrent=1, max_queue_size=3)
         await scheduler.start()
         queues = [
-            await scheduler.submit(f"task-{index}", _delayed_result(index))
+            await scheduler.submit(f"task-{index}", lambda index=index: _delayed_result(index))
             for index in range(3)
         ]
         await scheduler.shutdown(graceful=True)
