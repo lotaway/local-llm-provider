@@ -12,7 +12,7 @@ class ConversationMemoryExtractionPolicy:
     CORRECTION_MARKERS = ("不对", "错误", "应该是", "正确的是", "改成", "记错了", "that's incorrect", "it should be")
     POSITIVE_OUTCOMES = ("解决了", "有帮助", "满意", "成功", "完成了", "谢谢", "works", "that worked", "thank you")
     SENSITIVE_PATTERN = re.compile(
-        r"(password|passwd|api[_ -]?key|access[_ -]?token|secret|private key|"
+        r"(password|passwd|api[_ -]?key|access[_ -]?token|bearer\\s+token|token\\s*[:=]|authorization\\s*[:=]|secret|private key|"
         r"sk-[a-z0-9]{20,}|[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}|"
         r"\b\+?\d[\d ()-]{7,}\d\b)",
         re.IGNORECASE,
