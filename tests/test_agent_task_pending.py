@@ -710,3 +710,43 @@ def test_scheduler_cancels_active_pending_resume_with_run():
         assert cancelled.dag.task_map["a"].status == AgentTaskStatus.CANCELLED
 
     asyncio.run(run())
+
+
+def test_uncertain_non_idempotent_resume_creates_write_outcome_pending():
+    async def run():
+        registry = TaskPendingRegistry()
+        scheduler = TaskDAGScheduler(pending_registry=registry)
+        item = replace(
+            task("a"),
+            input={"tool_name": "figma.write", "effect": "non_idempotent_write"},
+        )
+
+        async def initial(current):
+            return waiting(current.task_id)
+
+        result = await scheduler.execute(AgentTaskDAG("run-1", (item,)), initial)
+
+        async def failed_resume(current, pending, decision, result_data):
+            raise TimeoutError("provider response timed out")
+
+        resumed = await scheduler.resume_pending(
+            result.dag,
+            "pending-a",
+            "client-1",
+            "approve",
+            "decision-a",
+            failed_resume,
+        )
+        updated = resumed.dag.task_map["a"]
+        previous = await registry.get("pending-a")
+        current = await registry.get(updated.pending_id)
+
+        assert updated.status == AgentTaskStatus.WAITING_HUMAN
+        assert updated.pending_id != "pending-a"
+        assert previous.status == "completed"
+        assert current.status == "pending"
+        assert current.kind == "write_outcome_confirmation"
+        assert current.payload["effect"] == "non_idempotent_write"
+        assert updated.side_effect_state == "uncertain"
+
+    asyncio.run(run())
