@@ -288,6 +288,13 @@ class AgentRunManager(AgentRunAcceptanceMixin, AgentRunStoreMixin, AgentRunConve
             "_approved_tool_execution", "pending_human_tool",
             "pending_client_execution", "permission_grants",
             "tool_permissions", "authorization_context", "approval_token",
+            "task_id", "active_task_id", "current_task_id", "current_task",
+            "task_plan", "task_results", "pending_task_decisions",
+            "mcp_registry", "skill_registry", "available_mcp_tools",
+            "capabilities", "planning_hints", "last_client_execution",
+            "decided_client_execution_ids", "last_tool_result", "tool_results",
+            "skill_results", "owner_id", "client_id", "client_role",
+            "authorized_capabilities", "run_id", "session_id",
         }:
             context.pop(key, None)
         context["owner_id"] = client_id
