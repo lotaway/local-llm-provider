@@ -11,7 +11,7 @@ class FakeRetriever:
         self.scope = None
 
     def retrieve_scoped(self, query, scope, limit, timeout_seconds=1.5):
-        self.scope = (query, scope, limit)
+        self.scope = (query, scope, limit, timeout_seconds)
         return self.records
 
 
@@ -59,10 +59,11 @@ def test_memory_context_rejects_foreign_legacy_and_non_private_records():
     result = service.retrieve("find private memory about retrieval architecture", "owner-1", "session-1")
 
     assert [item["memory_id"] for item in result] == ["private", "user-wide"]
-    query, scope, limit = retriever.scope
+    query, scope, limit, timeout = retriever.scope
     assert query == "find private memory about retrieval architecture"
     assert scope == MemoryRetrievalScope(owner_id="owner-1", session_id="session-1")
     assert limit == 16
+    assert timeout == 1.5
 
 
 def test_session_context_injects_scoped_memory_and_tracks_token_usage():
@@ -148,3 +149,16 @@ def test_relevance_threshold_excludes_low_score_records():
     result = service.retrieve("find relevant long term memory", "owner-1", "session-1")
 
     assert result == ()
+
+
+def test_reranker_reorders_candidates_after_scope_and_relevance_checks():
+    class ReverseReranker:
+        def adaptive_rerank(self, query, documents, top_k):
+            return list(reversed(documents))[:top_k]
+
+    retriever = FakeRetriever([memory("first"), memory("second")])
+    service = ScopedMemoryContextService(retriever, reranker=ReverseReranker())
+
+    result = service.retrieve("find relevant long term memory", "owner-1", "session-1", limit=1)
+
+    assert [item["memory_id"] for item in result] == ["second"]
