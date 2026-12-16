@@ -211,3 +211,16 @@ def test_waiting_task_outcomes_require_matching_pending_kinds():
             pending_kind="client_execution_required",
             pending_payload={},
         )
+
+
+def test_scheduler_rejects_excessive_concurrency():
+    with pytest.raises(ValueError, match="between 1 and 64"):
+        TaskDAGScheduler(max_concurrency=65)
+
+
+def test_scheduler_uses_bounded_environment_concurrency(monkeypatch):
+    monkeypatch.setenv("MAX_AGENT_TASK_CONCURRENCY_PER_RUN", "1000")
+
+    scheduler = TaskDAGScheduler()
+
+    assert scheduler._max_concurrency == 64
