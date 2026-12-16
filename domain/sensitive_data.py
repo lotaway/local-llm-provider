@@ -53,9 +53,9 @@ SENSITIVE_TEXT_PATTERNS = (
     (re.compile(r"(?i)\b(?:Bearer|Basic)\s+[A-Za-z0-9._~+/-]+=*"), "[REDACTED]"),
     (
         re.compile(
-            r"""(?i)\b(access[_-]?token|refresh[_-]?token|api[_-]?key|api[_-]?token|client[_-]?secret|aws[_-]?access[_-]?key[_-]?id|aws[_-]?secret[_-]?access[_-]?key|aws[_-]?session[_-]?token|password|passwd|token|secret|credential)\b(\s*[:=]\s*)['"]?([^\s,'";]+)"""
+            r"""(?i)(["']?)(access[_-]?token|refresh[_-]?token|api[_-]?key|api[_-]?token|client[_-]?secret|aws[_-]?access[_-]?key[_-]?id|aws[_-]?secret[_-]?access[_-]?key|aws[_-]?session[_-]?token|password|passwd|token|secret|credential)(["']?)(\s*[:=]\s*)(["']?)([^"'\s,;]+)(["']?)"""
         ),
-        r"\1\2[REDACTED]",
+        r"\1\2\3\4\5[REDACTED]\7",
     ),
     (
         re.compile(r"(?i)\b(?:gh[pousr]_[A-Za-z0-9_]{20,}|github_pat_[A-Za-z0-9_]{20,})\b"),
