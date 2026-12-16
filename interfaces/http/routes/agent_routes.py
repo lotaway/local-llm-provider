@@ -704,7 +704,10 @@ async def decide_run(run_id: str, req: DecisionRequest, request: Request):
 
 @router.post("/runs/{run_id}/client-results")
 async def submit_client_result(run_id: str, req: ClientExecutionResultRequest, request: Request):
-    return await get_manager().submit_client_result(run_id, req, client_id=_client_id(request))
+    identity = _client_identity(request)
+    return await get_manager().submit_client_result(
+        run_id, req, client_id=_client_id(request), client_identity=identity
+    )
 
 
 @router.get("/sessions/{session_id}/status")
