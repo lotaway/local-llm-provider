@@ -1,4 +1,5 @@
 from datetime import datetime, timezone
+import asyncio
 from uuid import uuid4
 
 from fastapi import FastAPI, HTTPException
@@ -39,6 +40,23 @@ class MemorySessionRepository(ConversationSessionRepository):
             session_id=session.session_id, owner_id=session.owner_id,
             owner_type=session.owner_type, status=status,
             created_at=session.created_at, updated_at=updated_at,
+            legal_hold=session.legal_hold,
+        )
+        self.sessions[session_id] = updated
+        return updated
+
+    def set_legal_hold(self, session_id, enabled):
+        session = self.sessions.get(session_id)
+        if session is None:
+            return None
+        updated = ConversationSession(
+            session_id=session.session_id,
+            owner_id=session.owner_id,
+            owner_type=session.owner_type,
+            status=session.status,
+            created_at=session.created_at,
+            updated_at=datetime.now(timezone.utc),
+            legal_hold=enabled,
         )
         self.sessions[session_id] = updated
         return updated
@@ -514,3 +532,35 @@ def test_session_delete_endpoint_hides_foreign_session(monkeypatch):
     response = other_client.delete(f"/v1/agents/sessions/{session['session_id']}")
 
     assert response.status_code == 404
+
+
+def test_admin_legal_hold_is_audited_and_blocks_session_deletion(monkeypatch):
+    from interfaces.http.routes import agent_routes
+    from infrastructure.external_auth import audit
+
+    service = ConversationSessionService(MemorySessionRepository())
+    admin_client = build_client(
+        monkeypatch,
+        service,
+        {"client_id": "root-operator", "token_id": "admin-token", "role": "admin"},
+    )
+    session = admin_client.post("/v1/agents/sessions").json()
+    events = []
+    monkeypatch.setattr(audit, "emit", lambda event, **fields: events.append((event, fields)))
+
+    held = admin_client.put(
+        f"/v1/agents/sessions/{session['session_id']}/legal-hold",
+        json={"enabled": True},
+    )
+
+    class Manager:
+        async def delete_session(self, session_id, owner_id):
+            return await asyncio.to_thread(service.delete, session_id, owner_id)
+
+    monkeypatch.setattr(agent_routes, "get_manager", lambda: Manager())
+    deletion = admin_client.delete(f"/v1/agents/sessions/{session['session_id']}")
+
+    assert held.status_code == 200
+    assert held.json()["legal_hold"] is True
+    assert deletion.status_code == 409
+    assert events[0][0] == "conversation_session_legal_hold_changed"
