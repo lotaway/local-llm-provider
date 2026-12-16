@@ -742,9 +742,19 @@ class AgentRuntime:
             return
         from infrastructure.mcp_transport.headers import AuthHeaders
 
-        status = str(AuthHeaders(provider).token_info().get("status") or "missing")
+        token_info = AuthHeaders(provider).token_info()
+        status = str(token_info.get("status") or "missing")
         if status != "connected":
             raise ValueError(f"provider {provider} is not authorized: {status}")
+        required_scopes = pending.get("scopes") or pending.get("scope") or []
+        if isinstance(required_scopes, str):
+            required_scopes = required_scopes.split()
+        if not isinstance(required_scopes, (list, tuple, set)):
+            raise ValueError("pending oauth scopes are invalid")
+        granted_scopes = set(str(token_info.get("scope") or "").split())
+        missing_scopes = {str(scope) for scope in required_scopes if str(scope)} - granted_scopes
+        if missing_scopes:
+            raise ValueError(f"provider {provider} is missing required scopes: {', '.join(sorted(missing_scopes))}")
 
     def _replay_context(self, pending: Dict[str, Any]) -> Dict[str, Any]:
         context = dict(self.state.context)
