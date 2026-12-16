@@ -3,6 +3,7 @@ from typing import Any
 from uuid import uuid4
 
 from pymongo import ReturnDocument
+from pymongo.errors import DuplicateKeyError
 from pymongo.collection import Collection
 
 
@@ -35,23 +36,26 @@ class MongoSessionDeletionJobRepository:
                 )
                 return self.get_for_session(session_id, owner_id)
             return existing
-        return self._jobs.find_one_and_update(
-            {"owner_id": owner_id, "session_id": session_id},
-            {
-                "$setOnInsert": {
-                    "job_id": str(uuid4()),
-                    "session_id": session_id,
-                    "owner_id": owner_id,
-                    "status": "awaiting_runs",
-                    "attempts": 0,
-                    "next_attempt_at": now,
-                    "created_at": now,
-                    "updated_at": now,
-                }
-            },
-            upsert=True,
-            return_document=ReturnDocument.AFTER,
-        )
+        try:
+            return self._jobs.find_one_and_update(
+                {"owner_id": owner_id, "session_id": session_id},
+                {
+                    "$setOnInsert": {
+                        "job_id": str(uuid4()),
+                        "session_id": session_id,
+                        "owner_id": owner_id,
+                        "status": "awaiting_runs",
+                        "attempts": 0,
+                        "next_attempt_at": now,
+                        "created_at": now,
+                        "updated_at": now,
+                    }
+                },
+                upsert=True,
+                return_document=ReturnDocument.AFTER,
+            )
+        except DuplicateKeyError:
+            return self.get_for_session(session_id, owner_id)
 
     def mark_runs_cleared(self, job_id: str) -> None:
         now = datetime.now(timezone.utc)
