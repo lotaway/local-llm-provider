@@ -58,6 +58,42 @@ class MilvusEsLtmIndex(ILtmIndexRepository):
         self._es.index(index=self._index_name, id=document["id"], document=document)
         return document["id"]
 
+    def delete_scope(self, owner_id: str, session_id: str) -> dict[str, int]:
+        if not owner_id or not session_id:
+            raise ValueError("owner_id and session_id are required")
+        owner = json.dumps(owner_id)
+        session = json.dumps(session_id)
+        milvus_deleted = 0
+        es_deleted = 0
+        if self._milvus.has_collection(self._collection_name):
+            result = self._milvus.delete(
+                collection_name=self._collection_name,
+                filter=(
+                    f"owner_id == {owner} and session_id == {session} "
+                    "and visibility == \"private\" and source_type == \"long_term_memory\""
+                ),
+            )
+            milvus_deleted = int(result.get("delete_count", 0))
+        if self._es.indices.exists(index=self._index_name):
+            result = self._es.delete_by_query(
+                index=self._index_name,
+                query={
+                    "bool": {
+                        "filter": [
+                            {"term": {"owner_id": owner_id}},
+                            {"term": {"session_id": session_id}},
+                            {"term": {"visibility": "private"}},
+                            {"term": {"source_type": "long_term_memory"}},
+                        ]
+                    }
+                },
+                conflicts="proceed",
+                refresh=True,
+                wait_for_completion=True,
+            )
+            es_deleted = int(result.get("deleted", 0))
+        return {"milvus": milvus_deleted, "elasticsearch": es_deleted}
+
     def nearest_similarity(self, ltm: Dict[str, Any]) -> Optional[float]:
         if not self._milvus.has_collection(self._collection_name):
             return None
