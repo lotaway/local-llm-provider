@@ -37,6 +37,12 @@ class ReplayAgent:
         self.calls = 0
         self.tools = {"t": {"effect": "read", "schema_version": "1"}}
 
+    def _tool_identity_fingerprint(self, tool):
+        import hashlib
+        import json
+        payload = json.dumps(tool, sort_keys=True, default=str)
+        return hashlib.sha256(payload.encode()).hexdigest()
+
     async def execute(self, input_data, context, *args, **kwargs):
         self.calls += 1
         return AgentResult(AgentStatus.SUCCESS, "done", next_agent="qa")
