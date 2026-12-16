@@ -73,6 +73,9 @@ class AgentPlanValidator:
         if not agent_name or agent_type not in self.policy["allowed_agent_types"]:
             raise PlanValidationError("task agent_type is not allowed")
         task_input = self._task_input(item, agent_type, capabilities, context)
+        model_id = self._resolve_model_id(item.get("model_id"), context)
+        if model_id:
+            task_input["model_id"] = model_id
         retry = self._retry_policy(item.get("retry_policy") or {})
         return AgentTask(
             task_id=item["task_id"],
@@ -86,12 +89,13 @@ class AgentPlanValidator:
             resource_tags=tuple(item.get("resource_tags") or ()),
             input_schema=self._input_schema(agent_type),
             output_schema=self._output_schema(item["output_schema"]),
+            model_id=model_id,
         )
 
     @staticmethod
     def _validate_task_fields(item):
         required = {"task_id", "description", "agent_type", "dependencies", "output_schema"}
-        optional = {"tool_name", "execution_location", "arguments", "priority", "timeout_seconds", "retry_policy", "resource_tags"}
+        optional = {"tool_name", "execution_location", "arguments", "priority", "timeout_seconds", "retry_policy", "resource_tags", "model_id"}
         if not required.issubset(item):
             raise PlanValidationError("task is missing required fields")
         if set(item) - required - optional:
@@ -154,6 +158,15 @@ class AgentPlanValidator:
             if kind in {"mcp", "rest"} and capability.get("name"):
                 result[(kind, str(capability["name"]))] = capability
         return result
+
+    @staticmethod
+    def _resolve_model_id(model_id, context):
+        allowed = set(context.get("allowed_model_ids") or ())
+        default = context.get("default_model_id")
+        selected = model_id or default
+        if selected is not None and selected not in allowed:
+            raise PlanValidationError("model_id is not in the server allowlist")
+        return selected
 
     def _retry_policy(self, value):
         if not isinstance(value, Mapping):
