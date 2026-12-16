@@ -1,0 +1,101 @@
+from datetime import datetime, timedelta, timezone
+from typing import Any
+from uuid import uuid4
+
+from pymongo import ReturnDocument
+from pymongo.collection import Collection
+
+
+class MongoSessionDeletionJobRepository:
+    MAX_ATTEMPTS = 12
+    LEASE_SECONDS = 300
+
+    def __init__(self, database: Any):
+        self._jobs: Collection = database["conversation_session_deletion_jobs"]
+        self._jobs.create_index([("owner_id", 1), ("session_id", 1)], unique=True)
+        self._jobs.create_index([("status", 1), ("next_attempt_at", 1), ("created_at", 1)])
+        self._jobs.create_index([("status", 1), ("lease_expires_at", 1)])
+
+    def enqueue(self, session_id: str, owner_id: str) -> dict[str, Any]:
+        if not session_id or not owner_id:
+            raise ValueError("session_id and owner_id are required")
+        now = datetime.now(timezone.utc)
+        return self._jobs.find_one_and_update(
+            {"owner_id": owner_id, "session_id": session_id},
+            {
+                "$setOnInsert": {
+                    "job_id": str(uuid4()),
+                    "session_id": session_id,
+                    "owner_id": owner_id,
+                    "status": "awaiting_runs",
+                    "attempts": 0,
+                    "next_attempt_at": now,
+                    "created_at": now,
+                    "updated_at": now,
+                }
+            },
+            upsert=True,
+            return_document=ReturnDocument.AFTER,
+        )
+
+    def mark_runs_cleared(self, job_id: str) -> None:
+        now = datetime.now(timezone.utc)
+        self._jobs.update_one(
+            {"job_id": job_id, "status": "awaiting_runs"},
+            {"$set": {"status": "pending", "updated_at": now, "next_attempt_at": now}},
+        )
+
+    def claim_next(self) -> dict[str, Any] | None:
+        now = datetime.now(timezone.utc)
+        return self._jobs.find_one_and_update(
+            {
+                "$or": [
+                    {"status": "pending", "next_attempt_at": {"$lte": now}},
+                    {"status": "retry", "next_attempt_at": {"$lte": now}},
+                    {"status": "processing", "lease_expires_at": {"$lte": now}},
+                ]
+            },
+            {
+                "$set": {
+                    "status": "processing",
+                    "lease_expires_at": now + timedelta(seconds=self.LEASE_SECONDS),
+                    "last_attempt_at": now,
+                    "updated_at": now,
+                },
+                "$inc": {"attempts": 1},
+            },
+            sort=[("created_at", 1)],
+            return_document=ReturnDocument.AFTER,
+        )
+
+    def complete(self, job_id: str) -> None:
+        now = datetime.now(timezone.utc)
+        self._jobs.update_one(
+            {"job_id": job_id, "status": "processing"},
+            {"$set": {
+                "status": "completed",
+                "completed_at": now,
+                "updated_at": now,
+                "lease_expires_at": None,
+                "last_error_type": None,
+            }},
+        )
+
+    def retry(self, job: dict[str, Any], error_type: str) -> None:
+        attempts = int(job.get("attempts") or 1)
+        failed = attempts >= self.MAX_ATTEMPTS
+        now = datetime.now(timezone.utc)
+        delay = min(3600, 5 * (2 ** min(attempts, 9)))
+        self._jobs.update_one(
+            {"job_id": job["job_id"], "status": "processing"},
+            {"$set": {
+                "status": "failed" if failed else "retry",
+                "next_attempt_at": now + timedelta(seconds=delay),
+                "updated_at": now,
+                "lease_expires_at": None,
+                "last_error_type": str(error_type)[:100],
+            }},
+        )
+
+    def get_for_session(self, session_id: str, owner_id: str) -> dict[str, Any] | None:
+        return self._jobs.find_one({"session_id": session_id, "owner_id": owner_id})
