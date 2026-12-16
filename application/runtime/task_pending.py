@@ -115,6 +115,7 @@ class TaskPendingRegistry:
         result: Any = None,
     ) -> tuple[TaskPending, bool]:
         fingerprint = self._fingerprint(decision, result)
+        result_fingerprint = self._fingerprint("result", result)
         async with self._lock:
             record = self._require_record(pending_id)
             self._validate_identity(record, run_id, task_id, agent_name, execution_subject)
@@ -137,6 +138,7 @@ class TaskPendingRegistry:
                 decision_id=decision_id,
                 decision=decision,
                 decision_fingerprint=fingerprint,
+                result_fingerprint=result_fingerprint,
             )
             self._records[pending_id] = updated
             return updated, False
@@ -146,7 +148,10 @@ class TaskPendingRegistry:
             record = self._require_record(pending_id)
             if record.status != "claimed" or record.decision_id != decision_id:
                 raise TaskPendingConflictError("task pending claim does not match")
-            updated = replace(record, status="completed", result_fingerprint=self._fingerprint(record.decision or "", result))
+            result_fingerprint = self._fingerprint("result", result)
+            if record.result_fingerprint != result_fingerprint:
+                raise TaskPendingConflictError("completion result differs from claimed result")
+            updated = replace(record, status="completed")
             self._records[pending_id] = updated
             return updated
 
