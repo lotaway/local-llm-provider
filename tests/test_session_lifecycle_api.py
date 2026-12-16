@@ -453,3 +453,64 @@ def test_session_delete_is_owner_scoped_idempotent_and_respects_legal_hold():
 
     with pytest.raises(SessionStateConflict, match="legal hold"):
         service.delete("held-session", "owner-a")
+
+
+def test_session_delete_endpoint_is_owner_scoped_and_audited(monkeypatch):
+    from interfaces.http.routes import agent_routes
+    from infrastructure.external_auth import audit
+
+    service = ConversationSessionService(MemorySessionRepository())
+    owner_client = build_client(
+        monkeypatch,
+        service,
+        {"client_id": "owner-a", "token_id": "token-a", "role": "client"},
+    )
+    session = owner_client.post("/v1/agents/sessions").json()
+    events = []
+    monkeypatch.setattr(audit, "emit", lambda event, **fields: events.append((event, fields)))
+
+    class Manager:
+        async def delete_session(self, session_id, owner_id):
+            return {"session_id": session_id, "status": "completed", "job_id": "job-1"}
+
+        def get_session_deletion_status(self, session_id, owner_id):
+            return {"session_id": session_id, "status": "completed", "job_id": "job-1"}
+
+    monkeypatch.setattr(agent_routes, "get_manager", lambda: Manager())
+
+    response = owner_client.delete(f"/v1/agents/sessions/{session['session_id']}")
+    status = owner_client.get(f"/v1/agents/sessions/{session['session_id']}/deletion")
+
+    assert response.status_code == 200
+    assert status.status_code == 200
+    assert events == [(
+        "conversation_session_deletion_requested",
+        {"owner_id": "owner-a", "session_id": session["session_id"]},
+    )]
+
+
+def test_session_delete_endpoint_hides_foreign_session(monkeypatch):
+    from interfaces.http.routes import agent_routes
+
+    service = ConversationSessionService(MemorySessionRepository())
+    owner_client = build_client(
+        monkeypatch,
+        service,
+        {"client_id": "owner-a", "token_id": "token-a", "role": "client"},
+    )
+    session = owner_client.post("/v1/agents/sessions").json()
+    other_client = build_client(
+        monkeypatch,
+        service,
+        {"client_id": "owner-b", "token_id": "token-b", "role": "client"},
+    )
+
+    class Manager:
+        async def delete_session(self, session_id, owner_id):
+            raise AssertionError("foreign Session must not reach deletion service")
+
+    monkeypatch.setattr(agent_routes, "get_manager", lambda: Manager())
+
+    response = other_client.delete(f"/v1/agents/sessions/{session['session_id']}")
+
+    assert response.status_code == 404
