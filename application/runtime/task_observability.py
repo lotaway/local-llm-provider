@@ -39,8 +39,15 @@ class TaskTraceEvent:
 
 
 class TaskObservability:
-    def __init__(self, event_sink: Callable[[TaskTraceEvent], Any] | None = None):
+    def __init__(
+        self,
+        event_sink: Callable[[TaskTraceEvent], Any] | None = None,
+        max_events: int = 10000,
+    ):
+        if isinstance(max_events, bool) or not isinstance(max_events, int) or max_events < 1:
+            raise ValueError("max_events must be a positive integer")
         self._event_sink = event_sink
+        self._max_events = max_events
         self._events = []
 
     async def emit(self, event_type, task, session_id="", **metadata):
@@ -76,6 +83,9 @@ class TaskObservability:
 
     def _record(self, event):
         self._events.append(event)
+        overflow = len(self._events) - self._max_events
+        if overflow > 0:
+            del self._events[:overflow]
 
     async def _send(self, event):
         if not self._event_sink:
