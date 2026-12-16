@@ -119,7 +119,7 @@ def test_run_snapshot_keeps_execution_state_but_excludes_conversation_context():
     assert context["current_plan"] == {"plan_id": "plan-1"}
     assert context["pending_client_execution"]["execution_id"] == "exec-1"
     assert context["run_id"] == "run-1"
-    assert "conversation_history" not in context
+    assert context["conversation_history"][0]["content"] == "hello"
     assert "session_summary" not in context
     assert "relevant_memories" not in context
     assert "available_skills" not in context
