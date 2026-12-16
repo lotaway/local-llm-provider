@@ -19,7 +19,7 @@ class SkillTaskAgent(BaseAgent):
             return AgentResult(AgentStatus.FAILURE, None, "SkillRegistryUnavailable")
         try:
             result = await self._execute_skill(input_data, context)
-            return AgentResult(AgentStatus.SUCCESS, self._format_untrusted_data("skill_result", result), "SkillTaskComplete")
+            return AgentResult(AgentStatus.SUCCESS, self._format_untrusted_data("skill_results", result), "SkillTaskComplete")
         except SkillExecutionError as error:
             return AgentResult(AgentStatus.FAILURE, None, str(error))
 
