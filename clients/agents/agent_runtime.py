@@ -336,12 +336,25 @@ class AgentRuntime:
     def _client_pending_payload(self, name, result) -> Dict[str, Any]:
         data = result.data if isinstance(result.data, dict) else {}
         pending_id = str(uuid.uuid4())
+        try:
+            ttl = max(1.0, float(os.getenv("CLIENT_EXECUTION_PENDING_TTL_SECONDS", "900")))
+        except (TypeError, ValueError):
+            ttl = 900.0
+        current_task = self.state.context.get("current_task")
+        task_id = (
+            data.get("task_id")
+            or self.state.context.get("active_task_id")
+            or self.state.context.get("task_id")
+            or (current_task.get("task_id") if isinstance(current_task, dict) else None)
+            or name
+        )
         payload = {
             "pending_id": pending_id, "execution_id": pending_id, "agent": name,
             "run_id": self.state.context.get("run_id", ""),
             "session_id": self.session_id or "",
             "owner_id": self.state.context.get("owner_id", ""),
             "client_id": self.state.context.get("client_id", ""),
+            "task_id": str(task_id),
             "tool": data.get("tool") or data.get("tool_name") or "",
             "task": data.get("task") or data.get("description") or "",
             "arguments": data.get("arguments") or {"description": data.get("description", "")},
@@ -350,7 +363,9 @@ class AgentRuntime:
             "action": data.get("action") or "client_execution_required",
             "execution_location": "client",
             "client_capabilities": list(self.state.context.get("client_capabilities") or []),
-            "status": "pending", "expires_at": None, "resume_strategy": "resume_after_client_result",
+            "status": "pending",
+            "expires_at": time.time() + ttl,
+            "resume_strategy": "resume_after_client_result",
         }
         self._copy_optional(data, payload, ("backend_available", "reason", "required_capability"))
         return payload
@@ -870,7 +885,13 @@ class AgentRuntime:
         self._assert_client_execution(exec_id, session_id, pending)
         self._validate_client_result(pending, success, result_data, error)
         self._store_client_result(exec_id, result_data, success, error)
-        current_input = result_data if success else f"Error from client: {error}"
+        from clients.agents.untrusted_context import UntrustedContextFormatter
+        formatter = UntrustedContextFormatter()
+        current_input = (
+            formatter.format_data("client_execution", result_data)
+            if success
+            else formatter.format_data("client_execution_error", error)
+        )
         self.state.status = RuntimeStatus.RUNNING
         result = await self._run_loop(current_input)
         self._save_current_state()
@@ -920,6 +941,26 @@ class AgentRuntime:
             raise ValueError("no pending client execution")
         if execution_id != current:
             raise ValueError("execution_id does not match current pending client execution")
+        pending_run = str(pending.get("run_id") or "")
+        current_run = str(self.state.context.get("run_id") or "")
+        if pending_run and current_run and pending_run != current_run:
+            raise ValueError("pending client execution Run identity mismatch")
+        pending_client = str(pending.get("client_id") or "")
+        current_client = str(self.state.context.get("client_id") or "")
+        if pending_client and current_client and pending_client != current_client:
+            raise ValueError("pending client execution identity mismatch")
+        pending_owner = str(pending.get("owner_id") or "")
+        current_owner = str(self.state.context.get("owner_id") or "")
+        if pending_owner and current_owner and pending_owner != current_owner:
+            raise ValueError("pending client execution owner mismatch")
+        expires_at = pending.get("expires_at")
+        if expires_at is not None:
+            try:
+                expired = time.time() >= float(expires_at)
+            except (TypeError, ValueError):
+                raise ValueError("pending client execution expiry is invalid")
+            if expired:
+                raise ValueError("pending client execution expired")
         self._assert_client_session(session_id)
 
     def _validate_client_result(self, pending: Dict[str, Any], success: bool, result_data: Any, error: str) -> None:
