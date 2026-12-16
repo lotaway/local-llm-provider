@@ -16,7 +16,11 @@ class SkillTaskAgent(CallableToolAgent):
         self.execution_service = SkillExecutionService(skill_registry) if skill_registry else None
         self._skill_tool_keys = {}
 
-    def configure_registry(self, registry):
+    def configure_registry(self, registry, permission_manager=None, resource_lock_manager=None):
+        if permission_manager is not None:
+            self.permission_manager = permission_manager
+        if resource_lock_manager is not None:
+            self.resource_lock_manager = resource_lock_manager
         self.skill_registry = registry
         self.execution_service = SkillExecutionService(registry, require_run_identity=True)
         self.require_run_identity = True
