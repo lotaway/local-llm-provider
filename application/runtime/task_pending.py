@@ -117,6 +117,8 @@ class TaskPendingRegistry:
             record = self._require_record(pending_id)
             self._validate_identity(record, run_id, task_id, agent_name, execution_subject)
             self._validate_decision(record, decision)
+            if record.status == "expired":
+                raise TaskPendingExpiredError("task pending has expired")
             if record.status == "completed":
                 self._assert_replay(record, decision_id, fingerprint)
                 return record, True
