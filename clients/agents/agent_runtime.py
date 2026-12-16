@@ -430,7 +430,7 @@ class AgentRuntime:
 
     async def _on_failure(self, result: AgentResult) -> Any:
         self.state.status = RuntimeStatus.FAILED
-        self.state.error_message = result.message
+        self.state.error_message = redact_persisted_text(result.message or "")
         return result.data
 
     async def _on_human_required(self, result: AgentResult) -> Any:
@@ -893,7 +893,7 @@ class AgentRuntime:
             self.state.current_agent = result.next_agent
         if result.status == AgentStatus.FAILURE:
             self.state.status = RuntimeStatus.FAILED
-            self.state.error_message = result.message
+            self.state.error_message = redact_persisted_text(result.message or "")
         return result.data if result.data is not None else self._fallback_input(data)
 
     def _fallback_input(self, data: Any) -> Any:
