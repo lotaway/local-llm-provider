@@ -30,7 +30,8 @@ class SentenceTransformerEmbeddingProvider(EmbeddingProvider):
             cache_folder=self._settings.embedding.cache_path,
             device=self._settings.embedding.device,
         )
-        self._dimension = self._model.get_sentence_embedding_dimension()
+        get_dim = getattr(self._model, "get_embedding_dimension", None) or self._model.get_sentence_embedding_dimension
+        self._dimension = get_dim()
         self._max_seq_length = self._model.max_seq_length
         logger.info(f"Embedding model loaded: {self._settings.embedding.model_name}, dim={self._dimension}")
 
