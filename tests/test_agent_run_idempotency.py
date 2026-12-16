@@ -99,6 +99,8 @@ def test_run_store_serializes_concurrent_checkpoint_writes(tmp_path):
 
     assert all(results)
     assert json.loads((tmp_path / "agent_runs.json").read_text()) == {
+        "schema_version": 2,
+        "serialization_version": 1,
         "session_latest": {},
         "runs": [],
     }
