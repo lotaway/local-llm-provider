@@ -211,6 +211,7 @@ class MilvusEsLtmIndex(ILtmIndexRepository):
             "session_id": source.get("session_id"),
             "visibility": source.get("visibility"),
             "content": source.get("conclusion", ""),
+            "source_chunk_ids": source.get("source_chunk_ids", []),
             "score": float(hit.get("_score") or 0.0),
         }
 
@@ -218,6 +219,7 @@ class MilvusEsLtmIndex(ILtmIndexRepository):
         now = self._now()
         return {
             "id": self._document_id(ltm),
+            "topic_version": self._document_id(ltm),
             "topic": ltm.get("topic", ""),
             "version": int(ltm.get("version", 1)),
             "owner_id": ltm.get("owner_id"),
@@ -247,7 +249,7 @@ class MilvusEsLtmIndex(ILtmIndexRepository):
             return f"ltm::{topic}::v{version}"
         scope = "|".join((str(visibility or ""), str(owner_id or ""), str(ltm.get("session_id") or "")))
         scope_id = hashlib.sha256(scope.encode()).hexdigest()[:16]
-        return f"ltm::{scope_id}::{topic}::v{version}"
+        return f"{scope_id}::{topic}_v{version}"
 
     def _vector_text(self, ltm: Dict[str, Any]) -> str:
         return f"{ltm.get('topic', '')} {ltm.get('conclusion', '')}".strip()
