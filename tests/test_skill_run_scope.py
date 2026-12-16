@@ -3,6 +3,9 @@ import asyncio
 import pytest
 
 from application.runtime.skill_execution import SkillExecutionError, SkillExecutionService
+from clients.agents.task_agents.skill_agent import SkillTaskAgent
+from clients.agents.agent_base import AgentStatus
+from permission_manager import PermissionManager
 from skills.skill_registry import SkillManifest, SkillRegistry, SkillTool
 
 
@@ -15,7 +18,7 @@ class Skill:
         return {"value": arguments["value"]}
 
 
-def manifest():
+def manifest(read_only=False):
     return SkillManifest(
         name="demo",
         description="demo skill",
@@ -26,6 +29,7 @@ def manifest():
                 parameters={"value": {"type": "string"}},
                 input_schema={"type": "object", "required": ["value"], "properties": {"value": {"type": "string"}}},
                 output_schema={"type": "object", "required": ["value"], "properties": {"value": {"type": "string"}}},
+                read_only=read_only,
             )
         ],
     )
@@ -169,3 +173,58 @@ def test_skill_write_tool_uses_permission_manager_and_requires_human_approval():
     ))
 
     assert result.status == AgentStatus.NEEDS_HUMAN
+
+
+def test_skill_task_agent_requires_operation_approval_for_write_tools():
+    source = SkillRegistry()
+    source.clear()
+    skill = Skill()
+    source.register(manifest(), instance_factory=lambda: skill)
+    scoped = source.create_run_scope(["skill.demo.echo"])
+    agent = SkillTaskAgent(None)
+    agent.permission_manager = PermissionManager()
+    agent.configure_registry(scoped)
+    context = {
+        "run_id": "run-1",
+        "session_id": "session-1",
+        "owner_id": "client-1",
+        "client_id": "client-1",
+        "authorized_capabilities": ["skill.demo.echo"],
+    }
+
+    result = asyncio.run(agent.execute(
+        {"skill_name": "demo", "tool_name": "echo", "arguments": {"value": "ok"}},
+        context,
+    ))
+
+    assert result.status == AgentStatus.NEEDS_HUMAN
+    assert result.data["kind"] == "operation_approval"
+    assert result.data["effect"] == "non_idempotent_write"
+    assert skill.calls == []
+
+
+def test_skill_task_agent_executes_read_only_tools_without_approval():
+    source = SkillRegistry()
+    source.clear()
+    skill = Skill()
+    source.register(manifest(read_only=True), instance_factory=lambda: skill)
+    scoped = source.create_run_scope(["skill.demo.echo"])
+    agent = SkillTaskAgent(None)
+    agent.permission_manager = PermissionManager()
+    agent.configure_registry(scoped)
+    context = {
+        "run_id": "run-1",
+        "session_id": "session-1",
+        "owner_id": "client-1",
+        "client_id": "client-1",
+        "authorized_capabilities": ["skill.demo.echo"],
+    }
+
+    result = asyncio.run(agent.execute(
+        {"skill_name": "demo", "tool_name": "echo", "arguments": {"value": "ok"}},
+        context,
+    ))
+
+    assert result.status == AgentStatus.SUCCESS
+    assert result.data == {"value": "ok"}
+    assert len(skill.calls) == 1
