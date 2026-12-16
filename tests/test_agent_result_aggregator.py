@@ -1,4 +1,5 @@
 import asyncio
+from dataclasses import replace
 from datetime import datetime, timezone
 
 import pytest
@@ -156,7 +157,7 @@ def test_finalization_is_once_per_run_and_never_writes_task_results_to_conversat
 
 def test_validation_failures_can_retry_only_with_remaining_task_attempts():
     retryable = task("retryable")
-    retryable = __import__("dataclasses").replace(retryable, retry_policy=TaskRetryPolicy(max_attempts=2))
+    retryable = replace(retryable, retry_policy=TaskRetryPolicy(max_attempts=2))
     exhausted = AgentTask(
         "exhausted", "run-1", "task_llm", {},
         status=AgentTaskStatus.SUCCEEDED,
@@ -175,12 +176,17 @@ def test_validation_failures_can_retry_only_with_remaining_task_attempts():
     )
     report = asyncio.run(aggregator.aggregate(dag))
 
-    assert report.retryable_task_ids == ()
+    assert report.retryable_task_ids == ("retryable",)
     assert report.can_replan is True
 
 
 def test_finalization_rejects_incomplete_aggregation():
-    failed = task("a").transition(AgentTaskStatus.FAILED, error="provider_error")
+    now = datetime.now(timezone.utc)
+    failed = AgentTask(
+        "a", "run-1", "task_llm", {}, status=AgentTaskStatus.FAILED,
+        error="provider_error", retry_count=1, created_at=now, started_at=now,
+        finished_at=now, input_schema={"type": "object"},
+    )
     report = asyncio.run(TaskResultAggregator(lambda ref: None).aggregate(AgentTaskDAG("run-1", (failed,))))
 
     with pytest.raises(ValueError, match="fully validated"):
