@@ -599,3 +599,23 @@ def test_memory_retrieval_failure_degrades_to_conversation_history():
 
     assert result["relevant_memories"] == []
     assert [item["message_id"] for item in result["conversation_history"]] == ["m1"]
+
+
+def test_next_run_in_same_session_reads_previous_user_and_assistant_messages():
+    service, _ = build_service([
+        message("m1", 1, "user", "first run request", "run-1"),
+        message("m2", 2, "assistant", "first run answer", "run-1"),
+        message("m3", 3, "user", "second run request", "run-2"),
+    ])
+
+    result = service.assemble(
+        "session-1",
+        "run-2",
+        "owner-1",
+        "second run request",
+        {"context_window_tokens": 100, "reserved_tokens": 10},
+    )
+
+    assert [item["message_id"] for item in result["conversation_history"]] == ["m1", "m2"]
+    assert result["context_snapshot"]["source_message_ids"] == ["m1", "m2", "m3"]
+    assert result["context_snapshot"]["conversation_version"] == 3
