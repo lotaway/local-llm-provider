@@ -27,6 +27,7 @@ class SkillTool:
     input_schema: Dict[str, Any] = field(default_factory=dict)
     output_schema: Dict[str, Any] = field(default_factory=dict)
     required_permissions: List[str] = field(default_factory=list)
+    safety_level: str = "LOW"
 
     def to_dict(self):
         return {
@@ -37,6 +38,7 @@ class SkillTool:
             "input_schema": self.input_schema or {"type": "object", "properties": self.parameters},
             "output_schema": self.output_schema,
             "required_permissions": list(self.required_permissions),
+            "safety_level": self.safety_level,
         }
 
 
