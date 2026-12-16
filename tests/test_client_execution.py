@@ -759,3 +759,40 @@ def test_client_heartbeat_timeout_is_clamped_to_one_second(monkeypatch):
     result = manager.heartbeat_client("client-1")
 
     assert result["status"] == "online"
+
+
+@pytest.mark.parametrize(
+    ("field", "pending_value", "current_value", "message"),
+    [
+        ("client_id", "client-a", "client-b", "identity mismatch"),
+        ("owner_id", "owner-a", "owner-b", "owner mismatch"),
+    ],
+)
+def test_client_result_rejects_pending_from_another_client_identity(
+    field, pending_value, current_value, message
+):
+    runtime = AgentRuntime(None, max_iterations=3, session_id="session-1")
+    runtime.state.context.update({
+        "run_id": "run-1",
+        "session_id": "session-1",
+        "client_id": "client-a",
+        "owner_id": "owner-a",
+    })
+    runtime.state.context[field] = current_value
+    runtime.state.context["pending_client_execution"] = {
+        "pending_id": "execution-1",
+        "execution_id": "execution-1",
+        "run_id": "run-1",
+        "session_id": "session-1",
+        "client_id": "client-a",
+        "owner_id": "owner-a",
+        "required_capability": "filesystem",
+        "expires_at": time.time() + 60,
+    }
+
+    with pytest.raises(ValueError, match=message):
+        asyncio.run(runtime.handle_client_result(
+            {"created": True},
+            execution_id="execution-1",
+            session_id="session-1",
+        ))
