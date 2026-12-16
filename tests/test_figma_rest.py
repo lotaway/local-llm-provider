@@ -284,6 +284,7 @@ def test_figma_write_requires_approval_and_rechecks_permission_gate():
                 "effect": "non_idempotent_write",
                 "arguments_fingerprint": agent._arguments_fingerprint(arguments),
                 "tool_schema_version": "1",
+                "tool_identity_fingerprint": agent._tool_identity_fingerprint(agent.tools["figma.post_file_comment"]),
                 "operation": operation,
                 "expires_at": 4102444800,
             },
@@ -445,6 +446,7 @@ def test_non_idempotent_rest_write_persists_recovery_checkpoint_before_call():
         "effect": "non_idempotent_write",
         "arguments_fingerprint": agent._arguments_fingerprint(arguments),
         "tool_schema_version": "1",
+        "tool_identity_fingerprint": agent._tool_identity_fingerprint(agent.tools["figma.post_file_comment"]),
         "operation": operation,
         "expires_at": 4102444800,
     }
@@ -535,6 +537,7 @@ def test_non_idempotent_rest_write_fails_closed_when_checkpoint_cannot_persist()
         "effect": "non_idempotent_write",
         "arguments_fingerprint": agent._arguments_fingerprint(arguments),
         "tool_schema_version": "1",
+        "tool_identity_fingerprint": agent._tool_identity_fingerprint(agent.tools["figma.post_file_comment"]),
         "operation": operation,
         "expires_at": 4102444800,
     }
