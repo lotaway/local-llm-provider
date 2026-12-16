@@ -61,3 +61,57 @@ def test_tool_execution_rejects_owner_client_identity_mismatch():
 
     assert result.status == AgentStatus.FAILURE
     assert "owner" in result.message
+
+
+def test_tool_call_quota_blocks_execution_before_side_effect(monkeypatch):
+    monkeypatch.setenv("MAX_TOOL_CALLS_PER_RUN", "1")
+    agent = MCPTaskAgent(None)
+    calls = []
+
+    def invoke(query, task, context):
+        calls.append(task)
+        return {"ok": True}
+
+    agent.register_tool(
+        "server.write",
+        invoke,
+        "mcp.server.write",
+        safety_level="LOW",
+        effect="read",
+        transport="mcp",
+        provider="server",
+    )
+    context = {"tool_call_count": 1}
+
+    result = asyncio.run(agent.execute(
+        {"tool_name": "server.write", "arguments": {}},
+        context,
+    ))
+
+    assert result.status == AgentStatus.FAILURE
+    assert result.message == "tool_call_budget_exhausted"
+    assert calls == []
+
+
+def test_tool_call_quota_counts_only_executed_calls(monkeypatch):
+    monkeypatch.setenv("MAX_TOOL_CALLS_PER_RUN", "2")
+    agent = MCPTaskAgent(None)
+    agent.register_tool(
+        "server.read",
+        lambda query, task, context: {"ok": True},
+        "mcp.server.read",
+        safety_level="LOW",
+        effect="read",
+        transport="mcp",
+        provider="server",
+    )
+    context = {}
+
+    first = asyncio.run(agent.execute({"tool_name": "server.read", "arguments": {}}, context))
+    second = asyncio.run(agent.execute({"tool_name": "server.read", "arguments": {}}, context))
+    third = asyncio.run(agent.execute({"tool_name": "server.read", "arguments": {}}, context))
+
+    assert first.status == AgentStatus.SUCCESS
+    assert second.status == AgentStatus.SUCCESS
+    assert third.status == AgentStatus.FAILURE
+    assert context["tool_call_count"] == 2
