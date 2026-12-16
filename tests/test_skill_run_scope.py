@@ -8,6 +8,7 @@ from application.runtime.skill_execution import SkillExecutionError, SkillExecut
 from clients.agents.task_agents.skill_agent import SkillTaskAgent
 from clients.agents.agent_base import AgentResult, AgentStatus, BaseAgent
 from clients.agents.agent_runtime import AgentRuntime
+from clients.agents.runtime_factory import RuntimeFactory
 from permission_manager import PermissionManager
 from skills.skill_registry import SkillManifest, SkillRegistry, SkillTool, get_registry, load_skills_from_directory, parse_claude_skill
 
@@ -674,3 +675,10 @@ def test_skill_executor_rejects_string_wildcard_capabilities():
             {"value": "ok"},
             {"authorized_capabilities": "*"},
         ))
+
+
+def test_runtime_factory_rejects_string_wildcard_skill_capabilities():
+    skill = manifest()
+
+    with pytest.raises(ValueError, match="authorized skill capabilities"):
+        RuntimeFactory._skill_to_cap(skill, skill.tools[0], "*")
