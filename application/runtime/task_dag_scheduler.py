@@ -537,10 +537,13 @@ class TaskDAGScheduler:
 
     @staticmethod
     def _outcome_side_effect(task, status):
-        if status == AgentTaskStatus.SUCCEEDED and task.input.get("effect") in {"idempotent_write", "non_idempotent_write"}:
-            return "committed"
-        if status == AgentTaskStatus.FAILED and task.input.get("effect") in {"idempotent_write", "non_idempotent_write"}:
-            return "uncertain"
+        if task.input.get("effect") in {"idempotent_write", "non_idempotent_write"}:
+            if status == AgentTaskStatus.SUCCEEDED:
+                return "committed"
+            if status in {AgentTaskStatus.WAITING_HUMAN, AgentTaskStatus.WAITING_CLIENT}:
+                return task.side_effect_state or "not_started"
+            if status == AgentTaskStatus.FAILED:
+                return "uncertain"
         return task.side_effect_state
 
     @staticmethod
