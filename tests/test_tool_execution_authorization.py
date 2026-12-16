@@ -2,6 +2,7 @@ import asyncio
 
 from clients.agents.agent_base import AgentStatus
 from clients.agents.callable_tool_agent import CallableToolAgent
+from clients.agents.task_agents.mcp_agent import MCPTaskAgent
 from permission_manager import Permission, PermissionManager
 from schemas.permission import PermissionNames, SafetyLevel
 
