@@ -298,7 +298,10 @@ class RuntimeFactory:
         capability["required_permissions"] = list(set(skill.required_permissions + tool.required_permissions))
         capability["effect"] = "read" if tool.read_only else "non_idempotent_write"
         capability["safety_level"] = tool.safety_level if tool.read_only else SafetyLevel.HIGH.name
-        capability["requires_approval"] = not tool.read_only
+        capability["requires_approval"] = (
+            not tool.read_only
+            or normalize_safety_level(tool.safety_level).value >= SafetyLevel.HIGH.value
+        )
         return capability
 
     @staticmethod
