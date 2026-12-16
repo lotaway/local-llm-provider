@@ -100,3 +100,11 @@ def test_hybrid_scoped_retrieval_does_not_fallback_to_unfiltered_vector_search()
     )
 
     assert result == []
+
+
+def test_ltm_node_rejects_private_scope_without_owner():
+    from pydantic import ValidationError
+    from schemas.graph import LTMNode
+
+    with pytest.raises(ValidationError):
+        LTMNode(topic="private", conclusion="private", visibility="private")

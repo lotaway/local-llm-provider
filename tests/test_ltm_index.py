@@ -92,6 +92,8 @@ class TestMilvusEsLtmIndex:
         assert metadata["last_reinforced_at"]
         assert metadata["expires_at"]
         assert metadata["version_relations"] == {}
+        assert milvus.rows[0]["owner_id"] == ""
+        assert milvus.rows[0]["visibility"] == ""
 
     def test_keywords_are_indexed_with_tags(self):
         index, _, es = build_index()
@@ -135,3 +137,17 @@ class TestMilvusEsLtmIndex:
         assert {"term": {"visibility": "private"}} in filters
         assert result[0]["memory_id"] == "memory-1"
         assert result[0]["content"] == "private conclusion"
+
+    def test_scoped_records_include_scope_fields_in_vector_and_keyword_indexes(self):
+        index, milvus, es = build_index()
+        record = {**ltm_record(), "owner_id": "owner-1", "session_id": "session-1", "visibility": "private"}
+
+        index.save_ltm_vector(record)
+        index.index_ltm_keywords(record)
+
+        assert milvus.rows[0]["owner_id"] == "owner-1"
+        assert milvus.rows[0]["session_id"] == "session-1"
+        assert milvus.rows[0]["visibility"] == "private"
+        document = next(iter(es.documents.values()))
+        assert document["owner_id"] == "owner-1"
+        assert document["source_type"] == "long_term_memory"

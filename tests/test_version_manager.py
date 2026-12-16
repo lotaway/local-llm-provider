@@ -10,8 +10,16 @@ class FakeNeo4jRepository:
         self.relations = []
         self.episodic = {}
 
-    def get_ltm_versions_chain(self, topic):
-        return sorted(self.versions.get(topic, []), key=lambda item: item["version"], reverse=True)
+    def get_ltm_versions_chain(self, topic, owner_id=None, session_id=None, visibility=None):
+        records = self.versions.get(topic, [])
+        if owner_id or visibility:
+            records = [
+                item for item in records
+                if item.get("owner_id") == owner_id
+                and item.get("visibility") == visibility
+                and (item.get("session_id") or "") == (session_id or "")
+            ]
+        return sorted(records, key=lambda item: item["version"], reverse=True)
 
     def save_ltm(self, node):
         record = node.model_dump()
@@ -148,3 +156,22 @@ class TestRollback:
 
         assert result["success"] is False
         assert result["reason"] == "version_not_found"
+
+
+class TestScopedVersions:
+    def test_conflict_detection_reads_only_the_same_owner_scope(self):
+        repo = FakeNeo4jRepository({
+            "vector-search": [
+                {**version(1, "same conclusion"), "owner_id": "owner-1", "visibility": "private", "session_id": ""},
+                {**version(2, "same conclusion"), "owner_id": "owner-2", "visibility": "private", "session_id": ""},
+            ]
+        })
+        manager = VersionManager(neo4j_repo=repo)
+
+        result = manager.detect_conflict(
+            "vector-search",
+            "different conclusion",
+            {"topic": "vector-search", "conclusion": "different conclusion", "owner_id": "owner-1", "visibility": "private", "session_id": ""},
+        )
+
+        assert [item["owner_id"] for item in result["existing"]] == ["owner-1"]
