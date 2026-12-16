@@ -168,7 +168,7 @@ def test_mcp_agent_uses_structured_arguments_from_task():
             seen["arguments"] = context.get("tool_arguments")
             return {"ok": True}
 
-        agent.register_tool("echo", tool, effect="read")
+        agent.register_tool("echo", tool, safety_level="LOW", effect="read")
         result = await agent.execute(
             {"tool_name": "echo", "description": "human readable", "arguments": {"value": 1}},
             {"available_mcp_tools": ["echo"], "original_query": "q"},
