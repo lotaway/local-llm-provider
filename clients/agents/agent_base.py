@@ -108,16 +108,17 @@ class BaseAgent(ABC):
             if stream_callback:
                 return await self._call_llm_stream(messages, stream_callback, model=model, **kwargs)
             raw_response = await model.chat_at_once(messages, **kwargs)
-            return self._extract_response(raw_response)
+            return self._extract_response(raw_response, model)
 
         if self.llm_budget:
             return await self.llm_budget.execute(messages, invoke, resolved_id)
         return await invoke()
 
-    def _extract_response(self, raw_response):
+    @staticmethod
+    def _extract_response(raw_response, model):
         return {
-            "response": self.llm.extract_after_think(raw_response),
-            "thought": self.llm.extract_thought(raw_response),
+            "response": model.extract_after_think(raw_response),
+            "thought": model.extract_thought(raw_response),
         }
 
     async def _call_llm_stream(
@@ -130,8 +131,8 @@ class BaseAgent(ABC):
                 await self._notify_stream(stream_callback, chunk)
 
         return {
-            "response": self.llm.extract_after_think(full_response),
-            "thought": self.llm.extract_thought(full_response)
+            "response": (model or self.llm).extract_after_think(full_response),
+            "thought": (model or self.llm).extract_thought(full_response)
         }
 
     async def _notify_stream(self, callback, chunk):
