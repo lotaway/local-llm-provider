@@ -230,7 +230,10 @@ def _start_connection(cfg: Dict[str, Any], registry: MCPConnectionRegistry) -> O
     name = cfg.get("name")
     transport_type = str(cfg.get("transport") or "stdio").lower()
     if not _valid_config(name, transport_type, cfg):
-        logger.warning("MCP connection config is invalid", extra={"config": redact_sensitive_data(cfg)})
+        logger.warning(
+            "MCP connection config is invalid",
+            extra={"connection": str(name or ""), "transport": transport_type},
+        )
         return None
     conn = None
     try:
