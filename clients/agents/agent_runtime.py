@@ -461,11 +461,13 @@ class AgentRuntime:
         if not run_id:
             return
         try:
-            data = self.state.to_dict()
+            data = dict(self.state.to_dict())
             data["run_id"] = run_id
             data["session_id"] = self.session_id
             ctx = data.get("context")
             if isinstance(ctx, dict):
+                ctx = dict(ctx)
+                data["context"] = ctx
                 for key in RUNTIME_ENVIRONMENT_CONTEXT_KEYS:
                     ctx.pop(key, None)
                 for key in ("conversation_history", "session_summary", "relevant_memories", "context_snapshot"):
