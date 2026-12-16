@@ -1,3 +1,4 @@
+import hashlib
 import json
 import re
 from datetime import datetime, timedelta, timezone
@@ -58,11 +59,16 @@ class MilvusEsLtmIndex(ILtmIndexRepository):
         if not self._milvus.has_collection(self._collection_name):
             return None
         vector = list(self._embedding.embed(self._vector_text(ltm)))
+        expression = f'topic == "{self._escape(ltm.get("topic", ""))}"'
+        if ltm.get("owner_id") and ltm.get("visibility") == "private":
+            owner = self._escape(str(ltm["owner_id"]))
+            session = self._escape(str(ltm.get("session_id") or ""))
+            expression += f' and owner_id == "{owner}" and visibility == "private" and source_type == "long_term_memory" and (session_id == "{session}" or session_id == "")'
         results = self._milvus.search(
             collection_name=self._collection_name,
             data=[vector],
             limit=1,
-            filter=f'topic == "{self._escape(ltm.get("topic", ""))}"',
+            filter=expression,
             output_fields=["topic"],
         )
         hits = results[0] if results else []
@@ -148,7 +154,6 @@ class MilvusEsLtmIndex(ILtmIndexRepository):
         visibility = ltm.get("visibility")
         if not owner_id and not visibility:
             return f"ltm::{topic}::v{version}"
-        import hashlib
         scope = "|".join((str(visibility or ""), str(owner_id or ""), str(ltm.get("session_id") or "")))
         scope_id = hashlib.sha256(scope.encode()).hexdigest()[:16]
         return f"ltm::{scope_id}::{topic}::v{version}"
