@@ -90,6 +90,7 @@ class TaskDAGScheduler:
             pending_registry = TaskPendingRegistry()
         self._pending_registry = pending_registry
         self._run_tasks = {}
+        self._resume_tasks = {}
         self._state_persister = None
         self._observability = observability
         self._session_id = session_id
@@ -101,7 +102,7 @@ class TaskDAGScheduler:
     ) -> TaskDAGExecution:
         run_id = dag.run_id
         current_run = asyncio.current_task()
-        if run_id in self._run_tasks:
+        if run_id in self._run_tasks or self._resume_tasks.get(run_id):
             raise ValueError("Run already has an active task scheduler")
         self._run_tasks[run_id] = current_run
         states = dag.task_map.copy()
@@ -288,18 +289,27 @@ class TaskDAGScheduler:
     async def resume_pending(self, dag, pending_id, subject, decision, decision_id, handler, result=None):
         if dag.run_id in self._run_tasks:
             raise ValueError("Run task scheduler is still active")
-        pending, replay = await self._pending_for_resume(dag, pending_id, subject, decision, decision_id, result)
-        if replay and pending.task_outcome is None:
-            return TaskDAGExecution(dag)
-        task = dag.task_map[pending.task_id]
-        updated = (
-            self._restore_task_outcome(task, pending.task_outcome)
-            if replay
-            else await self._resume_task(task, pending, decision, decision_id, handler, result)
-        )
-        states = dict(dag.task_map)
-        states[task.task_id] = updated
-        return TaskDAGExecution(AgentTaskDAG(dag.run_id, tuple(states.values())))
+        current = asyncio.current_task()
+        self._resume_tasks.setdefault(dag.run_id, set()).add(current)
+        try:
+            pending, replay = await self._pending_for_resume(dag, pending_id, subject, decision, decision_id, result)
+            if replay and pending.task_outcome is None:
+                return TaskDAGExecution(dag)
+            task = dag.task_map[pending.task_id]
+            updated = (
+                self._restore_task_outcome(task, pending.task_outcome)
+                if replay
+                else await self._resume_task(task, pending, decision, decision_id, handler, result)
+            )
+            states = dict(dag.task_map)
+            states[task.task_id] = updated
+            return TaskDAGExecution(AgentTaskDAG(dag.run_id, tuple(states.values())))
+        finally:
+            active = self._resume_tasks.get(dag.run_id)
+            if active is not None:
+                active.discard(current)
+                if not active:
+                    self._resume_tasks.pop(dag.run_id, None)
 
     async def _pending_for_resume(self, dag, pending_id, subject, decision, decision_id, result):
         pending = await self._pending_registry.get(pending_id)
@@ -443,13 +453,23 @@ class TaskDAGScheduler:
             await result
 
     async def cancel_run(self, run_id, dag=None):
+        current = asyncio.current_task()
         task = self._run_tasks.get(run_id)
-        if task and task is not asyncio.current_task():
+        if task and task is not current:
             task.cancel()
             try:
                 await task
             except asyncio.CancelledError:
-                return
+                pass
+        resume_tasks = tuple(self._resume_tasks.get(run_id, ()))
+        for resume_task in resume_tasks:
+            if resume_task is not current:
+                resume_task.cancel()
+        if resume_tasks:
+            await asyncio.gather(
+                *(resume_task for resume_task in resume_tasks if resume_task is not current),
+                return_exceptions=True,
+            )
         if dag is not None:
             return await self.cancel_dag(dag)
         await self._pending_registry.cancel_run(run_id)
