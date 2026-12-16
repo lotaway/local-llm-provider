@@ -161,7 +161,7 @@ class MCPTaskAgent(CallableToolAgent):
             arguments = context.get("tool_arguments")
             if arguments is None:
                 arguments = {"description": desc}
-            observation = await self._call_tool_callable(tool["callable"], name, desc, context)
+            observation = await self._call_tool_with_lock(tool, name, desc, context)
             latency = (time.time() - started) * 1000
             trace = ToolCallTrace(tool_name=name, arguments=arguments, raw_observation=observation, latency_ms=latency)
             context["last_agent_type"] = "mcp"
