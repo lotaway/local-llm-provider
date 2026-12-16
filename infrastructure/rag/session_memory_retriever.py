@@ -7,7 +7,7 @@ class LtmIndexSessionMemoryRetriever(SessionMemoryRetriever):
     def __init__(self, ltm_index: Any):
         self._ltm_index = ltm_index
 
-    def retrieve_scoped(self, query: str, scope: MemoryRetrievalScope, limit: int) -> list[dict]:
+    def retrieve_scoped(self, query: str, scope: MemoryRetrievalScope, limit: int, timeout_seconds: float = 1.5) -> list[dict]:
         return self._ltm_index.retrieve_scoped(
             query,
             owner_id=scope.owner_id,
@@ -15,4 +15,5 @@ class LtmIndexSessionMemoryRetriever(SessionMemoryRetriever):
             visibility=scope.visibility,
             source_types=list(scope.source_types),
             limit=limit,
+            timeout_seconds=timeout_seconds,
         )

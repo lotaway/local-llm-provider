@@ -20,5 +20,5 @@ class MemoryRetrievalScope:
 
 class SessionMemoryRetriever(ABC):
     @abstractmethod
-    def retrieve_scoped(self, query: str, scope: MemoryRetrievalScope, limit: int) -> list[dict]:
+    def retrieve_scoped(self, query: str, scope: MemoryRetrievalScope, limit: int, timeout_seconds: float = 1.5) -> list[dict]:
         ...
