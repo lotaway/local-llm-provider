@@ -230,3 +230,18 @@ def test_session_scope_deletion_filters_owner_session_and_private_ltm():
     assert {"term": {"session_id": "session-1"}} in filters
     assert {"term": {"visibility": "private"}} in filters
     assert {"term": {"source_type": "long_term_memory"}} in filters
+
+
+def test_memory_id_deletion_filters_owner_and_private_source_records():
+    index, milvus, es = build_index()
+    milvus.collections["ltm_vectors"] = {}
+
+    result = index.delete_memory_ids("owner-1", ["memory-1", "memory-2"])
+
+    assert result == {"milvus": 2, "elasticsearch": 3}
+    assert 'owner_id == "owner-1"' in milvus.delete_args["filter"]
+    assert 'source_id in ["memory-1", "memory-2"]' in milvus.delete_args["filter"]
+    filters = es.delete_args["query"]["bool"]["filter"]
+    assert {"term": {"owner_id": "owner-1"}} in filters
+    assert {"terms": {"source_id": ["memory-1", "memory-2"]}} in filters
+    assert {"term": {"visibility": "private"}} in filters
