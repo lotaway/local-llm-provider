@@ -10,6 +10,7 @@ from infrastructure.external_auth.audit import emit
 from application.conversation.session_context import SessionContextService
 from .agent_base import BaseAgent, AgentResult, AgentStatus
 from .context_storage import ContextStorage
+from domain.sensitive_data import is_sensitive_key, redact_sensitive_text
 from .runtime_state import RuntimeState, RuntimeStatus
 
 CLIENT_FORBIDDEN_CONTEXT_KEYS = frozenset({
@@ -454,40 +455,52 @@ class AgentRuntime:
         self.state.error_message = f"AgentNotFound: {name}"
 
     def _save_current_state(self):
-        if not (self.session_id and self.context_storage):
+        if not self.context_storage:
+            return
+        run_id = str(self.state.context.get("run_id") or self.session_id or "")
+        if not run_id:
             return
         try:
             data = self.state.to_dict()
+            data["run_id"] = run_id
+            data["session_id"] = self.session_id
             ctx = data.get("context")
             if isinstance(ctx, dict):
-                ctx.pop("mcp_registry", None)
+                for key in RUNTIME_ENVIRONMENT_CONTEXT_KEYS:
+                    ctx.pop(key, None)
+                for key in ("conversation_history", "session_summary", "relevant_memories", "context_snapshot"):
+                    ctx.pop(key, None)
             data = self._json_safe_snapshot(data)
-            self.context_storage.save(self.session_id, data)
+            self.context_storage.save(run_id, data)
         except Exception:
             self.logger.exception("Failed to save runtime state")
 
     @staticmethod
     def _json_safe_snapshot(value: Any, depth: int = 0) -> Any:
         if depth > 6:
-            return str(value)
-        if value is None or isinstance(value, (str, int, float, bool)):
+            return redact_sensitive_text(str(value))
+        if isinstance(value, str):
+            return redact_sensitive_text(value)
+        if value is None or isinstance(value, (int, float, bool)):
             return value
         if isinstance(value, dict):
             out = {}
-            for k, v in value.items():
-                key = str(k)
-                if key in {"mcp_registry", "registry", "transport", "process", "client"} and not isinstance(v, (str, int, float, bool, list, dict)):
+            for key, item in value.items():
+                name = str(key)
+                if is_sensitive_key(name):
                     continue
-                out[key] = AgentRuntime._json_safe_snapshot(v, depth + 1)
+                if name in {"mcp_registry", "registry", "transport", "process", "client"} and not isinstance(item, (str, int, float, bool, list, dict)):
+                    continue
+                out[name] = AgentRuntime._json_safe_snapshot(item, depth + 1)
             return out
         if isinstance(value, (list, tuple, set)):
-            return [AgentRuntime._json_safe_snapshot(v, depth + 1) for v in list(value)]
+            return [AgentRuntime._json_safe_snapshot(item, depth + 1) for item in list(value)]
         try:
             import json as _json
             _json.dumps(value)
             return value
         except Exception:
-            return str(value)
+            return redact_sensitive_text(str(value))
 
     ALLOWED_DECISIONS = {"approve", "reject", "authorization_completed", "cancel", "mark_completed", "confirm_retry"}
     PENDING_DECISIONS = {

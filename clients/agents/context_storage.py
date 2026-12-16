@@ -6,6 +6,7 @@ This module provides different storage backends for persisting agent context:
 - PostgreSQLContextStorage: PostgreSQL-based storage with JSONB support
 """
 
+import copy
 import os
 import json
 import logging
@@ -79,7 +80,7 @@ class MemoryContextStorage(ContextStorage):
     
     def save(self, session_id: str, state_data: Dict[str, Any]) -> bool:
         try:
-            self.storage[session_id] = state_data
+            self.storage[session_id] = copy.deepcopy(state_data)
             logger.debug(f"Saved context for session {session_id} to memory")
             return True
         except Exception as e:
@@ -89,10 +90,10 @@ class MemoryContextStorage(ContextStorage):
     def load(self, session_id: str) -> Optional[Dict[str, Any]]:
         data = self.storage.get(session_id)
         if data:
-            logger.debug(f"Loaded context for session {session_id} from memory")
-        else:
-            logger.debug(f"No context found for session {session_id} in memory")
-        return data
+            logger.debug(f"Loaded context for key {session_id} from memory")
+            return copy.deepcopy(data)
+        logger.debug(f"No context found for key {session_id} in memory")
+        return None
     
     def delete(self, session_id: str) -> bool:
         try:

@@ -69,3 +69,53 @@ def test_run_manager_shutdown_awaits_runtime_cleanup():
     asyncio.run(manager.shutdown())
 
     assert runtime.closed is True
+
+
+def test_runtime_context_storage_is_run_scoped_and_excludes_conversation_data():
+    from clients.agents.context_storage import MemoryContextStorage
+
+    storage = MemoryContextStorage()
+    runtime = AgentRuntime(
+        None,
+        max_iterations=3,
+        context_storage=storage,
+        session_id="session-1",
+    )
+    runtime.state.context.update({
+        "run_id": "run-1",
+        "current_plan": {"plan_id": "plan-1"},
+        "conversation_history": [{"role": "user", "content": "hello"}],
+        "session_summary": {"summary": "conversation"},
+        "relevant_memories": [{"content": "memory"}],
+        "access_token": "secret-token",
+        "tool_results": [{"content": "ordinary result"}],
+    })
+
+    runtime._save_current_state()
+
+    assert storage.exists("run-1") is True
+    assert storage.exists("session-1") is False
+    snapshot = storage.load("run-1")
+    context = snapshot["context"]
+    assert snapshot["run_id"] == "run-1"
+    assert snapshot["session_id"] == "session-1"
+    assert context["current_plan"] == {"plan_id": "plan-1"}
+    assert context["tool_results"] == [{"content": "ordinary result"}]
+    assert "conversation_history" not in context
+    assert "session_summary" not in context
+    assert "relevant_memories" not in context
+    assert "access_token" not in context
+
+
+def test_memory_context_storage_returns_independent_snapshots():
+    from clients.agents.context_storage import MemoryContextStorage
+
+    storage = MemoryContextStorage()
+    original = {"context": {"items": [1]}}
+    storage.save("run-1", original)
+    original["context"]["items"].append(2)
+
+    loaded = storage.load("run-1")
+    loaded["context"]["items"].append(3)
+
+    assert storage.load("run-1") == {"context": {"items": [1]}}
