@@ -283,3 +283,53 @@ def test_provider_disconnects_receive_a_distinct_failure_classification():
     result = asyncio.run(TaskDAGScheduler().execute(dag(task("a")), handler))
 
     assert result.dag.task_map["a"].error == "provider_disconnected:MCPConnectionError"
+
+
+def test_cancelling_resumed_non_idempotent_write_preserves_uncertain_state():
+    async def run():
+        from application.runtime.task_pending import TaskPendingRegistry
+
+        registry = TaskPendingRegistry()
+        scheduler = TaskDAGScheduler(pending_registry=registry)
+        item = replace(task("write"), input={"effect": "non_idempotent_write"})
+
+        async def initial(current):
+            return TaskExecutionOutcome(
+                AgentTaskStatus.WAITING_HUMAN,
+                pending_id="pending-write",
+                agent_name="task_llm",
+                execution_subject="client-1",
+                pending_kind="operation_approval",
+                pending_payload={"tool": "write", "effect": "non_idempotent_write"},
+            )
+
+        result = await scheduler.execute(dag(item), initial)
+        started = asyncio.Event()
+
+        async def resume_handler(current, pending, decision, result_data):
+            started.set()
+            await asyncio.Event().wait()
+
+        resume = asyncio.create_task(
+            scheduler.resume_pending(
+                result.dag,
+                "pending-write",
+                "client-1",
+                "approve",
+                "decision-write",
+                resume_handler,
+            )
+        )
+        await started.wait()
+        cancelled = await scheduler.cancel_run("run-1", result.dag)
+
+        with pytest.raises(asyncio.CancelledError):
+            await resume
+
+        task_state = cancelled.dag.task_map["write"]
+        pending = await registry.get("pending-write")
+        assert task_state.status == AgentTaskStatus.CANCELLED
+        assert task_state.side_effect_state == "uncertain"
+        assert pending.status == "cancelled"
+
+    asyncio.run(run())
