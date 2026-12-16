@@ -177,6 +177,7 @@ class AgentRuntime:
             raise RuntimeError("Runtime is closed")
         if not self._initialized:
             self.initialize()
+        run_id = str(run_id or uuid.uuid4())
         context = self._validated_initial_context(initial_context)
         if self.llm_budget:
             self.llm_budget.reset()
@@ -457,7 +458,7 @@ class AgentRuntime:
     def _save_current_state(self):
         if not self.context_storage:
             return
-        run_id = str(self.state.context.get("run_id") or self.session_id or "")
+        run_id = str(self.state.context.get("run_id") or "")
         if not run_id:
             return
         try:
