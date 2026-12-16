@@ -76,7 +76,12 @@ class TaskPendingRegistry:
     ) -> TaskPending:
         self._validate_registration(run_id, task_id, agent_name, pending_id, execution_subject, kind, payload)
         payload = _freeze_payload(payload)
-        expiry = float(expires_at or time.time() + 600)
+        if expires_at is None:
+            expiry = time.time() + 600
+        elif isinstance(expires_at, bool) or not isinstance(expires_at, (int, float)) or not math.isfinite(expires_at):
+            raise TaskPendingError("task pending expiry must be a finite timestamp")
+        else:
+            expiry = float(expires_at)
         if expiry <= time.time():
             raise TaskPendingExpiredError("task pending expiry must be in the future")
         async with self._lock:
