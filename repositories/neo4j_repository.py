@@ -2,7 +2,7 @@ import logging
 from typing import List, Optional, Dict, Any
 from constants import NEO4J_BOLT_URL, NEO4J_AUTH
 from schemas.graph import Entity, Relation, LTMNode
-from neo4j import GraphDatabase
+from neo4j import GraphDatabase, Query
 
 logger = logging.getLogger(__name__)
 
@@ -400,6 +400,7 @@ class Neo4jRepository:
     def search_ltm_by_conclusion(
         self, query_text: str, limit: int = 5, owner_id: Optional[str] = None,
         session_id: Optional[str] = None, visibility: Optional[str] = None,
+        timeout_seconds: float = 1.5,
     ) -> List[Dict[str, Any]]:
         terms = list(dict.fromkeys(term for term in query_text.split() if len(term) >= 2))[:8]
         if not terms:
@@ -418,7 +419,8 @@ class Neo4jRepository:
                 "RETURN l ORDER BY l.confidence DESC LIMIT $limit"
             )
             result = session.run(
-                query, terms=terms, limit=max(1, min(limit, 10)),
+                Query(query, timeout=timeout_seconds),
+                terms=terms, limit=max(1, min(limit, 10)),
                 owner_id=owner_id, session_id=session_id or "", visibility=visibility,
             )
             return [dict(record["l"]) for record in result]
