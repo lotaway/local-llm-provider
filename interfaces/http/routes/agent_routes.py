@@ -515,6 +515,13 @@ class AgentRunManager(AgentRunAcceptanceMixin, AgentRunStoreMixin, AgentRunConve
 
     def _cleanup_runtime_mcp(self, record: Dict[str, Any]) -> None:
         runtime = record.get("runtime")
+        aclose = getattr(runtime, "aclose", None)
+        if callable(aclose):
+            try:
+                asyncio.get_running_loop().create_task(aclose())
+            except RuntimeError:
+                asyncio.run(aclose())
+            return
         close = getattr(runtime, "close", None)
         if callable(close):
             close()
