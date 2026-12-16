@@ -10,7 +10,7 @@ from services.feedback_judge import FeedbackJudge
 class ConversationMemoryExtractionPolicy:
     PREFERENCE_MARKERS = ("以后", "默认", "总是", "记住", "我喜欢", "我偏好", "我不喜欢", "prefer", "always", "from now on")
     CORRECTION_MARKERS = ("不对", "错误", "应该是", "正确的是", "改成", "记错了", "that's incorrect", "it should be")
-    POSITIVE_OUTCOMES = ("解决了", "有帮助", "满意", "成功", "完成了", "works", "that worked", "thank you")
+    POSITIVE_OUTCOMES = ("解决了", "有帮助", "满意", "成功", "完成了", "谢谢", "works", "that worked", "thank you")
     SENSITIVE_PATTERN = re.compile(
         r"(password|passwd|api[_ -]?key|access[_ -]?token|secret|private key|"
         r"sk-[a-z0-9]{20,}|[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}|"
@@ -32,11 +32,12 @@ class ConversationMemoryExtractionPolicy:
         candidates = []
         for message in users:
             candidates.extend(self._extract_message(
-                message, recent_users, assistant_text, owner_id, session_id, run_id, run_status
+                message, recent_users, assistant_text, owner_id, session_id, run_id
             ))
+        candidates.extend(self._extract_confirmed_outcomes(recent_messages, owner_id, session_id))
         return self._deduplicate(candidates)
 
-    def _extract_message(self, message, recent_users, assistant_text, owner_id, session_id, run_id, run_status):
+    def _extract_message(self, message, recent_users, assistant_text, owner_id, session_id, run_id):
         content = str(self._field(message, "content") or "").strip()
         message_id = str(self._field(message, "message_id") or "")
         if not content or not message_id or self.SENSITIVE_PATTERN.search(content):
@@ -62,13 +63,49 @@ class ConversationMemoryExtractionPolicy:
                 self._topic("fact", content), content, 0.72, 0.65,
                 timedelta(days=90), feedback,
             ))
-        if run_status == "completed" and feedback.get("type") == "positive" and self._contains(content, self.POSITIVE_OUTCOMES):
-            candidates.append(self._candidate(
-                owner_id, session_id, run_id, message_id, "task_outcome",
-                f"task_outcome:{run_id}", f"User confirmed task outcome: {content}",
-                0.75, 0.65, timedelta(days=30), feedback,
-            ))
         return [item for item in candidates if item.confidence >= 0.65]
+
+    def _extract_confirmed_outcomes(self, messages, owner_id, session_id):
+        ordered = sorted(
+            enumerate(messages),
+            key=lambda item: self._field(item[1], "sequence") or item[0],
+        )
+        candidates = []
+        for index, (_, message) in enumerate(ordered):
+            content = str(self._field(message, "content") or "").strip()
+            if self._field(message, "role") != "user" or not self._contains(content, self.POSITIVE_OUTCOMES):
+                continue
+            previous_assistant = next(
+                ((position, item) for position, (_, item) in reversed(list(enumerate(ordered[:index])))
+                 if self._field(item, "role") == "assistant"),
+                None,
+            )
+            if previous_assistant is None:
+                continue
+            assistant_position, assistant = previous_assistant
+            previous_run_id = self._field(assistant, "run_id")
+            previous_user = next(
+                (item for _, item in reversed(ordered[:assistant_position])
+                 if self._field(item, "role") == "user"
+                 and self._field(item, "run_id") == previous_run_id),
+                None,
+            )
+            if previous_user is None or not previous_run_id:
+                continue
+            previous_content = str(self._field(previous_user, "content") or "").strip()
+            feedback = self._feedback_judge.evaluate(content, self._field(assistant, "content") or "", [previous_content])
+            if feedback.get("type") != "positive":
+                continue
+            source_ids = (
+                str(self._field(previous_user, "message_id")),
+                str(self._field(message, "message_id")),
+            )
+            candidates.append(self._candidate(
+                owner_id, session_id, str(previous_run_id), source_ids, "task_outcome",
+                f"task_outcome:{previous_run_id}", f"User confirmed task outcome: {previous_content}",
+                0.78, 0.7, timedelta(days=30), feedback,
+            ))
+        return candidates
 
     def _candidate(self, owner_id, session_id, run_id, source_ids, category, topic, content, confidence, importance, ttl, feedback):
         now = datetime.now(timezone.utc)
