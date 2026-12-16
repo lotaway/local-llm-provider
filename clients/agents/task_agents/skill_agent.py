@@ -30,10 +30,10 @@ class SkillTaskAgent(CallableToolAgent):
         for manifest in registry.list_skills():
             for skill_tool in manifest.tools:
                 tool_key = f"{manifest.stable_id}.{skill_tool.name}"
-                effect = "read" if skill_tool.read_only else "non_idempotent_write"
+                effect = skill_tool.effect
                 permission_name = (skill_tool.required_permissions or manifest.required_permissions or [tool_key])[0]
                 permission_level = normalize_safety_level(
-                    skill_tool.safety_level if skill_tool.read_only else SafetyLevel.HIGH
+                    skill_tool.safety_level if effect == "read" else SafetyLevel.HIGH
                 )
                 safety_level = permission_level.name
 
@@ -50,7 +50,7 @@ class SkillTaskAgent(CallableToolAgent):
                             permission_name,
                             permission_level,
                             f"Skill permission for {manifest.name}.{skill_tool.name}",
-                            requires_human=requires_human,
+                            requires_human=requires_human or effect != "read",
                         )
                     )
 
