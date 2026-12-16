@@ -189,6 +189,18 @@ class TaskDAGScheduler:
             outcome.expires_at,
         )
 
+    def retry_validation_failures(self, dag, task_ids, failures):
+        states = dict(dag.task_map)
+        for task_id in task_ids:
+            task = states[task_id]
+            reason = failures.get(task_id, "output_validation_failed")
+            if task.status == AgentTaskStatus.SUCCEEDED:
+                task = task.invalidate_success(reason)
+            if task.status == AgentTaskStatus.FAILED and task.retry_count < task.retry_policy.max_attempts:
+                task = task.transition(AgentTaskStatus.READY)
+            states[task_id] = task
+        return AgentTaskDAG(dag.run_id, tuple(states.values()))
+
     async def resume_pending(self, dag, pending_id, subject, decision, decision_id, handler, result=None):
         pending = await self._pending_for_resume(dag, pending_id, subject, decision, decision_id, result)
         if pending is None:
