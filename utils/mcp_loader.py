@@ -93,6 +93,8 @@ class MCPConnectionRegistry:
         return self._connections.get(name)
 
     def set(self, conn: MCPConnection) -> None:
+        if self._closed:
+            raise RuntimeError("MCP connection registry is closed")
         previous = self._connections.get(conn.name)
         if previous is not None and previous is not conn:
             _close_connection(previous)
@@ -113,9 +115,11 @@ class MCPConnectionRegistry:
             self._connections.clear()
 
     def close(self) -> None:
+        self._closed = True
         self.clear()
 
     async def aclose(self) -> None:
+        self._closed = True
         connections = tuple(self._connections.values())
         self._connections.clear()
         for conn in connections:
@@ -579,7 +583,7 @@ async def _aclose_connection(conn: MCPConnection) -> None:
 
 
 def stop_all(registry: MCPConnectionRegistry) -> None:
-    registry.clear()
+    registry.close()
 
 
 def _stop_process(process: Optional[subprocess.Popen]) -> None:
