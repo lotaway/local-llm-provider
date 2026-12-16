@@ -19,6 +19,7 @@ class MongoConversationMemoryRepository(ConversationMemoryRepository):
         self._memories.create_index("memory_id", unique=True)
         self._memories.create_index("idempotency_key", unique=True)
         self._memories.create_index([("owner_id", 1), ("topic", 1), ("status", 1)])
+        self._memories.create_index([("owner_id", 1), ("topic", 1)], unique=True, partialFilterExpression={"status": "active"})
         self._memories.create_index([("owner_id", 1), ("status", 1), ("expires_at", 1)])
 
     def save_or_supersede(self, candidate: ConversationMemoryCandidate) -> dict[str, Any]:
@@ -75,6 +76,7 @@ class MongoConversationMemoryRepository(ConversationMemoryRepository):
             "supersedes_id": active.get("memory_id") if active else None,
             "superseded_by": None,
             "expires_at": candidate.expires_at,
+            "permanent": candidate.permanent,
             "feedback_signal": dict(candidate.feedback_signal or {}),
             "idempotency_key": candidate.idempotency_key,
             "created_at": candidate.created_at or now,
