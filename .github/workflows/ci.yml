@@ -69,6 +69,7 @@ jobs:
             tests/test_conversation_service_redaction.py \
             tests/test_untrusted_context_redaction.py \
             tests/test_memory_extraction_redaction.py \
+            tests/test_conversation_quotas.py \
             tests/test_mcp_auth_transport.py \
             tests/test_mcp_policy_negotiation.py \
             tests/test_auth_routes.py \
