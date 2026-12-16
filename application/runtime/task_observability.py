@@ -205,7 +205,12 @@ class TaskObservability:
             "pending": sum(event.event_type == "task_pending" for event in task_events),
             "tool_calls": sum(event.event_type == "tool_call_started" for event in task_events),
             "llm_requests": len(llm_events),
+            "llm_failures": sum(event.status not in {"success", "completed"} for event in llm_events),
             "llm_tokens": sum(event.metadata.get("total_tokens", 0) for event in llm_events),
+            "llm_average_duration_ms": (
+                sum(event.duration_ms for event in llm_events if event.duration_ms is not None)
+                / max(1, sum(event.duration_ms is not None for event in llm_events))
+            ),
             "average_duration_ms": sum(durations) / len(durations) if durations else 0.0,
             "average_queue_wait_ms": sum(waits) / len(waits) if waits else 0.0,
         }
