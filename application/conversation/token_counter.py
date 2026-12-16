@@ -18,6 +18,10 @@ class ModelTokenCounter:
         )
         return len(tokenizer.encode(serialized, add_special_tokens=False))
 
+    def count_text(self, value: str) -> int:
+        tokenizer = self._tokenizer()
+        return len(tokenizer.encode(value, add_special_tokens=False))
+
     def truncate_message(self, message: dict[str, Any], max_tokens: int):
         tokenizer = self._tokenizer()
         if max_tokens < 1 or not callable(getattr(tokenizer, "decode", None)):
