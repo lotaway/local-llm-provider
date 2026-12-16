@@ -333,3 +333,30 @@ def test_cancelling_resumed_non_idempotent_write_preserves_uncertain_state():
         assert pending.status == "cancelled"
 
     asyncio.run(run())
+
+
+def test_cancelling_approval_pending_write_marks_side_effect_not_started():
+    async def run():
+        from application.runtime.task_pending import TaskPendingRegistry
+
+        registry = TaskPendingRegistry()
+        scheduler = TaskDAGScheduler(pending_registry=registry)
+        item = replace(task("write"), input={"effect": "non_idempotent_write"})
+
+        async def initial(current):
+            return TaskExecutionOutcome(
+                AgentTaskStatus.WAITING_HUMAN,
+                pending_id="pending-write",
+                agent_name="task_llm",
+                execution_subject="client-1",
+                pending_kind="operation_approval",
+                pending_payload={"tool": "write", "effect": "non_idempotent_write"},
+            )
+
+        result = await scheduler.execute(dag(item), initial)
+        cancelled = await scheduler.cancel_dag(result.dag)
+
+        assert cancelled.dag.task_map["write"].status == AgentTaskStatus.CANCELLED
+        assert cancelled.dag.task_map["write"].side_effect_state == "not_started"
+
+    asyncio.run(run())
