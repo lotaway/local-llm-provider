@@ -62,6 +62,7 @@ jobs:
             tests/test_tts_regression_wiring.py \
             tests/test_external_auth.py \
             tests/test_auth_credentials_security.py \
+            tests/test_runtime_factory_authorization.py \
             tests/test_sensitive_data.py \
             tests/test_runtime_snapshot_redaction.py \
             tests/test_trace_redaction.py \
