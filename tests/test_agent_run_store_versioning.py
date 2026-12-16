@@ -1,4 +1,5 @@
 import json
+import time
 
 import pytest
 
@@ -216,3 +217,89 @@ def test_waiting_run_snapshot_preserves_only_recovery_context():
     assert state["private_contexts"] == {"task_mcp": {"resume_token": "opaque"}}
     assert "history" not in state
     assert "conversation_history" not in state["context"]
+
+
+def test_expired_pending_run_is_failed_during_store_recovery():
+    state = {
+        "status": "waiting_client",
+        "context": {
+            "pending_client_execution": {
+                "execution_id": "exec-1",
+                "expires_at": time.time() - 1,
+            },
+        },
+        "private_contexts": {"task_mcp": {"resume": "state"}},
+    }
+
+    restored = AgentRunStoreMixin._normalize_runtime_state(state)
+
+    assert restored["status"] == "failed"
+    assert restored["error_message"] == "Pending operation expired before Run recovery"
+    assert "pending_client_execution" not in restored["context"]
+    assert restored["private_contexts"] == {}
+
+
+def test_malformed_run_record_does_not_abort_restoring_other_records():
+    store = Store("unused")
+    store._restore_run_records([
+        {
+            "run_id": "broken",
+            "session_id": "session-broken",
+            "schema_version": AGENT_RUN_STORE_SCHEMA_VERSION,
+            "runtime_state_schema_version": AGENT_RUNTIME_STATE_SCHEMA_VERSION,
+            "runtime_state": {"status": "waiting_client", "context": []},
+        },
+        {
+            "run_id": "valid",
+            "session_id": "session-valid",
+            "schema_version": AGENT_RUN_STORE_SCHEMA_VERSION,
+            "runtime_state_schema_version": AGENT_RUNTIME_STATE_SCHEMA_VERSION,
+            "runtime_state": {"status": "waiting_client", "context": {
+                "pending_client_execution": {"execution_id": "exec-valid"},
+            }},
+        },
+    ])
+
+    assert store.runs["broken"]["runtime_state"] is None
+    assert store.runs["broken"]["stored_response"]["status"] == "failed"
+    assert store.runs["valid"]["runtime_state"]["status"] == "waiting_client"
+
+
+def test_unsupported_runtime_snapshot_version_fails_closed_without_dropping_run():
+    store = Store("unused")
+    record = store._restore_run_record({
+        "run_id": "run-1",
+        "session_id": "session-1",
+        "schema_version": AGENT_RUN_STORE_SCHEMA_VERSION,
+        "runtime_state_schema_version": AGENT_RUNTIME_STATE_SCHEMA_VERSION + 1,
+        "runtime_state": {"status": "waiting_client", "context": {
+            "pending_client_execution": {"execution_id": "exec-1"},
+        }},
+    })
+
+    assert record is not None
+    assert record["runtime_state"] is None
+    assert record["stored_response"]["status"] == "failed"
+
+
+def test_recovery_failure_response_survives_run_store_roundtrip(tmp_path):
+    store = Store(tmp_path / "runs.json")
+    store.runs["run-1"] = {
+        "run_id": "run-1",
+        "session_id": "session-1",
+        "client_id": "client-1",
+        "runtime": None,
+        "runtime_state": None,
+        "stored_response": {
+            "run_id": "run-1",
+            "session_id": "session-1",
+            "status": "failed",
+            "error": "Runtime reconstruction failed",
+        },
+    }
+
+    store._write_store_payload(store._build_store_payload())
+    restored = Store(tmp_path / "runs.json")
+    restored._load_store()
+
+    assert restored.runs["run-1"]["stored_response"]["error"] == "Runtime reconstruction failed"
