@@ -286,6 +286,8 @@ class TaskDAGScheduler:
         return AgentTaskDAG(dag.run_id, tuple(states.values()))
 
     async def resume_pending(self, dag, pending_id, subject, decision, decision_id, handler, result=None):
+        if dag.run_id in self._run_tasks:
+            raise ValueError("Run task scheduler is still active")
         pending, replay = await self._pending_for_resume(dag, pending_id, subject, decision, decision_id, result)
         if replay and pending.task_outcome is None:
             return TaskDAGExecution(dag)
