@@ -823,6 +823,10 @@ class AgentRuntime:
             correlation_id = str(uuid.uuid4())
             recovery_pending = {
                 "pending_id": str(uuid.uuid4()),
+                "run_id": self.state.context.get("run_id", ""),
+                "session_id": self.state.context.get("session_id") or self.session_id or "",
+                "owner_id": self.state.context.get("owner_id", ""),
+                "client_id": self.state.context.get("client_id", ""),
                 "kind": "write_outcome_confirmation",
                 "action": "write_outcome_confirmation",
                 "agent": agent_name,
