@@ -222,7 +222,7 @@
   - 处理 asyncio.CancelledError、Provider 异常、MCP 断连和客户端离线等不同失败类型。
   - 对已经执行的外部副作用记录执行结果或不确定状态，不因任务取消而错误认定操作未发生。
   - 服务关闭时按现有 Host shutdown 约束保存可恢复状态并清理运行资源。
-- [ ] **AGPAR-010** 增加并行编排的调度可观测性
+- [x] **AGPAR-010** 增加并行编排的调度可观测性 (`tests/test_agent_task_observability.py`)
   - 记录 task queued/start/end、依赖等待、Agent、模型调用、工具调用、重试、HITL 和取消事件。
   - 使用 run_id / task_id / session_id 关联日志和 trace；对外响应仅返回授权可见字段。
   - 提供 DAG 执行状态快照，支持排查任务阻塞和依赖错误。
