@@ -205,7 +205,7 @@ def test_waiting_run_snapshot_preserves_only_recovery_context():
                 "pending_client_execution": {"execution_id": "exec-1"},
                 "conversation_history": [{"role": "user", "content": "hello"}],
             },
-            "private_contexts": {"task_mcp": {"resume_token": "opaque"}},
+            "private_contexts": {"task_mcp": {"resume_state": "opaque"}},
             "history": [{"agent": "task_mcp", "data": "large"}],
         },
     }
@@ -214,9 +214,9 @@ def test_waiting_run_snapshot_preserves_only_recovery_context():
     state = snapshot["runtime_state"]
 
     assert state["context"]["pending_client_execution"]["execution_id"] == "exec-1"
-    assert state["private_contexts"] == {"task_mcp": {"resume_token": "opaque"}}
+    assert state["private_contexts"] == {"task_mcp": {"resume_state": "opaque"}}
     assert "history" not in state
-    assert "conversation_history" not in state["context"]
+    assert state["context"]["conversation_history"][0]["content"] == "hello"
 
 
 def test_expired_pending_run_is_failed_during_store_recovery():
