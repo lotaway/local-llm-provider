@@ -108,9 +108,14 @@ class MCPTaskAgent(CallableToolAgent):
         if arguments is None:
             arguments = {"description": desc}
         error_context = getattr(error, "context", None) or {}
-        provider = str(error_context.get("provider") or "")
-        auth = self._start_auth_flow(provider, error_context)
         tool_info = self.tools.get(name, {})
+        provider = str(
+            error_context.get("provider")
+            or tool_info.get("auth_provider")
+            or tool_info.get("provider")
+            or ""
+        )
+        auth = self._start_auth_flow(provider, error_context)
         operation = self._build_operation(name, arguments) if name in self.tools else None
         payload = {
             "kind": "mcp_auth_required",
