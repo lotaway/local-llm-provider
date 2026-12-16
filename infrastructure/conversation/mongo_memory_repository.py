@@ -124,14 +124,29 @@ class MongoConversationMemoryRepository(ConversationMemoryRepository):
             "updated_at": now,
         }
 
-    def list_for_session(self, session_id: str, owner_id: str) -> list[dict[str, Any]]:
+    def list_for_session(
+        self, session_id: str, owner_id: str, source_message_ids: list[str] | None = None
+    ) -> list[dict[str, Any]]:
         if not session_id or not owner_id:
             raise ValueError("session_id and owner_id are required")
+        scopes = [{"session_id": session_id}]
+        if source_message_ids:
+            scopes.append({"source_message_ids": {"$in": list(source_message_ids)}})
         return list(self._memories.find({
-            "session_id": session_id,
             "owner_id": owner_id,
             "visibility": "private",
+            "$or": scopes,
         }))
+
+    def delete_by_ids(self, owner_id: str, memory_ids: list[str]) -> int:
+        if not owner_id or not memory_ids:
+            return 0
+        result = self._memories.delete_many({
+            "owner_id": owner_id,
+            "visibility": "private",
+            "memory_id": {"$in": list(memory_ids)},
+        })
+        return int(result.deleted_count)
 
     def delete_for_session(self, session_id: str, owner_id: str) -> int:
         if not session_id or not owner_id:
