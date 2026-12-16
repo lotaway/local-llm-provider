@@ -1,4 +1,5 @@
 import asyncio
+import time
 
 import pytest
 
@@ -399,3 +400,31 @@ def test_registry_clear_closes_existing_instances():
     source.clear()
 
     assert closed == ["closed"]
+
+
+def test_synchronous_skill_tool_does_not_block_event_loop():
+    class SyncSkill:
+        def execute_tool(self, tool_name, arguments):
+            time.sleep(0.05)
+            return {"value": arguments["value"]}
+
+    source = SkillRegistry()
+    source.clear()
+    source.register(manifest(read_only=True), instance_factory=SyncSkill)
+    scoped = source.create_run_scope(["skill.demo.echo"])
+    service = SkillExecutionService(scoped)
+
+    async def run():
+        execution = asyncio.create_task(
+            service.execute(
+                "demo",
+                "echo",
+                {"value": "ok"},
+                {"authorized_capabilities": ["skill.demo.echo"]},
+            )
+        )
+        await asyncio.sleep(0)
+        assert not execution.done()
+        return await execution
+
+    assert asyncio.run(run()) == {"value": "ok"}
