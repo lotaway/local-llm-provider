@@ -228,6 +228,24 @@ def test_pending_rejects_changed_tool_registration_identity(field, value):
     assert calls == []
 
 
+def test_pending_payload_preserves_tool_identity_fingerprint():
+    agent, manager, calls = _agent()
+    runtime = AgentRuntime(None, max_iterations=5)
+    fingerprint = agent._tool_identity_fingerprint(agent.tools["push_files"])
+    result = AgentResult(
+        AgentStatus.NEEDS_HUMAN,
+        {
+            "tool": "push_files",
+            "tool_identity_fingerprint": fingerprint,
+            "kind": "operation_approval",
+        },
+    )
+
+    pending = runtime._pending_payload(agent.name, result)
+
+    assert pending["tool_identity_fingerprint"] == fingerprint
+
+
 def test_pending_without_tool_identity_fingerprint_fails_closed():
     agent, manager, calls = _agent()
     arguments = {"owner": "o"}
