@@ -274,11 +274,18 @@ class TaskDAGScheduler:
     async def _execute_resumed_task(self, task, pending, decision, decision_id, handler, result):
         running = task.transition(AgentTaskStatus.RUNNING)
         try:
-            outcome = await handler(running, pending, decision, result)
+            outcome = await self._invoke_resume_handler(running, pending, decision, handler, result)
             return await self._apply_outcome(running, outcome)
         except BaseException:
             await self._pending_registry.release(pending.pending_id, decision_id)
             raise
+
+    async def _invoke_resume_handler(self, task, pending, decision, handler, result):
+        async with asyncio.timeout(task.timeout_seconds):
+            if self._global_semaphore is None:
+                return await handler(task, pending, decision, result)
+            async with self._global_semaphore:
+                return await handler(task, pending, decision, result)
 
     @staticmethod
     def _can_retry(task):
