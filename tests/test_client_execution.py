@@ -796,3 +796,36 @@ def test_client_result_rejects_pending_from_another_client_identity(
             execution_id="execution-1",
             session_id="session-1",
         ))
+
+
+def test_client_id_named_admin_does_not_bypass_capability_registration():
+    from fastapi import HTTPException
+    from interfaces.http.routes.agent_routes import AgentRunManager
+
+    manager = AgentRunManager()
+    identity = {
+        "client_id": "admin",
+        "role": "client",
+        "authorized_capabilities": ["filesystem"],
+    }
+
+    assert manager._allowed_client_capabilities("admin", identity) == []
+    with pytest.raises(HTTPException) as error:
+        manager._assert_client_online("admin", identity)
+
+    assert error.value.status_code == 409
+
+
+def test_authenticated_admin_role_is_required_for_capability_wildcard():
+    from interfaces.http.routes.agent_routes import AgentRunManager
+
+    manager = AgentRunManager()
+
+    assert manager._allowed_client_capabilities(
+        "client-1",
+        {"client_id": "client-1", "role": "client", "authorized_capabilities": ["*"]},
+    ) == []
+    assert manager._allowed_client_capabilities(
+        "client-1",
+        {"client_id": "client-1", "role": "admin", "authorized_capabilities": ["*"]},
+    ) == ["*"]
