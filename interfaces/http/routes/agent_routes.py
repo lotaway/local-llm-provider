@@ -891,8 +891,8 @@ class AgentRunManager(AgentRunAcceptanceMixin, AgentRunStoreMixin, AgentRunConve
                 logger.error("Failed to close Agent Runtime", extra={"error_type": type(error).__name__})
         try:
             await asyncio.to_thread(self._cleanup_legacy_runtime_mcp, runtime)
-        except Exception:
-            logger.exception("Failed to close legacy MCP runtime resources")
+        except Exception as error:
+            logger.error("Failed to close legacy MCP runtime resources", extra={"error_type": type(error).__name__})
 
     async def _cleanup_runtime_mcp_if_terminal(self, record: Dict[str, Any]) -> None:
         status = self._record_status(record)
