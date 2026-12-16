@@ -230,7 +230,7 @@
 
 ### S6. Skill / MCP / Runtime 生命周期与可恢复性（P1）
 
-- [ ] **AGRUN-001** 明确 RuntimeFactory 与 Agent Host 的职责边界
+- [x] **AGRUN-001** 明确 RuntimeFactory 与 Agent Host 的职责边界 (`tests/test_agent_host_boundaries.py`)
   - Agent Host 负责 Session/Run 生命周期、身份授权、状态管理、持久化和 API 协议。
   - RuntimeFactory 负责组装当前 Run 所需的 Agent、LLM、Skill、MCP、RAG 和策略依赖。
   - AgentRuntime 负责单次 Run 的执行循环和状态转换，不承担跨 Run Conversation Repository 职责。
