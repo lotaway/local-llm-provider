@@ -293,6 +293,11 @@ class TaskDAGScheduler:
         pending = await self._pending_registry.get(pending_id)
         if pending.run_id != dag.run_id:
             raise ValueError("pending decision belongs to another Run")
+        task = dag.task_map.get(pending.task_id)
+        if task is None:
+            raise ValueError("pending task is not part of the Run DAG")
+        if task.agent_name != pending.agent_name:
+            raise ValueError("pending Agent does not match the Run DAG task")
         claimed, replay = await self._pending_registry.claim_decision(
             dag.run_id, pending.task_id, pending.agent_name, pending_id,
             subject, decision, decision_id, result,
