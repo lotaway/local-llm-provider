@@ -10,6 +10,7 @@ AGENT_NAMES = {
     "rag": "task_rag",
     "mcp": "task_mcp",
     "rest": "task_figma",
+    "skill": "task_skill",
 }
 SCHEMA_TYPES = {"object", "array", "string", "number", "integer", "boolean", "null"}
 
@@ -125,16 +126,16 @@ class AgentPlanValidator:
             task["effect"] = "non_idempotent_write"
         if task["execution_location"] == "client" and not client_capability_allowed(task, context):
             raise PlanValidationError("client capability is not authorized")
-        if agent_type in {"mcp", "rest"} and task["execution_location"] != "client":
+        if agent_type in {"mcp", "rest", "skill"} and task["execution_location"] != "client":
             self._validate_tool_capability(task, agent_type, capabilities)
         elif task.get("tool_name"):
-            raise PlanValidationError("tool_name is only allowed for mcp and rest tasks")
+            raise PlanValidationError("tool_name is only allowed for registered tool tasks")
         return task
 
     def _validate_tool_capability(self, task, agent_type, capabilities):
         name = task.get("tool_name")
         if not isinstance(name, str) or not name.strip():
-            raise PlanValidationError("tool_name is required for mcp and rest tasks")
+            raise PlanValidationError("tool_name is required for registered tool tasks")
         capability = capabilities.get((agent_type, name))
         if capability is None:
             raise PlanValidationError("tool is not available in the registered capability set")
@@ -150,6 +151,10 @@ class AgentPlanValidator:
         task["effect"] = capability.get("effect") or "unknown"
         task["requires_approval"] = bool(capability.get("requires_approval"))
         task["capability_id"] = capability.get("id")
+        if agent_type == "skill":
+            task["skill_name"] = capability.get("skill_name")
+            if not task["skill_name"]:
+                raise PlanValidationError("skill capability has no registered skill identity")
 
     @staticmethod
     def _capability_map(context):
@@ -158,7 +163,7 @@ class AgentPlanValidator:
             if not isinstance(capability, Mapping):
                 continue
             kind = str(capability.get("kind") or "").lower()
-            if kind in {"mcp", "rest"} and capability.get("name"):
+            if kind in {"mcp", "rest", "skill"} and capability.get("name"):
                 result[(kind, str(capability["name"]))] = capability
         return result
 
