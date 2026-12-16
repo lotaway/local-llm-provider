@@ -1,5 +1,6 @@
 import hashlib
 import json
+import math
 import time
 from dataclasses import dataclass, replace
 from types import MappingProxyType
@@ -45,7 +46,7 @@ class TaskPending:
     result_fingerprint: str | None = None
 
     def __post_init__(self):
-        object.__setattr__(self, "payload", MappingProxyType(dict(self.payload)))
+        object.__setattr__(self, "payload", _freeze_payload(self.payload))
 
 
 class TaskPendingRegistry:
@@ -74,6 +75,7 @@ class TaskPendingRegistry:
         execution_id: str | None = None,
     ) -> TaskPending:
         self._validate_registration(run_id, task_id, agent_name, pending_id, execution_subject, kind, payload)
+        payload = _freeze_payload(payload)
         expiry = float(expires_at or time.time() + 600)
         if expiry <= time.time():
             raise TaskPendingExpiredError("task pending expiry must be in the future")
@@ -173,7 +175,7 @@ class TaskPendingRegistry:
         return (
             record.run_id == run_id and record.task_id == task_id
             and record.agent_name == agent_name and record.execution_subject == subject
-            and record.kind == kind and dict(record.payload) == dict(payload)
+            and record.kind == kind and _thaw_payload(record.payload) == _thaw_payload(payload)
         )
 
     def _require_record(self, pending_id):
@@ -201,3 +203,25 @@ class TaskPendingRegistry:
     def _fingerprint(decision, result):
         value = json.dumps({"decision": decision, "result": result}, sort_keys=True, separators=(",", ":"), default=str)
         return hashlib.sha256(value.encode("utf-8")).hexdigest()
+
+
+def _freeze_payload(value):
+    if isinstance(value, Mapping):
+        if any(not isinstance(key, str) for key in value):
+            raise TaskPendingError("task pending payload keys must be strings")
+        return MappingProxyType({key: _freeze_payload(item) for key, item in value.items()})
+    if isinstance(value, (list, tuple)):
+        return tuple(_freeze_payload(item) for item in value)
+    if value is None or isinstance(value, (str, int, bool)):
+        return value
+    if isinstance(value, float) and math.isfinite(value):
+        return value
+    raise TaskPendingError("task pending payload must contain finite JSON values")
+
+
+def _thaw_payload(value):
+    if isinstance(value, Mapping):
+        return {key: _thaw_payload(item) for key, item in value.items()}
+    if isinstance(value, tuple):
+        return [_thaw_payload(item) for item in value]
+    return value
