@@ -202,3 +202,14 @@ def test_auth_audit_redacts_credentials_and_oauth_secrets(auth_files):
     assert record["metadata"]["api_key"] == "[REDACTED]"
     assert record["metadata"]["safe"] == "visible"
     assert "access-secret" not in (auth_files / "audit.jsonl").read_text()
+
+
+def test_auth_audit_file_permissions_are_private(auth_files):
+    import os
+    import stat
+
+    audit.emit("permission_check", provider="github")
+
+    if os.name != "nt":
+        mode = stat.S_IMODE((auth_files / "audit.jsonl").stat().st_mode)
+        assert mode & 0o077 == 0

@@ -345,10 +345,10 @@ class AgentRunManager(AgentRunAcceptanceMixin, AgentRunStoreMixin, AgentRunConve
             record["state"] = state
             raise
         except Exception as exc:
-            logger.exception("Background agent run failed")
+            logger.error("Background agent run failed", extra={"error_type": type(exc).__name__})
             state = runtime.get_state()
             state.status = RuntimeStatus.FAILED
-            state.error_message = str(exc)
+            state.error_message = f"Run failed ({type(exc).__name__})"
             record["state"] = state
         finally:
             await self._cleanup_runtime_mcp_if_terminal(record)

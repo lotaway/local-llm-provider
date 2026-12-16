@@ -61,8 +61,11 @@ class AgentRunConversationMixin:
         draft = self._final_message_draft(record, owner_id, content, content_type)
         try:
             message = session_routes._message_service().append(draft)
-        except Exception:
-            logger.exception("Failed to persist final Conversation message")
+        except Exception as error:
+            logger.error(
+                "Failed to persist final Conversation message",
+                extra={"error_type": type(error).__name__},
+            )
             return False
         record["final_message_id"] = message.message_id
         self._enqueue_memory_extraction_if_available(record)
