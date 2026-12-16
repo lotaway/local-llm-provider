@@ -91,3 +91,27 @@ def test_memory_creation_rejects_deleted_or_foreign_session():
         repository.save_or_supersede(build_candidate())
 
     memories.insert_one.assert_not_called()
+
+
+def test_memory_repository_redacts_secret_values_and_local_paths():
+    memories = Mock()
+    memories.find_one.return_value = None
+    sessions = Mock()
+    sessions.find_one.return_value = {"_id": "session-1", "owner_id": "owner-a", "status": "active"}
+    repository = MongoConversationMemoryRepository({
+        "conversation_memories": memories,
+        "conversation_sessions": sessions,
+    })
+    candidate = build_candidate()
+    candidate = __import__("dataclasses").replace(
+        candidate,
+        content="apiKey=memory-secret at /Users/developer/private/config.json",
+        feedback_signal={"refreshToken": "feedback-secret"},
+    )
+
+    repository.save_or_supersede(candidate)
+
+    stored = memories.insert_one.call_args.args[0]
+    assert "memory-secret" not in stored["content"]
+    assert "[LOCAL_PATH]" in stored["content"]
+    assert stored["feedback_signal"]["refreshToken"] == "[REDACTED]"
