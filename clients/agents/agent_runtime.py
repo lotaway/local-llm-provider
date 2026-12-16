@@ -667,7 +667,8 @@ class AgentRuntime:
             "client_id": current.get("client_id", ""),
         }
         for key, value in fields.items():
-            if not value or pending.get(key) == value:
+            pending_value = pending.get(key)
+            if not value or not pending_value or pending_value == value:
                 continue
             if key == "client_id":
                 raise ValueError("pending decision identity mismatch")
