@@ -108,5 +108,10 @@ class ConversationSessionService:
     def _validate_pagination(limit: int, offset: int) -> None:
         if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 100:
             raise ValueError("limit must be between 1 and 100")
-        if isinstance(offset, bool) or not isinstance(offset, int) or offset < 0:
-            raise ValueError("offset must be a non-negative integer")
+        try:
+            maximum_offset = int(os.getenv("MAX_SESSION_PAGE_OFFSET", "100000"))
+        except (TypeError, ValueError):
+            maximum_offset = 100000
+        maximum_offset = min(max(maximum_offset, 0), 10000000)
+        if isinstance(offset, bool) or not isinstance(offset, int) or not 0 <= offset <= maximum_offset:
+            raise ValueError("offset exceeds the configured pagination limit")
