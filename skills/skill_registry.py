@@ -3,6 +3,7 @@ import logging
 import os
 import re
 import importlib.util
+import inspect
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional, Type
 from schemas.permission import normalize_safety_level
@@ -420,7 +421,16 @@ def load_skills_from_directory(directory: str, registry_instance=None) -> List[S
                         logger.info(f"Loaded skill: {manifest.name}")
 
                     elif hasattr(module, "register_skill"):
-                        module.register_skill()
+                        hook = module.register_skill
+                        parameters = inspect.signature(hook).parameters
+                        if "registry_instance" in parameters:
+                            hook(registry_instance=target)
+                        elif len(parameters) == 1:
+                            hook(target)
+                        elif target is registry:
+                            hook()
+                        else:
+                            raise TypeError("custom register_skill hook must accept a registry instance")
                         logger.info(f"Registered skill from: {module_name}")
 
             elif os.path.isdir(module_path):
