@@ -22,6 +22,7 @@ class ContextSnapshot:
     session_summary: str | None = None
     summary_omitted_reason: str | None = None
     memory_ids: tuple[str, ...] = ()
+    memory_sources: tuple[Mapping[str, Any], ...] = ()
     relevant_memories: tuple[Mapping[str, Any], ...] = ()
     truncation_reason: str | None = None
     assembly_duration_ms: float = 0.0
@@ -34,6 +35,7 @@ class ContextSnapshot:
             self, "conversation_history",
             tuple(MappingProxyType(dict(message)) for message in self.conversation_history),
         )
+        object.__setattr__(self, "memory_sources", tuple(MappingProxyType(dict(item)) for item in self.memory_sources))
         object.__setattr__(self, "relevant_memories", tuple(MappingProxyType(dict(item)) for item in self.relevant_memories))
         object.__setattr__(self, "token_breakdown", MappingProxyType(dict(self.token_breakdown or {})))
         object.__setattr__(self, "context_policy", MappingProxyType(dict(self.context_policy or {})))
@@ -62,6 +64,7 @@ class ContextSnapshot:
             "summary_coverage_end_sequence": self.summary_coverage_end_sequence,
             "summary_omitted_reason": self.summary_omitted_reason,
             "memory_ids": list(self.memory_ids),
+            "memory_sources": [dict(item) for item in self.memory_sources],
             "truncation_reason": self.truncation_reason,
             "assembly_duration_ms": self.assembly_duration_ms,
             "token_breakdown": dict(self.token_breakdown),

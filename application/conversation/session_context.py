@@ -148,6 +148,12 @@ class ConversationSessionContextService:
             summary_omitted_reason=omitted_reason,
             relevant_memories=tuple(memories),
             memory_ids=tuple(item["memory_id"] for item in memories),
+            memory_sources=tuple({
+                key: item[key] for key in (
+                    "memory_id", "source_id", "source_type", "source_chunk_ids",
+                    "source_message_ids", "score",
+                )
+            } for item in memories),
             truncation_reason=reason,
             **self._snapshot_metrics(started_at, input_tokens, used, summary_tokens, memory_tokens),
             context_policy={"mode": policy.get("mode", "continue"), "history_limit": history_limit},
