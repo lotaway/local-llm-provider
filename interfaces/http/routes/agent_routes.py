@@ -452,7 +452,7 @@ class AgentRunManager(AgentRunAcceptanceMixin, AgentRunStoreMixin, AgentRunConve
         async with self._lock_for(run_id):
             runtime = self._require_resumable_runtime(record)
             await self._apply_decision(runtime, req)
-            return self._save_updated_record(record)
+            return await self._save_updated_record(record)
 
     def _get_owned_record(self, run_id: str, client_id: str) -> Dict[str, Any]:
         record = self.runs.get(run_id)
@@ -479,8 +479,8 @@ class AgentRunManager(AgentRunAcceptanceMixin, AgentRunStoreMixin, AgentRunConve
         except Exception as error:
             raise HTTPException(status_code=400, detail=str(error)) from error
 
-    def _save_updated_record(self, record: Dict[str, Any]) -> Dict[str, Any]:
-        self._cleanup_runtime_mcp_if_terminal(record)
+    async def _save_updated_record(self, record: Dict[str, Any]) -> Dict[str, Any]:
+        await self._cleanup_runtime_mcp_if_terminal(record)
         self._persist_final_message(record)
         self._save_store()
         return self._response(record)
@@ -536,16 +536,39 @@ class AgentRunManager(AgentRunAcceptanceMixin, AgentRunStoreMixin, AgentRunConve
         from utils.mcp_loader import stop_all
         stop_all(registry)
 
-    def _cleanup_runtime_mcp_if_terminal(self, record: Dict[str, Any]) -> None:
+    async def _acleanup_runtime_mcp(self, record: Dict[str, Any]) -> None:
+        runtime = record.get("runtime")
+        if runtime is None:
+            return
+        aclose = getattr(runtime, "aclose", None)
+        if callable(aclose):
+            try:
+                await aclose()
+                return
+            except Exception:
+                logger.exception("Failed to asynchronously close Agent Runtime")
+        close = getattr(runtime, "close", None)
+        if callable(close):
+            try:
+                await asyncio.to_thread(close)
+                return
+            except Exception:
+                logger.exception("Failed to close Agent Runtime")
+        try:
+            await asyncio.to_thread(self._cleanup_legacy_runtime_mcp, runtime)
+        except Exception:
+            logger.exception("Failed to close legacy MCP runtime resources")
+
+    async def _cleanup_runtime_mcp_if_terminal(self, record: Dict[str, Any]) -> None:
         status = self._record_status(record)
         if status in {"completed", "failed", "max_iterations", "cancelled"}:
-            self._cleanup_runtime_mcp(record)
+            await self._acleanup_runtime_mcp(record)
 
     async def cancel_run(self, run_id: str, client_id: str = "") -> Dict[str, Any]:
         record = self._get_owned_record(run_id, client_id)
         async with self._lock_for(run_id):
             await self._cancel_background_task(run_id)
-            self._mark_cancelled(record)
+            await self._mark_cancelled(record)
             self._save_store()
             return self._response(record)
 
@@ -559,13 +582,13 @@ class AgentRunManager(AgentRunAcceptanceMixin, AgentRunStoreMixin, AgentRunConve
         except (asyncio.CancelledError, Exception):
             return
 
-    def _mark_cancelled(self, record: Dict[str, Any]) -> None:
+    async def _mark_cancelled(self, record: Dict[str, Any]) -> None:
         runtime = record.get("runtime")
         if runtime is None:
             self._mark_stored_cancelled(record)
             return
         self._mark_runtime_cancelled(runtime)
-        self._cleanup_runtime_mcp(record)
+        await self._acleanup_runtime_mcp(record)
 
     @staticmethod
     def _mark_runtime_cancelled(runtime: AgentRuntime) -> None:
@@ -594,7 +617,7 @@ class AgentRunManager(AgentRunAcceptanceMixin, AgentRunStoreMixin, AgentRunConve
             except (asyncio.CancelledError, Exception):
                 pass
         for record in list(self.runs.values()):
-            self._cleanup_runtime_mcp(record)
+            await self._acleanup_runtime_mcp(record)
         self.tasks.clear()
         if self._memory_worker_task is not None and not self._memory_worker_task.done():
             self._memory_worker_task.cancel()
