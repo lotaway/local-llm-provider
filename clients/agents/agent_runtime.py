@@ -286,7 +286,7 @@ class AgentRuntime:
             "expires_at": None,
             "resume_strategy": "resume_after_decision",
         }
-        for key in ("action", "provider", "resource_metadata", "safety", "scope", "scopes", "authorize_url", "state", "redirect_uri", "effect", "operation", "arguments_fingerprint", "tool_schema_version", "expires_at", "request_correlation_id"):
+        for key in ("action", "provider", "resource_metadata", "safety", "scope", "scopes", "authorize_url", "state", "redirect_uri", "effect", "operation", "arguments_fingerprint", "tool_schema_version", "tool_identity_fingerprint", "expires_at", "request_correlation_id"):
             if key in data and data.get(key) not in (None, ""):
                 payload[key] = data[key]
         if "scope" not in payload and "scopes" in payload:
@@ -696,6 +696,7 @@ class AgentRuntime:
                 "operation": saved_operation,
                 "arguments_fingerprint": self._canonical_fingerprint(arguments),
                 "tool_schema_version": tool_info.get("schema_version", "1"),
+                "tool_identity_fingerprint": agent._tool_identity_fingerprint(tool_info),
                 "request_correlation_id": correlation_id,
                 "approval_pending_id": pending.get("pending_id"),
                 "created_at": now,
