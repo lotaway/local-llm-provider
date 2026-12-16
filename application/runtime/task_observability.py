@@ -1,3 +1,4 @@
+import asyncio
 import inspect
 import logging
 import time
@@ -49,6 +50,7 @@ class TaskObservability:
         self._event_sink = event_sink
         self._max_events = max_events
         self._events = []
+        self._sink_tasks = set()
 
     async def emit(self, event_type, task, session_id="", **metadata):
         event = self._task_event(event_type, task, session_id, metadata)
@@ -90,14 +92,31 @@ class TaskObservability:
     async def _send(self, event):
         if not self._event_sink:
             return
-        try:
-            result = self._event_sink(event)
+
+        async def dispatch():
+            result = await asyncio.to_thread(self._event_sink, event)
             if inspect.isawaitable(result):
                 await result
+
+        task = asyncio.create_task(dispatch())
+        self._sink_tasks.add(task)
+        task.add_done_callback(self._sink_tasks.discard)
+        task.add_done_callback(lambda completed: self._log_sink_failure(completed, event.event_type))
+
+    async def flush(self):
+        if self._sink_tasks:
+            await asyncio.gather(*tuple(self._sink_tasks), return_exceptions=True)
+
+    @staticmethod
+    def _log_sink_failure(task, event_type):
+        try:
+            task.result()
+        except asyncio.CancelledError:
+            return
         except Exception:
             logger.exception(
                 "Task observability event sink failed",
-                extra={"event_type": event.event_type},
+                extra={"event_type": event_type},
             )
 
     def _task_event(self, event_type, task, session_id, metadata):
