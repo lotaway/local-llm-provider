@@ -20,6 +20,8 @@ class SkillExecutionService:
     async def execute(self, skill_name, tool_name, arguments, context):
         manifest, tool = self._resolve_tool(skill_name, tool_name)
         self._authorize(manifest, tool, context)
+        if not tool.read_only and context.get("_approved_tool_execution") is not True:
+            raise SkillExecutionError("skill_write_requires_operation_approval")
         self._validate_schema(arguments, tool.input_schema or {"type": "object", "properties": tool.parameters})
         instance = self._registry.get_skill_instance(skill_name)
         if instance is None:
