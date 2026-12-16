@@ -242,7 +242,7 @@ def test_agent_host_m1_contract_shape(monkeypatch):
     for key in ("run_id", "session_id", "status", "current_agent", "pending", "pending_human", "pending_client_execution", "state"):
         assert key in created
     pending = created["pending_client_execution"]
-    for key in ("pending_id", "execution_id", "session_id", "run_id", "kind", "action", "tool", "task", "arguments", "execution_location", "status", "expires_at", "resume_strategy"):
+    for key in ("pending_id", "execution_id", "session_id", "run_id", "client_id", "task_id", "kind", "action", "tool", "task", "arguments", "execution_location", "status", "expires_at", "resume_strategy"):
         assert key in pending
 
 def test_background_run_returns_immediately_and_completes(monkeypatch):
@@ -301,3 +301,70 @@ def test_client_result_rejects_pending_from_another_run():
                 session_id="session-1",
             )
         )
+
+
+def test_client_capability_revocation_is_checked_against_current_identity():
+    from fastapi import HTTPException
+    from interfaces.http.routes.agent_client_registry import ClientRegistrationRequest
+    from interfaces.http.routes.agent_routes import AgentRunManager
+
+    manager = AgentRunManager()
+    identity = {"client_id": "client-1", "role": "client", "authorized_capabilities": ["filesystem"]}
+    manager.register_client("client-1", identity, ClientRegistrationRequest(capabilities=["filesystem"]))
+
+    assert manager._effective_client_capabilities("client-1", identity, ["filesystem"]) == ["filesystem"]
+    revoked = {"client_id": "client-1", "role": "client", "authorized_capabilities": []}
+
+    with pytest.raises(HTTPException) as error:
+        manager._effective_client_capabilities("client-1", revoked, ["filesystem"])
+
+    assert error.value.status_code == 403
+
+
+def test_offline_client_cannot_use_registered_capabilities():
+    from fastapi import HTTPException
+    from interfaces.http.routes.agent_client_registry import ClientRegistrationRequest
+    from interfaces.http.routes.agent_routes import AgentRunManager
+
+    manager = AgentRunManager()
+    identity = {"client_id": "client-1", "role": "client", "authorized_capabilities": ["filesystem"]}
+    manager.register_client("client-1", identity, ClientRegistrationRequest(capabilities=["filesystem"]))
+    manager.disconnect_client("client-1")
+
+    with pytest.raises(HTTPException) as error:
+        manager._effective_client_capabilities("client-1", identity, ["filesystem"])
+
+    assert error.value.status_code == 409
+
+
+def test_expired_client_heartbeat_requires_reregistration(monkeypatch):
+    import time
+    from fastapi import HTTPException
+    from interfaces.http.routes.agent_client_registry import ClientRegistrationRequest
+    from interfaces.http.routes.agent_routes import AgentRunManager
+
+    monkeypatch.setenv("CLIENT_HEARTBEAT_TIMEOUT_SECONDS", "1")
+    manager = AgentRunManager()
+    identity = {"client_id": "client-1", "role": "client", "authorized_capabilities": ["filesystem"]}
+    manager.register_client("client-1", identity, ClientRegistrationRequest(capabilities=["filesystem"]))
+    manager.client_registry["client-1"]["last_seen_at"] = time.time() - 2
+
+    with pytest.raises(HTTPException) as error:
+        manager.heartbeat_client("client-1")
+
+    assert error.value.status_code == 409
+    assert manager.client_registry["client-1"]["status"] == "offline"
+
+
+def test_client_registration_rejects_wildcard_capabilities():
+    from fastapi import HTTPException
+    from interfaces.http.routes.agent_client_registry import ClientRegistrationRequest
+    from interfaces.http.routes.agent_routes import AgentRunManager
+
+    manager = AgentRunManager()
+    identity = {"client_id": "client-1", "role": "client", "authorized_capabilities": ["*"]}
+
+    with pytest.raises(HTTPException) as error:
+        manager.register_client("client-1", identity, ClientRegistrationRequest(capabilities=["*"]))
+
+    assert error.value.status_code == 400
