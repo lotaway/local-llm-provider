@@ -90,6 +90,18 @@ class MongoConversationMessageRepository(ConversationMessageRepository):
             and dict(message.metadata) == dict(draft.metadata)
         )
 
+    def list_message_ids_for_session(self, session_id: str, owner_id: str) -> list[str]:
+        if not session_id or not owner_id:
+            raise ValueError("session_id and owner_id are required")
+        return [
+            str(record["message_id"])
+            for record in self._messages.find(
+                {"session_id": session_id, "owner_id": owner_id},
+                {"message_id": 1},
+            )
+            if record.get("message_id")
+        ]
+
     def delete_for_session(self, session_id: str, owner_id: str) -> int:
         if not session_id or not owner_id:
             raise ValueError("session_id and owner_id are required")
