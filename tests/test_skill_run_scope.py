@@ -131,3 +131,41 @@ def test_skill_required_permissions_are_not_bypassed_by_skill_identifier():
     source.register(protected, instance_factory=Skill)
     assert source.create_run_scope(["skill.protected"]).get_manifest("protected") is None
     assert source.create_run_scope(["filesystem.write"]).get_manifest("protected") is not None
+
+from clients.agents.task_agents.skill_agent import SkillTaskAgent
+from permission_manager import PermissionManager
+from clients.agents.agent_base import AgentStatus
+
+def test_skill_write_tool_uses_permission_manager_and_requires_human_approval():
+    source = SkillRegistry()
+    source.clear()
+    protected = SkillManifest(
+        name="protected",
+        description="protected skill",
+        tools=[SkillTool("write", "write", read_only=False)],
+    )
+    source.register(protected, instance_factory=Skill)
+    scoped = source.create_run_scope(["skill.protected.write"])
+    agent = SkillTaskAgent(None)
+    permissions = PermissionManager()
+    agent.configure_registry(scoped, permissions, None)
+
+    result = asyncio.run(agent.execute(
+        {
+            "skill_name": "protected",
+            "tool_name": "write",
+            "description": "write",
+            "arguments": {"value": "x"},
+        },
+        {
+            "run_id": "r1",
+            "session_id": "s1",
+            "owner_id": "c1",
+            "client_id": "c1",
+            "client_role": "client",
+            "authorized_capabilities": ["skill.protected.write"],
+            "operation_approvals": {},
+        },
+    ))
+
+    assert result.status == AgentStatus.NEEDS_HUMAN
