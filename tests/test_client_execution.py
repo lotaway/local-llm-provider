@@ -743,3 +743,19 @@ def test_runtime_capability_revalidation_preserves_requested_subset():
 
     assert current == ["filesystem"]
     assert runtime.state.context["client_capabilities"] == ["filesystem"]
+
+
+def test_client_heartbeat_timeout_is_clamped_to_one_second(monkeypatch):
+    import time
+    from interfaces.http.routes.agent_client_registry import ClientRegistrationRequest
+    from interfaces.http.routes.agent_routes import AgentRunManager
+
+    monkeypatch.setenv("CLIENT_HEARTBEAT_TIMEOUT_SECONDS", "0.5")
+    manager = AgentRunManager()
+    identity = {"client_id": "client-1", "role": "client", "authorized_capabilities": ["filesystem"]}
+    manager.register_client("client-1", identity, ClientRegistrationRequest(capabilities=["filesystem"]))
+    manager.client_registry["client-1"]["last_seen_at"] = time.time() - 0.75
+
+    result = manager.heartbeat_client("client-1")
+
+    assert result["status"] == "online"
