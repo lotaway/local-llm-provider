@@ -94,6 +94,7 @@ class TaskDAGScheduler:
         self._run_tasks = {}
         self._resume_tasks = {}
         self._resume_states = {}
+        self._cancelled_runs = set()
         self._state_persister = None
         self._observability = observability
         self._session_id = session_id
@@ -105,6 +106,8 @@ class TaskDAGScheduler:
     ) -> TaskDAGExecution:
         run_id = dag.run_id
         current_run = asyncio.current_task()
+        if run_id in self._cancelled_runs:
+            raise ValueError("Run has been cancelled")
         if run_id in self._run_tasks or self._resume_tasks.get(run_id):
             raise ValueError("Run already has an active task scheduler")
         self._run_tasks[run_id] = current_run
@@ -115,6 +118,7 @@ class TaskDAGScheduler:
         try:
             return await self._execute_loop(dag, states, handler, semaphore)
         except asyncio.CancelledError:
+            self._cancelled_runs.add(run_id)
             self._cancel_states(states)
             await self._pending_registry.cancel_run(run_id)
             for task in states.values():
@@ -250,6 +254,13 @@ class TaskDAGScheduler:
         if not isinstance(outcome, TaskExecutionOutcome):
             raise TypeError("task handler must return TaskExecutionOutcome")
         side_effect = outcome.side_effect_state or self._outcome_side_effect(task, outcome.status)
+        if task.run_id in self._cancelled_runs:
+            updated = task.transition(
+                AgentTaskStatus.CANCELLED,
+                side_effect_state=side_effect,
+            )
+            await self._emit("task_cancelled", updated, side_effect_state=updated.side_effect_state)
+            return updated
         updated = task.transition(
             outcome.status, error=outcome.error, result_ref=outcome.result_ref,
             side_effect_state=side_effect,
@@ -290,6 +301,8 @@ class TaskDAGScheduler:
         return AgentTaskDAG(dag.run_id, tuple(states.values()))
 
     async def resume_pending(self, dag, pending_id, subject, decision, decision_id, handler, result=None):
+        if dag.run_id in self._cancelled_runs:
+            raise ValueError("Run has been cancelled")
         if dag.run_id in self._run_tasks:
             raise ValueError("Run task scheduler is still active")
         current = asyncio.current_task()
@@ -495,6 +508,7 @@ class TaskDAGScheduler:
             await result
 
     async def cancel_run(self, run_id, dag=None):
+        self._cancelled_runs.add(run_id)
         current = asyncio.current_task()
         task = self._run_tasks.get(run_id)
         if task and task is not current:
@@ -518,6 +532,7 @@ class TaskDAGScheduler:
         self._resume_states.pop(run_id, None)
 
     async def cancel_dag(self, dag):
+        self._cancelled_runs.add(dag.run_id)
         states = dict(dag.task_map)
         states.update(self._resume_states.get(dag.run_id, {}))
         self._cancel_states(states)
