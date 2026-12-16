@@ -65,9 +65,10 @@ jobs:
             tests/test_mcp_oauth_discovery.py \
             tests/test_agent_host_api.py \
             tests/test_runtime_initialization.py \
-            tests/test_session_context_assembly.py
-            tests/test_session_memory_context.py
-            tests/test_scoped_memory_retrieval.py \
+            tests/test_session_context_assembly.py \\
+            tests/test_session_memory_context.py \\
+            tests/test_scoped_memory_retrieval.py \\
+            tests/test_ltm_index.py \\
             tests/test_runtime_context_boundaries.py \
             tests/test_session_context_snapshot_api.py \
             tests/test_context_policy.py \
