@@ -266,3 +266,11 @@ def test_global_task_concurrency_configuration_is_bounded(monkeypatch):
 
     monkeypatch.setenv("MAX_AGENT_TASK_CONCURRENCY_GLOBAL", "invalid")
     assert _global_task_concurrency() == 32
+
+
+def test_scheduler_uses_process_wide_limiter_by_default():
+    from application.runtime.task_dag_scheduler import GLOBAL_TASK_LIMITER
+
+    scheduler = TaskDAGScheduler()
+
+    assert scheduler._global_semaphore is GLOBAL_TASK_LIMITER
