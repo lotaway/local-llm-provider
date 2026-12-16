@@ -538,6 +538,7 @@ def test_handle_client_result_rejects_unauthorized_pending_capability():
     runtime.state.context["client_capabilities"] = []  # run not authorized
     runtime.state.context["pending_client_execution"] = {
         "pending_id": "p1", "execution_id": "p1", "agent": "qa",
+        "session_id": "s1",
         "tool": "read_file", "task": "read", "kind": "client_execution_required",
         "required_capability": "filesystem", "status": "pending",
     }
