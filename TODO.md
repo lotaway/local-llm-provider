@@ -260,7 +260,7 @@
   - Memory Store 保存经策略提炼的长期记忆。
   - 明确各存储之间的引用关系、事务边界和补偿策略，避免将所有数据复制进多个 JSON 快照。
   - 为快照定义 schema_version、序列化版本、兼容读取和升级策略。
-- [ ] **AGRUN-006** 完善 Run 恢复和状态一致性
+- [x] **AGRUN-006** 完善 Run 恢复和状态一致性 (`tests/test_agent_host_api.py`, `tests/test_agent_run_store_versioning.py`, `docs/agent-session-domain.md`)
   - 明确支持恢复的状态范围；优先保障现有 waiting_human / waiting_client 恢复能力。
   - 对 running 状态不得仅凭快照假定外部工具尚未执行；必须结合工具幂等键、执行记录或人工确认判断副作用状态。
   - 恢复时重新构建 Runtime、Agent、Skill、MCP 和权限上下文，不恢复失效的进程/连接对象。
