@@ -19,6 +19,18 @@ class FakeRuntimeState:
         self.iteration_count_round = 0
         self.max_iterations = 5
 
+    def to_dict(self):
+        return {
+            "status": self.status.value,
+            "context": dict(self.context),
+            "error_message": self.error_message,
+            "final_result": self.final_result,
+            "current_agent": self.current_agent,
+            "iteration_count": self.iteration_count,
+            "iteration_count_round": self.iteration_count_round,
+            "max_iterations": self.max_iterations,
+        }
+
 
 class FakeRuntime:
     def __init__(self):
