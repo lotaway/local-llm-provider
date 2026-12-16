@@ -20,6 +20,7 @@ from infrastructure.mcp_transport.http_transport import HttpMCPTransport
 from utils.mcp_negotiation import discover_tools, negotiate
 from utils.mcp_policy import ToolPolicy, filter_specs, is_dangerous_tool, parse_tool_policies, permission_for
 from utils.mcp_protocol import JsonRpcTransport, MCPError
+from utils.sensitive_data import redact_sensitive_data
 
 logger = logging.getLogger(__name__)
 
@@ -492,7 +493,12 @@ def _build_tool_callable(conn: MCPConnection, spec: MCPToolSpec):
         if schema_snapshot:
             from application.runtime.skill_execution import SkillExecutionService
             SkillExecutionService._validate_schema(arguments, schema_snapshot)
-        emit("mcp_tool_call", connection=conn.name, tool=spec.name, arguments=arguments)
+        emit(
+            "mcp_tool_call",
+            connection=conn.name,
+            tool=spec.name,
+            arguments=redact_sensitive_data(arguments),
+        )
         return conn.transport.call_tool(spec.as_payload(), arguments)
 
     return invoke
