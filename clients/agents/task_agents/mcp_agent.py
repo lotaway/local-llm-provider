@@ -7,6 +7,7 @@ from clients.agents.callable_tool_agent import CallableToolAgent
 from infrastructure.external_auth.audit import emit
 from utils.mcp_protocol import MCPAuthRequiredError
 from schemas.evolution_trace import ToolCallTrace
+from schemas.permission import SafetyLevel, normalize_safety_level
 from ..execution_policy import (
     build_client_execution_payload,
     client_capability_allowed,
@@ -75,6 +76,12 @@ class MCPTaskAgent(CallableToolAgent):
             return self._client_execution(task, context)
         if name not in self.tools:
             return self._handle_missing_tool(name, desc, context, task)
+        tool = self.tools[name]
+        if (
+            self.permission_manager is None
+            and normalize_safety_level(tool.get("safety_level", "LOW")).value >= SafetyLevel.HIGH.value
+        ):
+            return AgentResult(AgentStatus.FAILURE, None, "PermissionManagerRequired")
         return await super().execute(input_data, context, private_context, stream_callback)
 
     def _handle_missing_tool(self, name, desc, context, task: Dict[str, Any] = None) -> AgentResult:
