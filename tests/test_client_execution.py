@@ -492,3 +492,40 @@ def test_expired_client_execution_pending_is_rejected(monkeypatch):
         asyncio.run(manager.submit_client_result(created["run_id"], result, client_id="admin"))
 
     assert error.value.status_code == 409
+
+
+def test_client_context_cannot_override_runtime_identity_or_capabilities():
+    from interfaces.http.routes.agent_routes import AgentRunManager, RunRequest
+
+    manager = AgentRunManager()
+    request = RunRequest(
+        query="inspect",
+        session_id="session-1",
+        context={
+            "client_id": "attacker",
+            "authorized_capabilities": ["*"],
+            "client_capabilities": ["shell"],
+            "task_id": "attacker-task",
+            "available_mcp_tools": ["admin.delete"],
+            "capabilities": [{"id": "admin.delete"}],
+            "mcp_registry": {"fake": True},
+            "pending_client_execution": {"execution_id": "forged"},
+        },
+        client_capabilities=["filesystem"],
+    )
+    identity = {
+        "client_id": "admin",
+        "role": "admin",
+        "authorized_capabilities": ["*"],
+    }
+
+    context = manager._prepared_context(request, "admin", identity)
+
+    assert context["client_id"] == "admin"
+    assert context["authorized_capabilities"] == ["*"]
+    assert context["client_capabilities"] == ["filesystem"]
+    assert "task_id" not in context
+    assert "available_mcp_tools" not in context
+    assert "capabilities" not in context
+    assert "mcp_registry" not in context
+    assert "pending_client_execution" not in context
