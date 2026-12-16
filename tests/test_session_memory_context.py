@@ -317,3 +317,33 @@ def test_memory_context_rejects_unbounded_timeout_configuration():
 
     with pytest.raises(ValueError, match="timeout"):
         ScopedMemoryContextService(FakeRetriever([]), timeout_seconds=31)
+
+
+def test_memory_context_uses_bounded_environment_quotas(monkeypatch):
+    monkeypatch.setenv("MEMORY_RETRIEVAL_TIMEOUT_SECONDS", "100")
+    monkeypatch.setenv("MEMORY_RETRIEVAL_MAX_RESULTS", "1000")
+
+    service = ScopedMemoryContextService(FakeRetriever([]))
+
+    assert service._timeout_seconds == 30
+    assert service._max_results == 128
+
+
+def test_memory_context_uses_defaults_for_invalid_environment_quotas(monkeypatch):
+    monkeypatch.setenv("MEMORY_RETRIEVAL_TIMEOUT_SECONDS", "invalid")
+    monkeypatch.setenv("MEMORY_RETRIEVAL_MAX_RESULTS", "invalid")
+
+    service = ScopedMemoryContextService(FakeRetriever([]))
+
+    assert service._timeout_seconds == 1.5
+    assert service._max_results == 32
+
+
+def test_memory_context_rejects_invalid_explicit_quotas():
+    import pytest
+
+    with pytest.raises(ValueError, match="timeout"):
+        ScopedMemoryContextService(FakeRetriever([]), timeout_seconds=0)
+
+    with pytest.raises(ValueError, match="result limit"):
+        ScopedMemoryContextService(FakeRetriever([]), max_results=129)
