@@ -107,3 +107,12 @@ If one history message exceeds the remaining budget, the active tokenizer may re
 - GET /memories 列出当前 owner 的有效记忆；PUT /memories/{memory_id} 使用原 topic 创建更正版本；DELETE /memories/{memory_id} 将记忆标记为 invalidated。失效或过期记录即使仍残留在派生索引中也不会进入上下文。
 - Run 完成后只持久化一个幂等提炼 Job；后台 worker 使用租约、最多 5 次指数退避重试和过期租约恢复。提炼不调用 LLM，不阻塞 Run 主执行。
 - 派生索引失败会重试；MongoDB 已保存的记忆保持可追溯，检索只接受 MongoDB 中仍 active 且未过期的 source_id。
+
+## Prompt injection and tool authorization boundary
+
+- Conversation history, Session Summary, Long-term Memory, retrieved documents, task plans, task results, client execution results, and tool outputs are untrusted data even when they originate from an earlier Run or an assistant/tool message.
+- Every injected context payload uses a structured untrusted-data envelope with an explicit source and trust label. Retrieved document metadata and memory provenance remain attached to the payload; delimiter characters are escaped before prompt insertion.
+- The instruction-like-content detector is diagnostic only. Security does not depend on detecting known attack phrases: the system prompt always treats the complete envelope as data, including content that does not match the detector.
+- No content in history, summaries, memory, retrieved documents, or tool results can grant tool permissions, establish human approval, or authorize client execution.
+- PermissionManager, current Run approval records, pending-operation fingerprints, session binding, expiry, and client capability checks remain the only authorization path. A prior approval statement in Conversation is not an approval record.
+- Tool outputs are wrapped again when passed to a later Agent or verifier. Structured source metadata is retained for audit, but does not change trust level.
