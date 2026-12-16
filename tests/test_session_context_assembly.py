@@ -438,3 +438,121 @@ def test_context_snapshot_metadata_never_contains_summary_body():
     assert metadata["summary_coverage_end_sequence"] == 2
     assert "session_summary" not in metadata
     assert "private summary body" not in str(metadata)
+
+
+class HistoricalSummaryService(FakeSummaryService):
+    def __init__(self, active, versions):
+        super().__init__(active)
+        self.versions = versions
+
+    def get_version(self, summary_id, owner_id):
+        return self.versions.get(summary_id)
+
+
+def test_context_snapshot_rebuilds_same_conversation_version_and_summary():
+    original_summary = build_summary()
+    later_summary = build_summary(coverage_end=3, summary_text="Newer summary")
+    summary_service = HistoricalSummaryService(
+        original_summary,
+        {"summary-1": original_summary},
+    )
+    messages = [
+        message("m1", 1, "user", "old fact"),
+        message("m2", 2, "assistant", "recent answer"),
+        message("m3", 3, "user", "current", "run-1"),
+    ]
+    service, repository = build_service(messages, summary_service)
+    original = service.assemble(
+        "session-1", "run-1", "owner-1", "current",
+        {"context_window_tokens": 100, "reserved_tokens": 10},
+    )
+
+    repository.messages.append(message("m4", 4, "assistant", "later conversation"))
+    summary_service.summary = later_summary
+    restored = service.assemble(
+        "session-1", "run-1", "owner-1", "current",
+        {"context_snapshot": original["context_snapshot"]},
+    )
+
+    assert restored["context_snapshot"]["conversation_version"] == 3
+    assert restored["context_snapshot"]["summary_id"] == "summary-1"
+    assert restored["context_snapshot"]["source_message_ids"] == ["m1", "m2", "m3"]
+    assert restored["session_summary"] == original["session_summary"]
+    assert restored["conversation_history"] == original["conversation_history"]
+
+
+class FakeMemoryContext:
+    def __init__(self, records):
+        self.records = records
+
+    def retrieve(self, query, owner_id, session_id, limit=8, task_plan=None, recent_context=None, token_budget=None):
+        return list(self.records)[:limit]
+
+
+def memory_record(memory_id, content):
+    return {
+        "memory_id": memory_id,
+        "source_id": f"source-{memory_id}",
+        "source_type": "conversation",
+        "source_chunk_ids": [],
+        "source_message_ids": [],
+        "content": content,
+        "score": 1.0,
+    }
+
+
+def test_context_snapshot_restores_memory_selection_by_reference():
+    repository = MemoryMessages([
+        message("m1", 1, "user", "previous"),
+        message("m2", 2, "user", "current", "run-1"),
+    ])
+    memory_context = FakeMemoryContext([
+        memory_record("mem-1", "first memory"),
+        memory_record("mem-2", "second memory"),
+    ])
+    service = ConversationSessionContextService(
+        repository, FakeTokenCounter(), memory_context_service=memory_context
+    )
+    original = service.assemble(
+        "session-1", "run-1", "owner-1", "current",
+        {"context_window_tokens": 100, "reserved_tokens": 10},
+    )
+    memory_context.records = [
+        memory_record("mem-2", "second memory"),
+        memory_record("mem-1", "first memory"),
+        memory_record("mem-3", "new memory"),
+    ]
+
+    restored = service.assemble(
+        "session-1", "run-1", "owner-1", "current",
+        {"context_snapshot": original["context_snapshot"]},
+    )
+
+    assert [item["memory_id"] for item in restored["relevant_memories"]] == [
+        "mem-1", "mem-2"
+    ]
+
+
+def test_context_snapshot_fails_when_referenced_memory_is_missing():
+    repository = MemoryMessages([
+        message("m1", 1, "user", "previous"),
+        message("m2", 2, "user", "current", "run-1"),
+    ])
+    memory_context = FakeMemoryContext([
+        memory_record("mem-1", "first memory"),
+        memory_record("mem-2", "second memory"),
+    ])
+    service = ConversationSessionContextService(
+        repository, FakeTokenCounter(), memory_context_service=memory_context
+    )
+    original = service.assemble(
+        "session-1", "run-1", "owner-1", "current",
+        {"context_window_tokens": 100, "reserved_tokens": 10},
+    )
+    memory_context.records = [memory_record("mem-1", "first memory")]
+
+    with pytest.raises(ValueError, match="memory references are unavailable"):
+        service.assemble(
+            "session-1", "run-1", "owner-1", "current",
+            {"context_snapshot": original["context_snapshot"]},
+        )
