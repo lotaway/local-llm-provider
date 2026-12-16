@@ -115,14 +115,21 @@ class JsonRpcTransport:
         self._reader.start()
         self._stderr_reader.start()
 
-    def request(self, method: str, params: Optional[Dict[str, Any]] = None, timeout: Optional[float] = None) -> Any:
+    def request(
+        self,
+        method: str,
+        params: Optional[Dict[str, Any]] = None,
+        timeout: Optional[float] = None,
+        retryable: bool = True,
+    ) -> Any:
         last_error = None
-        for attempt in range(self._max_retries + 1):
+        max_retries = self._max_retries if retryable else 0
+        for attempt in range(max_retries + 1):
             try:
                 return self._request_once(method, params, timeout)
             except (MCPTimeoutError, MCPTransportError) as error:
                 last_error = error
-                if attempt < self._max_retries:
+                if attempt < max_retries:
                     time.sleep(self.RETRY_BACKOFF_SECONDS * (attempt + 1))
         raise last_error
 
@@ -130,7 +137,9 @@ class JsonRpcTransport:
         schema = tool_spec.get("inputSchema") or tool_spec.get("input_schema") or {}
         validate_arguments(schema, arguments)
         result = self.request(
-            "tools/call", {"name": tool_spec["name"], "arguments": arguments}
+            "tools/call",
+            {"name": tool_spec["name"], "arguments": arguments},
+            retryable=False,
         )
         if isinstance(result, dict) and result.get("isError"):
             raise MCPToolExecutionError(
