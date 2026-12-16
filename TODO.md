@@ -272,7 +272,7 @@
   - 为现有 RuntimeState 数据制定迁移/兼容读取策略；不得在升级时静默丢弃等待中的 HITL 状态。
   - 对 Redis TTL、PostgreSQL 索引/事务、连接池、故障重试和数据备份制定配置规范。
   - 增加存储后端契约测试，确保相同业务行为在不同后端一致。
-- [ ] **AGRUN-008** 增加持久化失败与部分成功补偿机制
+- [x] **AGRUN-008** 增加持久化失败与部分成功补偿机制 (`tests/test_run_acceptance.py`, `tests/test_agent_run_conversation.py`, `tests/test_agent_run_idempotency.py`)
   - 定义 Run 创建、用户消息写入、快照保存、Pending 更新和最终消息写入的可靠性边界。
   - 关键状态写入失败时不得向客户端返回虚假的成功状态。
   - 对非关键摘要/索引/记忆提炼失败使用可重试任务或 Outbox 模式，不阻塞主 Run。
