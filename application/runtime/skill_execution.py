@@ -41,7 +41,9 @@ class SkillExecutionService:
             return
         required = set(manifest.required_permissions) | set(tool.required_permissions)
         capability_ids = {manifest.stable_id, f"{manifest.stable_id}.{tool.name}"}
-        if not required.issubset(set(allowed)) and not capability_ids.intersection(allowed):
+        if required and not required.issubset(set(allowed)):
+            raise SkillExecutionError("skill_capability_not_authorized")
+        if not required and not capability_ids.intersection(allowed):
             raise SkillExecutionError("skill_capability_not_authorized")
 
     @staticmethod
