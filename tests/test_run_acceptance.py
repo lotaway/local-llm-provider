@@ -97,13 +97,13 @@ def test_run_store_failure_prevents_conversation_append():
     assert manager.runs == {}
 
 
-def test_acceptance_failure_does_not_register_run():
+def test_acceptance_failure_retains_failed_run_for_idempotent_reconciliation():
     manager = build_manager()
 
     def reject(run_id, session_id):
         raise ValueError("message append failed")
 
-    with pytest.raises(ValueError):
+    with pytest.raises(HTTPException) as error:
         asyncio.run(
             manager.start_run(
                 RunRequest(query="hello", session_id="session-1"),
@@ -111,8 +111,11 @@ def test_acceptance_failure_does_not_register_run():
             )
         )
 
-    assert manager.runs == {}
-    assert manager.session_latest == {}
+    assert error.value.status_code == 503
+    assert len(manager.runs) == 1
+    record = next(iter(manager.runs.values()))
+    assert record["state"].status is RuntimeStatus.FAILED
+    assert manager.session_latest["session-1"] == record["run_id"]
 
 
 def test_save_updated_record_returns_503_when_run_store_write_fails():
