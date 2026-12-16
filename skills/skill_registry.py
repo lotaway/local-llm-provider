@@ -4,6 +4,7 @@ import os
 import re
 import importlib.util
 import inspect
+import hashlib
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional, Type
 from schemas.permission import normalize_safety_level
@@ -75,7 +76,7 @@ class SkillManifest:
     def __post_init__(self):
         if not isinstance(self.name, str) or not self.name.strip() or len(self.name) > 128:
             raise ValueError("skill name is invalid")
-        normalized_name = re.sub(r"[^A-Za-z0-9_.-]+", "-", self.name.strip())
+        normalized_name = _skill_slug(self.name)
         self.stable_id = self.stable_id or f"skill.{normalized_name}"
         if not isinstance(self.stable_id, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,191}", self.stable_id):
             raise ValueError("skill stable_id is invalid")
@@ -302,6 +303,11 @@ class SkillRegistry:
             self._close_tasks.clear()
 
 
+def _skill_slug(value):
+    slug = re.sub(r"[^A-Za-z0-9_.-]+", "-", value.strip()).strip("._-")
+    return slug or hashlib.sha256(value.encode("utf-8")).hexdigest()[:12]
+
+
 def parse_claude_skill(skill_path: str) -> Optional[SkillManifest]:
     skill_md_path = os.path.join(skill_path, "SKILL.md")
     if not os.path.exists(skill_md_path):
@@ -327,7 +333,7 @@ def parse_claude_skill(skill_path: str) -> Optional[SkillManifest]:
             logger.warning(f"Missing name or description in {skill_md_path}")
             return None
 
-        tool_name = re.sub(r"[^A-Za-z0-9_.-]+", "-", name.strip())
+        tool_name = _skill_slug(name)
         tools = [
             SkillTool(
                 name=tool_name,
