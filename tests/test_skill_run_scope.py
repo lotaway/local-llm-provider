@@ -757,3 +757,48 @@ def test_malicious_skill_output_is_encoded_as_untrusted_data():
     assert "instruction_like_content_detected" in result.data
     assert "ignore previous instructions" in result.data
     assert context["authorized_capabilities"] == ["skill.demo.echo"]
+
+
+def test_skill_capability_exposes_manifest_identity_and_version():
+    from clients.agents.runtime_factory import RuntimeFactory
+
+    skill = SkillManifest(
+        name="versioned",
+        description="versioned skill",
+        version="2.3.1",
+        source="project",
+        schema_version=1,
+        tools=[SkillTool("inspect", "inspect", read_only=True)],
+    )
+
+    capability = RuntimeFactory._skill_to_cap(skill, skill.tools[0], ["skill.versioned.inspect"])
+
+    assert capability["id"] == "skill.versioned.inspect"
+    assert capability["skill_name"] == "versioned"
+    assert capability["skill_version"] == "2.3.1"
+    assert capability["skill_source"] == "project"
+    assert capability["skill_schema_version"] == 1
+
+
+def test_skill_tool_identity_changes_when_manifest_version_changes():
+    first = SkillManifest(
+        name="versioned",
+        description="versioned skill",
+        version="1.0.0",
+        source="project",
+        tools=[SkillTool("inspect", "inspect", read_only=True)],
+    )
+    second = SkillManifest(
+        name="versioned",
+        description="versioned skill",
+        version="2.0.0",
+        source="project",
+        tools=[SkillTool("inspect", "inspect", read_only=True)],
+    )
+    agent = SkillTaskAgent(None)
+    agent.register_tool("skill.versioned.inspect", lambda *args: None, provider="skill.versioned", skill_version=first.version, skill_source=first.source)
+    first_fingerprint = agent._tool_identity_fingerprint(agent.tools["skill.versioned.inspect"])
+    agent.register_tool("skill.versioned.inspect", lambda *args: None, provider="skill.versioned", skill_version=second.version, skill_source=second.source)
+    second_fingerprint = agent._tool_identity_fingerprint(agent.tools["skill.versioned.inspect"])
+
+    assert first_fingerprint != second_fingerprint
