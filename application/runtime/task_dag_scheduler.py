@@ -265,9 +265,14 @@ class TaskDAGScheduler:
     async def _invoke_handler(self, task, handler):
         async with asyncio.timeout(task.timeout_seconds):
             if self._global_semaphore is None:
-                return await handler(task)
+                return await self._invoke_handler_result(handler, task)
             async with self._global_semaphore:
-                return await handler(task)
+                return await self._invoke_handler_result(handler, task)
+
+    @staticmethod
+    async def _invoke_handler_result(handler, task):
+        result = handler(task)
+        return await result if inspect.isawaitable(result) else result
 
     async def _apply_outcome(self, task, outcome):
         if not isinstance(outcome, TaskExecutionOutcome):
