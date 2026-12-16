@@ -30,6 +30,8 @@ RUNTIME_ENVIRONMENT_CONTEXT_KEYS = (
     "capabilities",
     "planning_hints",
     "planning_policy",
+    "llm_budget_policy",
+    "default_model_id",
     "runtime_environment_version",
 )
 
@@ -54,6 +56,7 @@ class AgentRuntime:
         self.feedback_judge = feedback_judge
         self.evolution_dispatcher = evolution_dispatcher
         self.session_context_service = session_context_service
+        self.llm_budget = None
         self._initialized = False
         self._run_prepared = False
         self._closed = False
@@ -61,6 +64,12 @@ class AgentRuntime:
         self.human_callback = None
         self._persist_callback = None
 
+
+    def set_llm_budget(self, budget, model_router):
+        self.llm_budget = budget
+        for agent in self.agents.values():
+            agent.llm_budget = budget
+            agent.model_router = model_router
 
     def set_trace_collector(self, collector):
         self.trace_collector = collector
@@ -130,6 +139,8 @@ class AgentRuntime:
         if not self._initialized:
             self.initialize()
         context = self._validated_initial_context(initial_context)
+        if self.llm_budget:
+            self.llm_budget.reset()
         context["run_id"] = run_id
         assembled = self._assemble_session_context(current_input, context)
         environment = {
