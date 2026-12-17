@@ -1,5 +1,5 @@
-from dataclasses import dataclass
-from datetime import datetime
+from dataclasses import dataclass, replace
+from datetime import datetime, timezone
 from typing import Any, Callable
 
 from application.runtime.task_dag_scheduler import TaskDAGScheduler, TaskDAGExecution
@@ -139,8 +139,37 @@ class MultiAgentOrchestrator:
         if not isinstance(value, dict) or not isinstance(value.get("tasks"), list):
             raise ValueError("serialized Run task DAG is invalid")
         run_id = value.get("run_id")
-        tasks = tuple(MultiAgentOrchestrator._restore_task(item, run_id) for item in value["tasks"])
+        tasks = tuple(
+            MultiAgentOrchestrator._recover_interrupted_task(
+                MultiAgentOrchestrator._restore_task(item, run_id)
+            )
+            for item in value["tasks"]
+        )
         return AgentTaskDAG(run_id, tasks)
+
+    @staticmethod
+    def _recover_interrupted_task(task):
+        if task.status == AgentTaskStatus.READY:
+            return replace(task, status=AgentTaskStatus.PENDING, started_at=None, finished_at=None)
+        if task.status != AgentTaskStatus.RUNNING:
+            return task
+        effect = task.input.get("effect")
+        idempotent = effect == "idempotent_write" and bool(task.input.get("idempotency_key"))
+        if effect in {"idempotent_write", "non_idempotent_write"} and not idempotent:
+            return replace(
+                task,
+                status=AgentTaskStatus.FAILED,
+                error="interrupted_write_requires_reconciliation",
+                side_effect_state="uncertain",
+                finished_at=datetime.now(timezone.utc),
+            )
+        return replace(
+            task,
+            status=AgentTaskStatus.PENDING,
+            side_effect_state="not_started" if effect == "idempotent_write" else task.side_effect_state,
+            started_at=None,
+            finished_at=None,
+        )
 
     async def resume_pending(
         self,
