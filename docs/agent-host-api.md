@@ -98,6 +98,9 @@ Health endpoints are public and intentionally small: `GET /health/live` reports 
 | `MAX_AGENT_PLAN_REVISIONS` | `2` | Maximum bounded retry or Planner replan revisions |
 | `MAX_AGENT_TASK_TIMEOUT_SECONDS` | `600` | Per-task timeout ceiling |
 | `MAX_AGENT_TOTAL_TIMEOUT_SECONDS` | `1800` | Total task graph timeout ceiling |
+| `MAX_ACTIVE_RUNS_GLOBAL` | `64` | Maximum active Runs across the process |
+| `MAX_ACTIVE_RUNS_PER_USER` | `4` | Maximum active Runs owned by one user; falls back to `MAX_ACTIVE_RUNS_PER_CLIENT` |
+| `MAX_ACTIVE_RUNS_PER_SESSION` | `4` | Maximum active Runs in one conversation session |
 
 Task execution is serialized per registered Agent instance because Agent objects and their private context may be mutable. Different Agents can execute concurrently. LLM and tool-call budgets are shared across the Run rather than reset for each task.
 
