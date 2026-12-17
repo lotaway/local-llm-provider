@@ -1825,7 +1825,7 @@ def test_single_agent_fallback_completes_orchestration_lifecycle():
         scheduler,
         dispatcher,
         TaskResultAggregator(dispatcher.load_output),
-        allowed_agent_names=set(),
+        allowed_agent_names={"task_llm"},
     )
     runtime.state.context.update({
         "run_id": "run-fallback",
