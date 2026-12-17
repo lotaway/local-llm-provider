@@ -1171,6 +1171,68 @@ class AgentRuntime:
             or "MultiAgentExecutionIncomplete"
         )
 
+    async def _persist_task_dag(self, dag):
+        self.state.context["task_dag"] = self._serialize_task_dag(dag)
+        run_id = str(self.state.context.get("run_id") or "")
+        if run_id:
+            self.state.context["task_pending_records"] = await self.task_pending_registry.snapshot_run(run_id)
+        orchestration_state = self.orchestrator.state_snapshot(run_id) if self.orchestrator and run_id else None
+        if orchestration_state is not None:
+            self.state.context["orchestration_state"] = orchestration_state
+        await self._project_task_pending()
+        if not self._save_current_state():
+            raise RuntimeError("failed to persist orchestration checkpoint")
+
+    async def _restore_task_pending_registry(self):
+        run_id = str(self.state.context.get("run_id") or "")
+        if not run_id or self._task_pending_restored_run_id == run_id:
+            return
+        snapshot = self.state.context.get("task_pending_records") or []
+        restored = await self.task_pending_registry.restore_run(run_id, snapshot)
+        self._task_pending_restored_run_id = run_id
+        if self.orchestrator is not None:
+            self.orchestrator.restore_state(self.state.context.get("orchestration_state"))
+        expired = {
+            record.pending_id: record
+            for record in restored
+            if record.status == "expired"
+        }
+        serialized = self.state.context.get("task_dag")
+        if not expired or not isinstance(serialized, dict) or self.orchestrator is None:
+            return
+        from dataclasses import replace
+        from domain.runtime.task_dag import AgentTaskStatus
+
+        dag = self.orchestrator.restore_dag(serialized)
+        states = dict(dag.task_map)
+        changed = False
+        for task in dag.tasks:
+            record = expired.get(task.pending_id)
+            if record is None:
+                continue
+            effect = str(record.payload.get("effect") or task.input.get("effect") or "")
+            states[task.task_id] = replace(
+                task,
+                status=AgentTaskStatus.FAILED,
+                error="pending_expired_after_restart",
+                pending_id=None,
+                execution_subject=None,
+                side_effect_state="uncertain" if effect == "non_idempotent_write" else task.side_effect_state,
+                finished_at=datetime.now(timezone.utc),
+            )
+            changed = True
+        if changed:
+            from domain.runtime.task_dag import AgentTaskDAG
+
+            restored_dag = AgentTaskDAG(dag.run_id, tuple(states.values()))
+            self.state.context["task_dag"] = self._serialize_task_dag(restored_dag)
+            self.state.context.pop("pending_human_tool", None)
+            self.state.context.pop("pending_client_execution", None)
+            self.state.context.pop("pending_tasks", None)
+            self.state.status = RuntimeStatus.FAILED
+            self.state.error_message = "PendingTaskExpiredAfterRestart"
+            self._save_current_state()
+
     @staticmethod
     def _task_pending_payload(record):
         from application.runtime.task_pending import _thaw_payload
