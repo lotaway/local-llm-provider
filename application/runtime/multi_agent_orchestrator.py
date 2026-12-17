@@ -26,6 +26,7 @@ class OrchestrationPhase(str, Enum):
     AGGREGATING = "aggregating"
     REPLANNING = "replanning"
     FINALIZING = "finalizing"
+    VERIFYING = "verifying"
     COMPLETED = "completed"
     FAILED = "failed"
     CANCELLED = "cancelled"
@@ -71,7 +72,8 @@ class OrchestrationState:
         OrchestrationPhase.WAITING: {OrchestrationPhase.PLANNING, OrchestrationPhase.EXECUTING, OrchestrationPhase.CANCELLED, OrchestrationPhase.FAILED},
         OrchestrationPhase.AGGREGATING: {OrchestrationPhase.EXECUTING, OrchestrationPhase.REPLANNING, OrchestrationPhase.FINALIZING, OrchestrationPhase.WAITING, OrchestrationPhase.COMPLETED, OrchestrationPhase.CANCELLED, OrchestrationPhase.FAILED},
         OrchestrationPhase.REPLANNING: {OrchestrationPhase.EXECUTING, OrchestrationPhase.CANCELLED, OrchestrationPhase.FAILED},
-        OrchestrationPhase.FINALIZING: {OrchestrationPhase.EXECUTING, OrchestrationPhase.COMPLETED, OrchestrationPhase.CANCELLED, OrchestrationPhase.FAILED},
+        OrchestrationPhase.FINALIZING: {OrchestrationPhase.EXECUTING, OrchestrationPhase.VERIFYING, OrchestrationPhase.COMPLETED, OrchestrationPhase.CANCELLED, OrchestrationPhase.FAILED},
+        OrchestrationPhase.VERIFYING: {OrchestrationPhase.COMPLETED, OrchestrationPhase.FAILED, OrchestrationPhase.CANCELLED},
         OrchestrationPhase.COMPLETED: set(),
         OrchestrationPhase.FAILED: set(),
         OrchestrationPhase.CANCELLED: {OrchestrationPhase.FAILED},
@@ -252,6 +254,9 @@ class MultiAgentOrchestrator:
             return None
         self._states[run_id] = state
         return state
+
+    def mark_verifying(self, run_id):
+        return self._set_phase(run_id, OrchestrationPhase.VERIFYING)
 
     def mark_single_agent_fallback(self, run_id, plan_version=1):
         return self._set_phase(run_id, OrchestrationPhase.SINGLE_AGENT_FALLBACK, plan_version=plan_version)
