@@ -24,6 +24,7 @@ CLIENT_FORBIDDEN_CONTEXT_KEYS = frozenset({
     "_approved_tool_execution",
     "pending_human_tool",
     "pending_client_execution",
+    "pending_tasks",
     "permission_grants",
     "tool_permissions",
     "authorization_context",
@@ -137,6 +138,7 @@ class AgentRuntime:
             self.state.context["task_pending_records"] = await self.task_pending_registry.snapshot_run(run_id)
         self.state.context.pop("pending_human_tool", None)
         self.state.context.pop("pending_client_execution", None)
+        self.state.context.pop("pending_tasks", None)
         self.state.status = RuntimeStatus.CANCELLED
         await self._emit_run_event(
             "run_cancelled",
@@ -1169,16 +1171,31 @@ class AgentRuntime:
         if not records:
             self.state.context.pop("pending_human_tool", None)
             self.state.context.pop("pending_client_execution", None)
+            self.state.context.pop("pending_tasks", None)
             if self.state.status in {RuntimeStatus.WAITING_HUMAN, RuntimeStatus.WAITING_CLIENT}:
                 self.state.status = RuntimeStatus.RUNNING
             return
         human_pending = None
         client_pending = None
+        pending_tasks = []
         for record in records:
             payload = self._task_pending_payload(record)
+            pending_tasks.append({
+                "pending_id": record.pending_id,
+                "execution_id": record.execution_id,
+                "task_id": record.task_id,
+                "agent_name": record.agent_name,
+                "kind": record.kind,
+                "tool": payload.get("tool"),
+                "action": payload.get("action"),
+                "description": payload.get("description") or payload.get("task"),
+                "required_capability": payload.get("required_capability"),
+                "effect": payload.get("effect"),
+                "expires_at": record.expires_at,
+            })
             if record.kind == "client_execution_required" and client_pending is None:
                 client_pending = payload
-            elif human_pending is None:
+            elif record.kind != "client_execution_required" and human_pending is None:
                 human_pending = payload
         if human_pending:
             self.state.context["pending_human_tool"] = human_pending
@@ -1188,6 +1205,7 @@ class AgentRuntime:
             self.state.context["pending_client_execution"] = client_pending
         else:
             self.state.context.pop("pending_client_execution", None)
+        self.state.context["pending_tasks"] = pending_tasks
         self.state.status = (
             RuntimeStatus.WAITING_CLIENT
             if client_pending and not human_pending
