@@ -1534,3 +1534,46 @@ def test_planning_agent_returns_structured_clarification_instead_of_guessing():
         "kind": "clarification_required",
         "question": "Which region should be used?",
     }
+
+
+def test_dispatcher_injects_only_verified_upstream_task_outputs():
+    contexts = runtime_context()
+    private_contexts = {}
+
+    class Consumer:
+        name = "agent_b"
+
+        async def execute(self, input_data, context, private_context, stream_callback=None):
+            return AgentResult(
+                AgentStatus.SUCCESS,
+                context["dependency_results"]["task-a"],
+            )
+
+    dispatcher = AgentTaskDispatcher(
+        {
+            "agent_a": StaticAgent("agent_a", {"answer": "verified"}),
+            "agent_b": Consumer(),
+        },
+        lambda: contexts,
+        lambda: private_contexts,
+    )
+    upstream = asyncio.run(dispatcher.execute(task("task-a", "agent_a")))
+    contexts["task_dag"] = {
+        "run_id": "run-1",
+        "tasks": [
+            {
+                "task_id": "task-a",
+                "status": AgentTaskStatus.SUCCEEDED.value,
+                "result_ref": upstream.result_ref,
+            },
+            {
+                "task_id": "task-b",
+                "status": AgentTaskStatus.RUNNING.value,
+                "result_ref": None,
+            },
+        ],
+    }
+
+    downstream = asyncio.run(dispatcher.execute(task("task-b", "agent_b", ("task-a",))))
+
+    assert dispatcher.load_output(downstream.result_ref).value == {"answer": "verified"}
