@@ -65,7 +65,8 @@ class ContextStorage(ABC):
         pass
 
     def delete_run_artifacts(self, run_id: str) -> bool:
-        return self.delete(run_id)
+        self.delete(run_id)
+        return False
     
     @abstractmethod
     def exists(self, session_id: str) -> bool:
