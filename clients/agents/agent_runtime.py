@@ -744,6 +744,7 @@ class AgentRuntime:
                 "session_summary": self.state.context.get("session_summary"),
                 "relevant_memories": self.state.context.get("relevant_memories", []),
                 "context_snapshot": self.state.context.get("context_snapshot"),
+                "_tool_call_budget": self.tool_call_budget,
             }
             if feedback:
                 context["verification_feedback"] = feedback
@@ -792,6 +793,7 @@ class AgentRuntime:
                 },
                 "aggregated_task_outputs": dict(report.outputs),
                 "optional_task_failures": dict(report.optional_failures),
+                "_tool_call_budget": self.tool_call_budget,
             }
             verification = await verification_agent.execute(
                 result.data,
