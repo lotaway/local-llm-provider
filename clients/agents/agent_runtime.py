@@ -1422,7 +1422,6 @@ class AgentRuntime:
                         started_at=task.started_at or now,
                         finished_at=None,
                     )
-                    changed = True
                 elif task.pending_id != record.pending_id:
                     inconsistent = True
                     break
@@ -1435,7 +1434,6 @@ class AgentRuntime:
                         task,
                         record.task_outcome,
                     )
-                    changed = True
             elif record.status == "cancelled":
                 if waiting or task.status == AgentTaskStatus.RUNNING:
                     states[task.task_id] = replace(
@@ -1449,7 +1447,6 @@ class AgentRuntime:
                         expires_at=None,
                         finished_at=now,
                     )
-                    changed = True
             elif record.status == "expired":
                 if waiting or task.status == AgentTaskStatus.RUNNING:
                     interrupted = (
@@ -1468,7 +1465,6 @@ class AgentRuntime:
                         side_effect_state="uncertain" if interrupted else task.side_effect_state,
                         finished_at=now,
                     )
-                    changed = True
             else:
                 inconsistent = True
                 break
