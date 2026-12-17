@@ -317,12 +317,18 @@ class RuntimeFactory:
         from clients.agents.plan_validator import AGENT_NAMES
 
         planning_policy = runtime.state.context.get("planning_policy") or {}
-        allowed_types = planning_policy.get("allowed_agent_types") or tuple(AGENT_NAMES)
-        allowed_agent_names = {
-            AGENT_NAMES[agent_type]
-            for agent_type in allowed_types
-            if agent_type in AGENT_NAMES
-        }
+        if planning_policy:
+            allowed_types = planning_policy.get("allowed_agent_types") or tuple(AGENT_NAMES)
+            allowed_agent_names = {
+                AGENT_NAMES[agent_type]
+                for agent_type in allowed_types
+                if agent_type in AGENT_NAMES
+            }
+        else:
+            allowed_agent_names = {
+                name for name in runtime.agents
+                if name.startswith("task_")
+            }
         runtime.orchestrator = MultiAgentOrchestrator(
             scheduler,
             dispatcher,
