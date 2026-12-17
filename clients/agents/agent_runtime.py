@@ -270,6 +270,10 @@ class AgentRuntime:
         self._task_pending_restored_run_id = None
         context["run_id"] = run_id
         context["execution_mode"] = self.orchestration_mode
+        if start_agent == "planning" and self.orchestrator is None:
+            start_agent = "qa"
+            context["execution_mode"] = "single_agent_fallback"
+            context.setdefault("orchestration_fallback_reason", "planner_unavailable")
         assembled = self._assemble_session_context(current_input, context)
         environment = {
             key: self.state.context[key]
@@ -308,6 +312,13 @@ class AgentRuntime:
 
         if self.trace_collector:
             self.trace_collector.start_workflow(self.session_id or "default", str(initial_input))
+
+        if self.state.context.get("orchestration_fallback_reason") and self.orchestrator is None:
+            await self._emit_run_event(
+                "run_degraded",
+                execution_mode="single_agent",
+                reason_code=self.state.context["orchestration_fallback_reason"],
+            )
 
         try:
             result = await self._run_loop(initial_input, stream_callback)
