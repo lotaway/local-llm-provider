@@ -1606,3 +1606,40 @@ def test_runtime_keeps_qa_default_when_orchestration_is_unavailable():
     result = asyncio.run(runtime.execute("answer directly"))
 
     assert result.current_agent == "qa"
+
+
+def test_agent_runtime_restores_both_run_budgets_from_persisted_context():
+    from application.runtime.llm_budget import LLMCallBudget
+    from clients.agents.agent_runtime import AgentRuntime
+
+    class Counter:
+        def count_messages(self, messages, model_id=None):
+            return 1
+
+        def count_text(self, value, model_id=None):
+            return 1
+
+    original = AgentRuntime(None)
+    original.state.context["run_id"] = "run-budget"
+    original._run_prepared = True
+    original.llm_budget = LLMCallBudget(Counter(), max_requests=3, max_total_tokens=100)
+    original.llm_budget.restore_usage({
+        "requests": 2,
+        "used_tokens": 20,
+        "reserved_tokens": 0,
+        "estimated_cost": 0,
+        "reserved_cost": 0,
+        "unpriced_calls": 0,
+    })
+    original.tool_call_budget.reserve()
+    original._persist_budget_usage()
+    snapshot = dict(original.state.context)
+
+    restored = AgentRuntime(None)
+    restored.state.context.update(snapshot)
+    restored.llm_budget = LLMCallBudget(Counter(), max_requests=3, max_total_tokens=100)
+    restored._restore_run_budgets()
+
+    assert restored.llm_budget.usage_snapshot()["requests"] == 2
+    assert restored.llm_budget.usage_snapshot()["used_tokens"] == 20
+    assert restored.tool_call_budget.used == 1
