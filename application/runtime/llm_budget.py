@@ -92,12 +92,14 @@ class LLMCallBudget:
         cost_per_1k_tokens=None,
         global_limiter=GLOBAL_LLM_LIMITER,
         metric_sink=None,
+        usage_sink=None,
     ):
         self._validate_limits(max_requests, max_total_tokens, max_concurrency, max_output_tokens, timeout_seconds)
         self._validate_cost(max_cost, cost_per_1k_tokens)
         self._counter = token_counter
         self._global_limiter = global_limiter
         self._metric_sink = metric_sink
+        self._usage_sink = usage_sink
         self.max_output_tokens = max_output_tokens
         self._max_requests = max_requests
         self._max_total_tokens = max_total_tokens
@@ -176,6 +178,8 @@ class LLMCallBudget:
         prompt_tokens = self._counter.count_messages(messages, model_id)
         reservation = prompt_tokens + self.max_output_tokens
         await self._reserve(reservation, model_id)
+        if callable(self._usage_sink):
+            self._usage_sink()
         started = time.perf_counter()
         try:
             result = await self._invoke(invoke)
