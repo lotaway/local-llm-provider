@@ -349,7 +349,14 @@ class AgentRunStoreMixin:
             pendings = []
             failure = ""
             if status == "running":
-                failure = "Interrupted by server restart"
+                if AgentRunStoreMixin._has_durable_final_task_result(normalized, context):
+                    status = "completed"
+                    orchestration_state = context.get("orchestration_state")
+                    if isinstance(orchestration_state, dict):
+                        orchestration_state["phase"] = "completed"
+                    context.setdefault("task_aggregation", {"status": "ready", "failures": {}, "optional_failures": {}})
+                else:
+                    failure = "Interrupted by server restart"
             elif status in {"waiting_human", "waiting_client"}:
                 failure = "Pending operation is missing"
             elif status not in {"completed", "failed", "max_iterations", "cancelled"}:
@@ -395,6 +402,21 @@ class AgentRunStoreMixin:
         if status != "running":
             normalized["error_message"] = ""
         return normalized
+
+    @staticmethod
+    def _has_durable_final_task_result(state: Dict[str, Any], context: Dict[str, Any]) -> bool:
+        final_result = state.get("final_result")
+        dag = context.get("task_dag")
+        tasks = dag.get("tasks") if isinstance(dag, dict) else None
+        if not isinstance(final_result, str) or not final_result.strip() or not isinstance(tasks, list) or not tasks:
+            return False
+        terminal = {"succeeded", "failed", "skipped", "cancelled"}
+        for task in tasks:
+            if not isinstance(task, dict) or task.get("status") not in terminal:
+                return False
+            if task.get("required", True) and task.get("status") != "succeeded":
+                return False
+        return True
 
     @staticmethod
     def _normalize_stored_response(response: Dict[str, Any]) -> Dict[str, Any]:
