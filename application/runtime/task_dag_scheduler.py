@@ -596,14 +596,18 @@ class TaskDAGScheduler:
             return
         result = self._state_persister(AgentTaskDAG(run_id, tuple(states.values())))
         if inspect.isawaitable(result):
-            await result
+            result = await result
+        if result is False:
+            raise RuntimeError("failed to persist task DAG checkpoint")
 
     async def _persist_cancelled(self, run_id, states):
         if not callable(self._state_persister):
             return
         result = self._state_persister(AgentTaskDAG(run_id, tuple(states.values())))
         if inspect.isawaitable(result):
-            await result
+            result = await result
+        if result is False:
+            raise RuntimeError("failed to persist cancelled task DAG checkpoint")
 
     async def cancel_run(self, run_id, dag=None):
         self._cancelled_runs.add(run_id)
