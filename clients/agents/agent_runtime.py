@@ -1336,63 +1336,185 @@ class AgentRuntime:
         if not run_id or self._task_pending_restored_run_id == run_id:
             return
         snapshot = self.state.context.get("task_pending_records") or []
-        restored = await self.task_pending_registry.restore_run(run_id, snapshot)
+        records = await self.task_pending_registry.restore_run(run_id, snapshot)
         self._task_pending_restored_run_id = run_id
-        if self.orchestrator is not None:
-            self.orchestrator.restore_state(self.state.context.get("orchestration_state"))
-        expired = {
-            record.pending_id: record
-            for record in restored
-            if record.status == "expired"
-        }
         serialized = self.state.context.get("task_dag")
-        has_pending = any(record.status == "pending" for record in restored)
-        if (has_pending or expired) and (not isinstance(serialized, dict) or self.orchestrator is None):
-            self.state.context.pop("pending_human_tool", None)
-            self.state.context.pop("pending_client_execution", None)
-            self.state.context.pop("pending_tasks", None)
-            self.state.status = RuntimeStatus.FAILED
-            self.state.error_message = "TaskDagRecoveryUnavailable"
-            await self._emit_run_event("run_failed", reason_code="task_dag_recovery_unavailable")
-            self._save_current_state()
+        if not isinstance(serialized, dict) or self.orchestrator is None:
+            if any(record.status in {"pending", "expired", "claimed"} for record in records):
+                self.state.status = RuntimeStatus.FAILED
+                self.state.error_message = "TaskDagRecoveryUnavailable"
+                await self._emit_run_event("run_failed", reason_code="task_dag_recovery_unavailable")
+                self._save_current_state()
             return
-        if not expired:
-            return
+        self.orchestrator.restore_state(self.state.context.get("orchestration_state"))
+        self.orchestrator.bind_cancel_event(run_id, self._cancel_event)
         from dataclasses import replace
-        from domain.runtime.task_dag import AgentTaskStatus
+        from domain.runtime.task_dag import AgentTaskDAG, AgentTaskStatus
 
         dag = self.orchestrator.restore_dag(serialized)
         states = dict(dag.task_map)
+        records_by_id = {record.pending_id: record for record in records}
+        now = datetime.now(timezone.utc)
         changed = False
+        inconsistent = False
+        action_pending_kinds = {
+            "operation_approval",
+            "tool_approval",
+            "client_execution_required",
+            "mcp_auth_required",
+            "write_outcome_confirmation",
+        }
         for task in dag.tasks:
-            record = expired.get(task.pending_id)
-            if record is None:
+            waiting = task.status in {AgentTaskStatus.WAITING_HUMAN, AgentTaskStatus.WAITING_CLIENT}
+            if not waiting and not task.pending_id:
                 continue
-            interrupted = (
-                record.task_outcome is not None
-                and record.task_outcome.get("error_code") == "claimed_action_interrupted"
-            )
-            states[task.task_id] = replace(
-                task,
-                status=AgentTaskStatus.FAILED,
-                error="pending_expired_after_restart",
-                pending_id=None,
-                execution_subject=None,
-                side_effect_state="uncertain" if interrupted else task.side_effect_state,
-                finished_at=datetime.now(timezone.utc),
-            )
-            changed = True
-        if changed:
-            from domain.runtime.task_dag import AgentTaskDAG
-
-            restored_dag = AgentTaskDAG(dag.run_id, tuple(states.values()))
-            self.state.context["task_dag"] = self._serialize_task_dag(restored_dag)
+            record = records_by_id.get(task.pending_id) if task.pending_id else None
+            if record is None:
+                if waiting:
+                    uncertain = task.pending_kind == "write_outcome_confirmation" or task.side_effect_state in {"committed", "uncertain"}
+                    states[task.task_id] = replace(
+                        task,
+                        status=AgentTaskStatus.FAILED,
+                        error="pending_record_missing_after_restart",
+                        pending_id=None,
+                        execution_subject=None,
+                        pending_kind=None,
+                        pending_payload=None,
+                        expires_at=None,
+                        side_effect_state="uncertain" if uncertain else task.side_effect_state,
+                        finished_at=now,
+                    )
+                    changed = True
+                continue
+            if record.task_id != task.task_id or record.agent_name != task.agent_name:
+                inconsistent = True
+                break
+            if record.status == "pending":
+                if record.kind not in action_pending_kinds:
+                    inconsistent = True
+                    break
+                if not waiting:
+                    if task.status not in {AgentTaskStatus.PENDING, AgentTaskStatus.READY, AgentTaskStatus.RUNNING}:
+                        inconsistent = True
+                        break
+                    waiting_status = (
+                        AgentTaskStatus.WAITING_CLIENT
+                        if record.kind == "client_execution_required"
+                        else AgentTaskStatus.WAITING_HUMAN
+                    )
+                    effect = task.input.get("effect")
+                    side_effect_state = task.side_effect_state
+                    if record.kind == "write_outcome_confirmation":
+                        side_effect_state = "committed" if effect not in {None, "", "read", "none"} else "uncertain"
+                    states[task.task_id] = replace(
+                        task,
+                        status=waiting_status,
+                        error=None,
+                        pending_id=record.pending_id,
+                        execution_subject=record.subject,
+                        pending_kind=record.kind,
+                        pending_payload=dict(record.payload),
+                        expires_at=record.expires_at,
+                        side_effect_state=side_effect_state,
+                        started_at=task.started_at or now,
+                        finished_at=None,
+                    )
+                    changed = True
+                elif task.pending_id != record.pending_id:
+                    inconsistent = True
+                    break
+            elif record.status == "completed":
+                if record.task_outcome is None:
+                    inconsistent = True
+                    break
+                if waiting or task.status == AgentTaskStatus.RUNNING:
+                    states[task.task_id] = self.orchestrator.scheduler.restore_task_outcome(
+                        task,
+                        record.task_outcome,
+                    )
+                    changed = True
+            elif record.status == "cancelled":
+                if waiting or task.status == AgentTaskStatus.RUNNING:
+                    states[task.task_id] = replace(
+                        task,
+                        status=AgentTaskStatus.CANCELLED,
+                        error=None,
+                        pending_id=None,
+                        execution_subject=None,
+                        pending_kind=None,
+                        pending_payload=None,
+                        expires_at=None,
+                        finished_at=now,
+                    )
+                    changed = True
+            elif record.status == "expired":
+                if waiting or task.status == AgentTaskStatus.RUNNING:
+                    interrupted = (
+                        record.task_outcome is not None
+                        and record.task_outcome.get("error_code") == "claimed_action_interrupted"
+                    )
+                    states[task.task_id] = replace(
+                        task,
+                        status=AgentTaskStatus.FAILED,
+                        error="pending_expired_after_restart",
+                        pending_id=None,
+                        execution_subject=None,
+                        pending_kind=None,
+                        pending_payload=None,
+                        expires_at=None,
+                        side_effect_state="uncertain" if interrupted else task.side_effect_state,
+                        finished_at=now,
+                    )
+                    changed = True
+            else:
+                inconsistent = True
+                break
+        restored_dag = AgentTaskDAG(dag.run_id, tuple(states.values()))
+        pending_records = await self.task_pending_registry.list_pending(run_id)
+        pending_ids = {record.pending_id for record in pending_records}
+        for task in restored_dag.tasks:
+            if task.status not in {AgentTaskStatus.WAITING_HUMAN, AgentTaskStatus.WAITING_CLIENT}:
+                continue
+            record = records_by_id.get(task.pending_id)
+            if task.pending_id not in pending_ids or record is None or record.status != "pending":
+                inconsistent = True
+                break
+        if inconsistent:
+            await self.task_pending_registry.cancel_run(run_id)
             self.state.context.pop("pending_human_tool", None)
             self.state.context.pop("pending_client_execution", None)
             self.state.context.pop("pending_tasks", None)
             self.state.status = RuntimeStatus.FAILED
-            self.state.error_message = "PendingTaskExpiredAfterRestart"
+            self.state.error_message = "TaskPendingRecoveryInconsistent"
+            self.state.context["task_pending_records"] = await self.task_pending_registry.snapshot_run(run_id)
+            await self._emit_run_event("run_failed", reason_code="task_pending_recovery_inconsistent")
             self._save_current_state()
+            return
+        self.state.context["task_dag"] = self._serialize_task_dag(restored_dag)
+        self.state.context["task_pending_records"] = await self.task_pending_registry.snapshot_run(run_id)
+        if pending_records:
+            await self._project_task_pending()
+            self.state.context["orchestration_state"] = self.orchestrator.state_snapshot(run_id) or {}
+            self._save_current_state()
+            return
+        self.state.status = RuntimeStatus.RUNNING
+        try:
+            result = await self.orchestrator.execute(
+                restored_dag,
+                self._finalize_task_outputs,
+                plan_version=int(self.state.context.get("plan_version") or 1),
+                replan_count=int(self.state.context.get("replan_count") or 0),
+            )
+            await self._apply_orchestration_result(result)
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            self.state.status = RuntimeStatus.FAILED
+            self.state.error_message = "TaskDagRecoveryFailed"
+            self.orchestrator.mark_failed(run_id, "task_dag_recovery_failed")
+            self.state.context["orchestration_state"] = self.orchestrator.state_snapshot(run_id) or {}
+            await self._emit_run_event("run_failed", reason_code="task_dag_recovery_failed")
+        self._save_current_state()
 
     @staticmethod
     def _task_pending_payload(record):
