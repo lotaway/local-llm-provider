@@ -50,27 +50,9 @@ class AgentTaskDispatcher:
         agent = self._agents.get(task.agent_name)
         if agent is None:
             raise ValueError(f"agent is not registered: {task.agent_name}")
-        result_ref = self.result_ref_for(task)
-        try:
-            persisted = self.load_output(result_ref)
-        except ValueError:
-            return TaskExecutionOutcome(
-                AgentTaskStatus.FAILED,
-                error="persisted_task_result_unavailable",
-                side_effect_state=self._failure_side_effect(task),
-            )
-        if persisted is not None and persisted.agent_name != task.agent_name:
-            return TaskExecutionOutcome(
-                AgentTaskStatus.FAILED,
-                error="persisted_task_agent_identity_conflict",
-                side_effect_state=self._failure_side_effect(task),
-            )
-        if persisted is not None:
-            return TaskExecutionOutcome(
-                AgentTaskStatus.SUCCEEDED,
-                result_ref=result_ref,
-                side_effect_state=self._success_side_effect(task),
-            )
+        existing = self._existing_result_outcome(task)
+        if existing is not None:
+            return existing
         lock = self._agent_locks.setdefault(task.agent_name, asyncio.Lock())
         async with lock:
             async with AsyncExitStack() as stack:
@@ -96,6 +78,9 @@ class AgentTaskDispatcher:
                 return self._outcome(task, result)
 
     async def resume(self, task, pending, decision, result):
+        existing = self._existing_result_outcome(task)
+        if existing is not None:
+            return existing
         if pending.kind == "client_execution_required":
             if decision != "client_result":
                 raise ValueError("client task requires a client_result decision")
@@ -136,6 +121,30 @@ class AgentTaskDispatcher:
         if not isinstance(outcome, TaskExecutionOutcome):
             raise TypeError("pending executor must return TaskExecutionOutcome")
         return outcome
+
+    def _existing_result_outcome(self, task):
+        result_ref = self.result_ref_for(task)
+        try:
+            persisted = self.load_output(result_ref)
+        except ValueError:
+            return TaskExecutionOutcome(
+                AgentTaskStatus.FAILED,
+                error="persisted_task_result_unavailable",
+                side_effect_state=self._failure_side_effect(task),
+            )
+        if persisted is None:
+            return None
+        if persisted.agent_name != task.agent_name:
+            return TaskExecutionOutcome(
+                AgentTaskStatus.FAILED,
+                error="persisted_task_agent_identity_conflict",
+                side_effect_state=self._failure_side_effect(task),
+            )
+        return TaskExecutionOutcome(
+            AgentTaskStatus.SUCCEEDED,
+            result_ref=result_ref,
+            side_effect_state=self._success_side_effect(task),
+        )
 
     def _outcome(self, task, result):
         if result.status in {AgentStatus.SUCCESS, AgentStatus.CONTINUE, AgentStatus.COMPLETE}:
