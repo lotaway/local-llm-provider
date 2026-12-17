@@ -924,6 +924,8 @@ class AgentRuntime:
                         delivered = stream_callback(chunk)
                         if inspect.isawaitable(delivered):
                             await delivered
+                self.state.final_result = result.data
+                self._save_current_state()
                 return result.data
             feedback = verification.message or "final_answer_verification_failed"
         raise RuntimeError("final answer verification failed after the allowed retry")
