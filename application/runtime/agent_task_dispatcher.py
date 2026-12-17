@@ -59,6 +59,12 @@ class AgentTaskDispatcher:
                 error="persisted_task_result_unavailable",
                 side_effect_state=self._failure_side_effect(task),
             )
+        if persisted is not None and persisted.agent_name != task.agent_name:
+            return TaskExecutionOutcome(
+                AgentTaskStatus.FAILED,
+                error="persisted_task_agent_identity_conflict",
+                side_effect_state=self._failure_side_effect(task),
+            )
         if persisted is not None:
             return TaskExecutionOutcome(
                 AgentTaskStatus.SUCCEEDED,
@@ -294,9 +300,16 @@ class AgentTaskDispatcher:
             return output
         run_id, task_id, attempt = self._parse_result_ref(result_ref)
         record = self._result_storage.load(self._result_storage_key(run_id, task_id, attempt))
+        if record is None and attempt == 0:
+            record = self._result_storage.load(f"agent_task_result:{run_id}:{task_id}")
         if not isinstance(record, dict) or record.get("schema_version") != 1:
             return None
-        if record.get("run_id") != run_id or record.get("task_id") != task_id or record.get("result_ref") != result_ref:
+        if (
+            record.get("run_id") != run_id
+            or record.get("task_id") != task_id
+            or record.get("result_ref") != result_ref
+            or record.get("attempt", attempt) != attempt
+        ):
             raise ValueError("persisted task result identity conflicts")
         if record.get("available") is not True:
             raise ValueError("persisted task result is unavailable after sensitive-data redaction")
