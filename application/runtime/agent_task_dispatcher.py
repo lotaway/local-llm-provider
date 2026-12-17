@@ -1,4 +1,5 @@
 import asyncio
+import json
 import math
 import os
 import time
@@ -11,6 +12,7 @@ from application.runtime.task_dag_scheduler import TaskExecutionOutcome
 from application.runtime.task_result_aggregator import ResolvedTaskOutput
 from domain.runtime.task_dag import AgentTask, AgentTaskStatus
 from clients.agents.agent_base import AgentStatus
+from domain.sensitive_data import redact_persisted_data
 
 
 class AgentTaskDispatcher:
@@ -22,6 +24,7 @@ class AgentTaskDispatcher:
         resource_lock_manager=None,
         stream_callback=None,
         pending_executor=None,
+        result_storage=None,
     ):
         if not isinstance(agents, Mapping):
             raise TypeError("agents must be a mapping")
@@ -33,6 +36,7 @@ class AgentTaskDispatcher:
         self._resource_lock_manager = resource_lock_manager
         self._stream_callback = stream_callback
         self._pending_executor = pending_executor
+        self._result_storage = result_storage
         self._agent_locks = {}
         self._outputs = {}
 
@@ -114,13 +118,15 @@ class AgentTaskDispatcher:
                 or not 0 <= quality <= 1
             ):
                 quality = 0.0
-            self._outputs[result_ref] = ResolvedTaskOutput(
+            output = ResolvedTaskOutput(
                 task.run_id,
                 task.task_id,
                 result_ref,
                 result.data,
                 quality,
             )
+            self._outputs[result_ref] = output
+            self._persist_output(output)
             side_effect = "committed" if task.input.get("effect") in {"write", "idempotent_write", "non_idempotent_write"} else "none"
             return TaskExecutionOutcome(
                 AgentTaskStatus.SUCCEEDED,
@@ -252,11 +258,92 @@ class AgentTaskDispatcher:
         return frozenset(self._agents)
 
     def load_output(self, result_ref: str):
-        return self._outputs.get(result_ref)
+        output = self._outputs.get(result_ref)
+        if output is not None or self._result_storage is None:
+            return output
+        run_id, task_id = self._parse_result_ref(result_ref)
+        record = self._result_storage.load(self._result_storage_key(run_id, task_id))
+        if not isinstance(record, dict) or record.get("schema_version") != 1:
+            return None
+        if record.get("run_id") != run_id or record.get("task_id") != task_id or record.get("result_ref") != result_ref:
+            raise ValueError("persisted task result identity conflicts")
+        if record.get("available") is not True:
+            raise ValueError("persisted task result is unavailable after sensitive-data redaction")
+        output = ResolvedTaskOutput(
+            run_id,
+            task_id,
+            result_ref,
+            record.get("value"),
+            record.get("quality_score"),
+        )
+        self._outputs[result_ref] = output
+        return output
 
     def get_output(self, result_ref: str):
-        return self._outputs.get(result_ref)
+        return self.load_output(result_ref)
+
+    def _persist_output(self, output):
+        if self._result_storage is None:
+            return
+        value = _json_value(output.value)
+        available = value is not _UNAVAILABLE
+        if available:
+            safe_value = redact_persisted_data(value)
+            available = safe_value == value
+        else:
+            safe_value = None
+        record = {
+            "schema_version": 1,
+            "run_id": output.run_id,
+            "task_id": output.task_id,
+            "result_ref": output.result_ref,
+            "quality_score": output.quality_score,
+            "available": available,
+            "value": safe_value if available else None,
+        }
+        self._result_storage.save(
+            self._result_storage_key(output.run_id, output.task_id),
+            record,
+        )
+
+    @staticmethod
+    def _result_storage_key(run_id, task_id):
+        return f"agent_task_result:{run_id}:{task_id}"
+
+    @staticmethod
+    def _parse_result_ref(result_ref):
+        prefix = "task-result://"
+        if not isinstance(result_ref, str) or not result_ref.startswith(prefix):
+            raise ValueError("task result reference is invalid")
+        parts = result_ref[len(prefix):].split("/", 1)
+        if len(parts) != 2 or not all(parts):
+            raise ValueError("task result reference is invalid")
+        return parts[0], parts[1]
 
     @property
     def outputs(self):
         return dict(self._outputs)
+
+
+_UNAVAILABLE = object()
+
+
+def _json_value(value):
+    if isinstance(value, Mapping):
+        result = {}
+        for key, item in value.items():
+            if not isinstance(key, str):
+                return _UNAVAILABLE
+            normalized = _json_value(item)
+            if normalized is _UNAVAILABLE:
+                return _UNAVAILABLE
+            result[key] = normalized
+        return result
+    if isinstance(value, (list, tuple)):
+        result = [_json_value(item) for item in value]
+        return _UNAVAILABLE if any(item is _UNAVAILABLE for item in result) else result
+    if value is None or isinstance(value, (str, int, bool)):
+        return value
+    if isinstance(value, float) and math.isfinite(value):
+        return value
+    return _UNAVAILABLE
