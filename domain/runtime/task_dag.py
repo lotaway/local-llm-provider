@@ -57,6 +57,7 @@ class AgentTask:
     created_at: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
     started_at: datetime | None = None
     finished_at: datetime | None = None
+    required: bool = True
 
     def __post_init__(self):
         self._freeze_collections()
@@ -94,6 +95,8 @@ class AgentTask:
             raise ValueError("timeout_seconds must be between 0 and 3600 seconds")
         if not isinstance(self.status, AgentTaskStatus):
             raise ValueError("task status is invalid")
+        if not isinstance(self.required, bool):
+            raise ValueError("task required flag must be boolean")
         if not isinstance(self.retry_policy, TaskRetryPolicy):
             raise ValueError("retry_policy is invalid")
         if self.side_effect_state not in {"none", "not_started", "committed", "uncertain"}:
