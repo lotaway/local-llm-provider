@@ -275,7 +275,7 @@ def test_orchestrator_rejects_planner_agent_outside_runtime_registry():
     try:
         asyncio.run(orchestrator.create_plan("do the task"))
     except ValueError as error:
-        assert "unregistered Agents" in str(error)
+        assert "delegation allowlist" in str(error)
     else:
         raise AssertionError("unregistered planned Agents must be rejected")
 
