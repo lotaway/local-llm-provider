@@ -546,6 +546,7 @@ class AgentRunStoreMixin:
         context = state.get("context") or {}
         pending_human = self._with_ids(context.get("pending_human_tool"), record)
         pending_client = self._with_ids(context.get("pending_client_execution"), record)
+        pending_tasks = self._with_ids_list(context.get("pending_tasks"), record)
         return {
             "run_id": record["run_id"],
             "session_id": record["session_id"],
@@ -555,6 +556,7 @@ class AgentRunStoreMixin:
             "pending": pending_human or pending_client,
             "pending_human": pending_human,
             "pending_client_execution": pending_client,
+            "pending_tasks": pending_tasks,
             "task_status": self._task_status_snapshot(record),
             "state": self._public_state_from_dict(state),
         }
@@ -584,6 +586,7 @@ class AgentRunStoreMixin:
         state = runtime.get_state()
         pending_human = self._with_ids(state.context.get("pending_human_tool"), record)
         pending_client = self._with_ids(state.context.get("pending_client_execution"), record)
+        pending_tasks = self._with_ids_list(state.context.get("pending_tasks"), record)
         return {
             "run_id": record["run_id"],
             "session_id": record["session_id"],
@@ -593,6 +596,7 @@ class AgentRunStoreMixin:
             "pending": pending_human or pending_client,
             "pending_human": pending_human,
             "pending_client_execution": pending_client,
+            "pending_tasks": pending_tasks,
             "task_status": self._task_status_snapshot(record),
             "state": self._public_state(state),
         }
@@ -608,6 +612,16 @@ class AgentRunStoreMixin:
             "error_message": state.error_message,
             "has_final_result": state.final_result is not None,
         }
+
+    @staticmethod
+    def _with_ids_list(pendings, record):
+        if not isinstance(pendings, list):
+            return []
+        return [
+            AgentRunStoreMixin._with_ids(item, record)
+            for item in pendings
+            if isinstance(item, dict)
+        ]
 
     @staticmethod
     def _with_ids(
