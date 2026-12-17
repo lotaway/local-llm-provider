@@ -7,7 +7,7 @@ from .plan_validator import AgentPlanValidator, PlanValidationError
 
 class PlanningAgent(BaseAgent):
     SYSTEM_PROMPT = """You are a Task Planning Assistant.
-Decompose the user's goal into a bounded list of independent or explicitly dependent tasks.
+Decompose the user's goal into a bounded list of independent or explicitly dependent tasks. Use one task for a simple request. Do not split a task merely because multiple Agents are available. Split only when work has distinct responsibilities, meaningful independent parallelism, or capabilities that cannot be handled by one Agent. Combine strictly sequential steps handled by the same Agent. If essential user input is missing, ask one concise clarification question instead of inventing task inputs. When Replan Context is present, plan only unfinished required work, reuse supplied completed task results, do not repeat completed task IDs or operations, and do not create dependencies on completed task IDs.
 Use only these agent_type values: llm, rag, mcp, rest, skill.
 Every task must include task_id, description, agent_type, dependencies, and output_schema. Set required=false only for useful but non-blocking tasks; required defaults to true.
 For mcp, rest, and skill tasks, tool_name and arguments are required and must match an available capability. Skill tasks must also use the exact skill_name from that capability.
@@ -70,11 +70,13 @@ Return only JSON:
         skills = self._format_untrusted_data("skill_catalog", context.get("available_skills") or [])
         capabilities = context.get("capabilities") or []
         agents = self._format_untrusted_data("available_agents", context.get("available_agents") or [])
+        replan = self._format_untrusted_data("replan_context", context.get("replan_request") or {})
         return (
             f"Available Skills:\n{skills}\n"
             f"Available Agents:\n{agents}\n"
             f"Available Capabilities:\n{capabilities}\n"
-            f"Planning Policy:\n{context.get('planning_policy') or {}}"
+            f"Planning Policy:\n{context.get('planning_policy') or {}}\n"
+            f"Replan Context:\n{replan}"
         )
 
     def _handle_response(self, llm_res: Dict[str, str], context: Dict[str, Any]) -> AgentResult:
