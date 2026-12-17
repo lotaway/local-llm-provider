@@ -116,8 +116,10 @@ class AgentTaskDispatcher:
 
         if not callable(self._pending_executor):
             raise RuntimeError("human pending execution handler is not configured")
-        outcome = self._pending_executor(task, pending, decision, result)
-        outcome = await outcome if asyncio.iscoroutine(outcome) else outcome
+        lock = self._agent_locks.setdefault(task.agent_name, asyncio.Lock())
+        async with lock:
+            outcome = self._pending_executor(task, pending, decision, result)
+            outcome = await outcome if asyncio.iscoroutine(outcome) else outcome
         if not isinstance(outcome, TaskExecutionOutcome):
             raise TypeError("pending executor must return TaskExecutionOutcome")
         return outcome
