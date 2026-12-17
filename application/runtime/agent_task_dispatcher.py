@@ -1,6 +1,7 @@
 import asyncio
 import json
 import math
+import inspect
 import os
 import time
 import uuid
@@ -41,6 +42,7 @@ class AgentTaskDispatcher:
         self._tool_call_budget = tool_call_budget
         self._agent_locks = {}
         self._outputs = {}
+        self._stream_lock = asyncio.Lock()
 
     async def execute(self, task: AgentTask) -> TaskExecutionOutcome:
         if not isinstance(task.input, Mapping):
@@ -305,6 +307,21 @@ class AgentTaskDispatcher:
     def _success_side_effect(task):
         effect = task.input.get("effect")
         return "none" if effect in {None, "", "read", "none"} else "committed"
+
+    def set_stream_callback(self, callback):
+        self._stream_callback = callback if callable(callback) else None
+
+    def _task_stream_callback(self):
+        if not callable(self._stream_callback):
+            return None
+
+        async def emit(chunk):
+            async with self._stream_lock:
+                result = self._stream_callback(chunk)
+                if inspect.isawaitable(result):
+                    await result
+
+        return emit
 
     @property
     def agent_names(self):
