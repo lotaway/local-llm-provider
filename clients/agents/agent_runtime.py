@@ -245,6 +245,7 @@ class AgentRuntime:
         self.tool_call_budget.reset()
         self._task_pending_restored_run_id = None
         context["run_id"] = run_id
+        context["execution_mode"] = self.orchestration_mode
         assembled = self._assemble_session_context(current_input, context)
         environment = {
             key: self.state.context[key]
@@ -465,7 +466,7 @@ class AgentRuntime:
             "run_id": dag.get("run_id"),
             "session_id": self.state.context.get("session_id") or self.session_id or "",
             "run_status": self.state.status.value,
-            "execution_mode": self.orchestration_mode,
+            "execution_mode": self.state.context.get("execution_mode") or self.orchestration_mode,
             "orchestration_phase": (self.state.context.get("orchestration_state") or {}).get("phase"),
             "plan_version": self.state.context.get("plan_version"),
             "tasks": tasks,
@@ -508,6 +509,7 @@ class AgentRuntime:
                 self._notify_trace_collector("planning", original_query, planner_result)
 
             if planned.final_answer:
+                self.state.context["execution_mode"] = "single_agent"
                 self.state.status = RuntimeStatus.COMPLETED
                 self.state.final_result = planned.final_answer
                 self.state.context["orchestration_state"] = self.orchestrator.state_snapshot(
@@ -529,6 +531,7 @@ class AgentRuntime:
                 return None
 
             if len(planned.dag.tasks) == 1:
+                self.state.context["execution_mode"] = "single_agent_fallback"
                 self.orchestrator.mark_single_agent_fallback(
                     planned.dag.run_id,
                     int((self.state.context.get("current_plan") or {}).get("version", 1)),
@@ -543,6 +546,7 @@ class AgentRuntime:
                 self.state.current_agent = planned.dag.tasks[0].agent_name
                 return dict(planned.dag.tasks[0].input)
 
+            self.state.context["execution_mode"] = "multi_agent"
             self.state.context["task_dag"] = self._serialize_task_dag(planned.dag)
             self.state.context["plan_version"] = int((self.state.context.get("current_plan") or {}).get("version", 1))
             await self._emit_run_event(
