@@ -1186,6 +1186,7 @@ class AgentRuntime:
                 "execution_id": record.execution_id,
                 "task_id": record.task_id,
                 "agent_name": record.agent_name,
+                "client_id": payload.get("client_id"),
                 "kind": record.kind,
                 "tool": payload.get("tool"),
                 "action": payload.get("action"),
