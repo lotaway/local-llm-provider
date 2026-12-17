@@ -137,6 +137,7 @@ class MultiAgentOrchestrator:
             created_at=created,
             started_at=datetime.fromisoformat(value["started_at"]) if value.get("started_at") else None,
             finished_at=datetime.fromisoformat(value["finished_at"]) if value.get("finished_at") else None,
+            required=value.get("required", True),
         )
 
     @staticmethod
