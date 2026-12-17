@@ -1540,10 +1540,17 @@ def test_dispatcher_injects_only_verified_upstream_task_outputs():
     contexts = runtime_context()
     private_contexts = {}
 
+    observed = {}
+
     class Consumer:
         name = "agent_b"
 
         async def execute(self, input_data, context, private_context, stream_callback=None):
+            observed.update({
+                "dependency_result_refs": context["dependency_result_refs"],
+                "task_output_schema": context["task_output_schema"],
+                "task_attempt": context["task_attempt"],
+            })
             return AgentResult(
                 AgentStatus.SUCCESS,
                 context["dependency_results"]["task-a"],
@@ -1577,6 +1584,9 @@ def test_dispatcher_injects_only_verified_upstream_task_outputs():
     downstream = asyncio.run(dispatcher.execute(task("task-b", "agent_b", ("task-a",))))
 
     assert dispatcher.load_output(downstream.result_ref).value == {"answer": "verified"}
+    assert observed["dependency_result_refs"] == {"task-a": upstream.result_ref}
+    assert observed["task_output_schema"] == {"type": "string"}
+    assert observed["task_attempt"] == 1
 
 
 def test_runtime_defaults_to_planner_when_orchestration_is_available():
