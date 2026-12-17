@@ -533,6 +533,31 @@ class AgentRunManager(AgentRunAcceptanceMixin, AgentRunStoreMixin, AgentRunConve
             raise HTTPException(status_code=503, detail="Run state persistence failed")
         return self._response(record)
 
+    def get_task_status(
+        self, run_id: str, client_id: str = "",
+        client_identity: Optional[Dict[str, Any]] = None,
+    ) -> Dict[str, Any]:
+        record = self.runs.get(run_id)
+        if not record:
+            raise HTTPException(status_code=404, detail="Run not found")
+        self._assert_owner(record, client_id, client_identity)
+        snapshot = self._task_status_snapshot(record)
+        if snapshot is not None:
+            return snapshot
+        return {
+            "run_id": run_id,
+            "session_id": record.get("session_id", ""),
+            "run_status": self._record_status(record),
+            "plan_version": None,
+            "tasks": [],
+            "aggregation": {
+                "status": "",
+                "failures": {},
+                "optional_failures": {},
+                "retryable_task_ids": [],
+            },
+        }
+
     def get_context_metadata(
         self, run_id: str, client_id: str = "",
         client_identity: Optional[Dict[str, Any]] = None,
@@ -1076,6 +1101,14 @@ async def create_run(
     if identity:
         return await create_run_with_conversation(req, identity, idempotency_key, manager)
     return await manager.start_run(req, client_identity=identity)
+
+
+@router.get("/runs/{run_id}/tasks")
+async def get_run_tasks(run_id: str, request: Request):
+    identity = _client_identity(request)
+    return get_manager().get_task_status(
+        run_id, client_id=_client_id(request), client_identity=identity
+    )
 
 
 @router.get("/runs/{run_id}/context")
