@@ -1273,7 +1273,7 @@ class AgentRuntime:
             if record is None:
                 continue
             interrupted = (
-                isinstance(record.task_outcome, dict)
+                record.task_outcome is not None
                 and record.task_outcome.get("error_code") == "claimed_action_interrupted"
             )
             states[task.task_id] = replace(
