@@ -271,6 +271,7 @@ class RuntimeFactory:
             "max_dependencies": 36,
             "max_dependency_depth": 8,
             "max_total_timeout_seconds": 1800,
+            "max_run_timeout_seconds": RuntimeFactory._bounded_env_int("MAX_AGENT_RUN_TIMEOUT_SECONDS", 1800, 86400),
             "max_task_timeout_seconds": 600,
             "max_total_attempts": 24,
             "max_repair_attempts": 1,
