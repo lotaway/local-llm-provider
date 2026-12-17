@@ -3,7 +3,7 @@ from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
 from enum import Enum
 from types import MappingProxyType
-from typing import Any, Callable, Mapping
+from typing import Any, Callable, ClassVar, Mapping
 
 from application.runtime.task_dag_scheduler import TaskDAGScheduler, TaskDAGExecution
 from application.runtime.task_result_aggregator import (
@@ -62,7 +62,7 @@ class OrchestrationState:
     error_code: str | None = None
     updated_at: str = field(default_factory=lambda: datetime.now(timezone.utc).isoformat())
 
-    _TRANSITIONS = {
+    _TRANSITIONS: ClassVar[dict] = {
         OrchestrationPhase.CREATED: {OrchestrationPhase.PLANNING, OrchestrationPhase.CANCELLED, OrchestrationPhase.FAILED},
         OrchestrationPhase.PLANNING: {OrchestrationPhase.VALIDATING, OrchestrationPhase.COMPLETED, OrchestrationPhase.CANCELLED, OrchestrationPhase.FAILED},
         OrchestrationPhase.VALIDATING: {OrchestrationPhase.SINGLE_AGENT_FALLBACK, OrchestrationPhase.EXECUTING, OrchestrationPhase.CANCELLED, OrchestrationPhase.FAILED},
