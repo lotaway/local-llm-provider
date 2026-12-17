@@ -307,7 +307,7 @@ class RuntimeFactory:
         )
         aggregator = TaskResultAggregator(
             dispatcher.load_output,
-            max_replans=RuntimeFactory._bounded_env_int("MAX_AGENT_PLAN_REVISIONS", 1, 5) - 1,
+            max_replans=RuntimeFactory._bounded_env_int("MAX_AGENT_PLAN_REVISIONS", 2, 6) - 1,
         )
         runtime.task_scheduler = scheduler
         runtime.task_dispatcher = dispatcher
