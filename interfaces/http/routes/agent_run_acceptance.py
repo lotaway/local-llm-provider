@@ -67,7 +67,7 @@ class AgentRunAcceptanceMixin:
 
             per_owner_default = configured("MAX_ACTIVE_RUNS_PER_CLIENT", 4, 256)
             per_owner_limit = configured("MAX_ACTIVE_RUNS_PER_USER", per_owner_default, 256)
-            per_session_limit = configured("MAX_ACTIVE_RUNS_PER_SESSION", 4, 256)
+            per_session_limit = configured("MAX_ACTIVE_RUNS_PER_SESSION", 1, 256)
             global_limit = configured("MAX_ACTIVE_RUNS_GLOBAL", 64, 4096)
             active_records = [
                 record for record in self.runs.values()
@@ -89,7 +89,7 @@ class AgentRunAcceptanceMixin:
             if active_owner + reserved_owner >= per_owner_limit:
                 raise HTTPException(status_code=429, detail="active_run_client_limit_exceeded")
             if active_session + reserved_session >= per_session_limit:
-                raise HTTPException(status_code=429, detail="active_run_session_limit_exceeded")
+                raise HTTPException(status_code=409, detail="active_run_session_conflict")
             if len(active_records) + reserved_total >= global_limit:
                 raise HTTPException(status_code=429, detail="active_run_global_limit_exceeded")
             reservations[owner_id] = reserved_owner + 1
