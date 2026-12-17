@@ -504,11 +504,17 @@ class TaskDAGScheduler:
 
     @staticmethod
     def _restore_task_outcome(task, outcome):
-        started_at = datetime.fromisoformat(outcome["started_at"]) if outcome.get("started_at") else None
-        finished_at = datetime.fromisoformat(outcome["finished_at"]) if outcome.get("finished_at") else None
+        status = AgentTaskStatus(outcome["status"])
+        now = datetime.now(timezone.utc)
+        started_at = datetime.fromisoformat(outcome["started_at"]) if outcome.get("started_at") else task.started_at
+        finished_at = datetime.fromisoformat(outcome["finished_at"]) if outcome.get("finished_at") else (
+            now if status in {AgentTaskStatus.SUCCEEDED, AgentTaskStatus.FAILED, AgentTaskStatus.CANCELLED, AgentTaskStatus.SKIPPED} else None
+        )
+        if status in {AgentTaskStatus.SUCCEEDED, AgentTaskStatus.FAILED} and started_at is None:
+            started_at = task.started_at or task.created_at
         return replace(
             task,
-            status=AgentTaskStatus(outcome["status"]),
+            status=status,
             result_ref=outcome.get("result_ref"),
             error=outcome.get("error"),
             retry_count=int(outcome.get("retry_count", task.retry_count)),
