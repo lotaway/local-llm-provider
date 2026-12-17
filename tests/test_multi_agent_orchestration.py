@@ -1387,7 +1387,7 @@ def test_runtime_marks_interrupted_claimed_write_as_uncertain_after_restart():
             "pending-write",
             "client-1",
             "tool_approval",
-            {"effect": "write", "tool": "write_file"},
+            {"effect": "write", "tool": "write_file", "session_id": "session-1"},
         )
         await registry.claim_decision(
             "run-1",
