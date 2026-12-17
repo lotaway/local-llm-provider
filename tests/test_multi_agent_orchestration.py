@@ -1779,3 +1779,26 @@ def test_scheduler_persists_pending_registry_before_committing_waiting_task():
     assert result.dag.task_map["task-a"].status == AgentTaskStatus.WAITING_HUMAN
     assert len(checkpoints) == 1
     assert checkpoints[0][0]["pending_id"] == result.dag.task_map["task-a"].pending_id
+
+
+def test_orchestration_lifecycle_covers_dispatch_resume_aggregation_and_verification():
+    from application.runtime.multi_agent_orchestrator import OrchestrationPhase, OrchestrationState
+
+    state = OrchestrationState("run-lifecycle")
+    for phase in (
+        OrchestrationPhase.PLANNING,
+        OrchestrationPhase.VALIDATING,
+        OrchestrationPhase.DISPATCHING,
+        OrchestrationPhase.EXECUTING,
+        OrchestrationPhase.WAITING,
+        OrchestrationPhase.RESUMING,
+        OrchestrationPhase.DISPATCHING,
+        OrchestrationPhase.EXECUTING,
+        OrchestrationPhase.AGGREGATING,
+        OrchestrationPhase.FINALIZING,
+        OrchestrationPhase.VERIFYING,
+        OrchestrationPhase.COMPLETED,
+    ):
+        state.transition(phase)
+
+    assert state.phase == OrchestrationPhase.COMPLETED
