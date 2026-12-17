@@ -2436,3 +2436,28 @@ def test_planner_schema_or_permission_failures_never_fall_back():
 
     assert result.status == RuntimeStatus.FAILED
     assert qa.calls == 0
+
+
+def test_runtime_falls_back_to_qa_when_planner_is_not_registered():
+    from clients.agents.agent_runtime import AgentRuntime
+
+    class QAAgent:
+        name = "qa"
+
+        async def execute(self, input_data, context, private_context, stream_callback=None):
+            return AgentResult(AgentStatus.COMPLETE, "qa fallback")
+
+    runtime = AgentRuntime(None, max_iterations=5)
+    runtime.register_agent("qa", QAAgent())
+    runtime.initialize()
+
+    result = asyncio.run(runtime.execute(
+        "answer this",
+        start_agent="planning",
+        initial_context={"run_id": "run-no-planner", "session_id": "session-no-planner"},
+    ))
+
+    assert result.status == RuntimeStatus.COMPLETED
+    assert result.final_result == "qa fallback"
+    assert result.context["execution_mode"] == "single_agent_fallback"
+    assert result.current_agent == "qa"
