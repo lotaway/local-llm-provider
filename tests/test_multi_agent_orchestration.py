@@ -1140,3 +1140,65 @@ def test_agent_runtime_cancel_marks_waiting_dag_tasks_and_pending_records_cancel
     assert result.status == RuntimeStatus.CANCELLED
     assert restored_dag.task_map["task-a"].status == AgentTaskStatus.CANCELLED
     assert pending.status == "cancelled"
+
+
+def test_runtime_projects_every_concurrent_pending_task_without_arguments():
+    import time
+
+    from clients.agents.agent_runtime import AgentRuntime
+    from clients.agents.runtime_state import RuntimeStatus
+
+    runtime = AgentRuntime(None, max_iterations=10)
+    runtime.initialize()
+    runtime.state.context.update({
+        "run_id": "run-many-pending",
+        "session_id": "session-many-pending",
+        "client_id": "client-many-pending",
+        "owner_id": "owner-many-pending",
+    })
+
+    async def register():
+        await runtime.task_pending_registry.register(
+            "run-many-pending",
+            "task-human-a",
+            "task_mcp",
+            "pending-human-a",
+            "owner-many-pending",
+            "tool_approval",
+            {"tool": "write_file", "description": "Write a file", "arguments": {"path": "/private/file"}},
+            time.time() + 60,
+        )
+        await runtime.task_pending_registry.register(
+            "run-many-pending",
+            "task-human-b",
+            "task_skill",
+            "pending-human-b",
+            "owner-many-pending",
+            "skill_approval",
+            {"action": "publish", "description": "Publish a report"},
+            time.time() + 60,
+        )
+        await runtime.task_pending_registry.register(
+            "run-many-pending",
+            "task-client",
+            "task_mcp",
+            "pending-client",
+            "client-many-pending",
+            "client_execution_required",
+            {
+                "client_id": "client-many-pending",
+                "execution_id": "pending-client",
+                "required_capability": "filesystem",
+                "description": "Read a local file",
+            },
+            time.time() + 60,
+        )
+
+    asyncio.run(register())
+    asyncio.run(runtime._project_task_pending())
+
+    assert runtime.state.status == RuntimeStatus.WAITING_HUMAN
+    assert len(runtime.state.context["pending_tasks"]) == 3
+    assert runtime.state.context["pending_human_tool"]["pending_id"] == "pending-human-a"
+    assert runtime.state.context["pending_client_execution"]["execution_id"] == "pending-client"
+    assert "arguments" not in runtime.state.context["pending_tasks"][0]
