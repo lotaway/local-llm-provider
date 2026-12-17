@@ -20,6 +20,8 @@ class OrchestrationPhase(str, Enum):
     CREATED = "created"
     PLANNING = "planning"
     VALIDATING = "validating"
+    DISPATCHING = "dispatching"
+    RESUMING = "resuming"
     SINGLE_AGENT_FALLBACK = "single_agent_fallback"
     EXECUTING = "executing"
     WAITING = "waiting"
@@ -66,14 +68,16 @@ class OrchestrationState:
     _TRANSITIONS: ClassVar[dict] = {
         OrchestrationPhase.CREATED: {OrchestrationPhase.PLANNING, OrchestrationPhase.EXECUTING, OrchestrationPhase.CANCELLED, OrchestrationPhase.FAILED},
         OrchestrationPhase.PLANNING: {OrchestrationPhase.VALIDATING, OrchestrationPhase.WAITING, OrchestrationPhase.COMPLETED, OrchestrationPhase.CANCELLED, OrchestrationPhase.FAILED},
-        OrchestrationPhase.VALIDATING: {OrchestrationPhase.SINGLE_AGENT_FALLBACK, OrchestrationPhase.EXECUTING, OrchestrationPhase.CANCELLED, OrchestrationPhase.FAILED},
+        OrchestrationPhase.VALIDATING: {OrchestrationPhase.SINGLE_AGENT_FALLBACK, OrchestrationPhase.DISPATCHING, OrchestrationPhase.CANCELLED, OrchestrationPhase.FAILED},
+        OrchestrationPhase.DISPATCHING: {OrchestrationPhase.EXECUTING, OrchestrationPhase.WAITING, OrchestrationPhase.CANCELLED, OrchestrationPhase.FAILED},
         OrchestrationPhase.SINGLE_AGENT_FALLBACK: {OrchestrationPhase.COMPLETED, OrchestrationPhase.CANCELLED, OrchestrationPhase.FAILED},
         OrchestrationPhase.EXECUTING: {OrchestrationPhase.WAITING, OrchestrationPhase.AGGREGATING, OrchestrationPhase.CANCELLED, OrchestrationPhase.FAILED},
-        OrchestrationPhase.WAITING: {OrchestrationPhase.PLANNING, OrchestrationPhase.EXECUTING, OrchestrationPhase.CANCELLED, OrchestrationPhase.FAILED},
-        OrchestrationPhase.AGGREGATING: {OrchestrationPhase.EXECUTING, OrchestrationPhase.REPLANNING, OrchestrationPhase.FINALIZING, OrchestrationPhase.WAITING, OrchestrationPhase.COMPLETED, OrchestrationPhase.CANCELLED, OrchestrationPhase.FAILED},
-        OrchestrationPhase.REPLANNING: {OrchestrationPhase.EXECUTING, OrchestrationPhase.CANCELLED, OrchestrationPhase.FAILED},
-        OrchestrationPhase.FINALIZING: {OrchestrationPhase.EXECUTING, OrchestrationPhase.VERIFYING, OrchestrationPhase.COMPLETED, OrchestrationPhase.CANCELLED, OrchestrationPhase.FAILED},
-        OrchestrationPhase.VERIFYING: {OrchestrationPhase.EXECUTING, OrchestrationPhase.COMPLETED, OrchestrationPhase.FAILED, OrchestrationPhase.CANCELLED},
+        OrchestrationPhase.WAITING: {OrchestrationPhase.PLANNING, OrchestrationPhase.RESUMING, OrchestrationPhase.EXECUTING, OrchestrationPhase.CANCELLED, OrchestrationPhase.FAILED},
+        OrchestrationPhase.RESUMING: {OrchestrationPhase.DISPATCHING, OrchestrationPhase.EXECUTING, OrchestrationPhase.WAITING, OrchestrationPhase.AGGREGATING, OrchestrationPhase.CANCELLED, OrchestrationPhase.FAILED},
+        OrchestrationPhase.AGGREGATING: {OrchestrationPhase.DISPATCHING, OrchestrationPhase.EXECUTING, OrchestrationPhase.REPLANNING, OrchestrationPhase.FINALIZING, OrchestrationPhase.WAITING, OrchestrationPhase.COMPLETED, OrchestrationPhase.CANCELLED, OrchestrationPhase.FAILED},
+        OrchestrationPhase.REPLANNING: {OrchestrationPhase.VALIDATING, OrchestrationPhase.DISPATCHING, OrchestrationPhase.EXECUTING, OrchestrationPhase.CANCELLED, OrchestrationPhase.FAILED},
+        OrchestrationPhase.FINALIZING: {OrchestrationPhase.DISPATCHING, OrchestrationPhase.EXECUTING, OrchestrationPhase.VERIFYING, OrchestrationPhase.COMPLETED, OrchestrationPhase.CANCELLED, OrchestrationPhase.FAILED},
+        OrchestrationPhase.VERIFYING: {OrchestrationPhase.DISPATCHING, OrchestrationPhase.EXECUTING, OrchestrationPhase.COMPLETED, OrchestrationPhase.FAILED, OrchestrationPhase.CANCELLED},
         OrchestrationPhase.COMPLETED: set(),
         OrchestrationPhase.FAILED: set(),
         OrchestrationPhase.CANCELLED: {OrchestrationPhase.FAILED},
@@ -355,7 +359,7 @@ class MultiAgentOrchestrator:
         plan_version: int = 1,
     ) -> OrchestrationResult:
         self._check_cancelled(dag.run_id)
-        self._set_phase(dag.run_id, OrchestrationPhase.EXECUTING, plan_version=plan_version)
+        self._set_phase(dag.run_id, OrchestrationPhase.RESUMING, plan_version=plan_version)
         resumed = await self.scheduler.resume_pending(
             dag,
             pending_id,
@@ -511,10 +515,11 @@ class MultiAgentOrchestrator:
             self._check_cancelled(current_dag.run_id)
             self._set_phase(
                 current_dag.run_id,
-                OrchestrationPhase.EXECUTING,
+                OrchestrationPhase.DISPATCHING,
                 plan_version=current_version,
                 replan_count=current_replan_count,
             )
+            self._set_phase(current_dag.run_id, OrchestrationPhase.EXECUTING)
             execution = await self.scheduler.execute(current_dag, self.dispatcher.execute)
             self._set_phase(current_dag.run_id, OrchestrationPhase.AGGREGATING)
             aggregation = await self.aggregator.aggregate(
