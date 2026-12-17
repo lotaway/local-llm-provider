@@ -311,7 +311,7 @@ class TaskDAGScheduler:
                 pending_payload=outcome.pending_payload,
                 expires_at=outcome.expires_at,
             )
-            await self._emit("task_pending", updated, tool_name=task.input.get("tool_name"), effect=task.input.get("effect"))
+            await self._emit("task_waiting", updated, tool_name=task.input.get("tool_name"), effect=task.input.get("effect"))
         elif outcome.status == AgentTaskStatus.SUCCEEDED:
             await self._emit("task_completed", updated, model_id=task.model_id, tool_name=task.input.get("tool_name"), side_effect_state=updated.side_effect_state)
             if task.input.get("tool_name"):
