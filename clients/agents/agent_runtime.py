@@ -1364,6 +1364,12 @@ class AgentRuntime:
         if (self.context_storage is not None or callable(self._persist_callback)) and not self._save_current_state():
             raise RuntimeError("failed to persist orchestration checkpoint")
 
+    async def _persist_task_pending_records(self, run_id):
+        if not isinstance(run_id, str) or not run_id:
+            return False
+        self.state.context["task_pending_records"] = await self.task_pending_registry.snapshot_run(run_id)
+        return self._save_current_state()
+
     async def _restore_task_pending_registry(self):
         run_id = str(self.state.context.get("run_id") or "")
         if not run_id or self._task_pending_restored_run_id == run_id:
