@@ -351,7 +351,7 @@ class AgentRuntime:
                 return None
 
             if len(planned.dag.tasks) == 1:
-                self.state.current_agent = "router"
+                self.state.current_agent = planned.dag.tasks[0].agent_name
                 return dict(planned.dag.tasks[0].input)
 
             self.state.context["task_dag"] = self._serialize_task_dag(planned.dag)
