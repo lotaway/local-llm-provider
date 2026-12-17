@@ -53,6 +53,9 @@ class AgentTask:
     model_id: str | None = None
     pending_id: str | None = None
     execution_subject: str | None = None
+    pending_kind: str | None = None
+    pending_payload: Mapping[str, Any] | None = None
+    expires_at: float | None = None
     side_effect_state: str = "none"
     created_at: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
     started_at: datetime | None = None
@@ -70,6 +73,8 @@ class AgentTask:
         object.__setattr__(self, "resource_tags", tuple(self.resource_tags))
         object.__setattr__(self, "input_schema", MappingProxyType(dict(self.input_schema)))
         object.__setattr__(self, "output_schema", MappingProxyType(dict(self.output_schema)))
+        if self.pending_payload is not None:
+            object.__setattr__(self, "pending_payload", MappingProxyType(dict(self.pending_payload)))
 
     def _validate_identity(self):
         values = (self.task_id, self.run_id, self.agent_name)
