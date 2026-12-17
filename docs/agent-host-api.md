@@ -28,6 +28,7 @@ Session list pagination uses `limit` and `offset`. Conversation history uses an 
 | GET | `/v1/agents/runs/{run_id}/context` | Read the safe context projection |
 | GET | `/v1/agents/runs/{run_id}/tasks` | Read per-task status, dependencies, retries, and aggregation status |
 | GET | `/v1/agents/runs/{run_id}/events` | Poll sanitized task and Run lifecycle events |
+| GET | `/v1/agents/runs/{run_id}/events/stream` | Subscribe to task and Run lifecycle events over Server-Sent Events |
 | GET | `/v1/agents/metrics` | Read aggregate Run and task metrics; admin only |
 | POST | `/v1/agents/runs/{run_id}/decisions` | Submit a decision for the current pending action |
 | POST | `/v1/agents/runs/{run_id}/client-results` | Submit a result for the matching Client Execution |
@@ -39,6 +40,7 @@ A Run request accepts `query` or `messages`, optional `session_id`, `idempotency
 
 - `GET /agent/runs/{run_id}/tasks` returns the Run status, execution mode, orchestration phase, plan version, a sanitized task summary, and aggregation status.
 - `GET /agent/runs/{run_id}/events?since={cursor}&limit=100` returns lifecycle events for the authenticated Run owner. Pass the returned `next_cursor` as `since` to continue polling.
+- `GET /agent/runs/{run_id}/events/stream?since={cursor}&limit=100` streams the same sanitized events as SSE. Each event uses its `event_id` as the SSE ID, `event_type` as the event name, and the event object as JSON data. Reconnect with the last event timestamp in `since`; the stream closes when the Run reaches a terminal or waiting state.
 - Events include `plan_created`, `task_queued`, `task_started`, `task_waiting`, `task_completed`, `task_failed`, `plan_revised`, and Run lifecycle events. Each event has a unique `event_id`, Run/session identity, event type, timestamp, and only allowlisted metadata.
 - Per-Run event timestamps are monotonic, so a timestamp cursor does not skip events when multiple events share the same wall-clock time. Event history is bounded by the in-memory observability retention limit; consumers should poll frequently and treat a reconnect older than retained history as a partial view.
 - Task summaries never include private context, prompts, tool credentials, approval tokens, or raw task outputs.
