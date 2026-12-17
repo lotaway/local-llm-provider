@@ -116,7 +116,7 @@ Health endpoints are public and intentionally small: `GET /health/live` reports 
 | `MAX_AGENT_RUN_TIMEOUT_SECONDS` | `1800` | Absolute Run deadline |
 | `MAX_ACTIVE_RUNS_GLOBAL` | `64` | Maximum active Runs across the process |
 | `MAX_ACTIVE_RUNS_PER_USER` | `4` | Maximum active Runs owned by one user; falls back to `MAX_ACTIVE_RUNS_PER_CLIENT` |
-| `MAX_ACTIVE_RUNS_PER_SESSION` | `4` | Maximum active Runs in one conversation session |
+| `MAX_ACTIVE_RUNS_PER_SESSION` | `1` | Maximum active Run in one conversation session; conflict returns HTTP 409 |
 | `MAX_LLM_REQUESTS_PER_RUN` | `40` | Shared LLM request budget for the Run |
 | `MAX_LLM_TOKENS_PER_RUN` | `32768` | Shared prompt and completion token budget for the Run |
 | `MAX_LLM_CONCURRENCY_PER_RUN` | `4` | Maximum concurrent LLM requests within one Run |
