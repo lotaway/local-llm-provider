@@ -691,3 +691,113 @@ def test_tool_call_budget_is_shared_across_delegated_agents():
     assert not CallableToolAgent._reserve_tool_call({"_tool_call_budget": budget})
     assert budget.used == 2
     assert budget.remaining == 0
+
+
+def test_agent_runtime_client_result_resumes_the_matching_task_and_finalizes():
+    from datetime import datetime, timezone
+
+    from application.runtime.agent_task_dispatcher import AgentTaskDispatcher
+    from application.runtime.multi_agent_orchestrator import MultiAgentOrchestrator
+    from application.runtime.task_dag_scheduler import TaskDAGScheduler
+    from application.runtime.task_result_aggregator import TaskResultAggregator
+    from clients.agents.agent_runtime import AgentRuntime
+
+    class PlannedAgent:
+        async def execute(self, input_data, context, private_context, stream_callback=None):
+            tasks = []
+            for task_id, agent_name in (("task-client", "agent_a"), ("task-independent", "agent_b")):
+                tasks.append({
+                    "task_id": task_id,
+                    "run_id": "run-client",
+                    "agent_name": agent_name,
+                    "input": {
+                        "task_id": task_id,
+                        "description": task_id,
+                        "agent_type": "llm",
+                        "dependencies": [],
+                    },
+                    "dependencies": [],
+                    "status": "pending",
+                    "result_ref": None,
+                    "error": None,
+                    "retry_count": 0,
+                    "priority": 0,
+                    "timeout_seconds": 30,
+                    "retry_policy": {"max_attempts": 1, "backoff_seconds": 0, "max_backoff_seconds": 60},
+                    "resource_tags": [],
+                    "input_schema": {"type": "object"},
+                    "output_schema": {"type": "string"},
+                    "model_id": None,
+                    "created_at": datetime.now(timezone.utc).isoformat(),
+                })
+            context["current_plan"] = {"run_id": "run-client", "version": 1, "tasks": tasks}
+            return AgentResult(AgentStatus.SUCCESS, {"planned": True})
+
+    class ClientAgent:
+        async def execute(self, input_data, context, private_context, stream_callback=None):
+            result = context.get("last_client_execution")
+            if result is None:
+                return AgentResult(
+                    AgentStatus.NEEDS_CLIENT_EXECUTION,
+                    {
+                        "kind": "client_execution_required",
+                        "required_capability": "filesystem",
+                        "tool": "read_file",
+                        "description": "Read a local file",
+                        "arguments": {"path": "example.txt"},
+                    },
+                )
+            return AgentResult(AgentStatus.SUCCESS, result["data"])
+
+    class FinalAgent:
+        async def execute(self, input_data, context, private_context, stream_callback=None):
+            values = input_data["task_results"]
+            return AgentResult(AgentStatus.SUCCESS, f"{values['task-client']}:{values['task-independent']}")
+
+    runtime = AgentRuntime(None, max_iterations=10, session_id="session-client")
+    runtime.register_agent("planning", PlannedAgent())
+    runtime.register_agent("agent_a", ClientAgent())
+    runtime.register_agent("agent_b", StaticAgent("agent_b", "independent"))
+    runtime.register_agent("task_llm", FinalAgent())
+    runtime.initialize()
+    dispatcher = AgentTaskDispatcher(
+        runtime.agents,
+        lambda: runtime.state.context,
+        lambda: runtime.state.private_contexts,
+        pending_executor=runtime._resume_task_pending,
+        tool_call_budget=runtime.tool_call_budget,
+    )
+    runtime.orchestrator = MultiAgentOrchestrator(
+        TaskDAGScheduler(pending_registry=runtime.task_pending_registry),
+        dispatcher,
+        TaskResultAggregator(dispatcher.load_output),
+        planner=runtime.agents["planning"],
+        context_provider=lambda: runtime.state.context,
+        private_contexts_provider=lambda: runtime.state.private_contexts,
+    )
+    runtime.initialize_run(
+        "run-client",
+        "read a local file",
+        start_agent="planning",
+        initial_context={
+            "run_id": "run-client",
+            "session_id": "session-client",
+            "owner_id": "owner-client",
+            "client_id": "client-client",
+            "client_capabilities": ["filesystem"],
+            "authorized_capabilities": ["filesystem"],
+        },
+    )
+
+    waiting = asyncio.run(runtime.execute("read a local file"))
+    execution_id = waiting.context["pending_client_execution"]["execution_id"]
+    completed = asyncio.run(runtime.handle_client_result(
+        "file contents",
+        success=True,
+        execution_id=execution_id,
+        session_id="session-client",
+    ))
+
+    assert waiting.status.value == "waiting_client"
+    assert completed.status.value == "completed"
+    assert completed.final_result == "file contents:independent"
