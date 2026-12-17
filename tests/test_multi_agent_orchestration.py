@@ -1932,8 +1932,17 @@ def test_agent_runtime_executes_planned_dependency_chain_and_commits_one_final_r
     }
     runtime = AgentRuntime(agents, max_iterations=8)
     scheduler = TaskDAGScheduler(pending_registry=runtime.task_pending_registry)
-    scheduler.set_state_persister(runtime._persist_task_dag)
-    scheduler.set_pending_persister(runtime._persist_task_pending_records)
+
+    async def persist_dag(dag):
+        runtime.state.context["task_dag"] = runtime._serialize_task_dag(dag)
+        return True
+
+    async def persist_pending(run_id):
+        runtime.state.context["task_pending_records"] = await runtime.task_pending_registry.snapshot_run(run_id)
+        return True
+
+    scheduler.set_state_persister(persist_dag)
+    scheduler.set_pending_persister(persist_pending)
     dispatcher = AgentTaskDispatcher(
         agents,
         lambda: runtime.state.context,
