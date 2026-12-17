@@ -338,12 +338,22 @@ class MultiAgentOrchestrator:
             self._llm_budgets[request.run_id] = request.llm_budget
         private_contexts = self._private_contexts_provider()
         private_context = private_contexts.setdefault("planning", {})
-        result = await self.planner.execute(
-            request.original_query,
-            context,
-            private_context,
-            stream_callback,
-        )
+        from application.runtime.task_observability import TASK_TRACE_CONTEXT
+        trace_token = TASK_TRACE_CONTEXT.set({
+            "run_id": request.run_id,
+            "task_id": None,
+            "session_id": request.session_id,
+            "agent_name": "planning",
+        })
+        try:
+            result = await self.planner.execute(
+                request.original_query,
+                context,
+                private_context,
+                stream_callback,
+            )
+        finally:
+            TASK_TRACE_CONTEXT.reset(trace_token)
         if result.private_data:
             private_context.update(result.private_data)
         if result.status == AgentStatus.COMPLETE:
@@ -489,6 +499,13 @@ class MultiAgentOrchestrator:
         }
         private_contexts = self._private_contexts_provider()
         private_context = private_contexts.setdefault("planning", {})
+        from application.runtime.task_observability import TASK_TRACE_CONTEXT
+        trace_token = TASK_TRACE_CONTEXT.set({
+            "run_id": dag.run_id,
+            "task_id": None,
+            "session_id": context.get("session_id") or "",
+            "agent_name": "planning",
+        })
         try:
             result = await self.planner.execute(
                 str(context.get("original_query") or ""),
@@ -498,6 +515,7 @@ class MultiAgentOrchestrator:
             )
             self._check_cancelled(dag.run_id)
         finally:
+            TASK_TRACE_CONTEXT.reset(trace_token)
             context.pop("replan_request", None)
             if original_policy is None:
                 context.pop("planning_policy", None)
