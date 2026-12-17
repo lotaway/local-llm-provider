@@ -154,6 +154,13 @@ class MultiAgentOrchestrator:
         self._cancel_events: dict[str, Any] = {}
         self._llm_budgets: dict[str, Any] = {}
 
+    @property
+    def available_agents(self):
+        return tuple(
+            item for item in self.dispatcher.agent_descriptions
+            if item["agent_name"] in self._allowed_agent_names
+        )
+
     def _state(self, run_id):
         state = self._states.get(run_id)
         if state is None:
@@ -220,7 +227,7 @@ class MultiAgentOrchestrator:
                 session_id=str(context.get("session_id") or ""),
                 original_query=request,
                 context_snapshot=context.get("context_snapshot"),
-                available_agents=self.dispatcher.agent_descriptions,
+                available_agents=self.available_agents,
                 execution_policy=context.get("planning_policy") or {},
                 cancel_event=self._cancel_event_provider() if self._cancel_event_provider else None,
             )
