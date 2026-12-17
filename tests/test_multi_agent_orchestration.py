@@ -183,3 +183,98 @@ def test_runtime_factory_assembles_run_scoped_orchestration_services():
     assert isinstance(runtime.task_scheduler, TaskDAGScheduler)
     assert runtime.task_dispatcher is not None
     assert isinstance(runtime.orchestrator, MultiAgentOrchestrator)
+
+def test_orchestrator_uses_planner_and_restores_validated_dag():
+    from datetime import datetime, timezone
+
+    class Planner:
+        async def execute(self, input_data, context, private_context, stream_callback=None):
+            context["current_plan"] = {
+                "run_id": "run-1",
+                "version": 1,
+                "tasks": [{
+                    "task_id": "planned-a",
+                    "run_id": "run-1",
+                    "agent_name": "agent_a",
+                    "input": {"description": "planned task"},
+                    "dependencies": [],
+                    "status": "pending",
+                    "result_ref": None,
+                    "error": None,
+                    "retry_count": 0,
+                    "priority": 1,
+                    "timeout_seconds": 30,
+                    "retry_policy": {"max_attempts": 1, "backoff_seconds": 0, "max_backoff_seconds": 60},
+                    "resource_tags": [],
+                    "input_schema": {"type": "object"},
+                    "output_schema": {"type": "string"},
+                    "model_id": None,
+                    "created_at": datetime.now(timezone.utc).isoformat(),
+                }],
+            }
+            return AgentResult(AgentStatus.SUCCESS, {"task_id": "planned-a"})
+
+    dispatcher = AgentTaskDispatcher(
+        {"agent_a": StaticAgent("agent_a", "result")},
+        runtime_context,
+        dict,
+    )
+    orchestrator = MultiAgentOrchestrator(
+        TaskDAGScheduler(),
+        dispatcher,
+        TaskResultAggregator(dispatcher.load_output),
+        planner=Planner(),
+        context_provider=runtime_context,
+        private_contexts_provider=dict,
+    )
+
+    planned = asyncio.run(orchestrator.create_plan("do the task"))
+
+    assert planned.dag.run_id == "run-1"
+    assert planned.dag.tasks[0].task_id == "planned-a"
+    assert planned.dag.tasks[0].agent_name == "agent_a"
+
+
+def test_orchestrator_rejects_planner_agent_outside_runtime_registry():
+    from datetime import datetime, timezone
+
+    class Planner:
+        async def execute(self, input_data, context, private_context, stream_callback=None):
+            context["current_plan"] = {
+                "run_id": "run-1",
+                "version": 1,
+                "tasks": [{
+                    "task_id": "planned-a",
+                    "run_id": "run-1",
+                    "agent_name": "not-registered",
+                    "input": {"description": "planned task"},
+                    "dependencies": [],
+                    "status": "pending",
+                    "retry_count": 0,
+                    "priority": 0,
+                    "timeout_seconds": 30,
+                    "retry_policy": {"max_attempts": 1},
+                    "resource_tags": [],
+                    "input_schema": {"type": "object"},
+                    "output_schema": {"type": "string"},
+                    "created_at": datetime.now(timezone.utc).isoformat(),
+                }],
+            }
+            return AgentResult(AgentStatus.SUCCESS, {})
+
+    dispatcher = AgentTaskDispatcher({"agent_a": StaticAgent("agent_a", "result")}, runtime_context, dict)
+    orchestrator = MultiAgentOrchestrator(
+        TaskDAGScheduler(),
+        dispatcher,
+        TaskResultAggregator(dispatcher.load_output),
+        planner=Planner(),
+        context_provider=runtime_context,
+        private_contexts_provider=dict,
+    )
+
+    try:
+        asyncio.run(orchestrator.create_plan("do the task"))
+    except ValueError as error:
+        assert "unregistered Agents" in str(error)
+    else:
+        raise AssertionError("unregistered planned Agents must be rejected")
