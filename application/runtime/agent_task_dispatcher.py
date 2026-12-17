@@ -187,6 +187,10 @@ class AgentTaskDispatcher:
     def _failure_side_effect(task):
         return "uncertain" if task.input.get("effect") == "non_idempotent_write" else "none"
 
+    @property
+    def agent_names(self):
+        return frozenset(self._agents)
+
     def load_output(self, result_ref: str):
         return self._outputs.get(result_ref)
 
