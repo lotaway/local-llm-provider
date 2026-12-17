@@ -121,8 +121,48 @@ class MultiAgentOrchestrator:
             input_schema=value.get("input_schema") or {},
             output_schema=value.get("output_schema") or {},
             model_id=value.get("model_id"),
+            pending_id=value.get("pending_id"),
+            execution_subject=value.get("execution_subject"),
+            side_effect_state=value.get("side_effect_state", "none"),
             created_at=created,
+            started_at=datetime.fromisoformat(value["started_at"]) if value.get("started_at") else None,
+            finished_at=datetime.fromisoformat(value["finished_at"]) if value.get("finished_at") else None,
         )
+
+    @staticmethod
+    def restore_dag(value):
+        if not isinstance(value, dict) or not isinstance(value.get("tasks"), list):
+            raise ValueError("serialized Run task DAG is invalid")
+        run_id = value.get("run_id")
+        tasks = tuple(MultiAgentOrchestrator._restore_task(item, run_id) for item in value["tasks"])
+        return AgentTaskDAG(run_id, tasks)
+
+    async def resume_pending(
+        self,
+        dag: AgentTaskDAG,
+        pending_id: str,
+        subject: str,
+        decision: str,
+        decision_id: str,
+        result: Any = None,
+        finalizer: Callable[[AggregationReport], Any] | None = None,
+        plan_version: int = 1,
+    ) -> OrchestrationResult:
+        resumed = await self.scheduler.resume_pending(
+            dag,
+            pending_id,
+            subject,
+            decision,
+            decision_id,
+            self.dispatcher.resume,
+            result,
+        )
+        execution = await self.scheduler.execute(resumed.dag, self.dispatcher.execute)
+        aggregation = await self.aggregator.aggregate(execution.dag, plan_version=plan_version)
+        final_result = None
+        if aggregation.status == AggregationStatus.READY and finalizer is not None:
+            final_result = await self.aggregator.finalize(aggregation, finalizer)
+        return OrchestrationResult(execution, aggregation, final_result)
 
     async def execute(
         self,
