@@ -1268,3 +1268,82 @@ def test_runtime_factory_feature_flag_disables_orchestration_without_partial_set
     assert runtime.task_scheduler is None
     assert runtime.task_dispatcher is None
     assert runtime.orchestration_mode == "single_agent_disabled"
+
+
+def test_orchestrator_replans_unfinished_required_tasks_with_a_new_agent():
+    from dataclasses import replace
+
+    from clients.agents.planning_agent import PlanningAgent
+    from domain.runtime.task_dag import TaskRetryPolicy
+
+    class ReplanningPlanner:
+        def __init__(self):
+            self.calls = 0
+
+        async def execute(self, input_data, context, private_context, stream_callback=None):
+            self.calls += 1
+            replacement = replace(
+                task("replacement", "agent_b"),
+                retry_policy=TaskRetryPolicy(max_attempts=1),
+            )
+            context["current_plan"] = {
+                "run_id": "run-1",
+                "version": context["plan_version"] + 1,
+                "tasks": [PlanningAgent._serialize_task(replacement)],
+            }
+            return AgentResult(AgentStatus.SUCCESS, {"accepted": True})
+
+    context = runtime_context()
+    private_contexts = {}
+    dispatcher = AgentTaskDispatcher(
+        {
+            "agent_a": StaticAgent("agent_a", "unused"),
+            "agent_b": StaticAgent("agent_b", "replanned"),
+        },
+        lambda: context,
+        lambda: private_contexts,
+    )
+    planner = ReplanningPlanner()
+    orchestrator = MultiAgentOrchestrator(
+        TaskDAGScheduler(),
+        dispatcher,
+        TaskResultAggregator(dispatcher.load_output, max_replans=1),
+        planner=planner,
+        context_provider=lambda: context,
+        private_contexts_provider=lambda: private_contexts,
+        allowed_agent_names={"agent_a", "agent_b"},
+    )
+    failed = replace(
+        task("failed", "agent_a"),
+        status=AgentTaskStatus.FAILED,
+        error="agent_execution_failed",
+        retry_count=2,
+        retry_policy=TaskRetryPolicy(max_attempts=2),
+    )
+
+    result = asyncio.run(orchestrator.execute(
+        AgentTaskDAG("run-1", (failed,)),
+        lambda report: report.outputs["replan2-replacement"],
+    ))
+
+    assert planner.calls == 1
+    assert result.aggregation.status == AggregationStatus.READY
+    assert result.final_result.final_answer == "replanned"
+    assert result.replan_history[0]["mode"] == "planner_replan"
+    assert result.execution.dag.tasks[0].task_id == "replan2-replacement"
+    assert orchestrator.state_snapshot("run-1")["phase"] == "completed"
+
+
+def test_orchestration_state_rejects_invalid_lifecycle_transition():
+    from application.runtime.multi_agent_orchestrator import OrchestrationPhase, OrchestrationState
+
+    state = OrchestrationState("run-state")
+    state.transition(OrchestrationPhase.PLANNING)
+    state.transition(OrchestrationPhase.VALIDATING)
+
+    try:
+        state.transition(OrchestrationPhase.COMPLETED)
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("validation cannot skip execution and finalization")
