@@ -289,17 +289,184 @@ class AgentRuntime:
                 self._handle_iteration_limit()
                 break
 
+            if self.state.current_agent == "planning" and self.orchestrator is not None:
+                self.state.iteration_count += 1
+                current_input = await self._run_orchestration(current_input, stream_callback)
+                if self.state.status != RuntimeStatus.RUNNING or current_input is None:
+                    break
+                continue
+
             self.state.iteration_count += 1
             agent = self.agents.get(self.state.current_agent)
-            
+
             if not agent:
                 self._handle_missing_agent(self.state.current_agent)
                 break
 
             result = await self._step_agent(agent, current_input, stream_callback)
             current_input = await self._process_result(result)
-            
+
         return self.state
+
+    async def _run_orchestration(self, current_input, stream_callback=None):
+        original_query = self.state.context.get("original_query") or current_input
+        try:
+            planned = await self.orchestrator.create_plan(original_query, stream_callback)
+            planner_result = planned.planner_result
+            if planner_result is not None:
+                self.state.add_to_history("planning", planner_result)
+                self._notify_trace_collector("planning", original_query, planner_result)
+
+            if planned.final_answer:
+                self.state.status = RuntimeStatus.COMPLETED
+                self.state.final_result = planned.final_answer
+                if self.trace_collector:
+                    self.trace_collector.persist_workflow(planned.final_answer)
+                return None
+
+            if planner_result is None or planner_result.status != AgentStatus.SUCCESS or planned.dag is None:
+                message = getattr(planner_result, "message", "") or "PlanningFailed"
+                self.state.status = RuntimeStatus.FAILED
+                self.state.error_message = redact_persisted_text(message)
+                return None
+
+            if len(planned.dag.tasks) == 1:
+                self.state.current_agent = "router"
+                return dict(planned.dag.tasks[0].input)
+
+            self.state.context["task_dag"] = self._serialize_task_dag(planned.dag)
+            self.state.context["plan_version"] = int((self.state.context.get("current_plan") or {}).get("version", 1))
+            result = await self.orchestrator.execute(
+                planned.dag,
+                finalizer=lambda report: self._finalize_task_outputs(report, stream_callback),
+                plan_version=self.state.context["plan_version"],
+            )
+            self.state.context["task_dag"] = self._serialize_task_dag(result.execution.dag)
+            self.state.context["task_aggregation"] = {
+                "status": result.aggregation.status,
+                "failures": dict(result.aggregation.failures),
+                "retryable_task_ids": list(result.aggregation.retryable_task_ids),
+                "plan_version": result.aggregation.plan_version,
+            }
+
+            if result.final_result is not None:
+                self.state.status = RuntimeStatus.COMPLETED
+                self.state.final_result = result.final_result.final_answer
+                self.state.add_to_history(
+                    "task_aggregator",
+                    AgentResult(AgentStatus.COMPLETE, result.final_result.final_answer, "Multi-agent task graph completed"),
+                )
+                if self.trace_collector:
+                    self.trace_collector.persist_workflow(result.final_result.final_answer)
+                return None
+
+            if result.execution.waiting_task_ids:
+                pending_records = await self.task_pending_registry.list_pending(
+                    str(self.state.context.get("run_id") or "")
+                )
+                human_pending = None
+                client_pending = None
+                for record in pending_records:
+                    payload = dict(record.payload)
+                    if record.kind == "client_execution_required" and client_pending is None:
+                        client_pending = payload
+                    elif human_pending is None:
+                        human_pending = payload
+                if human_pending:
+                    self.state.context["pending_human_tool"] = human_pending
+                if client_pending:
+                    self.state.context["pending_client_execution"] = client_pending
+                self.state.status = (
+                    RuntimeStatus.WAITING_CLIENT
+                    if client_pending and not human_pending
+                    else RuntimeStatus.WAITING_HUMAN
+                )
+                return None
+
+            self.state.status = RuntimeStatus.FAILED
+            self.state.error_message = redact_persisted_text(
+                "; ".join(f"{task_id}:{reason}" for task_id, reason in result.aggregation.failures.items())
+                or "MultiAgentExecutionIncomplete"
+            )
+            return None
+        except asyncio.CancelledError:
+            run_id = str(self.state.context.get("run_id") or "")
+            if run_id:
+                await self.orchestrator.cancel(run_id)
+            raise
+        except Exception as error:
+            self.state.status = RuntimeStatus.FAILED
+            self.state.error_message = redact_persisted_text(f"MultiAgentOrchestrationError: {type(error).__name__}")
+            self.logger.exception("Multi-agent orchestration failed")
+            return None
+
+    async def _finalize_task_outputs(self, report, stream_callback=None):
+        agent = self.agents.get("task_llm")
+        if agent is None:
+            raise RuntimeError("final synthesis Agent is not registered")
+        context = {
+            "run_id": self.state.context.get("run_id"),
+            "session_id": self.state.context.get("session_id") or self.session_id,
+            "original_query": self.state.context.get("original_query"),
+            "current_task": {
+                "description": "Synthesize the validated task outputs into one final answer",
+                "task_results": dict(report.outputs),
+            },
+            "aggregated_task_outputs": dict(report.outputs),
+            "conversation_history": self.state.context.get("conversation_history", []),
+            "session_summary": self.state.context.get("session_summary"),
+            "relevant_memories": self.state.context.get("relevant_memories", []),
+            "context_snapshot": self.state.context.get("context_snapshot"),
+        }
+        private_context = self.state.private_contexts.setdefault("task_llm", {})
+        result = await agent.execute(context["current_task"], context, private_context, stream_callback)
+        if result.status not in {AgentStatus.SUCCESS, AgentStatus.COMPLETE}:
+            raise RuntimeError("final synthesis Agent failed")
+        if not isinstance(result.data, str) or not result.data.strip():
+            raise ValueError("final synthesis Agent returned an empty answer")
+        if result.private_data:
+            private_context.update(result.private_data)
+        self.state.private_contexts["task_llm"] = private_context
+        self.state.add_to_history("task_llm", result)
+        self._notify_trace_collector("task_llm", context["current_task"], result)
+        return result.data
+
+    @staticmethod
+    def _serialize_task_dag(dag):
+        return {
+            "run_id": dag.run_id,
+            "tasks": [
+                {
+                    "task_id": task.task_id,
+                    "run_id": task.run_id,
+                    "agent_name": task.agent_name,
+                    "input": dict(task.input),
+                    "dependencies": list(task.dependencies),
+                    "status": task.status.value,
+                    "result_ref": task.result_ref,
+                    "error": task.error,
+                    "retry_count": task.retry_count,
+                    "priority": task.priority,
+                    "timeout_seconds": task.timeout_seconds,
+                    "retry_policy": {
+                        "max_attempts": task.retry_policy.max_attempts,
+                        "backoff_seconds": task.retry_policy.backoff_seconds,
+                        "max_backoff_seconds": task.retry_policy.max_backoff_seconds,
+                    },
+                    "resource_tags": list(task.resource_tags),
+                    "input_schema": dict(task.input_schema),
+                    "output_schema": dict(task.output_schema),
+                    "model_id": task.model_id,
+                    "pending_id": task.pending_id,
+                    "execution_subject": task.execution_subject,
+                    "side_effect_state": task.side_effect_state,
+                    "created_at": task.created_at.isoformat(),
+                    "started_at": task.started_at.isoformat() if task.started_at else None,
+                    "finished_at": task.finished_at.isoformat() if task.finished_at else None,
+                }
+                for task in dag.tasks
+            ],
+        }
 
     async def _step_agent(self, agent, current_input, stream_callback) -> AgentResult:
         private = self.state.private_contexts.get(agent.name, {})
