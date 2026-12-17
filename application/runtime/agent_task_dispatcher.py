@@ -66,6 +66,7 @@ class AgentTaskDispatcher:
                 factory = TaskContextFactory(task.run_id, context, private_contexts)
                 execution = factory.create(task)
                 agent_context = execution.agent_context()
+                agent_context["dependency_results"] = self._load_dependency_results(task, context)
                 if self._tool_call_budget is not None:
                     agent_context["_tool_call_budget"] = self._tool_call_budget
                 result = await agent.execute(
@@ -125,6 +126,34 @@ class AgentTaskDispatcher:
         if not isinstance(outcome, TaskExecutionOutcome):
             raise TypeError("pending executor must return TaskExecutionOutcome")
         return outcome
+
+    def _load_dependency_results(self, task, context):
+        if not task.dependencies:
+            return {}
+        snapshot = context.get("task_dag")
+        if not isinstance(snapshot, Mapping) or snapshot.get("run_id") != task.run_id:
+            raise ValueError("dependency task snapshot is unavailable")
+        tasks = snapshot.get("tasks")
+        if not isinstance(tasks, list):
+            raise ValueError("dependency task snapshot is invalid")
+        by_id = {
+            item.get("task_id"): item
+            for item in tasks
+            if isinstance(item, Mapping) and isinstance(item.get("task_id"), str)
+        }
+        outputs = {}
+        for dependency_id in task.dependencies:
+            dependency = by_id.get(dependency_id)
+            if not isinstance(dependency, Mapping) or dependency.get("status") != AgentTaskStatus.SUCCEEDED.value:
+                raise ValueError(f"dependency task is not successful: {dependency_id}")
+            result_ref = dependency.get("result_ref")
+            if not isinstance(result_ref, str) or not result_ref:
+                raise ValueError(f"dependency task result reference is missing: {dependency_id}")
+            output = self.load_output(result_ref)
+            if output is None or output.run_id != task.run_id or output.task_id != dependency_id:
+                raise ValueError(f"dependency task result is unavailable: {dependency_id}")
+            outputs[dependency_id] = _clone(output.value)
+        return outputs
 
     def _existing_result_outcome(self, task):
         result_ref = self.result_ref_for(task)
