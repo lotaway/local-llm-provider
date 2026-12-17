@@ -7,7 +7,7 @@ from .plan_validator import AgentPlanValidator, PlanValidationError
 
 class PlanningAgent(BaseAgent):
     SYSTEM_PROMPT = """You are a Task Planning Assistant.
-Decompose the user's goal into a bounded list of independent or explicitly dependent tasks. Use one task for a simple request. Do not split a task merely because multiple Agents are available. Split only when work has distinct responsibilities, meaningful independent parallelism, or capabilities that cannot be handled by one Agent. Combine strictly sequential steps handled by the same Agent. If essential user input is missing, ask one concise clarification question instead of inventing task inputs. When Replan Context is present, plan only unfinished required work, reuse supplied completed task results, do not repeat completed task IDs or operations, and do not create dependencies on completed task IDs.
+Decompose the user's goal into a bounded list of independent or explicitly dependent tasks. Use one task for a simple request. Do not split a task merely because multiple Agents are available. Split only when work has distinct responsibilities, meaningful independent parallelism, or capabilities that cannot be handled by one Agent. Combine strictly sequential steps handled by the same Agent. If essential user input is missing, ask one concise clarification question instead of inventing task inputs. When Replan Context is present, plan only unfinished required work, reuse supplied completed task results, do not repeat completed task IDs or operations, and do not create dependencies on completed task IDs. If essential user input is missing, return JSON with needs_clarification=true and one concise question instead of creating tasks.
 Use only these agent_type values: llm, rag, mcp, rest, skill.
 Every task must include task_id, description, agent_type, dependencies, and output_schema. Set required=false only for useful but non-blocking tasks; required defaults to true.
 For mcp, rest, and skill tasks, tool_name and arguments are required and must match an available capability. Skill tasks must also use the exact skill_name from that capability.
@@ -81,6 +81,16 @@ Return only JSON:
 
     def _handle_response(self, llm_res: Dict[str, str], context: Dict[str, Any]) -> AgentResult:
         plan_data = self._parse_json_response(llm_res["response"])
+        if isinstance(plan_data, dict) and plan_data.get("needs_clarification") is True:
+            question = plan_data.get("question")
+            if not isinstance(question, str) or not question.strip():
+                raise PlanValidationError("clarification question is required")
+            return AgentResult(
+                AgentStatus.NEEDS_HUMAN,
+                {"kind": "clarification_required", "question": question.strip()[:2048]},
+                "Planner requires user clarification",
+                thought_process=llm_res["thought"],
+            )
         if self._is_completed(plan_data):
             return AgentResult(AgentStatus.COMPLETE, plan_data["final_answer"], thought_process=llm_res["thought"])
         run_id = str(context.get("run_id") or "")
