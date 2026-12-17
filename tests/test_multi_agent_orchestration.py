@@ -826,3 +826,41 @@ def test_dispatcher_rejects_task_input_that_violates_its_schema():
         assert "missing required fields" in str(error)
     else:
         raise AssertionError("task input schema violations must be rejected")
+
+
+def test_orchestrator_rejects_registered_agents_outside_server_delegation_allowlist():
+    from clients.agents.planning_agent import PlanningAgent
+
+    class Planner:
+        async def execute(self, input_data, context, private_context, stream_callback=None):
+            context["current_plan"] = {
+                "run_id": "run-1",
+                "version": 1,
+                "tasks": [PlanningAgent._serialize_task(task("task-b", "agent_b"))],
+            }
+            return AgentResult(AgentStatus.SUCCESS, {})
+
+    dispatcher = AgentTaskDispatcher(
+        {
+            "agent_a": StaticAgent("agent_a", "alpha"),
+            "agent_b": StaticAgent("agent_b", "beta"),
+        },
+        runtime_context,
+        dict,
+    )
+    orchestrator = MultiAgentOrchestrator(
+        TaskDAGScheduler(),
+        dispatcher,
+        TaskResultAggregator(dispatcher.load_output),
+        planner=Planner(),
+        context_provider=runtime_context,
+        private_contexts_provider=dict,
+        allowed_agent_names={"agent_a"},
+    )
+
+    try:
+        asyncio.run(orchestrator.create_plan("do the task"))
+    except ValueError as error:
+        assert "delegation allowlist" in str(error)
+    else:
+        raise AssertionError("registered Agents outside the allowlist must be rejected")
