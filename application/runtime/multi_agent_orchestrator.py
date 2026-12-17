@@ -25,6 +25,7 @@ class OrchestrationResult:
     execution: TaskDAGExecution
     aggregation: AggregationReport
     final_result: RunFinalResult | None = None
+    replan_history: tuple[dict, ...] = ()
 
 
 class MultiAgentOrchestrator:
@@ -195,12 +196,14 @@ class MultiAgentOrchestrator:
             self.dispatcher.resume,
             result,
         )
-        execution = await self.scheduler.execute(resumed.dag, self.dispatcher.execute)
-        aggregation = await self.aggregator.aggregate(execution.dag, plan_version=plan_version)
+        execution, aggregation, history, final_plan_version = await self._execute_with_replanning(
+            resumed.dag,
+            plan_version,
+        )
         final_result = None
         if aggregation.status == AggregationStatus.READY and finalizer is not None:
             final_result = await self.aggregator.finalize(aggregation, finalizer)
-        return OrchestrationResult(execution, aggregation, final_result)
+        return OrchestrationResult(execution, aggregation, final_result, history)
 
     async def execute(
         self,
@@ -211,12 +214,49 @@ class MultiAgentOrchestrator:
     ) -> OrchestrationResult:
         if not isinstance(dag, AgentTaskDAG):
             raise TypeError("dag must be an AgentTaskDAG")
-        execution = await self.scheduler.execute(dag, self.dispatcher.execute)
-        aggregation = await self.aggregator.aggregate(dag=execution.dag, plan_version=plan_version, replan_count=replan_count)
+        execution, aggregation, history, final_plan_version = await self._execute_with_replanning(
+            dag,
+            plan_version,
+            replan_count,
+        )
         final_result = None
         if aggregation.status == AggregationStatus.READY and finalizer is not None:
             final_result = await self.aggregator.finalize(aggregation, finalizer)
-        return OrchestrationResult(execution, aggregation, final_result)
+        return OrchestrationResult(execution, aggregation, final_result, history)
+
+    async def _execute_with_replanning(self, dag, plan_version, replan_count=0):
+        current_dag = dag
+        current_version = plan_version
+        current_replan_count = replan_count
+        history = []
+        while True:
+            execution = await self.scheduler.execute(current_dag, self.dispatcher.execute)
+            aggregation = await self.aggregator.aggregate(
+                execution.dag,
+                plan_version=current_version,
+                replan_count=current_replan_count,
+            )
+            if (
+                aggregation.status != AggregationStatus.INCOMPLETE
+                or not aggregation.can_replan
+                or not aggregation.retryable_task_ids
+                or current_replan_count >= self.aggregator.max_replans
+            ):
+                return execution, aggregation, tuple(history), current_version
+            next_dag = self.scheduler.retry_validation_failures(
+                execution.dag,
+                aggregation.retryable_task_ids,
+                aggregation.failures,
+            )
+            history.append({
+                "from_plan_version": current_version,
+                "to_plan_version": current_version + 1,
+                "task_ids": list(aggregation.retryable_task_ids),
+                "reason": dict(aggregation.failures),
+            })
+            current_dag = next_dag
+            current_version += 1
+            current_replan_count += 1
 
     async def cancel(self, run_id: str, dag: AgentTaskDAG | None = None):
         return await self.scheduler.cancel_run(run_id, dag)
