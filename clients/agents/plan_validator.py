@@ -80,6 +80,10 @@ class AgentPlanValidator:
         if not agent_name or agent_type not in policy["allowed_agent_types"]:
             raise PlanValidationError("task agent_type is not allowed")
         task_input = self._task_input(item, agent_type, capabilities, context)
+        task_input["input_bindings"] = self._normalize_input_bindings(
+            item.get("input_bindings"),
+            item["dependencies"],
+        )
         model_id = self._resolve_model_id(item.get("model_id"), context)
         if model_id:
             task_input["model_id"] = model_id
@@ -106,7 +110,7 @@ class AgentPlanValidator:
     @staticmethod
     def _validate_task_fields(item):
         required = {"task_id", "description", "agent_type", "dependencies", "output_schema"}
-        optional = {"tool_name", "skill_name", "execution_location", "arguments", "idempotency_key", "priority", "timeout_seconds", "retry_policy", "resource_tags", "model_id", "required"}
+        optional = {"tool_name", "skill_name", "execution_location", "arguments", "idempotency_key", "priority", "timeout_seconds", "retry_policy", "resource_tags", "model_id", "required", "input_bindings"}
         if not required.issubset(item):
             raise PlanValidationError("task is missing required fields")
         if set(item) - required - optional:
@@ -191,6 +195,38 @@ class AgentPlanValidator:
         if selected is not None and selected not in allowed:
             raise PlanValidationError("model_id is not in the server allowlist")
         return selected
+
+    @staticmethod
+    def _normalize_input_bindings(bindings, dependencies):
+        if bindings is None:
+            return []
+        if not isinstance(bindings, list) or len(bindings) > 32:
+            raise PlanValidationError("input_bindings must be a bounded array")
+        normalized = []
+        for binding in bindings:
+            if not isinstance(binding, Mapping) or set(binding) != {"target", "source_task_id", "source_path"}:
+                raise PlanValidationError("each input binding must define target, source_task_id and source_path")
+            target = binding.get("target")
+            source_task_id = binding.get("source_task_id")
+            source_path = binding.get("source_path")
+            if not isinstance(target, str) or not target.startswith("arguments."):
+                raise PlanValidationError("input binding target must be inside tool arguments")
+            target_parts = target.split(".")
+            if any(not part or part in {"__proto__", "prototype", "constructor"} for part in target_parts):
+                raise PlanValidationError("input binding target path is invalid")
+            if not isinstance(source_task_id, str) or source_task_id not in dependencies:
+                raise PlanValidationError("input binding source must be a declared dependency")
+            if not isinstance(source_path, str) or not source_path.startswith("/") or len(source_path) > 512:
+                raise PlanValidationError("input binding source_path must be a JSON Pointer")
+            pointer_parts = source_path.split("/")[1:]
+            if any(part in {"__proto__", "prototype", "constructor"} for part in pointer_parts):
+                raise PlanValidationError("input binding source path is invalid")
+            normalized.append({
+                "target": target,
+                "source_task_id": source_task_id,
+                "source_path": source_path,
+            })
+        return normalized
 
     def _retry_policy(self, value):
         if not isinstance(value, Mapping):
