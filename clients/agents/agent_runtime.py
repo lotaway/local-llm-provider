@@ -1452,6 +1452,7 @@ class AgentRuntime:
         records_by_id = {record.pending_id: record for record in records}
         active_records_by_task = {}
         latest_records_by_task = {}
+        inconsistent = False
         for record in records:
             previous = latest_records_by_task.get(record.task_id)
             if previous is None or record.created_at >= previous.created_at:
@@ -1462,7 +1463,6 @@ class AgentRuntime:
                     break
                 active_records_by_task[record.task_id] = record
         now = datetime.now(timezone.utc)
-        inconsistent = False
         action_pending_kinds = {
             "operation_approval",
             "tool_approval",
