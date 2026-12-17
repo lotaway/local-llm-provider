@@ -479,6 +479,19 @@ def test_orchestrator_resumes_one_human_task_and_dispatches_its_dependents():
     async def run():
         waiting = await orchestrator.execute(dag)
         pending = await registry.get(waiting.execution.dag.task_map["task-a"].pending_id)
+        runtime_context_value["replan_history"] = [{
+            "from_plan_version": 1,
+            "to_plan_version": 2,
+            "task_ids": ["previous-task"],
+            "mode": "planner_replan",
+        }]
+        runtime_context_value["orchestration_attempt_usage"] = {"previous-task": 2}
+        orchestrator.restore_state({
+            "run_id": "run-1",
+            "phase": "waiting",
+            "plan_version": 2,
+            "replan_count": 1,
+        })
         resumed = await orchestrator.resume_pending(
             waiting.execution.dag,
             pending.pending_id,
@@ -487,6 +500,8 @@ def test_orchestrator_resumes_one_human_task_and_dispatches_its_dependents():
             "decision-1",
             {"approved": True},
             finalizer=lambda report: f"{report.outputs['task-a']}:{report.outputs['task-b']}",
+            plan_version=2,
+            replan_count=1,
         )
         return waiting, resumed
 
@@ -496,6 +511,7 @@ def test_orchestrator_resumes_one_human_task_and_dispatches_its_dependents():
     assert resumed.execution.dag.task_map["task-a"].status == AgentTaskStatus.SUCCEEDED
     assert resumed.execution.dag.task_map["task-b"].status == AgentTaskStatus.SUCCEEDED
     assert resumed.final_result.final_answer == "approved result:dependent result"
+    assert resumed.replan_history[0]["to_plan_version"] == 2
 
 
 def test_orchestrator_resumes_client_execution_into_the_waiting_task():
