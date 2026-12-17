@@ -188,7 +188,7 @@ class CallableToolAgent(BaseAgent):
         transport = str(tool.get("transport") or "callable")
         candidates = {name, tool.get("permission"), f"{transport}.{name}"}
         candidates.update(tool.get("capability_aliases") or [])
-        if isinstance(authorized, list) and ("*" in authorized or candidates.intersection(authorized)):
+        if isinstance(authorized, (list, tuple, set, frozenset)) and ("*" in authorized or candidates.intersection(authorized)):
             return None
         return AgentResult(AgentStatus.FAILURE, None, "Tool capability is not authorized for this client")
 
