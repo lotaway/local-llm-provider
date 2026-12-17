@@ -561,6 +561,9 @@ class AgentRuntime:
             if result is None:
                 return None
             self.state.context["task_dag"] = self._serialize_task_dag(result.execution.dag)
+            self.state.context["orchestration_state"] = self.orchestrator.state_snapshot(
+                str(self.state.context.get("run_id") or "")
+            ) or {}
             self.state.context["plan_version"] = result.aggregation.plan_version
             self.state.context["replan_history"] = list(result.replan_history)
             for revision in result.replan_history:
