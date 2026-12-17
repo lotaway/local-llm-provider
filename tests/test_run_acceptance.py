@@ -345,7 +345,7 @@ def test_active_run_admission_enforces_per_session_limit(monkeypatch):
     async def run():
         with pytest.raises(HTTPException) as error:
             await manager._reserve_run_slot("owner-1", "session-1")
-        assert error.value.status_code == 429
+        assert error.value.status_code == 409
         reservation = await manager._reserve_run_slot("owner-1", "session-2")
         assert reservation == ("owner-1", "session-2")
         await manager._release_run_slot(reservation)
