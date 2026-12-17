@@ -87,6 +87,7 @@ class AgentRuntime:
         self.task_scheduler = None
         self.task_dispatcher = None
         self.orchestrator = None
+        self.orchestration_mode = "single_agent"
         self.skill_registry = None
         self._initialized = False
         self._run_prepared = False
@@ -436,6 +437,7 @@ class AgentRuntime:
             "run_id": dag.get("run_id"),
             "session_id": self.state.context.get("session_id") or self.session_id or "",
             "run_status": self.state.status.value,
+            "execution_mode": self.orchestration_mode,
             "plan_version": self.state.context.get("plan_version"),
             "tasks": tasks,
             "aggregation": {
