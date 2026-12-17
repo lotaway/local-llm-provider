@@ -32,6 +32,8 @@ class AgentPlanValidator:
             tasks = self._validate_plan_shape(plan_data, policy)
             normalized = self._normalize_tasks(tasks, context, run_id, policy)
             dag = AgentTaskDAG(run_id, tuple(normalized))
+            if not any(task.required for task in dag.tasks):
+                raise PlanValidationError("plan must contain at least one required task")
             allowed = set(policy.get("allowed_agent_types") or AGENT_NAMES)
             dag.validate({AGENT_NAMES[item] for item in allowed if item in AGENT_NAMES}, self._validate_task_input)
             self._validate_budgets(dag, policy)
