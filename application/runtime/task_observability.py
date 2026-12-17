@@ -9,6 +9,8 @@ from datetime import datetime
 from types import MappingProxyType
 from typing import Any, Callable, Mapping
 
+from domain.sensitive_data import redact_persisted_text
+
 
 TASK_TRACE_CONTEXT = ContextVar("task_trace_context", default={})
 logger = logging.getLogger("agent.task_observability")
@@ -112,6 +114,47 @@ class TaskObservability:
 
     def events(self, run_id):
         return tuple(event for event in self._events if event.run_id == run_id)
+
+    def event_snapshot(self, run_id, since=0.0, limit=200):
+        try:
+            since_value = float(since)
+        except (TypeError, ValueError):
+            since_value = 0.0
+        if not since_value >= 0:
+            since_value = 0.0
+        limit_value = min(max(int(limit), 1), 500)
+        events = [
+            event for event in self._events
+            if event.run_id == run_id and event.timestamp > since_value
+        ][-limit_value:]
+        items = []
+        for event in events:
+            metadata = {}
+            for key, value in event.metadata.items():
+                if isinstance(value, str):
+                    metadata[key] = redact_persisted_text(value)[:256]
+                elif isinstance(value, (int, float, bool)) or value is None:
+                    metadata[key] = value
+            items.append({
+                "event_id": event.event_id,
+                "run_id": event.run_id,
+                "session_id": event.session_id,
+                "task_id": event.task_id,
+                "agent_name": event.agent_name,
+                "event_type": event.event_type,
+                "timestamp": event.timestamp,
+                "status": event.status,
+                "duration_ms": event.duration_ms,
+                "queue_wait_ms": event.queue_wait_ms,
+                "error_code": redact_persisted_text(event.error_code or "")[:256] or None,
+                "retry_count": event.retry_count,
+                "metadata": metadata,
+            })
+        return {
+            "run_id": run_id,
+            "events": items,
+            "next_cursor": events[-1].timestamp if events else since_value,
+        }
 
     def _record(self, event):
         self._events.append(event)
