@@ -368,6 +368,7 @@ class AgentRuntime:
             self.state.context["task_aggregation"] = {
                 "status": result.aggregation.status,
                 "failures": dict(result.aggregation.failures),
+                "optional_failures": dict(result.aggregation.optional_failures),
                 "retryable_task_ids": list(result.aggregation.retryable_task_ids),
                 "plan_version": result.aggregation.plan_version,
             }
@@ -434,8 +435,10 @@ class AgentRuntime:
             "current_task": {
                 "description": "Synthesize the validated task outputs into one final answer",
                 "task_results": dict(report.outputs),
+                "optional_task_failures": dict(report.optional_failures),
             },
             "aggregated_task_outputs": dict(report.outputs),
+            "optional_task_failures": dict(report.optional_failures),
             "conversation_history": self.state.context.get("conversation_history", []),
             "session_summary": self.state.context.get("session_summary"),
             "relevant_memories": self.state.context.get("relevant_memories", []),
@@ -961,6 +964,7 @@ class AgentRuntime:
         self.state.context["task_aggregation"] = {
             "status": result.aggregation.status,
             "failures": dict(result.aggregation.failures),
+            "optional_failures": dict(result.aggregation.optional_failures),
             "retryable_task_ids": list(result.aggregation.retryable_task_ids),
             "plan_version": result.aggregation.plan_version,
         }
