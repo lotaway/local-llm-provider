@@ -602,8 +602,7 @@ class AgentRunStoreMixin:
             "has_final_result": state.get("final_result") is not None or bool(state.get("final_result_available")),
         }
 
-    @staticmethod
-    def _stored_response(record: Dict[str, Any]) -> Dict[str, Any]:
+    def _stored_response(self, record: Dict[str, Any]) -> Dict[str, Any]:
         response = record.get("stored_response") or {}
         response.setdefault("run_id", record.get("run_id"))
         response.setdefault("session_id", record.get("session_id"))
