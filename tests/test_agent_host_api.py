@@ -806,6 +806,9 @@ def test_task_status_endpoint_returns_only_safe_task_metadata(monkeypatch):
     assert payload["tasks"][0]["task_id"] == "task-safe"
     assert payload["tasks"][0]["status"] == "succeeded"
     assert payload["plan_version"] == 2
+    assert payload["total_task_count"] == 1
+    assert payload["completed_task_count"] == 1
+    assert payload["progress"] == 1.0
     assert "api_key" not in response.text
     assert "must-not-be-exposed" not in response.text
     assert "task-result://" not in response.text
