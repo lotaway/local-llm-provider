@@ -1182,7 +1182,6 @@ def test_runtime_projects_every_concurrent_pending_task_without_arguments():
     from clients.agents.runtime_state import RuntimeStatus
 
     runtime = AgentRuntime(None, max_iterations=10)
-    runtime.initialize()
     runtime.state.context.update({
         "run_id": "run-many-pending",
         "session_id": "session-many-pending",
