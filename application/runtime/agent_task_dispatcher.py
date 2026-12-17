@@ -67,6 +67,9 @@ class AgentTaskDispatcher:
                 execution = factory.create(task)
                 agent_context = execution.agent_context()
                 agent_context["dependency_results"] = self._load_dependency_results(task, context)
+                agent_context["dependency_result_refs"] = self._dependency_result_refs(task, context)
+                agent_context["task_output_schema"] = dict(task.output_schema)
+                agent_context["task_attempt"] = task.retry_count + 1
                 if self._tool_call_budget is not None:
                     agent_context["_tool_call_budget"] = self._tool_call_budget
                 result = await agent.execute(
@@ -127,7 +130,7 @@ class AgentTaskDispatcher:
             raise TypeError("pending executor must return TaskExecutionOutcome")
         return outcome
 
-    def _load_dependency_results(self, task, context):
+    def _dependency_result_refs(self, task, context):
         if not task.dependencies:
             return {}
         snapshot = context.get("task_dag")
@@ -141,7 +144,7 @@ class AgentTaskDispatcher:
             for item in tasks
             if isinstance(item, Mapping) and isinstance(item.get("task_id"), str)
         }
-        outputs = {}
+        refs = {}
         for dependency_id in task.dependencies:
             dependency = by_id.get(dependency_id)
             if not isinstance(dependency, Mapping) or dependency.get("status") != AgentTaskStatus.SUCCEEDED.value:
@@ -149,6 +152,13 @@ class AgentTaskDispatcher:
             result_ref = dependency.get("result_ref")
             if not isinstance(result_ref, str) or not result_ref:
                 raise ValueError(f"dependency task result reference is missing: {dependency_id}")
+            refs[dependency_id] = result_ref
+        return refs
+
+    def _load_dependency_results(self, task, context):
+        refs = self._dependency_result_refs(task, context)
+        outputs = {}
+        for dependency_id, result_ref in refs.items():
             output = self.load_output(result_ref)
             if output is None or output.run_id != task.run_id or output.task_id != dependency_id:
                 raise ValueError(f"dependency task result is unavailable: {dependency_id}")
