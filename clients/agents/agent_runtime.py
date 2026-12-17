@@ -456,6 +456,8 @@ class AgentRuntime:
         run_id = str(self.state.context.get("run_id") or "")
         if run_id:
             self.state.context["task_pending_records"] = await self.task_pending_registry.snapshot_run(run_id)
+        if dag.waiting_task_ids:
+            await self._project_task_pending()
         if self.context_storage and not self._save_current_state():
             raise RuntimeError("Unable to persist task DAG checkpoint")
 
