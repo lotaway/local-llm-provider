@@ -342,10 +342,12 @@ def test_active_run_admission_enforces_per_session_limit(monkeypatch):
         "state": state,
     }
 
-    with pytest.raises(HTTPException) as error:
-        asyncio.run(manager._reserve_run_slot("owner-1", "session-1"))
+    async def run():
+        with pytest.raises(HTTPException) as error:
+            await manager._reserve_run_slot("owner-1", "session-1")
+        assert error.value.status_code == 429
+        reservation = await manager._reserve_run_slot("owner-1", "session-2")
+        assert reservation == ("owner-1", "session-2")
+        await manager._release_run_slot(reservation)
 
-    assert error.value.status_code == 429
-    reservation = asyncio.run(manager._reserve_run_slot("owner-1", "session-2"))
-    assert reservation == ("owner-1", "session-2")
-    asyncio.run(manager._release_run_slot(reservation))
+    asyncio.run(run())
