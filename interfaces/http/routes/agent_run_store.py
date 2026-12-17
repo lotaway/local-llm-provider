@@ -343,7 +343,7 @@ class AgentRunStoreMixin:
         elif status == "waiting_client":
             pending = client
             failure = "" if isinstance(pending, dict) else "Pending client execution is missing"
-        elif status in {"completed", "failed", "max_iterations"}:
+        elif status in {"completed", "failed", "max_iterations", "cancelled"}:
             pending = None
             failure = (
                 "Terminal Run snapshot contains pending operations"
