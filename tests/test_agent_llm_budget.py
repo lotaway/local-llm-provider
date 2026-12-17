@@ -190,7 +190,7 @@ def test_runtime_factory_llm_quota_environment_is_bounded(monkeypatch):
 
 
 def test_budget_usage_snapshot_restores_request_token_and_reservation_usage():
-    budget = LLMCallBudget(Counter(), max_requests=2, max_total_tokens=20, max_output_tokens=5)
+    budget = LLMCallBudget(Counter(), max_requests=2, max_total_tokens=15, max_output_tokens=5)
     budget.restore_usage({
         "requests": 1,
         "used_tokens": 4,
