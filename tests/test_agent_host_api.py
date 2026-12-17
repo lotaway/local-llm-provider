@@ -809,3 +809,35 @@ def test_task_status_endpoint_returns_only_safe_task_metadata(monkeypatch):
     assert "api_key" not in response.text
     assert "must-not-be-exposed" not in response.text
     assert "task-result://" not in response.text
+
+
+def test_task_events_endpoint_returns_only_allowlisted_metadata(monkeypatch):
+    import asyncio
+
+    client, manager = _client(
+        monkeypatch,
+        lambda session_id: _runtime(CompleteAgent()),
+        identity={"client_id": "admin", "token_id": "admin", "role": "admin"},
+    )
+    created = client.post(
+        "/v1/agents/runs",
+        json={"query": "hello", "session_id": "task-events-session", "background": False},
+    ).json()
+    runtime = manager.runs[created["run_id"]]["runtime"]
+    asyncio.run(runtime.task_observability.emit_run_event(
+        created["run_id"],
+        "task-events-session",
+        "plan_created",
+        plan_version=3,
+        task_count=2,
+        secret="must-not-be-exposed",
+    ))
+
+    response = client.get(f"/v1/agents/runs/{created['run_id']}/events")
+
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["events"][0]["event_type"] == "plan_created"
+    assert payload["events"][0]["metadata"]["plan_version"] == 3
+    assert "secret" not in response.text
+    assert "must-not-be-exposed" not in response.text
