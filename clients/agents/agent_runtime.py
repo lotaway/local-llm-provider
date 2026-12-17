@@ -1738,9 +1738,11 @@ class AgentRuntime:
     ) -> RuntimeState:
         pending = self.state.context.get("pending_client_execution", {})
         exec_id = str(execution_id or "")
-        if exec_id and self.state.context.get("task_dag"):
+        if self.state.context.get("task_dag"):
             if self.orchestrator is None:
                 raise RuntimeError("orchestration recovery is unavailable for this Run")
+            if not exec_id:
+                raise ValueError("execution_id is required for client task results")
             await self._restore_task_pending_registry()
             from application.runtime.task_pending import TaskPendingNotFoundError
             if self.state.status in {RuntimeStatus.FAILED, RuntimeStatus.COMPLETED, RuntimeStatus.CANCELLED}:
