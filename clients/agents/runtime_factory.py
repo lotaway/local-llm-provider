@@ -366,6 +366,7 @@ class RuntimeFactory:
         })
         runtime.state.context["planning_policy"] = planning_policy
         allowed_agent_names = {AGENT_NAMES[agent_type] for agent_type in allowed_types}
+        dispatcher.set_allowed_agent_names(allowed_agent_names)
         planner = runtime.agents.get("planning")
         if planner is None:
             raise RuntimeError("Multi-Agent orchestration is enabled but Planner is not registered")
