@@ -369,6 +369,11 @@ class RuntimeFactory:
         dispatcher.set_allowed_agent_names(allowed_agent_names)
         planner = runtime.agents.get("planning")
         if planner is None:
+            if RuntimeFactory._env_bool("AGENT_ORCHESTRATION_FALLBACK_ENABLED", True):
+                runtime.orchestrator = None
+                runtime.state.context["orchestration_fallback_reason"] = "planner_unavailable"
+                logging.getLogger(__name__).warning("Planner is not registered; using single-Agent fallback")
+                return
             raise RuntimeError("Multi-Agent orchestration is enabled but Planner is not registered")
         if not allowed_agent_names:
             raise RuntimeError("Multi-Agent orchestration has no registered Agent in its delegation allowlist")
