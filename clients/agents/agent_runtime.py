@@ -1392,6 +1392,13 @@ class AgentRuntime:
         dag = self.orchestrator.restore_dag(serialized)
         states = dict(dag.task_map)
         records_by_id = {record.pending_id: record for record in records}
+        active_records_by_task = {}
+        for record in records:
+            if record.status in {"pending", "claimed"}:
+                if record.task_id in active_records_by_task:
+                    inconsistent = True
+                    break
+                active_records_by_task[record.task_id] = record
         now = datetime.now(timezone.utc)
         inconsistent = False
         action_pending_kinds = {
@@ -1403,22 +1410,26 @@ class AgentRuntime:
         }
         for task in dag.tasks:
             waiting = task.status in {AgentTaskStatus.WAITING_HUMAN, AgentTaskStatus.WAITING_CLIENT}
-            if not waiting and not task.pending_id:
-                continue
-            record = records_by_id.get(task.pending_id) if task.pending_id else None
+            record = records_by_id.get(task.pending_id) if task.pending_id else active_records_by_task.get(task.task_id)
             if record is None:
-                if waiting:
-                    uncertain = task.pending_kind == "write_outcome_confirmation" or task.side_effect_state in {"committed", "uncertain"}
+                if waiting or task.status == AgentTaskStatus.RUNNING:
+                    effect = task.input.get("effect")
+                    uncertain = (
+                        task.pending_kind == "write_outcome_confirmation"
+                        or task.side_effect_state in {"committed", "uncertain"}
+                        or effect == "non_idempotent_write"
+                    )
                     states[task.task_id] = replace(
                         task,
                         status=AgentTaskStatus.FAILED,
-                        error="pending_record_missing_after_restart",
+                        error="pending_record_missing_after_restart" if waiting else "task_interrupted_after_restart",
                         pending_id=None,
                         execution_subject=None,
                         pending_kind=None,
                         pending_payload=None,
                         expires_at=None,
                         side_effect_state="uncertain" if uncertain else task.side_effect_state,
+                        started_at=task.started_at or task.created_at,
                         finished_at=now,
                     )
                 continue
