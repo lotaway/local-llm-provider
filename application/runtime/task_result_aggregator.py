@@ -57,7 +57,8 @@ class RunFinalResultConflictError(ValueError):
 
 
 class RunFinalResultRegistry:
-    def __init__(self):
+    def __init__(self, storage=None):
+        self._storage = storage
         self._guard = asyncio.Lock()
         self._locks = {}
         self._results = {}
@@ -65,19 +66,61 @@ class RunFinalResultRegistry:
     async def finalize_once(self, run_id, finalizer, report):
         lock = await self._run_lock(run_id)
         async with lock:
-            existing = self._results.get(run_id)
-            if existing:
+            existing = self._results.get(run_id) or self._load(run_id)
+            if existing is not None:
+                self._results[run_id] = existing
                 return existing
             answer = finalizer(report)
             answer = await answer if inspect.isawaitable(answer) else answer
             if not isinstance(answer, str) or not answer.strip():
                 raise ValueError("final answer must be a non-empty string")
             result = RunFinalResult(run_id, f"{run_id}:final:v1", answer, time.time())
+            self._persist(result)
             self._results[run_id] = result
             return result
 
     async def get(self, run_id):
-        return self._results.get(run_id)
+        existing = self._results.get(run_id) or self._load(run_id)
+        if existing is not None:
+            self._results[run_id] = existing
+        return existing
+
+    def _load(self, run_id):
+        if self._storage is None:
+            return None
+        record = self._storage.load(self._storage_key(run_id))
+        if record is None:
+            return None
+        if (
+            not isinstance(record, dict)
+            or record.get("schema_version") != 1
+            or record.get("run_id") != run_id
+            or record.get("result_ref") != f"{run_id}:final:v1"
+            or not isinstance(record.get("final_answer"), str)
+            or not record["final_answer"].strip()
+        ):
+            raise ValueError("persisted final Run result is invalid")
+        return RunFinalResult(run_id, record["result_ref"], record["final_answer"], float(record["created_at"]))
+
+    def _persist(self, result):
+        if self._storage is None:
+            return
+        saved = self._storage.save(
+            self._storage_key(result.run_id),
+            {
+                "schema_version": 1,
+                "run_id": result.run_id,
+                "result_ref": result.result_ref,
+                "final_answer": result.final_answer,
+                "created_at": result.created_at,
+            },
+        )
+        if not saved:
+            raise RuntimeError("final Run result persistence failed")
+
+    @staticmethod
+    def _storage_key(run_id):
+        return f"agent_run_final_result:{run_id}"
 
     async def _run_lock(self, run_id):
         async with self._guard:
