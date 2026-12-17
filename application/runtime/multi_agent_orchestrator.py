@@ -126,6 +126,7 @@ class MultiAgentOrchestrator:
         context_provider: Callable[[], dict] | None = None,
         private_contexts_provider: Callable[[], dict] | None = None,
         allowed_agent_names=None,
+        cancel_event_provider: Callable[[], Any] | None = None,
     ):
         if not isinstance(scheduler, TaskDAGScheduler):
             raise TypeError("scheduler must be a TaskDAGScheduler")
@@ -148,122 +149,71 @@ class MultiAgentOrchestrator:
         )
         if not self._allowed_agent_names.issubset(dispatcher.agent_names):
             raise ValueError("delegation allowlist contains an unregistered Agent")
+        self._cancel_event_provider = cancel_event_provider
+        self._states: dict[str, OrchestrationState] = {}
+        self._cancel_events: dict[str, Any] = {}
+        self._llm_budgets: dict[str, Any] = {}
 
-    async def create_plan(self, original_query: Any, stream_callback=None) -> PlannedTaskGraph:
+    async def create_plan(self, request, stream_callback=None):
         if self.planner is None:
             raise RuntimeError("Planner is not configured")
+        if isinstance(request, str):
+            context = self._context_provider()
+            request = OrchestrationRequest(
+                run_id=str(context.get("run_id") or ""),
+                session_id=str(context.get("session_id") or ""),
+                original_query=request,
+                context_snapshot=context.get("context_snapshot"),
+                available_agents=self.dispatcher.agent_descriptions,
+                execution_policy=context.get("planning_policy") or {},
+                cancel_event=self._cancel_event_provider() if self._cancel_event_provider else None,
+            )
+        if not isinstance(request, OrchestrationRequest):
+            raise TypeError("create_plan requires an OrchestrationRequest")
+        self._cancel_events[request.run_id] = request.cancel_event
+        self._set_phase(request.run_id, OrchestrationPhase.PLANNING)
+        self._check_cancelled(request.run_id)
         context = self._context_provider()
-        run_id = str(context.get("run_id") or "")
-        if not run_id:
-            raise ValueError("run_id is required before planning")
+        context["run_id"] = request.run_id
+        context["session_id"] = request.session_id
+        context["original_query"] = request.original_query
+        context["available_agents"] = [dict(item) for item in request.available_agents]
+        context["planning_policy"] = dict(request.execution_policy)
+        if request.context_snapshot is not None:
+            context["context_snapshot"] = request.context_snapshot
+        if request.llm_budget is not None:
+            self._llm_budgets[request.run_id] = request.llm_budget
         private_contexts = self._private_contexts_provider()
         private_context = private_contexts.setdefault("planning", {})
-        result = await self.planner.execute(original_query, context, private_context, stream_callback)
+        result = await self.planner.execute(
+            request.original_query,
+            context,
+            private_context,
+            stream_callback,
+        )
         if result.private_data:
             private_context.update(result.private_data)
         if result.status == AgentStatus.COMPLETE:
-            answer = result.data if isinstance(result.data, str) and result.data.strip() else None
-            return PlannedTaskGraph(None, result, answer)
+            self._set_phase(request.run_id, OrchestrationPhase.COMPLETED)
+            return PlannedTaskGraph(None, result, result.data if isinstance(result.data, str) else None)
         if result.status != AgentStatus.SUCCESS:
+            self._set_phase(request.run_id, OrchestrationPhase.FAILED, error_code="planning_failed")
             return PlannedTaskGraph(None, result)
+        self._set_phase(request.run_id, OrchestrationPhase.VALIDATING)
         plan = context.get("current_plan")
-        if not isinstance(plan, dict) or plan.get("run_id") != run_id:
-            raise ValueError("Planner did not persist a valid Run-scoped plan")
-        version = plan.get("version")
-        tasks = plan.get("tasks")
-        if isinstance(version, bool) or not isinstance(version, int) or version < 1:
-            raise ValueError("Planner plan version is invalid")
-        if not isinstance(tasks, list) or not tasks:
-            raise ValueError("Planner plan contains no tasks")
-        normalized = tuple(self._restore_task(item, run_id) for item in tasks)
-        dag = AgentTaskDAG(run_id, normalized)
+        if not isinstance(plan, dict):
+            self._set_phase(request.run_id, OrchestrationPhase.FAILED, error_code="planner_plan_missing")
+            return PlannedTaskGraph(None, result)
+        dag = self._restore_plan(request.run_id, plan)
         missing = sorted({task.agent_name for task in dag.tasks} - self._allowed_agent_names)
         if missing:
+            self._set_phase(request.run_id, OrchestrationPhase.FAILED, error_code="agent_not_allowed")
             raise ValueError(f"Planner selected Agents outside the delegation allowlist: {', '.join(missing)}")
         dag.validate(self._allowed_agent_names, lambda agent_name, value, schema: True)
         from clients.agents.plan_validator import AgentPlanValidator
         for task in dag.tasks:
             AgentPlanValidator._validate_json_schema(dict(task.input), task.input_schema)
         return PlannedTaskGraph(dag, result)
-
-    @staticmethod
-    def _restore_task(value, run_id):
-        if not isinstance(value, dict) or value.get("run_id") != run_id:
-            raise ValueError("serialized plan task identity is invalid")
-        retry = value.get("retry_policy") or {}
-        created_at = value.get("created_at")
-        if not isinstance(created_at, str):
-            raise ValueError("serialized plan task timestamp is invalid")
-        try:
-            created = datetime.fromisoformat(created_at)
-        except ValueError as error:
-            raise ValueError("serialized plan task timestamp is invalid") from error
-        return AgentTask(
-            task_id=value.get("task_id"),
-            run_id=run_id,
-            agent_name=value.get("agent_name"),
-            input=value.get("input"),
-            dependencies=tuple(value.get("dependencies") or ()),
-            status=AgentTaskStatus(value.get("status", AgentTaskStatus.PENDING.value)),
-            result_ref=value.get("result_ref"),
-            error=value.get("error"),
-            retry_count=value.get("retry_count", 0),
-            priority=value.get("priority", 0),
-            timeout_seconds=value.get("timeout_seconds", 300),
-            retry_policy=TaskRetryPolicy(
-                max_attempts=retry.get("max_attempts", 1),
-                backoff_seconds=retry.get("backoff_seconds", 0),
-                max_backoff_seconds=retry.get("max_backoff_seconds", 60),
-            ),
-            resource_tags=tuple(value.get("resource_tags") or ()),
-            input_schema=value.get("input_schema") or {},
-            output_schema=value.get("output_schema") or {},
-            model_id=value.get("model_id"),
-            pending_id=value.get("pending_id"),
-            execution_subject=value.get("execution_subject"),
-            side_effect_state=value.get("side_effect_state", "none"),
-            created_at=created,
-            started_at=datetime.fromisoformat(value["started_at"]) if value.get("started_at") else None,
-            finished_at=datetime.fromisoformat(value["finished_at"]) if value.get("finished_at") else None,
-            required=value.get("required", True),
-        )
-
-    @staticmethod
-    def restore_dag(value):
-        if not isinstance(value, dict) or not isinstance(value.get("tasks"), list):
-            raise ValueError("serialized Run task DAG is invalid")
-        run_id = value.get("run_id")
-        tasks = tuple(
-            MultiAgentOrchestrator._recover_interrupted_task(
-                MultiAgentOrchestrator._restore_task(item, run_id)
-            )
-            for item in value["tasks"]
-        )
-        return AgentTaskDAG(run_id, tasks)
-
-    @staticmethod
-    def _recover_interrupted_task(task):
-        if task.status == AgentTaskStatus.READY:
-            return replace(task, status=AgentTaskStatus.PENDING, started_at=None, finished_at=None)
-        if task.status != AgentTaskStatus.RUNNING:
-            return task
-        effect = task.input.get("effect")
-        idempotent = effect == "idempotent_write" and bool(task.input.get("idempotency_key"))
-        if effect in {"idempotent_write", "non_idempotent_write"} and not idempotent:
-            return replace(
-                task,
-                status=AgentTaskStatus.FAILED,
-                error="interrupted_write_requires_reconciliation",
-                side_effect_state="uncertain",
-                finished_at=datetime.now(timezone.utc),
-            )
-        return replace(
-            task,
-            status=AgentTaskStatus.PENDING,
-            side_effect_state="not_started" if effect == "idempotent_write" else task.side_effect_state,
-            started_at=None,
-            finished_at=None,
-        )
 
     async def resume_pending(
         self,
