@@ -1037,3 +1037,44 @@ def test_final_synthesis_retries_once_when_verification_requests_changes():
     assert final_agent.calls == 2
     assert verification_agent.calls == 2
     assert runtime.state.context["task_verification"]["is_valid"] is True
+
+
+def test_agent_runtime_enforces_persisted_run_deadline_before_planning():
+    import time
+
+    from application.runtime.agent_task_dispatcher import AgentTaskDispatcher
+    from application.runtime.multi_agent_orchestrator import MultiAgentOrchestrator
+    from application.runtime.task_dag_scheduler import TaskDAGScheduler
+    from application.runtime.task_result_aggregator import TaskResultAggregator
+    from clients.agents.agent_runtime import AgentRuntime
+
+    class Planner:
+        def __init__(self):
+            self.calls = 0
+
+        async def execute(self, input_data, context, private_context, stream_callback=None):
+            self.calls += 1
+            return AgentResult(AgentStatus.FAILURE, None, "unexpected")
+
+    runtime = AgentRuntime(None, max_iterations=10)
+    planner = Planner()
+    runtime.register_agent("planning", planner)
+    runtime.register_agent("task_llm", StaticAgent("task_llm", "unused"))
+    runtime.initialize()
+    dispatcher = AgentTaskDispatcher(runtime.agents, lambda: runtime.state.context, dict)
+    runtime.orchestrator = MultiAgentOrchestrator(
+        TaskDAGScheduler(),
+        dispatcher,
+        TaskResultAggregator(dispatcher.load_output),
+        planner=planner,
+        context_provider=lambda: runtime.state.context,
+        private_contexts_provider=lambda: runtime.state.private_contexts,
+    )
+    runtime.initialize_run("run-expired", "do work", start_agent="planning")
+    runtime.state.context["run_deadline_at"] = time.time() - 1
+
+    result = asyncio.run(runtime.execute("do work"))
+
+    assert result.status.value == "failed"
+    assert result.error_message == "RunDeadlineExceeded"
+    assert planner.calls == 0
