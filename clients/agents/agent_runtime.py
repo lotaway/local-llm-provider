@@ -289,7 +289,12 @@ class AgentRuntime:
                 self._handle_iteration_limit()
                 break
 
-            if self.state.current_agent == "planning" and self.orchestrator is not None:
+            if (
+                self.state.current_agent == "planning"
+                and self.orchestrator is not None
+                and not self.state.context.get("orchestration_attempted")
+            ):
+                self.state.context["orchestration_attempted"] = True
                 self.state.iteration_count += 1
                 current_input = await self._run_orchestration(current_input, stream_callback)
                 if self.state.status != RuntimeStatus.RUNNING or current_input is None:
