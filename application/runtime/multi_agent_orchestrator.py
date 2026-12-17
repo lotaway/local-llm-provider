@@ -363,7 +363,6 @@ class MultiAgentOrchestrator:
             self._set_phase(request.run_id, OrchestrationPhase.WAITING)
             return PlannedTaskGraph(None, result)
         if result.status != AgentStatus.SUCCESS:
-            self._set_phase(request.run_id, OrchestrationPhase.FAILED, error_code="planning_failed")
             return PlannedTaskGraph(None, result)
         self._set_phase(request.run_id, OrchestrationPhase.VALIDATING)
         plan = context.get("current_plan")
