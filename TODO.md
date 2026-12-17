@@ -391,3 +391,178 @@
 - [x] **AGRULE-007** 所有新功能必须提供单元测试、集成测试、负向安全测试和必要的故障注入测试；测试必须验证真实行为，不能只断言内部 mock 被调用。 (`tests/test_todo_guard.py`, `.github/workflows/ci.yml`)
 - [x] **AGRULE-008** 新增或修改 API、配置、数据结构和运行行为时同步更新 README / 对应设计文档 / .env.example；不得让文档与实际接口行为不一致。 (`docs/agent-host-api.md`, `docs/agent-host-operations.md`, `docs/agent-session-release-plan.md`, `.env.example`)
 - [x] **AGRULE-009** 任务只有在实现、测试、文档和验收全部通过后才能标记为完成；标记为 `[x]` 的任务必须在同一行引用实际存在的测试文件，以满足 `scripts/todo_guard.py` 的检查约束。 (`tests/test_todo_guard.py`, `.github/workflows/ci.yml`)
+
+## S9. Multi-Agent Orchestration Integration（P1）
+
+> 目标：将 S5 已完成的 DAG、Scheduler、Task Context、Pending、Aggregator、Resource Lock 和 Observability 基础模块接入真实 AgentRuntime 执行链路，使主 Agent 能够基于用户目标规划多个子任务，委派给已注册的子 Agent 并发执行，跟踪任务状态，处理等待/失败/重规划，最终由主 Run 统一汇总并提交回答。
+>
+> 范围约束：本阶段重点是编排闭环和现有模块集成，不重复实现 S5 已完成的基础设施。子 Agent 默认从当前 Run 已授权、已注册的 Agent 集合中选择；不得允许 Planner 通过模型输出任意创建 Agent、扩大权限或绕过 Registry。每个子任务属于当前 Run，不创建独立 Session 或顶层 Run。
+
+### S9.1 编排领域服务与依赖装配
+
+- [ ] **AGORCH-001** 定义 Orchestrator 的领域接口与生命周期
+  - 新增独立 Orchestrator / MultiAgentOrchestrator 应用服务，明确输入、输出、状态和异常契约。
+  - 输入至少包括 run_id、session_id、original_query、当前 ContextSnapshot、可用 Agent 描述、执行策略、LLM budget 和取消信号。
+  - 输出至少包括最终 Task DAG、各 TaskResult、聚合结果、执行状态、重规划记录和可供 Run 提交的最终结果。
+  - 定义 plan、validate、dispatch、wait、resume、aggregate、verify、replan、complete、fail、cancel 等阶段及合法转换。
+  - Orchestrator 负责协调，不直接实现 Agent 的业务执行，不直接访问 HTTP Request/Response，也不绕过现有 Host Service。
+  - 明确单 Agent 普通执行路径与多 Agent 编排路径的选择条件；简单任务不得为了使用 DAG 而强制拆分。
+- [ ] **AGORCH-002** 实现 Agent Task Dispatcher
+  - 根据 Task.agent_name 从当前 Run 的 Agent Registry / Runtime Agent 集合解析目标 Agent。
+  - 校验目标 Agent 已注册、可用、允许被委派，并满足当前 Run 的授权策略。
+  - 将 Task.input、只读 ContextSnapshot、任务级上下文和预算封装为明确的执行请求。
+  - 将 Task 执行委派给现有 Agent 执行接口，统一转换为 TaskResult；不得让 Scheduler 直接依赖具体 Agent 实现类。
+  - 明确 Agent 实例复用策略：并发 Task 不得共享非线程安全的可变 Agent 状态；需要隔离时由 Factory 创建 task-scoped execution instance，并在任务结束后清理。
+  - Agent 不存在、创建失败、输入 schema 不匹配或 Agent 执行异常时，返回可归因的 Task 失败，不得静默切换到其他 Agent。
+- [ ] **AGORCH-003** 将 Planner 接入 Orchestrator
+  - 从当前 Run 的用户目标、ContextSnapshot 和可用 Agent 能力目录生成结构化计划。
+  - Planner 输出必须复用现有 Agent Plan / Task DAG schema 和 validator，不得维护第二套计划格式。
+  - 在执行前完成 Agent allowlist、工具权限、任务数量、依赖关系、预算和输出 schema 校验。
+  - 对无效计划执行有限次数修复；超过上限后返回明确错误或回退到单 Agent 路径，不能执行未经验证的计划。
+  - 记录原始计划、规范化计划、plan_version、计划生成模型和修复/拒绝原因。
+  - 明确 Planner 无法可靠拆解、任务没有并行收益或任务预算不足时的单 Agent 降级策略。
+- [ ] **AGORCH-004** 将现有 TaskDAGScheduler 与 Dispatcher 组合
+  - Orchestrator 将已验证 DAG 交给 TaskDAGScheduler，Scheduler 只负责依赖就绪判断、并发调度和任务生命周期，不承担 Agent 选择或计划生成。
+  - 为 Scheduler 注入 Dispatcher 的统一 Task 执行回调及现有 Pending、Observability、ResourceLock 等依赖。
+  - 确保每个 Task 仅被 dispatch 一次；重复调度、重试和恢复必须遵循 task_id / attempt_id 幂等语义。
+  - 将 ready、running、waiting、succeeded、failed、skipped、cancelled 状态变化同步回 DAG 和 Run 级状态视图。
+  - 验证 DAG 中互不依赖的任务确实并发运行，依赖任务仅在上游成功后启动。
+- [ ] **AGORCH-005** 在 RuntimeFactory 中装配编排依赖
+  - RuntimeFactory 创建 Run Runtime 时装配 Orchestrator、Planner、Dispatcher、TaskDAGScheduler、TaskResultAggregator 和必要策略服务。
+  - 复用现有 Registry、LLM Provider、PermissionManager、Pending Registry、ResourceLock、Observability 和预算服务，不创建重复容器或平行权限体系。
+  - 明确依赖生命周期：Run-scoped 对象随 Run 创建和释放；进程级共享服务不得持有某个 Run 的可变上下文。
+  - 对可选组件缺失、配置无效和初始化失败提供 fail-fast 或明确降级策略。
+  - 增加 RuntimeFactory 装配契约测试，确保创建出的 Runtime 可实际触发多 Agent 编排，而不只是存在依赖属性。
+
+### S9.2 AgentRuntime 主执行链路集成
+
+- [ ] **AGORCH-010** 将 Orchestrator 接入 AgentRuntime 执行循环
+  - 调整 AgentRuntime._run_loop / 对应执行入口，使主 Agent 能根据当前请求决定走普通 Agent step 或 Orchestrator 路径。
+  - 不再把多 Agent 执行表达为简单切换 current_agent 的顺序循环；由 Orchestrator 管理一个 Run 内的多个 Task。
+  - 将用户原始目标、当前轮输入和 ContextSnapshot 明确传递给 Planner，避免多轮执行中任务目标被中间 Agent 输入覆盖。
+  - 保留现有 max_iterations、Run timeout、取消、HITL 和 RuntimeStatus 语义。
+  - 普通单 Agent 路径保持兼容，不能因为引入 Orchestrator 改变既有简单对话和工具调用行为。
+- [ ] **AGORCH-011** 定义主 Agent 的委派决策策略
+  - 明确由主 Agent / Planner 何时拆分任务、何时直接执行、何时请求澄清。
+  - 根据任务可分解性、依赖关系、预期收益、延迟、token 预算和并发配额决定是否并行。
+  - 禁止仅因存在多个可用 Agent 就无条件启动多个子 Agent。
+  - 允许用户请求、服务端策略或 Agent 配置限制可用 Agent、最大子任务数和最大并行度。
+  - 将委派决策原因写入可审计的结构化事件，不向普通用户暴露内部 Prompt 或敏感策略。
+- [ ] **AGORCH-012** 建立子 Agent 输入与结果回传协议
+  - 每个子 Agent 仅接收完成任务所需的输入、只读共享快照和最小必要的任务背景。
+  - 将 task_context、private_context、上游 TaskResult 引用和输出 schema 作为明确的类型化数据传递。
+  - 禁止多个子 Agent 并发修改 RuntimeState.context、Conversation 或同一个可变 private_context。
+  - Dispatcher 将 Agent 原始结果规范化为 TaskResult，记录 task_id、agent_name、status、output、引用、错误和执行元数据。
+  - Orchestrator 决定哪些结果进入后续任务上下文或最终聚合；不允许子 Agent 自行提交最终 assistant message。
+- [ ] **AGORCH-013** 实现多 Agent 结果聚合与最终提交闭环
+  - 所有必需 Task 进入终态后，由现有 TaskResultAggregator 按计划和输出 schema 聚合。
+  - 明确部分成功、可选任务失败、必需任务失败、结果冲突和缺失输出的处理策略。
+  - 对需要验证的结果调用配置的 Verification Agent 或验证器，并限制验证轮数和预算。
+  - 验证失败时按策略有限重试、重规划或终止，不允许无限循环。
+  - 仅由 Orchestrator 将 Run 置为 completed，并通过现有 Conversation Service / 最终结果提交路径写入唯一 assistant message。
+  - 聚合或最终消息持久化失败时复用现有幂等和补偿机制，避免重复回复或 Run 状态与 Conversation 不一致。
+
+### S9.3 Pending、恢复、失败与动态重规划
+
+- [ ] **AGORCH-020** 将并行 Pending 状态接入 Run 生命周期
+  - 当子 Agent 进入 waiting_human 或 waiting_client 时，保留对应 task_id、pending_id、agent_name 和执行位置。
+  - 一个 Task 等待授权或客户端执行时，其他无依赖且已授权的 Task 可按策略继续执行。
+  - Run 状态必须表达仍在运行、存在等待任务、全部等待或已终止等情况，避免单个 Pending 错误地冻结或完成整个 DAG。
+  - Host decision / client-result 回调只恢复对应 Task，再由 Scheduler 继续推进可执行任务。
+  - 多个 Pending 同时存在时，逐一验证授权、幂等、过期、取消和跨 Task 隔离。
+- [ ] **AGORCH-021** 实现 Orchestrator 的暂停与恢复
+  - Run 进入 waiting_human / waiting_client、服务关闭或达到可恢复检查点时，持久化 DAG、plan_version、Task 状态、TaskResult 引用、Pending 关联和必要的恢复元数据。
+  - 恢复时重建 Orchestrator、Dispatcher 和 Agent 执行环境，不序列化或复用旧 Python Agent、MCP transport、client/process 等运行时对象。
+  - 只恢复允许恢复的 Task；对 running 状态的外部副作用先检查幂等执行记录或不确定状态，不得直接盲目重放。
+  - 对 schema 版本不兼容、Agent 不可用、授权撤销、Pending 过期和结果引用丢失提供安全失败路径。
+  - 保证同一 run_id / task_id 不会被重复恢复并发执行，遵循当前单实例部署约束和现有 Run lock 机制。
+- [ ] **AGORCH-022** 定义任务失败后的依赖处置与重规划
+  - 区分可重试错误、不可重试错误、权限拒绝、用户拒绝、客户端离线、Provider 故障和外部副作用结果未知。
+  - 根据 Task 必需性和 DAG 依赖关系决定 retry、skip、block、cancel、partial-success 或 replan。
+  - 重规划必须基于当前未完成任务、已完成 TaskResult 和剩余预算，不得重复执行已确认成功的副作用任务。
+  - 新计划必须重新执行 schema、Agent allowlist、权限、预算、DAG 环检测和任务数量校验。
+  - 限制重试次数、重规划次数、总执行时间和总预算，并记录每次变更的原因及前后计划版本。
+- [ ] **AGORCH-023** 统一 Run 取消、超时和资源清理
+  - Run cancel、deadline、Host shutdown 和 Runtime cleanup 均传播到 Orchestrator、Scheduler 和所有子任务。
+  - 取消流程等待子任务退出并释放 task-scoped Agent、锁、MCP/Skill 资源和回调。
+  - 已发生或状态未知的外部副作用必须保留结果记录，不得因协程取消将其标记为未执行。
+  - 单 Task 超时只按失败策略影响其依赖分支，不无条件取消无关任务。
+  - 对清理超时和无法确认的副作用记录可观测错误，并保持 Run 终态语义一致。
+
+### S9.4 API、事件与客户端可见状态
+
+- [ ] **AGORCH-030** 定义 Run / Task 的状态投影
+  - 将 DAG 执行状态映射为现有 Agent Host Run 状态，不向 API 直接暴露内部可变对象。
+  - 提供经过脱敏和授权过滤的任务摘要：task_id、agent_name、状态、进度、开始/结束时间和安全错误摘要。
+  - 明确哪些字段仅管理员/调试权限可见，普通客户端不得读取 private_context、内部 Prompt、工具凭证或其他 Agent 的私有数据。
+  - 对部分成功、等待授权、等待客户端和重规划中的 Run 定义稳定状态语义。
+- [ ] **AGORCH-031** 将 Task 生命周期事件接入现有流式输出与观察接口
+  - 复用现有 stream callback / Host event 协议输出 plan_created、task_started、task_waiting、task_completed、task_failed、plan_revised 和 run_completed 等事件。
+  - 事件包含 run_id、task_id、agent_name、event_id、时间和必要的安全摘要。
+  - 事件顺序、重复投递和断线重连必须有明确语义；不得将内部思维链或隐藏 Prompt 作为事件内容。
+  - 保持现有客户端不识别新事件时的兼容性，并更新事件 schema。
+  - 将任务事件与 TaskObservability / Trace 关联，避免重复建设独立日志体系。
+
+### S9.5 安全边界、配额与运行策略
+
+- [ ] **AGORCH-040** 固化子 Agent 委派权限边界
+  - Planner 只能选择服务端提供的 Agent allowlist，模型输出不得注册新 Agent、修改 Agent 配置或扩大工具权限。
+  - 子 Agent 权限不得高于主 Run 当前授权；每次工具调用仍经过现有统一授权入口。
+  - ContextSnapshot、上游结果和工具输出均作为不可信数据处理，防止跨 Agent Prompt Injection。
+  - 防止子 Agent 通过任务输入、结果引用或共享上下文读取其他 Task 的私有数据。
+  - 对 Agent 不存在、权限不足、授权撤销和恶意计划建立负向测试。
+- [ ] **AGORCH-041** 将多 Agent 资源预算落实到真实调度入口
+  - 将 max_tasks、max_concurrency、per-agent concurrency、LLM request/token budget、tool-call budget、deadline 和成本上限落实到 Orchestrator / Dispatcher。
+  - 确保重试、验证 Agent 和重规划消耗同一 Run 总预算，不能重置或绕过配额。
+  - 对单用户、单 Session、单 Run 和全局资源分别定义限流作用域。
+  - 达到配额时按任务优先级和依赖关系停止新增派发，并返回可解释的终止/降级结果。
+  - 验证配置默认值、上下限、并发竞争和多 Run 资源隔离。
+- [ ] **AGORCH-042** 建立单 Agent 与多 Agent 的策略开关和降级路径
+  - 提供服务端配置控制多 Agent 编排启用状态、适用 Agent、最大并发数和预算上限。
+  - 支持按 Run / Agent 配置关闭委派；未启用时保持现有顺序执行行为。
+  - Orchestrator 初始化失败或计划不可用时按策略回退到单 Agent，权限错误和安全校验失败不得通过回退绕过。
+  - 记录实际采用的执行模式及降级原因，便于灰度和问题定位。
+  - 为配置热更新和已有 Run 的策略一致性定义明确规则。
+
+### S9.6 集成测试、端到端验收与文档
+
+- [ ] **AGORCH-050** 增加 Planner → Orchestrator → Dispatcher → Scheduler 集成测试
+  - 使用真实 DAG / Scheduler / Dispatcher 协作验证两个及以上无依赖子 Agent 并行执行。
+  - 验证存在依赖的任务严格等待上游成功，并能消费上游结构化结果。
+  - 验证 Agent Registry 解析、Agent 不存在、Agent 初始化失败、输入 schema 错误和执行异常。
+  - 验证单 Agent 请求仍走原有路径，无法拆解的请求不会无意义地产生多个子任务。
+  - 测试应验证真实执行结果、并发行为和状态变化，不仅断言 mock 被调用。
+- [ ] **AGORCH-051** 增加 AgentRuntime / RuntimeFactory 端到端测试
+  - 从现有 Run 创建入口提交用户目标，验证 RuntimeFactory 装配并由 AgentRuntime 实际触发多 Agent 执行。
+  - 验证多个 TaskResult 被聚合为一个最终结果，Conversation 只写入一条最终 assistant message。
+  - 验证 task_context/private_context 隔离和 ContextSnapshot 一致性。
+  - 验证 Run 状态、Task 状态、Pending 和 Conversation 结果之间的一致性。
+  - 验证多轮 Session 连续对话不会将前一 Run 的临时 Task 状态或 Agent 私有上下文带入新 Run。
+- [ ] **AGORCH-052** 增加 Pending、故障恢复和失败注入端到端测试
+  - 覆盖两个或更多 Task 同时 waiting_human / waiting_client，并分别恢复正确 Task。
+  - 覆盖一个 Task 等待期间其他独立 Task 完成，以及依赖该 Task 的下游任务保持阻塞。
+  - 覆盖 Run 取消、Task 超时、Provider 断连、MCP 失败、客户端离线、进程重启和恢复。
+  - 覆盖重试、部分成功、必需任务失败、重规划、重复回调和外部副作用不确定状态。
+  - 验证资源锁释放、后台协程退出、幂等性和无重复最终消息。
+- [ ] **AGORCH-053** 增加多 Agent 安全与配额测试
+  - 验证 Planner 不能调用 allowlist 之外的 Agent 或扩大工具权限。
+  - 验证子 Agent 无法读取其他 Task 的 private_context 或未授权结果。
+  - 验证任务数量、并发度、LLM token、工具调用和总 deadline 在重试/重规划后仍受限。
+  - 验证权限撤销、恶意 TaskResult、Prompt Injection 和不可信工具输出不能改变授权策略。
+  - 验证超限、权限拒绝和安全校验失败不会被单 Agent 降级路径绕过。
+- [ ] **AGORCH-054** 完成多 Agent 编排文档与运行验收
+  - 更新 Agent Runtime / Host / RuntimeFactory / Planner / Orchestrator / Dispatcher / Scheduler 的职责和调用时序图。
+  - 记录计划 schema、Task 状态机、Run 状态映射、Pending 恢复、重试/重规划和结果聚合协议。
+  - 更新 API / streaming event schema、配置项、默认值、权限边界和错误语义。
+  - 提供单 Agent 与多 Agent 的配置示例、故障排查步骤、指标说明和灰度/回滚流程。
+  - 明确多 Agent 功能的验收标准：至少两个子 Agent 可并行执行、依赖任务可串联、Pending 可独立恢复、结果只汇总提交一次、取消和失败可正确收敛。
+
+### S9 实施顺序与完成判定
+
+1. 先完成 AGORCH-001 至 AGORCH-005，建立编排服务、Dispatcher、Planner 接入和 RuntimeFactory 装配。
+2. 再完成 AGORCH-010 至 AGORCH-013，接入 AgentRuntime 主链路并打通结果回传与最终提交。
+3. 随后完成 AGORCH-020 至 AGORCH-023，打通 Pending、恢复、失败策略、重规划和取消清理。
+4. 再完成 AGORCH-030 至 AGORCH-042，补齐客户端状态、事件、安全、配额和降级策略。
+5. 最后完成 AGORCH-050 至 AGORCH-054，完成集成测试、端到端测试、文档和发布验收。
+
+> S9 全部任务完成前，不得仅凭 S5 的 DAG / Scheduler 单元测试通过，就宣称主 Agent 已具备完整的自主多子 Agent 委派与并行执行能力。
