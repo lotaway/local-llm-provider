@@ -171,6 +171,8 @@ class AgentRuntime:
             self._closed = True
 
     async def aclose(self):
+        if self._closed:
+            return
         if self.state.status in {RuntimeStatus.RUNNING, RuntimeStatus.WAITING_HUMAN, RuntimeStatus.WAITING_CLIENT}:
             await self.cancel()
         registry = self.state.context.get("mcp_registry")
