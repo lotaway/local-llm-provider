@@ -24,6 +24,7 @@ Return only JSON:
     "execution_location": "server|client",
     "arguments": {},
     "dependencies": [],
+    "input_bindings": [],
     "priority": 0,
     "required": true,
     "timeout_seconds": 300,
