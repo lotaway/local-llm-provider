@@ -293,11 +293,13 @@ class AgentTaskDispatcher:
 
     @staticmethod
     def _failure_side_effect(task):
-        return "uncertain" if task.input.get("effect") in {"idempotent_write", "non_idempotent_write"} else "none"
+        effect = task.input.get("effect")
+        return "none" if effect in {None, "", "read", "none"} else "uncertain"
 
     @staticmethod
     def _success_side_effect(task):
-        return "committed" if task.input.get("effect") in {"write", "idempotent_write", "non_idempotent_write"} else "none"
+        effect = task.input.get("effect")
+        return "none" if effect in {None, "", "read", "none"} else "committed"
 
     @property
     def agent_names(self):
