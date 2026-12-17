@@ -181,6 +181,7 @@ class AgentRunStoreMixin:
             "idempotency_fingerprint": record.get("idempotency_fingerprint"),
             "final_message_id": record.get("final_message_id"),
             "runtime_state": self._snapshot_runtime_state(record),
+            "task_status": self._task_status_snapshot(record),
             "response": self._json_safe(record.get("stored_response") or {}),
             "decisions": self._json_safe(list(record.get("decisions") or [])),
             "client_results": self._json_safe(list(record.get("client_results") or [])),
@@ -304,6 +305,7 @@ class AgentRunStoreMixin:
             "state": None,
             "stored_response": response,
             "runtime_state": runtime_state,
+            "task_status": self._normalize_task_status(item.get("task_status")),
             "decisions": list(item.get("decisions") or []),
             "client_results": list(item.get("client_results") or []),
         }
@@ -407,6 +409,73 @@ class AgentRunStoreMixin:
         response["error"] = "Interrupted by server restart"
         return response
 
+    def _task_status_snapshot(self, record: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+        runtime = record.get("runtime")
+        if runtime is not None:
+            getter = getattr(runtime, "task_status_snapshot", None)
+            if callable(getter):
+                snapshot = getter()
+                if isinstance(snapshot, dict):
+                    return self._normalize_task_status(snapshot)
+        stored = record.get("task_status")
+        if isinstance(stored, dict):
+            return self._normalize_task_status(stored)
+        state = record.get("runtime_state")
+        context = state.get("context") if isinstance(state, dict) else None
+        dag = context.get("task_dag") if isinstance(context, dict) else None
+        if not isinstance(dag, dict):
+            return None
+        aggregation = context.get("task_aggregation") or {}
+        return self._normalize_task_status({
+            "run_id": dag.get("run_id"),
+            "session_id": record.get("session_id"),
+            "run_status": state.get("status"),
+            "plan_version": context.get("plan_version"),
+            "tasks": dag.get("tasks") or [],
+            "aggregation": aggregation,
+        })
+
+    @staticmethod
+    def _normalize_task_status(snapshot):
+        if not isinstance(snapshot, dict):
+            return None
+        tasks = []
+        for task in snapshot.get("tasks") or []:
+            if not isinstance(task, dict):
+                continue
+            tasks.append({
+                "task_id": str(task.get("task_id") or "")[:128],
+                "agent_name": str(task.get("agent_name") or "")[:128],
+                "status": str(task.get("status") or "")[:32],
+                "dependencies": [str(value)[:128] for value in (task.get("dependencies") or [])[:32]],
+                "priority": task.get("priority", 0),
+                "retry_count": task.get("retry_count", 0),
+                "started_at": task.get("started_at"),
+                "finished_at": task.get("finished_at"),
+                "error_code": redact_persisted_text(str(task.get("error_code") or ""))[:256] or None,
+                "side_effect_state": str(task.get("side_effect_state") or "none")[:32],
+            })
+        aggregation = snapshot.get("aggregation") or {}
+        return {
+            "run_id": str(snapshot.get("run_id") or "")[:128],
+            "session_id": str(snapshot.get("session_id") or "")[:128],
+            "run_status": str(snapshot.get("run_status") or "")[:32],
+            "plan_version": snapshot.get("plan_version"),
+            "tasks": tasks[:64],
+            "aggregation": {
+                "status": str(aggregation.get("status") or "")[:32],
+                "failures": {
+                    str(key)[:128]: redact_persisted_text(str(value))[:256]
+                    for key, value in (aggregation.get("failures") or {}).items()
+                },
+                "optional_failures": {
+                    str(key)[:128]: redact_persisted_text(str(value))[:256]
+                    for key, value in (aggregation.get("optional_failures") or {}).items()
+                },
+                "retryable_task_ids": [str(value)[:128] for value in (aggregation.get("retryable_task_ids") or [])[:64]],
+            },
+        }
+
     def _response(self, record: Dict[str, Any]) -> Dict[str, Any]:
         runtime = record.get("runtime")
         if runtime is not None:
@@ -434,6 +503,7 @@ class AgentRunStoreMixin:
             "pending": pending_human or pending_client,
             "pending_human": pending_human,
             "pending_client_execution": pending_client,
+            "task_status": self._task_status_snapshot(record),
             "state": self._public_state_from_dict(state),
         }
 
@@ -455,6 +525,7 @@ class AgentRunStoreMixin:
         response.setdefault("run_id", record.get("run_id"))
         response.setdefault("session_id", record.get("session_id"))
         response.setdefault("final_message_id", record.get("final_message_id"))
+        response.setdefault("task_status", self._task_status_snapshot(record))
         return response
 
     def _runtime_response(self, record: Dict[str, Any], runtime: Any) -> Dict[str, Any]:
@@ -470,6 +541,7 @@ class AgentRunStoreMixin:
             "pending": pending_human or pending_client,
             "pending_human": pending_human,
             "pending_client_execution": pending_client,
+            "task_status": self._task_status_snapshot(record),
             "state": self._public_state(state),
         }
 
