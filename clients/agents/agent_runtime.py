@@ -124,6 +124,22 @@ class AgentRuntime:
         self._initialized = True
         self._run_prepared = False
 
+    async def cancel(self):
+        if self.state.status not in {RuntimeStatus.RUNNING, RuntimeStatus.WAITING_HUMAN, RuntimeStatus.WAITING_CLIENT}:
+            return self.state
+        run_id = str(self.state.context.get("run_id") or "")
+        serialized = self.state.context.get("task_dag")
+        if self.orchestrator is not None and run_id:
+            dag = self.orchestrator.restore_dag(serialized) if isinstance(serialized, dict) else None
+            execution = await self.orchestrator.cancel(run_id, dag)
+            if execution is not None:
+                self.state.context["task_dag"] = self._serialize_task_dag(execution.dag)
+            self.state.context["task_pending_records"] = await self.task_pending_registry.snapshot_run(run_id)
+        self.state.status = RuntimeStatus.CANCELLED
+        self.state.error_message = ""
+        self._save_current_state()
+        return self.state
+
     def close(self) -> None:
         if self._closed:
             return
@@ -147,6 +163,8 @@ class AgentRuntime:
             self._closed = True
 
     async def aclose(self):
+        if self.state.status in {RuntimeStatus.RUNNING, RuntimeStatus.WAITING_HUMAN, RuntimeStatus.WAITING_CLIENT}:
+            await self.cancel()
         registry = self.state.context.get("mcp_registry")
         try:
             if registry is not None:
