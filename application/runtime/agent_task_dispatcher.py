@@ -47,6 +47,21 @@ class AgentTaskDispatcher:
             raise TypeError("task input must be a mapping")
         from clients.agents.plan_validator import AgentPlanValidator
         AgentPlanValidator._validate_json_schema(dict(task.input), task.input_schema)
+        result_ref = self.result_ref_for(task)
+        try:
+            persisted = self.load_output(result_ref)
+        except ValueError:
+            return TaskExecutionOutcome(
+                AgentTaskStatus.FAILED,
+                error="persisted_task_result_unavailable",
+                side_effect_state=self._failure_side_effect(task),
+            )
+        if persisted is not None:
+            return TaskExecutionOutcome(
+                AgentTaskStatus.SUCCEEDED,
+                result_ref=result_ref,
+                side_effect_state=self._success_side_effect(task),
+            )
         agent = self._agents.get(task.agent_name)
         if agent is None:
             raise ValueError(f"agent is not registered: {task.agent_name}")
@@ -118,7 +133,7 @@ class AgentTaskDispatcher:
 
     def _outcome(self, task, result):
         if result.status in {AgentStatus.SUCCESS, AgentStatus.CONTINUE, AgentStatus.COMPLETE}:
-            result_ref = f"task-result://{task.run_id}/{task.task_id}"
+            result_ref = self.result_ref_for(task)
             quality = result.metadata.get("quality_score") if isinstance(result.metadata, dict) else None
             if quality is not None and (
                 isinstance(quality, bool)
@@ -264,6 +279,10 @@ class AgentTaskDispatcher:
     def _failure_side_effect(task):
         return "uncertain" if task.input.get("effect") in {"idempotent_write", "non_idempotent_write"} else "none"
 
+    @staticmethod
+    def _success_side_effect(task):
+        return "committed" if task.input.get("effect") in {"write", "idempotent_write", "non_idempotent_write"} else "none"
+
     @property
     def agent_names(self):
         return frozenset(self._agents)
@@ -272,8 +291,8 @@ class AgentTaskDispatcher:
         output = self._outputs.get(result_ref)
         if output is not None or self._result_storage is None:
             return output
-        run_id, task_id = self._parse_result_ref(result_ref)
-        record = self._result_storage.load(self._result_storage_key(run_id, task_id))
+        run_id, task_id, attempt = self._parse_result_ref(result_ref)
+        record = self._result_storage.load(self._result_storage_key(run_id, task_id, attempt))
         if not isinstance(record, dict) or record.get("schema_version") != 1:
             return None
         if record.get("run_id") != run_id or record.get("task_id") != task_id or record.get("result_ref") != result_ref:
@@ -303,35 +322,51 @@ class AgentTaskDispatcher:
             available = safe_value == value
         else:
             safe_value = None
+        _, _, attempt = self._parse_result_ref(output.result_ref)
         record = {
             "schema_version": 1,
             "run_id": output.run_id,
             "task_id": output.task_id,
+            "attempt": attempt,
             "result_ref": output.result_ref,
             "quality_score": output.quality_score,
             "available": available,
             "value": safe_value if available else None,
         }
         saved = self._result_storage.save(
-            self._result_storage_key(output.run_id, output.task_id),
+            self._result_storage_key(output.run_id, output.task_id, attempt),
             record,
         )
         if not saved:
             raise RuntimeError("task result persistence failed")
 
     @staticmethod
-    def _result_storage_key(run_id, task_id):
-        return f"agent_task_result:{run_id}:{task_id}"
+    def result_ref_for(task):
+        return f"task-result://{task.run_id}/{task.task_id}?attempt={task.retry_count}"
+
+    @staticmethod
+    def _result_storage_key(run_id, task_id, attempt):
+        return f"agent_task_result:{run_id}:{task_id}:{attempt}"
 
     @staticmethod
     def _parse_result_ref(result_ref):
         prefix = "task-result://"
         if not isinstance(result_ref, str) or not result_ref.startswith(prefix):
             raise ValueError("task result reference is invalid")
-        parts = result_ref[len(prefix):].split("/", 1)
+        identity, separator, attempt_value = result_ref[len(prefix):].partition("?attempt=")
+        parts = identity.split("/", 1)
         if len(parts) != 2 or not all(parts):
             raise ValueError("task result reference is invalid")
-        return parts[0], parts[1]
+        if not separator:
+            attempt = 0
+        else:
+            try:
+                attempt = int(attempt_value)
+            except (TypeError, ValueError):
+                raise ValueError("task result reference attempt is invalid")
+            if attempt < 0:
+                raise ValueError("task result reference attempt is invalid")
+        return parts[0], parts[1], attempt
 
     @property
     def outputs(self):
