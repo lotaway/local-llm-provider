@@ -408,6 +408,12 @@ class AgentRunManager(AgentRunAcceptanceMixin, AgentRunStoreMixin, AgentRunConve
             "available_skills", "skill_load_errors", "available_figma_tools",
             "planning_policy", "llm_budget_policy", "default_model_id",
             "model_router", "model_catalog", "agent_registry", "tool_registry",
+            "task_dag", "task_pending_records", "pending_tasks", "orchestration_state",
+            "orchestration_attempted", "execution_mode", "current_plan", "plan_history",
+            "plan_version", "replan_history", "task_aggregation", "task_verification",
+            "llm_budget_usage", "tool_call_budget_usage", "run_deadline_at",
+            "decided_pending_ids", "write_outcome_results", "task_observability",
+            "llm_budget", "tool_call_budget", "_tool_call_budget",
         }:
             context.pop(key, None)
         context["owner_id"] = client_id
