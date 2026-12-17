@@ -309,9 +309,13 @@ class AgentRuntime:
         if self.trace_collector:
             self.trace_collector.start_workflow(self.session_id or "default", str(initial_input))
 
-        result = await self._run_loop(initial_input, stream_callback)
-        self._save_current_state()
-        return result
+        try:
+            result = await self._run_loop(initial_input, stream_callback)
+            self._save_current_state()
+            return result
+        finally:
+            if self.task_dispatcher is not None:
+                self.task_dispatcher.set_stream_callback(None)
 
     def _assemble_session_context(self, current_input: Any, initial_context: Dict[str, Any] = None) -> Dict[str, Any]:
         if self.session_context_service is None:
