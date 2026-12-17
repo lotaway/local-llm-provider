@@ -495,6 +495,9 @@ class AgentRuntime:
                 "side_effect_state": task.get("side_effect_state", "none"),
             })
         aggregation = self.state.context.get("task_aggregation") or {}
+        terminal_statuses = {"succeeded", "failed", "cancelled", "skipped"}
+        completed_count = sum(1 for task in tasks if task["status"] in terminal_statuses)
+        total_count = len(tasks)
         return {
             "run_id": dag.get("run_id"),
             "session_id": self.state.context.get("session_id") or self.session_id or "",
@@ -502,6 +505,9 @@ class AgentRuntime:
             "execution_mode": self.state.context.get("execution_mode") or self.orchestration_mode,
             "orchestration_phase": (self.state.context.get("orchestration_state") or {}).get("phase"),
             "plan_version": self.state.context.get("plan_version"),
+            "total_task_count": total_count,
+            "completed_task_count": completed_count,
+            "progress": completed_count / total_count if total_count else 0.0,
             "tasks": tasks,
             "aggregation": {
                 "status": aggregation.get("status"),
