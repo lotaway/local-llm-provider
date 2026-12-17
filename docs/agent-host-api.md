@@ -48,7 +48,7 @@ A Run request accepts `query` or `messages`, optional `session_id`, `idempotency
 
 `queued`, `running`, `waiting_human`, and `waiting_client` are non-terminal states. A waiting Run is still active and blocks another Run in the same Session. Only a successfully completed Run produces a user-visible assistant Conversation message. Pending approval and Client Execution payloads are Run state, not Conversation messages.
 
-The Run response exposes a safe projection containing Run/Session identity, status, current Agent, pending action summaries, and a filtered state view. The task-status endpoint exposes task IDs, registered Agent names, dependency IDs, status, retry counts, sanitized error codes, side-effect state, and aggregation status. The events endpoint supports `since` timestamp cursors and bounded polling; it exposes queue/start/complete/failure/pending/retry and Run lifecycle events. Neither endpoint exposes task inputs, prompts, result payloads, private context, credentials, live transports, or internal tool objects.
+The Run response exposes a safe projection containing Run/Session identity, status, current Agent, the compatibility pending fields, a `pending_tasks` list for every concurrent approval/client action, and a filtered state view. The task-status endpoint exposes task IDs, registered Agent names, dependency IDs, status, retry counts, sanitized error codes, side-effect state, and aggregation status. The events endpoint supports `since` timestamp cursors and bounded polling; it exposes queue/start/complete/failure/pending/retry and Run lifecycle events. Neither endpoint exposes task inputs, prompts, result payloads, private context, credentials, live transports, or internal tool objects.
 
 ### Pending decisions
 
