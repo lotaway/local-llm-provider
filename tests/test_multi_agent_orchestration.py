@@ -2,7 +2,7 @@ import asyncio
 
 from application.runtime.agent_task_dispatcher import AgentTaskDispatcher
 from application.runtime.multi_agent_orchestrator import MultiAgentOrchestrator
-from application.runtime.task_dag_scheduler import TaskDAGScheduler
+from application.runtime.task_dag_scheduler import TaskDAGScheduler, TaskExecutionOutcome
 from application.runtime.task_result_aggregator import AggregationStatus, TaskResultAggregator
 from application.runtime.task_pending import TaskPendingRegistry
 from clients.agents.agent_base import AgentResult, AgentStatus
