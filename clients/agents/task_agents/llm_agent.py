@@ -1,4 +1,5 @@
 from typing import Any, Dict, List
+import json
 from ..agent_base import BaseAgent, AgentResult, AgentStatus
 
 class LLMTaskAgent(BaseAgent):
@@ -27,6 +28,9 @@ class LLMTaskAgent(BaseAgent):
         
         task_data = self._format_untrusted_data("planned_task", task)
         content = f"原始问题：{query}\n具体任务：{task_data}"
+        output_schema = context.get("task_output_schema")
+        if output_schema:
+            content += f"\n期望输出结构：{json.dumps(output_schema, ensure_ascii=False)}"
         untrusted_context = self._format_untrusted_context(context)
         if untrusted_context:
             content += f"\n\n{untrusted_context}"
