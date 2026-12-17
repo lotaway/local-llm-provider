@@ -180,6 +180,10 @@ class MultiAgentOrchestrator:
         state = self._states.get(run_id)
         return state.to_dict() if state is not None else None
 
+    def bind_cancel_event(self, run_id, event):
+        if isinstance(run_id, str) and run_id and event is not None:
+            self._cancel_events[run_id] = event
+
     def restore_state(self, snapshot):
         if not isinstance(snapshot, dict):
             return None
