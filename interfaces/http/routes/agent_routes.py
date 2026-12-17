@@ -1037,6 +1037,10 @@ class AgentRunManager(AgentRunAcceptanceMixin, AgentRunStoreMixin, AgentRunConve
     def _mark_stored_cancelled(record: Dict[str, Any]) -> None:
         stored = record.get("stored_response") or {}
         stored["status"] = "cancelled"
+        stored["pending"] = None
+        stored["pending_human"] = None
+        stored["pending_client_execution"] = None
+        stored["pending_tasks"] = []
         state = stored.setdefault("state", {})
         if isinstance(state, dict):
             state["status"] = "cancelled"
