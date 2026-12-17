@@ -1479,13 +1479,25 @@ class AgentRuntime:
                 if record.task_outcome is None:
                     inconsistent = True
                     break
-                if waiting or task.status == AgentTaskStatus.RUNNING:
+                if task.status in {
+                    AgentTaskStatus.PENDING,
+                    AgentTaskStatus.READY,
+                    AgentTaskStatus.RUNNING,
+                    AgentTaskStatus.WAITING_HUMAN,
+                    AgentTaskStatus.WAITING_CLIENT,
+                }:
                     states[task.task_id] = self.orchestrator.scheduler.restore_task_outcome(
                         task,
                         record.task_outcome,
                     )
             elif record.status == "cancelled":
-                if waiting or task.status == AgentTaskStatus.RUNNING:
+                if task.status in {
+                    AgentTaskStatus.PENDING,
+                    AgentTaskStatus.READY,
+                    AgentTaskStatus.RUNNING,
+                    AgentTaskStatus.WAITING_HUMAN,
+                    AgentTaskStatus.WAITING_CLIENT,
+                }:
                     states[task.task_id] = replace(
                         task,
                         status=AgentTaskStatus.CANCELLED,
@@ -1498,7 +1510,13 @@ class AgentRuntime:
                         finished_at=now,
                     )
             elif record.status == "expired":
-                if waiting or task.status == AgentTaskStatus.RUNNING:
+                if task.status in {
+                    AgentTaskStatus.PENDING,
+                    AgentTaskStatus.READY,
+                    AgentTaskStatus.RUNNING,
+                    AgentTaskStatus.WAITING_HUMAN,
+                    AgentTaskStatus.WAITING_CLIENT,
+                }:
                     interrupted = (
                         record.task_outcome is not None
                         and record.task_outcome.get("error_code") == "claimed_action_interrupted"
