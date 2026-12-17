@@ -1,3 +1,4 @@
+import json
 import asyncio
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
@@ -514,6 +515,7 @@ class MultiAgentOrchestrator:
             if base_id in previous_ids:
                 raise ValueError("replacement task identity conflicts with an earlier plan")
             id_map[task.task_id] = base_id
+        self._assert_no_completed_side_effect_replay(completed_tasks, new_dag.tasks)
         replacement_tasks = []
         for task in new_dag.tasks:
             task_id = id_map[task.task_id]
@@ -527,6 +529,41 @@ class MultiAgentOrchestrator:
                 dependencies=tuple(id_map[dependency] for dependency in task.dependencies),
             ))
         return AgentTaskDAG(dag.run_id, tuple(completed_tasks) + tuple(replacement_tasks))
+
+    @staticmethod
+    def _side_effect_fingerprint(task):
+        effect = task.input.get("effect")
+        if task.side_effect_state not in {"committed", "uncertain"} and effect not in {
+            "write",
+            "idempotent_write",
+            "non_idempotent_write",
+        }:
+            return None
+        operation = {
+            "agent_name": task.agent_name,
+            "effect": effect or task.side_effect_state,
+            "tool_name": task.input.get("tool_name") or task.input.get("tool") or "",
+            "arguments": task.input.get("arguments"),
+        }
+        if operation["arguments"] is None:
+            operation["arguments"] = {
+                key: value
+                for key, value in task.input.items()
+                if key not in {"task_id", "dependencies", "description"}
+            }
+        return json.dumps(operation, ensure_ascii=False, sort_keys=True, separators=(",", ":"), default=str)
+
+    @classmethod
+    def _assert_no_completed_side_effect_replay(cls, completed_tasks, replacement_tasks):
+        completed = {
+            fingerprint
+            for task in completed_tasks
+            if (fingerprint := cls._side_effect_fingerprint(task)) is not None
+        }
+        for task in replacement_tasks:
+            fingerprint = cls._side_effect_fingerprint(task)
+            if fingerprint is not None and fingerprint in completed:
+                raise ValueError("replacement plan repeats a completed side-effect operation")
 
     async def _execute_with_replanning(self, dag, plan_version, replan_count=0):
         current_dag = dag
