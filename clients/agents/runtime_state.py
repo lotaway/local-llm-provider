@@ -10,6 +10,7 @@ class RuntimeStatus(Enum):
     WAITING_HUMAN = "waiting_human"
     WAITING_CLIENT = "waiting_client"
     MAX_ITERATIONS = "max_iterations"
+    CANCELLED = "cancelled"
 
 @dataclass
 class RuntimeState:
