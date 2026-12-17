@@ -102,6 +102,7 @@ Health endpoints are public and intentionally small: `GET /health/live` reports 
 | Environment variable | Default | Purpose |
 | --- | --- | --- |
 | `AGENT_ORCHESTRATION_ENABLED` | `true` | Enables DAG planning and parallel task execution; `false` retains the legacy single-agent path |
+| `AGENT_ORCHESTRATION_FALLBACK_ENABLED` | `true` | Allows QA single-Agent fallback for Planner/provider failures before dispatch; never bypasses permission, allowlist, schema, or DAG validation failures |
 | `AGENT_ORCHESTRATION_ALLOWED_AGENT_TYPES` | `llm,rag,mcp,rest,skill` | Planner delegation allowlist, intersected with Agents registered by the Runtime |
 | `MAX_AGENT_TASKS_PER_RUN` | `12` | Maximum planned tasks in one Run |
 | `MAX_AGENT_DEPENDENCIES_PER_RUN` | `36` | Maximum dependency edges in one Run |
