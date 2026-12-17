@@ -1447,3 +1447,67 @@ def test_runtime_marks_interrupted_claimed_write_as_uncertain_after_restart():
     assert runtime.state.status == RuntimeStatus.FAILED
     assert restored.tasks[0].status == AgentTaskStatus.FAILED
     assert restored.tasks[0].side_effect_state == "uncertain"
+
+
+def test_agent_runtime_resumes_planning_after_user_clarification():
+    from clients.agents.agent_runtime import AgentRuntime
+
+    class ClarifyingPlanner:
+        def __init__(self):
+            self.calls = 0
+
+        async def execute(self, input_data, context, private_context, stream_callback=None):
+            self.calls += 1
+            if self.calls == 1:
+                return AgentResult(AgentStatus.NEEDS_HUMAN, {"question": "Which region should be used?"})
+            return AgentResult(AgentStatus.COMPLETE, "final answer")
+
+    runtime = AgentRuntime(None, max_iterations=5)
+    runtime.session_id = "session-1"
+    planner = ClarifyingPlanner()
+    dispatcher = AgentTaskDispatcher(
+        {
+            "planning": planner,
+            "task_llm": StaticAgent("task_llm", "unused"),
+        },
+        lambda: runtime.state.context,
+        lambda: runtime.state.private_contexts,
+    )
+    scheduler = TaskDAGScheduler(pending_registry=runtime.task_pending_registry)
+    runtime.task_dispatcher = dispatcher
+    runtime.task_scheduler = scheduler
+    runtime.orchestrator = MultiAgentOrchestrator(
+        scheduler,
+        dispatcher,
+        TaskResultAggregator(dispatcher.load_output),
+        planner=planner,
+        context_provider=lambda: runtime.state.context,
+        private_contexts_provider=lambda: runtime.state.private_contexts,
+        allowed_agent_names={"task_llm"},
+        cancel_event_provider=lambda: runtime._cancel_event,
+    )
+    runtime.state.status = RuntimeStatus.RUNNING
+    runtime.state.context.update({
+        "run_id": "run-clarification",
+        "session_id": "session-1",
+        "original_query": "Find the best provider",
+        "planning_policy": {"allowed_agent_types": ["llm"]},
+        "execution_mode": "multi_agent",
+    })
+
+    asyncio.run(runtime._run_loop("Find the best provider"))
+    pending = runtime.state.context["pending_human_tool"]
+    assert runtime.state.status == RuntimeStatus.WAITING_HUMAN
+    assert pending["kind"] == "clarification_required"
+
+    asyncio.run(runtime.handle_decision(
+        approved=True,
+        feedback="United States",
+        pending_id=pending["pending_id"],
+    ))
+
+    assert planner.calls == 2
+    assert runtime.state.status == RuntimeStatus.COMPLETED
+    assert runtime.state.final_result == "final answer"
+    assert "United States" in runtime.state.context["original_query"]
+    assert runtime.state.context["orchestration_state"]["phase"] == "completed"
