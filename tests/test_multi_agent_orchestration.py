@@ -678,3 +678,16 @@ def test_dispatcher_never_restores_task_outputs_after_sensitive_data_redaction()
         assert "sensitive-data redaction" in str(error)
     else:
         raise AssertionError("redacted task output must not be restored as a valid result")
+
+
+def test_tool_call_budget_is_shared_across_delegated_agents():
+    from application.runtime.tool_call_budget import RunToolCallBudget
+    from clients.agents.callable_tool_agent import CallableToolAgent
+
+    budget = RunToolCallBudget(max_calls=2)
+
+    assert CallableToolAgent._reserve_tool_call({"_tool_call_budget": budget})
+    assert CallableToolAgent._reserve_tool_call({"_tool_call_budget": budget})
+    assert not CallableToolAgent._reserve_tool_call({"_tool_call_budget": budget})
+    assert budget.used == 2
+    assert budget.remaining == 0
