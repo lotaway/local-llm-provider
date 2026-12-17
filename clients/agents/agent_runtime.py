@@ -143,6 +143,8 @@ class AgentRuntime:
         self.state.context.pop("pending_client_execution", None)
         self.state.context.pop("pending_tasks", None)
         self.state.status = RuntimeStatus.CANCELLED
+        if self.orchestrator is not None and run_id:
+            self.state.context["orchestration_state"] = self.orchestrator.state_snapshot(run_id) or {}
         await self._emit_run_event(
             "run_cancelled",
             execution_mode="multi_agent" if isinstance(serialized, dict) else "single_agent",
@@ -359,6 +361,16 @@ class AgentRuntime:
 
             result = await self._step_agent(agent, current_input, stream_callback)
             current_input = await self._process_result(result)
+            if self.orchestrator is not None:
+                run_id = str(self.state.context.get("run_id") or "")
+                orchestration_state = self.orchestrator.state_snapshot(run_id) if run_id else None
+                if orchestration_state and orchestration_state.get("phase") == "single_agent_fallback":
+                    if self.state.status == RuntimeStatus.COMPLETED:
+                        self.orchestrator.mark_completed(run_id)
+                    elif self.state.status == RuntimeStatus.FAILED:
+                        self.orchestrator.mark_failed(run_id, "single_agent_execution_failed")
+                    if self.orchestrator.state_snapshot(run_id):
+                        self.state.context["orchestration_state"] = self.orchestrator.state_snapshot(run_id)
 
         return self.state
 
@@ -399,6 +411,11 @@ class AgentRuntime:
             except Exception:
                 self.logger.exception("Failed to cancel expired orchestration Run")
         self.state.status = RuntimeStatus.FAILED
+        if self.orchestrator is not None:
+            run_id = str(self.state.context.get("run_id") or "")
+            if run_id:
+                self.orchestrator.mark_failed(run_id, "run_deadline_exceeded")
+                self.state.context["orchestration_state"] = self.orchestrator.state_snapshot(run_id) or {}
         await self._emit_run_event("run_failed", reason_code="run_deadline_exceeded")
         self.state.error_message = "RunDeadlineExceeded"
         self._save_current_state()
@@ -441,6 +458,7 @@ class AgentRuntime:
             "session_id": self.state.context.get("session_id") or self.session_id or "",
             "run_status": self.state.status.value,
             "execution_mode": self.orchestration_mode,
+            "orchestration_phase": (self.state.context.get("orchestration_state") or {}).get("phase"),
             "plan_version": self.state.context.get("plan_version"),
             "tasks": tasks,
             "aggregation": {
@@ -497,6 +515,11 @@ class AgentRuntime:
                 return None
 
             if len(planned.dag.tasks) == 1:
+                self.orchestrator.mark_single_agent_fallback(
+                    planned.dag.run_id,
+                    int((self.state.context.get("current_plan") or {}).get("version", 1)),
+                )
+                self.state.context["orchestration_state"] = self.orchestrator.state_snapshot(planned.dag.run_id)
                 await self._emit_run_event(
                     "plan_created",
                     plan_version=self.state.context["plan_version"],
