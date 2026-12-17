@@ -262,6 +262,8 @@ class LLMCallBudget:
         self._metrics.append(metric)
         if callable(self._metric_sink):
             self._metric_sink(metric)
+        if callable(self._usage_sink):
+            self._usage_sink()
 
     def _cost(self, tokens, model_id):
         rate = self._cost_per_1k.get(model_id) if isinstance(self._cost_per_1k, dict) else self._cost_per_1k
