@@ -85,3 +85,20 @@ Capabilities are explicit, non-empty values. Heartbeat expiry makes a client off
 The admin-only metrics endpoint returns aggregate Run status counts, active Runs, online Client count, and bounded TaskObservability counters. It does not return prompts, tool arguments, owners, or raw results.
 
 Health endpoints are public and intentionally small: `GET /health/live` reports process liveness; `GET /health/ready` checks Conversation Store readiness without invoking an LLM.
+
+
+## Multi-Agent orchestration configuration
+
+| Environment variable | Default | Purpose |
+| --- | --- | --- |
+| `AGENT_ORCHESTRATION_ENABLED` | `true` | Enables DAG planning and parallel task execution; `false` retains the legacy single-agent path |
+| `AGENT_ORCHESTRATION_ALLOWED_AGENT_TYPES` | `llm,rag,mcp,rest,skill` | Planner delegation allowlist, intersected with Agents registered by the Runtime |
+| `MAX_AGENT_TASKS_PER_RUN` | `12` | Maximum planned tasks in one Run |
+| `MAX_AGENT_TASK_CONCURRENCY_PER_RUN` | `4` | Maximum parallel tasks within one Run |
+| `MAX_AGENT_PLAN_REVISIONS` | `2` | Maximum bounded retry or Planner replan revisions |
+| `MAX_AGENT_TASK_TIMEOUT_SECONDS` | `600` | Per-task timeout ceiling |
+| `MAX_AGENT_TOTAL_TIMEOUT_SECONDS` | `1800` | Total task graph timeout ceiling |
+
+Task execution is serialized per registered Agent instance because Agent objects and their private context may be mutable. Different Agents can execute concurrently. LLM and tool-call budgets are shared across the Run rather than reset for each task.
+
+For recovery across process restarts, configure a persistent context storage backend. The in-memory backend preserves task results and pending decisions only for the lifetime of the process. Non-idempotent operations with uncertain side effects are never automatically replayed.
