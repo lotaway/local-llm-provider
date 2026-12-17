@@ -487,6 +487,8 @@ class AgentRunStoreMixin:
             "run_id": str(snapshot.get("run_id") or "")[:128],
             "session_id": str(snapshot.get("session_id") or "")[:128],
             "run_status": str(snapshot.get("run_status") or "")[:32],
+            "execution_mode": str(snapshot.get("execution_mode") or "")[:32],
+            "orchestration_phase": str(snapshot.get("orchestration_phase") or "")[:32],
             "plan_version": snapshot.get("plan_version"),
             "tasks": tasks[:64],
             "aggregation": {
