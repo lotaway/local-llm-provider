@@ -130,3 +130,21 @@ def test_task_context_excludes_orchestration_and_decision_state():
     assert "human_decision" not in agent_context
     assert "last_client_execution" not in agent_context
     assert "decided_pending_ids" not in agent_context
+
+
+def test_delegated_client_capability_accepts_immutable_authorization_snapshot():
+    from clients.agents.execution_policy import client_capability_allowed
+
+    task_value = {
+        "tool_name": "read_file",
+        "description": "Read a local file",
+        "agent_type": "mcp",
+        "execution_location": "client",
+    }
+    context = {
+        "run_id": "run-1",
+        "client_capabilities": ("filesystem",),
+        "authorized_capabilities": ("filesystem",),
+    }
+
+    assert client_capability_allowed(task_value, context)
