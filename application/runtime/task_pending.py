@@ -268,9 +268,10 @@ class TaskPendingRegistry:
                         "operation_approval",
                         "tool_approval",
                         "client_execution_required",
+                        "mcp_auth_required",
                     }
                     effect = payload.get("effect")
-                    replay_safe = effect in {"read", "none"} or (
+                    replay_safe = item.get("kind") == "mcp_auth_required" or effect in {"read", "none"} or (
                         effect == "idempotent_write" and bool(payload.get("idempotency_key"))
                     )
                     if action_pending and not replay_safe:
