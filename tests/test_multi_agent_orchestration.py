@@ -307,3 +307,98 @@ def test_waiting_task_does_not_block_independent_ready_tasks():
     assert states["task-independent"].status == AgentTaskStatus.SUCCEEDED
     assert states["task-dependent"].status == AgentTaskStatus.PENDING
     assert result.aggregation.status == AggregationStatus.WAITING
+
+
+def test_agent_runtime_executes_planned_parallel_tasks_and_commits_one_answer():
+    from datetime import datetime, timezone
+
+    from application.runtime.agent_task_dispatcher import AgentTaskDispatcher
+    from application.runtime.multi_agent_orchestrator import MultiAgentOrchestrator
+    from application.runtime.task_dag_scheduler import TaskDAGScheduler
+    from application.runtime.task_result_aggregator import TaskResultAggregator
+    from clients.agents.agent_runtime import AgentRuntime
+
+    active = 0
+    peak = 0
+
+    class PlannedAgent:
+        async def execute(self, input_data, context, private_context, stream_callback=None):
+            tasks = []
+            for task_id, agent_name in (("task-a", "agent_a"), ("task-b", "agent_b")):
+                tasks.append({
+                    "task_id": task_id,
+                    "run_id": "run-runtime",
+                    "agent_name": agent_name,
+                    "input": {
+                        "task_id": task_id,
+                        "description": task_id,
+                        "agent_type": "llm",
+                        "dependencies": [],
+                    },
+                    "dependencies": [],
+                    "status": "pending",
+                    "result_ref": None,
+                    "error": None,
+                    "retry_count": 0,
+                    "priority": 0,
+                    "timeout_seconds": 30,
+                    "retry_policy": {"max_attempts": 1, "backoff_seconds": 0, "max_backoff_seconds": 60},
+                    "resource_tags": [],
+                    "input_schema": {"type": "object"},
+                    "output_schema": {"type": "string"},
+                    "model_id": None,
+                    "created_at": datetime.now(timezone.utc).isoformat(),
+                })
+            context["current_plan"] = {"run_id": "run-runtime", "version": 1, "tasks": tasks}
+            return AgentResult(AgentStatus.SUCCESS, {"planned": True})
+
+    class ParallelAgent:
+        def __init__(self, value):
+            self.value = value
+
+        async def execute(self, input_data, context, private_context, stream_callback=None):
+            nonlocal active, peak
+            active += 1
+            peak = max(peak, active)
+            await asyncio.sleep(0.03)
+            active -= 1
+            return AgentResult(AgentStatus.SUCCESS, self.value)
+
+    class FinalAgent:
+        async def execute(self, input_data, context, private_context, stream_callback=None):
+            values = input_data["task_results"]
+            return AgentResult(AgentStatus.SUCCESS, f"{values['task-a']}:{values['task-b']}")
+
+    runtime = AgentRuntime(None, max_iterations=10)
+    runtime.register_agent("planning", PlannedAgent())
+    runtime.register_agent("agent_a", ParallelAgent("alpha"))
+    runtime.register_agent("agent_b", ParallelAgent("beta"))
+    runtime.register_agent("task_llm", FinalAgent())
+    runtime.initialize()
+    dispatcher = AgentTaskDispatcher(runtime.agents, lambda: runtime.state.context, lambda: runtime.state.private_contexts)
+    runtime.orchestrator = MultiAgentOrchestrator(
+        TaskDAGScheduler(max_concurrency=2),
+        dispatcher,
+        TaskResultAggregator(dispatcher.load_output),
+        planner=runtime.agents["planning"],
+        context_provider=lambda: runtime.state.context,
+        private_contexts_provider=lambda: runtime.state.private_contexts,
+    )
+    runtime.initialize_run(
+        "run-runtime",
+        "answer the request",
+        start_agent="planning",
+        initial_context={
+            "run_id": "run-runtime",
+            "session_id": "session-runtime",
+            "owner_id": "owner-runtime",
+            "client_id": "client-runtime",
+        },
+    )
+
+    result = asyncio.run(runtime.execute("answer the request"))
+
+    assert peak == 2
+    assert result.status.value == "completed"
+    assert result.final_result == "alpha:beta"
+    assert len([item for item in result.history if item["agent"] == "task_aggregator"]) == 1
