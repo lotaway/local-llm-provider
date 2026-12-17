@@ -1393,7 +1393,11 @@ class AgentRuntime:
         states = dict(dag.task_map)
         records_by_id = {record.pending_id: record for record in records}
         active_records_by_task = {}
+        latest_records_by_task = {}
         for record in records:
+            previous = latest_records_by_task.get(record.task_id)
+            if previous is None or record.created_at >= previous.created_at:
+                latest_records_by_task[record.task_id] = record
             if record.status in {"pending", "claimed"}:
                 if record.task_id in active_records_by_task:
                     inconsistent = True
@@ -1410,7 +1414,9 @@ class AgentRuntime:
         }
         for task in dag.tasks:
             waiting = task.status in {AgentTaskStatus.WAITING_HUMAN, AgentTaskStatus.WAITING_CLIENT}
-            record = records_by_id.get(task.pending_id) if task.pending_id else active_records_by_task.get(task.task_id)
+            record = records_by_id.get(task.pending_id) if task.pending_id else (
+                active_records_by_task.get(task.task_id) or latest_records_by_task.get(task.task_id)
+            )
             if record is None:
                 if waiting or task.status == AgentTaskStatus.RUNNING:
                     effect = task.input.get("effect")
