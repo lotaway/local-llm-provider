@@ -509,6 +509,47 @@ class AgentRuntime:
                 self.state.add_to_history("planning", planner_result)
                 self._notify_trace_collector("planning", original_query, planner_result)
 
+            if planner_result is not None and planner_result.status == AgentStatus.NEEDS_HUMAN:
+                data = planner_result.data if isinstance(planner_result.data, dict) else {}
+                question = str(
+                    data.get("question")
+                    or data.get("clarification_question")
+                    or planner_result.message
+                    or "Please provide the missing information."
+                )[:2048]
+                pending_id = str(data.get("pending_id") or uuid.uuid4())
+                self.state.context["execution_mode"] = "clarification"
+                self.state.context["pending_human_tool"] = {
+                    "pending_id": pending_id,
+                    "execution_id": pending_id,
+                    "run_id": self.state.context.get("run_id"),
+                    "session_id": self.state.context.get("session_id") or self.session_id,
+                    "owner_id": self.state.context.get("owner_id") or "",
+                    "client_id": self.state.context.get("client_id") or "",
+                    "agent": "planning",
+                    "agent_name": "planning",
+                    "kind": "clarification_required",
+                    "action": "clarification_required",
+                    "task": "planning",
+                    "description": question,
+                    "question": question,
+                    "arguments": {},
+                    "status": "pending",
+                    "expires_at": time.time() + 600,
+                    "resume_strategy": "resume_planning_with_clarification",
+                }
+                self.state.status = RuntimeStatus.WAITING_HUMAN
+                self.state.current_agent = "planning"
+                self.state.context["orchestration_state"] = self.orchestrator.state_snapshot(
+                    str(self.state.context.get("run_id") or "")
+                ) or {}
+                await self._emit_run_event(
+                    "run_waiting_human",
+                    reason_code="clarification_required",
+                    execution_mode="clarification",
+                )
+                return None
+
             if planned.final_answer:
                 self.state.context["execution_mode"] = "single_agent"
                 self.state.status = RuntimeStatus.COMPLETED
@@ -992,6 +1033,7 @@ class AgentRuntime:
         "operation_approval": {"approve", "reject", "cancel"},
         "tool_approval": {"approve", "reject", "cancel"},
         "write_outcome_confirmation": {"mark_completed", "confirm_retry", "cancel"},
+        "clarification_required": {"answer", "clarify", "approve", "reject", "cancel"},
     }
 
     async def handle_decision(
@@ -1043,6 +1085,37 @@ class AgentRuntime:
         if expires_at is not None and float(expires_at) <= time.time():
             raise ValueError("pending has expired")
         self._validate_pending_decision(pending, action)
+        if pending.get("kind") == "clarification_required":
+            if self.orchestrator is None:
+                raise RuntimeError("Planner is unavailable for clarification resume")
+            run_id = str(self.state.context.get("run_id") or "")
+            self.orchestrator.restore_state(self.state.context.get("orchestration_state"))
+            if action in {"reject", "cancel"}:
+                self._record_decision(pending, action, feedback, data)
+                self.state.context.pop("pending_human_tool", None)
+                await self.orchestrator.cancel(run_id)
+                self.state.context["orchestration_state"] = self.orchestrator.state_snapshot(run_id) or {}
+                self.state.status = RuntimeStatus.CANCELLED
+                await self._emit_run_event("run_cancelled", reason_code="clarification_declined")
+                self._save_current_state()
+                return self.state
+            answer = feedback
+            if isinstance(data, dict):
+                answer = answer or data.get("answer") or data.get("response") or data.get("clarification")
+            elif isinstance(data, str):
+                answer = answer or data
+            answer = str(answer or "").strip()
+            if not answer:
+                raise ValueError("a clarification answer is required")
+            self._record_decision(pending, action, feedback, data)
+            self.state.context.pop("pending_human_tool", None)
+            original_query = str(self.state.context.get("original_query") or "")
+            self.state.context["original_query"] = f"{original_query}\n\nUser clarification: {answer}"
+            self.state.status = RuntimeStatus.RUNNING
+            self.orchestration_attempted = False
+            await self._run_loop(self.state.context["original_query"], stream_callback)
+            self._save_current_state()
+            return self.state
         if action == "authorization_completed":
             self._assert_authorized(pending)
             self._validate_auth_resume_effect(pending)
