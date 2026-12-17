@@ -67,7 +67,7 @@ class OrchestrationState:
     updated_at: str = field(default_factory=lambda: datetime.now(timezone.utc).isoformat())
 
     _TRANSITIONS: ClassVar[dict] = {
-        OrchestrationPhase.CREATED: {OrchestrationPhase.PLANNING, OrchestrationPhase.DISPATCHING, OrchestrationPhase.EXECUTING, OrchestrationPhase.CANCELLED, OrchestrationPhase.FAILED},
+        OrchestrationPhase.CREATED: {OrchestrationPhase.PLANNING, OrchestrationPhase.DISPATCHING, OrchestrationPhase.EXECUTING, OrchestrationPhase.SINGLE_AGENT_FALLBACK, OrchestrationPhase.CANCELLED, OrchestrationPhase.FAILED},
         OrchestrationPhase.PLANNING: {OrchestrationPhase.VALIDATING, OrchestrationPhase.WAITING, OrchestrationPhase.SINGLE_AGENT_FALLBACK, OrchestrationPhase.COMPLETED, OrchestrationPhase.CANCELLED, OrchestrationPhase.FAILED},
         OrchestrationPhase.VALIDATING: {OrchestrationPhase.SINGLE_AGENT_FALLBACK, OrchestrationPhase.DISPATCHING, OrchestrationPhase.CANCELLED, OrchestrationPhase.FAILED},
         OrchestrationPhase.DISPATCHING: {OrchestrationPhase.EXECUTING, OrchestrationPhase.WAITING, OrchestrationPhase.CANCELLED, OrchestrationPhase.FAILED},
