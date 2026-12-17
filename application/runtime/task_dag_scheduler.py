@@ -523,7 +523,7 @@ class TaskDAGScheduler:
             pending_kind=None,
             pending_payload=None,
             expires_at=None,
-            side_effect_state=outcome.get("side_effect_state"),
+            side_effect_state=outcome.get("side_effect_state") or task.side_effect_state,
             started_at=started_at,
             finished_at=finished_at,
         )
