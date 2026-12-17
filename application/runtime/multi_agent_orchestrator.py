@@ -1,4 +1,5 @@
 from dataclasses import dataclass
+from datetime import datetime
 from typing import Any, Callable
 
 from application.runtime.task_dag_scheduler import TaskDAGScheduler, TaskDAGExecution
@@ -8,7 +9,15 @@ from application.runtime.task_result_aggregator import (
     RunFinalResult,
     TaskResultAggregator,
 )
-from domain.runtime.task_dag import AgentTaskDAG
+from clients.agents.agent_base import AgentStatus
+from domain.runtime.task_dag import AgentTask, AgentTaskDAG, AgentTaskStatus, TaskRetryPolicy
+
+
+@dataclass(frozen=True, slots=True)
+class PlannedTaskGraph:
+    dag: AgentTaskDAG | None
+    planner_result: Any
+    final_answer: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -24,6 +33,9 @@ class MultiAgentOrchestrator:
         scheduler: TaskDAGScheduler,
         dispatcher,
         aggregator: TaskResultAggregator,
+        planner=None,
+        context_provider: Callable[[], dict] | None = None,
+        private_contexts_provider: Callable[[], dict] | None = None,
     ):
         if not isinstance(scheduler, TaskDAGScheduler):
             raise TypeError("scheduler must be a TaskDAGScheduler")
@@ -31,9 +43,86 @@ class MultiAgentOrchestrator:
             raise TypeError("dispatcher must provide an execute method")
         if not isinstance(aggregator, TaskResultAggregator):
             raise TypeError("aggregator must be a TaskResultAggregator")
+        if planner is not None and not callable(getattr(planner, "execute", None)):
+            raise TypeError("planner must provide an execute method")
+        if planner is not None and (not callable(context_provider) or not callable(private_contexts_provider)):
+            raise TypeError("planner context providers must be callable")
         self.scheduler = scheduler
         self.dispatcher = dispatcher
         self.aggregator = aggregator
+        self.planner = planner
+        self._context_provider = context_provider
+        self._private_contexts_provider = private_contexts_provider
+
+    async def create_plan(self, original_query: Any, stream_callback=None) -> PlannedTaskGraph:
+        if self.planner is None:
+            raise RuntimeError("Planner is not configured")
+        context = self._context_provider()
+        run_id = str(context.get("run_id") or "")
+        if not run_id:
+            raise ValueError("run_id is required before planning")
+        private_contexts = self._private_contexts_provider()
+        private_context = private_contexts.setdefault("planning", {})
+        result = await self.planner.execute(original_query, context, private_context, stream_callback)
+        if result.private_data:
+            private_context.update(result.private_data)
+        if result.status == AgentStatus.COMPLETE:
+            answer = result.data if isinstance(result.data, str) and result.data.strip() else None
+            return PlannedTaskGraph(None, result, answer)
+        if result.status != AgentStatus.SUCCESS:
+            return PlannedTaskGraph(None, result)
+        plan = context.get("current_plan")
+        if not isinstance(plan, dict) or plan.get("run_id") != run_id:
+            raise ValueError("Planner did not persist a valid Run-scoped plan")
+        version = plan.get("version")
+        tasks = plan.get("tasks")
+        if isinstance(version, bool) or not isinstance(version, int) or version < 1:
+            raise ValueError("Planner plan version is invalid")
+        if not isinstance(tasks, list) or not tasks:
+            raise ValueError("Planner plan contains no tasks")
+        normalized = tuple(self._restore_task(item, run_id) for item in tasks)
+        dag = AgentTaskDAG(run_id, normalized)
+        registered = set(self.dispatcher.agent_names)
+        missing = sorted({task.agent_name for task in dag.tasks} - registered)
+        if missing:
+            raise ValueError(f"Planner selected unregistered Agents: {', '.join(missing)}")
+        return PlannedTaskGraph(dag, result)
+
+    @staticmethod
+    def _restore_task(value, run_id):
+        if not isinstance(value, dict) or value.get("run_id") != run_id:
+            raise ValueError("serialized plan task identity is invalid")
+        retry = value.get("retry_policy") or {}
+        created_at = value.get("created_at")
+        if not isinstance(created_at, str):
+            raise ValueError("serialized plan task timestamp is invalid")
+        try:
+            created = datetime.fromisoformat(created_at)
+        except ValueError as error:
+            raise ValueError("serialized plan task timestamp is invalid") from error
+        return AgentTask(
+            task_id=value.get("task_id"),
+            run_id=run_id,
+            agent_name=value.get("agent_name"),
+            input=value.get("input"),
+            dependencies=tuple(value.get("dependencies") or ()),
+            status=AgentTaskStatus(value.get("status", AgentTaskStatus.PENDING.value)),
+            result_ref=value.get("result_ref"),
+            error=value.get("error"),
+            retry_count=value.get("retry_count", 0),
+            priority=value.get("priority", 0),
+            timeout_seconds=value.get("timeout_seconds", 300),
+            retry_policy=TaskRetryPolicy(
+                max_attempts=retry.get("max_attempts", 1),
+                backoff_seconds=retry.get("backoff_seconds", 0),
+                max_backoff_seconds=retry.get("max_backoff_seconds", 60),
+            ),
+            resource_tags=tuple(value.get("resource_tags") or ()),
+            input_schema=value.get("input_schema") or {},
+            output_schema=value.get("output_schema") or {},
+            model_id=value.get("model_id"),
+            created_at=created,
+        )
 
     async def execute(
         self,
