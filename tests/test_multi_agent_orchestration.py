@@ -2006,7 +2006,7 @@ def test_runtime_factory_enforces_server_configured_delegation_allowlist(monkeyp
     assert runtime.state.context["planning_policy"]["allowed_agent_types"] == ["rag"]
 
 
-def test_orchestrator_avoids_dag_when_all_tasks_use_one_serialized_agent():
+def test_orchestrator_keeps_sequential_tasks_when_they_share_one_agent():
     dag = AgentTaskDAG("run-serial", (
         task("task-a", "task_llm"),
         task("task-b", "task_llm", ("task-a",)),
@@ -2015,8 +2015,8 @@ def test_orchestrator_avoids_dag_when_all_tasks_use_one_serialized_agent():
     decision = MultiAgentOrchestrator.delegation_decision(dag)
 
     assert decision == {
-        "execution_mode": "single_agent",
-        "reason_code": "single_agent_serialization",
+        "execution_mode": "multi_agent",
+        "reason_code": "same_agent_tasks_serialized",
     }
 
 
