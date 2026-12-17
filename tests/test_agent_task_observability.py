@@ -252,14 +252,14 @@ def test_llm_failure_metrics_include_latency_without_provider_error_payload():
 
 def test_run_event_snapshot_uses_safe_metadata_and_cursor():
     observability = TaskObservability()
-    observability.emit_run_event(
+    asyncio.run(observability.emit_run_event(
         "run-1",
         "session-1",
         "run_started",
         execution_mode="multi_agent",
         reason_code="accepted",
         private_prompt="do not expose",
-    )
+    ))
 
     snapshot = observability.event_snapshot("run-1")
 
