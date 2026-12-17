@@ -381,6 +381,8 @@ class AgentRunStoreMixin:
             or any(not isinstance(item, dict) or not isinstance(item.get("pending_id"), str) for item in pending_tasks)
         ):
             failure = "Pending task list is invalid"
+        if status in {"completed", "failed", "max_iterations", "cancelled"} and pending_tasks:
+            failure = "Terminal Run snapshot contains pending tasks"
         if failure:
             context.pop("pending_human_tool", None)
             context.pop("pending_client_execution", None)
