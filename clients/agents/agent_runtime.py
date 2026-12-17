@@ -618,6 +618,7 @@ class AgentRuntime:
                 await self._emit_run_event("run_completed", execution_mode="single_agent")
                 if self.trace_collector:
                     self.trace_collector.persist_workflow(planned.final_answer)
+                self._save_current_state()
                 return None
 
             if planner_result is None or planner_result.status != AgentStatus.SUCCESS or planned.dag is None:
