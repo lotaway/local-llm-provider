@@ -191,8 +191,14 @@ def test_runtime_factory_assembles_run_scoped_orchestration_services():
         session_id="session-1",
     )
 
+    runtime.state.context["planning_policy"] = {
+        "max_run_timeout_seconds": 120,
+        "allowed_model_ids": ["test-model"],
+    }
     RuntimeFactory._setup_orchestrator(runtime)
 
+    assert runtime.state.context["planning_policy"]["max_run_timeout_seconds"] == 120
+    assert runtime.state.context["planning_policy"]["allowed_model_ids"] == ["test-model"]
     assert isinstance(runtime.task_scheduler, TaskDAGScheduler)
     assert runtime.task_dispatcher is not None
     assert isinstance(runtime.orchestrator, MultiAgentOrchestrator)
