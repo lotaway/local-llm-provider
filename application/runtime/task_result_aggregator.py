@@ -122,7 +122,11 @@ class TaskResultAggregator:
         retryable = self._retryable_tasks(dag, failures)
         required_task_ids = {task.task_id for task in dag.tasks if task.required}
         status = AggregationStatus.READY if not failures and required_task_ids.issubset(outputs) else AggregationStatus.INCOMPLETE
-        can_replan = bool(failures and replan_count < self._max_replans and "side_effect_uncertain" not in failures.values())
+        side_effect_committed = any(
+            task.task_id in failures and task.side_effect_state in {"committed", "uncertain"}
+            for task in dag.tasks
+        )
+        can_replan = bool(failures and replan_count < self._max_replans and not side_effect_committed)
         return self._report(dag, status, results, outputs, failures, retryable, can_replan, plan_version, optional_failures)
 
     async def finalize(self, report: AggregationReport, finalizer):
@@ -237,7 +241,14 @@ class TaskResultAggregator:
                 else tasks[task_id].retry_count + 1 < tasks[task_id].retry_policy.max_attempts
             )
             and reason != "duplicate_result_reference"
-            and tasks[task_id].side_effect_state == "none"
+            and (
+                tasks[task_id].side_effect_state == "none"
+                or (
+                    tasks[task_id].side_effect_state in {"committed", "uncertain"}
+                    and tasks[task_id].input.get("effect") == "idempotent_write"
+                    and bool(tasks[task_id].input.get("idempotency_key"))
+                )
+            )
         )
 
     @staticmethod
