@@ -255,6 +255,7 @@ class AgentTaskDispatcher:
             "state",
             "redirect_uri",
             "effect",
+            "idempotency_key",
             "operation",
             "arguments_fingerprint",
             "tool_schema_version",
@@ -268,6 +269,8 @@ class AgentTaskDispatcher:
                 payload[key] = data[key]
         if payload.get("effect") in (None, "") and task.input.get("effect"):
             payload["effect"] = task.input["effect"]
+        if payload.get("idempotency_key") in (None, "") and task.input.get("idempotency_key"):
+            payload["idempotency_key"] = task.input["idempotency_key"]
         if client_execution:
             payload["execution_location"] = "client"
             payload["client_capabilities"] = list(context.get("client_capabilities") or [])
