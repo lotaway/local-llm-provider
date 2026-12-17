@@ -2199,3 +2199,44 @@ def test_pending_projection_waits_when_only_blocked_dependents_remain():
 
     asyncio.run(run())
     assert runtime.state.status == RuntimeStatus.WAITING_HUMAN
+
+
+def test_replanning_rejects_replay_of_completed_side_effect_operations():
+    from dataclasses import replace
+
+    completed = replace(
+        task("completed", "agent_a"),
+        input={
+            "effect": "non_idempotent_write",
+            "tool_name": "create_record",
+            "arguments": {"name": "record"},
+        },
+        status=AgentTaskStatus.SUCCEEDED,
+        result_ref="result://completed",
+        side_effect_state="committed",
+    )
+    duplicate = replace(
+        task("replacement", "agent_a"),
+        input={
+            "effect": "non_idempotent_write",
+            "tool_name": "create_record",
+            "arguments": {"name": "record"},
+        },
+    )
+    distinct = replace(
+        duplicate,
+        input={
+            "effect": "non_idempotent_write",
+            "tool_name": "create_record",
+            "arguments": {"name": "different"},
+        },
+    )
+
+    try:
+        MultiAgentOrchestrator._assert_no_completed_side_effect_replay([completed], [duplicate])
+    except ValueError as error:
+        assert "repeats a completed side-effect" in str(error)
+    else:
+        raise AssertionError("replanning must not repeat a completed side effect")
+
+    MultiAgentOrchestrator._assert_no_completed_side_effect_replay([completed], [distinct])
