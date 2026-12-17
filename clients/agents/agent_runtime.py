@@ -633,6 +633,7 @@ class AgentRuntime:
                 execution_mode="multi_agent",
                 reason_code=delegation["reason_code"],
             )
+            previous_replan_count = len(self.state.context.get("replan_history") or [])
             result = await self._run_with_deadline(
                 self.orchestrator.execute(
                     planned.dag,
@@ -654,7 +655,7 @@ class AgentRuntime:
             self.state.context["replan_count"] = int(
                 (self.state.context.get("orchestration_state") or {}).get("replan_count", 0)
             )
-            for revision in result.replan_history:
+            for revision in result.replan_history[previous_replan_count:]:
                 await self._emit_run_event(
                     "plan_revised",
                     plan_version=revision["to_plan_version"],
@@ -1410,13 +1411,14 @@ class AgentRuntime:
         }
 
     async def _apply_orchestration_result(self, result):
+        previous_replan_count = len(self.state.context.get("replan_history") or [])
         self.state.context["task_dag"] = self._serialize_task_dag(result.execution.dag)
         self.state.context["plan_version"] = result.aggregation.plan_version
         self.state.context["replan_history"] = list(result.replan_history)
         self.state.context["orchestration_state"] = self.orchestrator.state_snapshot(
             str(self.state.context.get("run_id") or "")
         ) or {}
-        for revision in result.replan_history:
+        for revision in result.replan_history[previous_replan_count:]:
             await self._emit_run_event(
                 "plan_revised",
                 plan_version=revision["to_plan_version"],
