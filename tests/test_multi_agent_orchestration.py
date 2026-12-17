@@ -801,3 +801,28 @@ def test_agent_runtime_client_result_resumes_the_matching_task_and_finalizes():
     assert waiting.status.value == "waiting_client"
     assert completed.status.value == "completed"
     assert completed.final_result == "file contents:independent"
+
+
+def test_dispatcher_rejects_task_input_that_violates_its_schema():
+    from dataclasses import replace
+
+    dispatcher = AgentTaskDispatcher(
+        {"agent_a": StaticAgent("agent_a", "result")},
+        runtime_context,
+        dict,
+    )
+    invalid = replace(
+        task("task-a", "agent_a"),
+        input_schema={
+            "type": "object",
+            "required": ["missing"],
+            "properties": {"missing": {"type": "string"}},
+        },
+    )
+
+    try:
+        asyncio.run(dispatcher.execute(invalid))
+    except ValueError as error:
+        assert "missing required fields" in str(error)
+    else:
+        raise AssertionError("task input schema violations must be rejected")
