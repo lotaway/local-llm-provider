@@ -864,3 +864,126 @@ def test_orchestrator_rejects_registered_agents_outside_server_delegation_allowl
         assert "delegation allowlist" in str(error)
     else:
         raise AssertionError("registered Agents outside the allowlist must be rejected")
+
+
+def test_agent_runtime_restores_pending_dag_and_completed_task_outputs_after_restart():
+    from datetime import datetime, timezone
+
+    from application.runtime.agent_task_dispatcher import AgentTaskDispatcher
+    from application.runtime.multi_agent_orchestrator import MultiAgentOrchestrator
+    from application.runtime.task_dag_scheduler import TaskDAGScheduler
+    from application.runtime.task_result_aggregator import TaskResultAggregator
+    from clients.agents.agent_runtime import AgentRuntime
+    from clients.agents.context_storage import MemoryContextStorage
+    from clients.agents.runtime_state import RuntimeState
+
+    class PlannedAgent:
+        async def execute(self, input_data, context, private_context, stream_callback=None):
+            tasks = []
+            for task_id, agent_name in (("task-a", "agent_a"), ("task-b", "agent_b")):
+                tasks.append({
+                    "task_id": task_id,
+                    "run_id": "run-restore",
+                    "agent_name": agent_name,
+                    "input": {
+                        "task_id": task_id,
+                        "description": task_id,
+                        "agent_type": "llm",
+                        "dependencies": [],
+                    },
+                    "dependencies": [],
+                    "status": "pending",
+                    "result_ref": None,
+                    "error": None,
+                    "retry_count": 0,
+                    "priority": 0,
+                    "timeout_seconds": 30,
+                    "retry_policy": {"max_attempts": 1, "backoff_seconds": 0, "max_backoff_seconds": 60},
+                    "resource_tags": [],
+                    "input_schema": {"type": "object"},
+                    "output_schema": {"type": "string"},
+                    "model_id": None,
+                    "created_at": datetime.now(timezone.utc).isoformat(),
+                })
+            context["current_plan"] = {"run_id": "run-restore", "version": 1, "tasks": tasks}
+            return AgentResult(AgentStatus.SUCCESS, {"planned": True})
+
+    class PendingAgent:
+        name = "agent_a"
+        tools = {"write": {"effect": "read", "schema_version": "1"}}
+
+        def _tool_identity_fingerprint(self, tool):
+            return "registered-tool-fingerprint"
+
+        async def execute(self, input_data, context, private_context, stream_callback=None):
+            return AgentResult(
+                AgentStatus.NEEDS_HUMAN,
+                {"kind": "tool_approval", "tool": "write", "arguments": {"value": 1}},
+            )
+
+    class FinalAgent:
+        async def execute(self, input_data, context, private_context, stream_callback=None):
+            values = input_data["task_results"]
+            return AgentResult(AgentStatus.SUCCESS, f"{values['task-a']}:{values['task-b']}")
+
+    storage = MemoryContextStorage()
+
+    def build_runtime():
+        runtime = AgentRuntime(None, max_iterations=10, context_storage=storage, session_id="session-restore")
+        runtime.register_agent("planning", PlannedAgent())
+        runtime.register_agent("agent_a", PendingAgent())
+        runtime.register_agent("agent_b", StaticAgent("agent_b", "independent"))
+        runtime.register_agent("task_llm", FinalAgent())
+        runtime.initialize()
+        dispatcher = AgentTaskDispatcher(
+            runtime.agents,
+            lambda: runtime.state.context,
+            lambda: runtime.state.private_contexts,
+            pending_executor=runtime._resume_task_pending,
+            result_storage=storage,
+            tool_call_budget=runtime.tool_call_budget,
+        )
+        scheduler = TaskDAGScheduler(pending_registry=runtime.task_pending_registry)
+        scheduler.set_state_persister(runtime._persist_task_dag)
+        runtime.task_scheduler = scheduler
+        runtime.task_dispatcher = dispatcher
+        runtime.orchestrator = MultiAgentOrchestrator(
+            scheduler,
+            dispatcher,
+            TaskResultAggregator(dispatcher.load_output),
+            planner=runtime.agents["planning"],
+            context_provider=lambda: runtime.state.context,
+            private_contexts_provider=lambda: runtime.state.private_contexts,
+        )
+        async def execute_pending(pending, data, approval_required=False):
+            return "approved"
+        runtime._execute_pending = execute_pending
+        return runtime
+
+    first = build_runtime()
+    first.initialize_run(
+        "run-restore",
+        "complete the task",
+        start_agent="planning",
+        initial_context={
+            "run_id": "run-restore",
+            "session_id": "session-restore",
+            "owner_id": "owner-restore",
+            "client_id": "client-restore",
+        },
+    )
+    waiting = asyncio.run(first.execute("complete the task"))
+    snapshot = storage.load("run-restore")
+
+    restored = build_runtime()
+    restored.state = RuntimeState.from_dict(snapshot)
+    pending_id = restored.state.context["pending_human_tool"]["pending_id"]
+    completed = asyncio.run(restored.handle_decision(
+        decision="approve",
+        pending_id=pending_id,
+        decision_id="decision-after-restart",
+    ))
+
+    assert waiting.status.value == "waiting_human"
+    assert completed.status.value == "completed"
+    assert completed.final_result == "approved:independent"
