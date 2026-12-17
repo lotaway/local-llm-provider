@@ -91,6 +91,7 @@ class AgentRuntime:
         self.trace_collector = None
         self.human_callback = None
         self._persist_callback = None
+        self._task_pending_restored_run_id = None
 
 
     def set_llm_budget(self, budget, model_router):
@@ -459,6 +460,10 @@ class AgentRuntime:
             raise RuntimeError("Unable to persist task DAG checkpoint")
 
     async def _restore_task_pending_registry(self):
+        from dataclasses import replace
+        from datetime import datetime, timezone
+        from domain.runtime.task_dag import AgentTaskDAG, AgentTaskStatus
+
         run_id = str(self.state.context.get("run_id") or "")
         if not run_id or self._task_pending_restored_run_id == run_id:
             return
@@ -777,6 +782,7 @@ class AgentRuntime:
         pending = self.state.context.get("pending_human_tool", {})
         action = self._normalize_decision(decision, approved)
         if pending_id and self.orchestrator is not None and self.state.context.get("task_dag"):
+            await self._restore_task_pending_registry()
             from application.runtime.task_pending import TaskPendingNotFoundError
             try:
                 task_pending = await self.task_pending_registry.get(pending_id)
@@ -1360,6 +1366,7 @@ class AgentRuntime:
         pending = self.state.context.get("pending_client_execution", {})
         exec_id = str(execution_id or "")
         if exec_id and self.orchestrator is not None and self.state.context.get("task_dag"):
+            await self._restore_task_pending_registry()
             from application.runtime.task_pending import TaskPendingNotFoundError
             try:
                 task_pending = await self.task_pending_registry.get(exec_id)
