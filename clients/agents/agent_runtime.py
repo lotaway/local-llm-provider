@@ -77,6 +77,7 @@ class AgentRuntime:
         self.evolution_dispatcher = evolution_dispatcher
         self.session_context_service = session_context_service
         self.llm_budget = None
+        self._cancel_event = asyncio.Event()
         self.model_router = None
         from application.runtime.task_pending import TaskPendingRegistry
         self.task_pending_registry = TaskPendingRegistry()
@@ -127,6 +128,7 @@ class AgentRuntime:
         self._run_prepared = False
 
     async def cancel(self):
+        self._cancel_event.set()
         if self.state.status not in {RuntimeStatus.RUNNING, RuntimeStatus.WAITING_HUMAN, RuntimeStatus.WAITING_CLIENT}:
             return self.state
         run_id = str(self.state.context.get("run_id") or "")
@@ -229,6 +231,7 @@ class AgentRuntime:
         self, run_id: str, current_input: Any, start_agent: str = "qa",
         initial_context: Dict[str, Any] = None,
     ) -> None:
+        self._cancel_event = asyncio.Event()
         if self._closed:
             raise RuntimeError("Runtime is closed")
         if not self._initialized:
@@ -457,8 +460,19 @@ class AgentRuntime:
     async def _run_orchestration(self, current_input, stream_callback=None):
         original_query = self.state.context.get("original_query") or current_input
         try:
+            from application.runtime.multi_agent_orchestrator import OrchestrationRequest
+            request = OrchestrationRequest(
+                run_id=str(self.state.context.get("run_id") or ""),
+                session_id=str(self.state.context.get("session_id") or self.session_id or ""),
+                original_query=original_query,
+                context_snapshot=self.state.context.get("context_snapshot"),
+                available_agents=self.orchestrator.dispatcher.agent_descriptions,
+                execution_policy=self.state.context.get("planning_policy") or {},
+                llm_budget=self.llm_budget,
+                cancel_event=self._cancel_event,
+            )
             planned = await self._run_with_deadline(
-                self.orchestrator.create_plan(original_query, stream_callback)
+                self.orchestrator.create_plan(request, stream_callback)
             )
             if planned is None:
                 return None
