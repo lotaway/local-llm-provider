@@ -264,7 +264,7 @@ class TaskPendingRegistry:
                 if task_outcome is not None and not isinstance(task_outcome, Mapping):
                     raise TaskPendingError("task pending snapshot outcome is invalid")
                 if status == "claimed":
-                    if payload.get("effect") == "non_idempotent_write":
+                    if item.get("kind") == "operation_approval" and payload.get("effect") == "non_idempotent_write":
                         status = "expired"
                     else:
                         status = "pending"
