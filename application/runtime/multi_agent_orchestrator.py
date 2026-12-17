@@ -70,9 +70,9 @@ class OrchestrationState:
         OrchestrationPhase.PLANNING: {OrchestrationPhase.VALIDATING, OrchestrationPhase.WAITING, OrchestrationPhase.COMPLETED, OrchestrationPhase.CANCELLED, OrchestrationPhase.FAILED},
         OrchestrationPhase.VALIDATING: {OrchestrationPhase.SINGLE_AGENT_FALLBACK, OrchestrationPhase.DISPATCHING, OrchestrationPhase.CANCELLED, OrchestrationPhase.FAILED},
         OrchestrationPhase.DISPATCHING: {OrchestrationPhase.EXECUTING, OrchestrationPhase.WAITING, OrchestrationPhase.CANCELLED, OrchestrationPhase.FAILED},
-        OrchestrationPhase.SINGLE_AGENT_FALLBACK: {OrchestrationPhase.COMPLETED, OrchestrationPhase.CANCELLED, OrchestrationPhase.FAILED},
+        OrchestrationPhase.SINGLE_AGENT_FALLBACK: {OrchestrationPhase.WAITING, OrchestrationPhase.COMPLETED, OrchestrationPhase.CANCELLED, OrchestrationPhase.FAILED},
         OrchestrationPhase.EXECUTING: {OrchestrationPhase.DISPATCHING, OrchestrationPhase.WAITING, OrchestrationPhase.AGGREGATING, OrchestrationPhase.CANCELLED, OrchestrationPhase.FAILED},
-        OrchestrationPhase.WAITING: {OrchestrationPhase.PLANNING, OrchestrationPhase.RESUMING, OrchestrationPhase.DISPATCHING, OrchestrationPhase.EXECUTING, OrchestrationPhase.CANCELLED, OrchestrationPhase.FAILED},
+        OrchestrationPhase.WAITING: {OrchestrationPhase.PLANNING, OrchestrationPhase.SINGLE_AGENT_FALLBACK, OrchestrationPhase.RESUMING, OrchestrationPhase.DISPATCHING, OrchestrationPhase.EXECUTING, OrchestrationPhase.COMPLETED, OrchestrationPhase.CANCELLED, OrchestrationPhase.FAILED},
         OrchestrationPhase.RESUMING: {OrchestrationPhase.DISPATCHING, OrchestrationPhase.EXECUTING, OrchestrationPhase.WAITING, OrchestrationPhase.AGGREGATING, OrchestrationPhase.CANCELLED, OrchestrationPhase.FAILED},
         OrchestrationPhase.AGGREGATING: {OrchestrationPhase.DISPATCHING, OrchestrationPhase.EXECUTING, OrchestrationPhase.REPLANNING, OrchestrationPhase.FINALIZING, OrchestrationPhase.WAITING, OrchestrationPhase.COMPLETED, OrchestrationPhase.CANCELLED, OrchestrationPhase.FAILED},
         OrchestrationPhase.REPLANNING: {OrchestrationPhase.VALIDATING, OrchestrationPhase.DISPATCHING, OrchestrationPhase.EXECUTING, OrchestrationPhase.CANCELLED, OrchestrationPhase.FAILED},
@@ -265,6 +265,18 @@ class MultiAgentOrchestrator:
 
     def mark_verifying(self, run_id):
         return self._set_phase(run_id, OrchestrationPhase.VERIFYING)
+
+    def mark_single_agent_waiting(self, run_id):
+        return self._set_phase(run_id, OrchestrationPhase.WAITING)
+
+    def resume_single_agent_fallback(self, run_id):
+        return self._set_phase(run_id, OrchestrationPhase.SINGLE_AGENT_FALLBACK)
+
+    def complete_single_agent_fallback(self, run_id):
+        return self._set_phase(run_id, OrchestrationPhase.COMPLETED)
+
+    def fail_single_agent_fallback(self, run_id, error_code="single_agent_fallback_failed"):
+        return self._set_phase(run_id, OrchestrationPhase.FAILED, error_code=error_code)
 
     def mark_single_agent_fallback(self, run_id, plan_version=1):
         return self._set_phase(run_id, OrchestrationPhase.SINGLE_AGENT_FALLBACK, plan_version=plan_version)
