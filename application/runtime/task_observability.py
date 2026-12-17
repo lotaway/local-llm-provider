@@ -85,7 +85,7 @@ class TaskObservability:
             None,
             safe,
         )
-        self._record(event)
+        event = self._record(event)
         self._send(event)
         return event
 
