@@ -73,7 +73,7 @@ class OrchestrationState:
         OrchestrationPhase.AGGREGATING: {OrchestrationPhase.EXECUTING, OrchestrationPhase.REPLANNING, OrchestrationPhase.FINALIZING, OrchestrationPhase.WAITING, OrchestrationPhase.COMPLETED, OrchestrationPhase.CANCELLED, OrchestrationPhase.FAILED},
         OrchestrationPhase.REPLANNING: {OrchestrationPhase.EXECUTING, OrchestrationPhase.CANCELLED, OrchestrationPhase.FAILED},
         OrchestrationPhase.FINALIZING: {OrchestrationPhase.EXECUTING, OrchestrationPhase.VERIFYING, OrchestrationPhase.COMPLETED, OrchestrationPhase.CANCELLED, OrchestrationPhase.FAILED},
-        OrchestrationPhase.VERIFYING: {OrchestrationPhase.COMPLETED, OrchestrationPhase.FAILED, OrchestrationPhase.CANCELLED},
+        OrchestrationPhase.VERIFYING: {OrchestrationPhase.EXECUTING, OrchestrationPhase.COMPLETED, OrchestrationPhase.FAILED, OrchestrationPhase.CANCELLED},
         OrchestrationPhase.COMPLETED: set(),
         OrchestrationPhase.FAILED: set(),
         OrchestrationPhase.CANCELLED: {OrchestrationPhase.FAILED},
