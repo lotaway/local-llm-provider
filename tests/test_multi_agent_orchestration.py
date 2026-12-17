@@ -2056,3 +2056,25 @@ def test_direct_agent_steps_receive_the_same_run_tool_budget():
 
     assert runtime.tool_call_budget.used == 1
     assert "_tool_call_budget" not in runtime.state.context
+
+
+def test_dispatcher_forwards_child_agent_stream_chunks():
+    chunks = []
+
+    class StreamingAgent:
+        async def execute(self, input_data, context, private_context, stream_callback=None):
+            await stream_callback("child-agent-output")
+            return AgentResult(AgentStatus.SUCCESS, "complete")
+
+    async def run():
+        dispatcher = AgentTaskDispatcher(
+            {"agent_a": StreamingAgent()},
+            runtime_context,
+            lambda: {},
+        )
+        dispatcher.set_stream_callback(chunks.append)
+        outcome = await dispatcher.execute(task("streaming", "agent_a"))
+        assert outcome.status == AgentTaskStatus.SUCCEEDED
+
+    asyncio.run(run())
+    assert chunks == ["child-agent-output"]
