@@ -623,6 +623,7 @@ class AgentRuntime:
                 plan_version=self.state.context["plan_version"],
                 task_count=len(planned.dag.tasks),
                 execution_mode="multi_agent",
+                reason_code=delegation["reason_code"],
             )
             result = await self._run_with_deadline(
                 self.orchestrator.execute(
