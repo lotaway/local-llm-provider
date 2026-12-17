@@ -22,6 +22,7 @@ class ResolvedTaskOutput:
     result_ref: str
     value: Any
     quality_score: float | None = None
+    agent_name: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
