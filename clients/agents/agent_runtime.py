@@ -596,7 +596,9 @@ class AgentRuntime:
                 self.state.error_message = redact_persisted_text(message)
                 return None
 
-            if len(planned.dag.tasks) == 1:
+            delegation = self.orchestrator.delegation_decision(planned.dag)
+            self.state.context["delegation_decision"] = dict(delegation)
+            if delegation["execution_mode"] == "single_agent":
                 self.state.context["execution_mode"] = "single_agent_fallback"
                 self.orchestrator.mark_single_agent_fallback(
                     planned.dag.run_id,
@@ -606,8 +608,9 @@ class AgentRuntime:
                 await self._emit_run_event(
                     "plan_created",
                     plan_version=self.state.context["plan_version"],
-                    task_count=1,
+                    task_count=len(planned.dag.tasks),
                     execution_mode="single_agent",
+                    reason_code=delegation["reason_code"],
                 )
                 self.state.current_agent = planned.dag.tasks[0].agent_name
                 return dict(planned.dag.tasks[0].input)
