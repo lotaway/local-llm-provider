@@ -2032,3 +2032,27 @@ def test_orchestrator_selects_multi_agent_for_distinct_registered_agents():
         "execution_mode": "multi_agent",
         "reason_code": "multi_agent_task_graph",
     }
+
+
+def test_direct_agent_steps_receive_the_same_run_tool_budget():
+    from clients.agents.agent_runtime import AgentRuntime
+
+    class BudgetAwareAgent:
+        name = "qa"
+
+        async def execute(self, input_data, context, private_context, stream_callback=None):
+            assert context["_tool_call_budget"].reserve()
+            return AgentResult(AgentStatus.COMPLETE, "done")
+
+    runtime = AgentRuntime({"qa": BudgetAwareAgent()})
+    runtime.state.context["run_id"] = "run-direct-budget"
+    runtime.state.current_agent = "qa"
+
+    asyncio.run(runtime._step_agent(
+        runtime.agents["qa"],
+        "goal",
+        None,
+    ))
+
+    assert runtime.tool_call_budget.used == 1
+    assert "_tool_call_budget" not in runtime.state.context
