@@ -182,6 +182,7 @@ class AgentRunStoreMixin:
             "final_message_id": record.get("final_message_id"),
             "runtime_state": self._snapshot_runtime_state(record),
             "task_status": self._task_status_snapshot(record),
+            "task_events": self._task_events_snapshot(record),
             "response": self._json_safe(record.get("stored_response") or {}),
             "decisions": self._json_safe(list(record.get("decisions") or [])),
             "client_results": self._json_safe(list(record.get("client_results") or [])),
@@ -306,6 +307,7 @@ class AgentRunStoreMixin:
             "stored_response": response,
             "runtime_state": runtime_state,
             "task_status": self._normalize_task_status(item.get("task_status")),
+            "task_events": self._normalize_task_events(item.get("task_events")),
             "decisions": list(item.get("decisions") or []),
             "client_results": list(item.get("client_results") or []),
         }
@@ -475,6 +477,50 @@ class AgentRunStoreMixin:
                 "retryable_task_ids": [str(value)[:128] for value in (aggregation.get("retryable_task_ids") or [])[:64]],
             },
         }
+
+    def _task_events_snapshot(self, record):
+        runtime = record.get("runtime")
+        observability = getattr(runtime, "task_observability", None)
+        if observability is not None:
+            run_id = str(record.get("run_id") or "")
+            return self._normalize_task_events(observability.event_snapshot(run_id, limit=500).get("events"))
+        return self._normalize_task_events(record.get("task_events"))
+
+    @staticmethod
+    def _normalize_task_events(events):
+        if not isinstance(events, list):
+            return []
+        normalized = []
+        for event in events[-500:]:
+            if not isinstance(event, dict):
+                continue
+            metadata = event.get("metadata") or {}
+            normalized.append({
+                "event_id": str(event.get("event_id") or "")[:128],
+                "run_id": str(event.get("run_id") or "")[:128],
+                "session_id": str(event.get("session_id") or "")[:128],
+                "task_id": str(event.get("task_id") or "")[:128] or None,
+                "agent_name": str(event.get("agent_name") or "")[:128] or None,
+                "event_type": str(event.get("event_type") or "")[:64],
+                "timestamp": event.get("timestamp"),
+                "status": str(event.get("status") or "")[:32] or None,
+                "duration_ms": event.get("duration_ms"),
+                "queue_wait_ms": event.get("queue_wait_ms"),
+                "error_code": redact_persisted_text(str(event.get("error_code") or ""))[:256] or None,
+                "retry_count": event.get("retry_count"),
+                "metadata": {
+                    str(key)[:64]: redact_persisted_text(str(value))[:256] if isinstance(value, str) else value
+                    for key, value in metadata.items()
+                    if key in {
+                        "model_id", "tool_name", "error_code", "attempt", "dependency_count",
+                        "prompt_tokens", "completion_tokens", "total_tokens", "estimated_cost",
+                        "effect", "side_effect_state", "retry_count", "plan_version",
+                        "task_count", "replan_count", "reason_code", "execution_mode",
+                        "pending_count", "optional_failure_count",
+                    } and (isinstance(value, (str, int, float, bool)) or value is None)
+                },
+            })
+        return normalized
 
     def _response(self, record: Dict[str, Any]) -> Dict[str, Any]:
         runtime = record.get("runtime")
