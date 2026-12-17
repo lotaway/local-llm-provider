@@ -235,6 +235,8 @@ class AgentTaskDispatcher:
         ):
             if data.get(key) not in (None, ""):
                 payload[key] = data[key]
+        if payload.get("effect") in (None, "") and task.input.get("effect"):
+            payload["effect"] = task.input["effect"]
         if client_execution:
             payload["execution_location"] = "client"
             payload["client_capabilities"] = list(context.get("client_capabilities") or [])
