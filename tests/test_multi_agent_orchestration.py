@@ -620,3 +620,61 @@ def test_agent_runtime_decision_resumes_the_matching_pending_dag_task():
     assert waiting.status.value == "waiting_human"
     assert completed.status.value == "completed"
     assert completed.final_result == "approved:independent"
+
+
+def test_dispatcher_restores_safe_task_outputs_from_run_storage():
+    from clients.agents.context_storage import MemoryContextStorage
+
+    storage = MemoryContextStorage()
+    contexts = runtime_context()
+    private_contexts = {}
+    first = AgentTaskDispatcher(
+        {"agent_a": StaticAgent("agent_a", "persisted result")},
+        lambda: contexts,
+        lambda: private_contexts,
+        result_storage=storage,
+    )
+    outcome = asyncio.run(first.execute(task("task-a", "agent_a")))
+    second = AgentTaskDispatcher(
+        {"agent_a": StaticAgent("agent_a", "unused")},
+        lambda: contexts,
+        lambda: private_contexts,
+        result_storage=storage,
+    )
+
+    restored = second.load_output(outcome.result_ref)
+
+    assert restored.run_id == "run-1"
+    assert restored.task_id == "task-a"
+    assert restored.value == "persisted result"
+
+
+def test_dispatcher_never_restores_task_outputs_after_sensitive_data_redaction():
+    from clients.agents.context_storage import MemoryContextStorage
+
+    class SensitiveAgent:
+        async def execute(self, input_data, context, private_context, stream_callback=None):
+            return AgentResult(AgentStatus.SUCCESS, {"api_key": "secret-value"})
+
+    storage = MemoryContextStorage()
+    contexts = runtime_context()
+    dispatcher = AgentTaskDispatcher(
+        {"agent_a": SensitiveAgent()},
+        lambda: contexts,
+        dict,
+        result_storage=storage,
+    )
+    outcome = asyncio.run(dispatcher.execute(task("task-a", "agent_a")))
+    restored = AgentTaskDispatcher(
+        {"agent_a": SensitiveAgent()},
+        lambda: contexts,
+        dict,
+        result_storage=storage,
+    )
+
+    try:
+        restored.load_output(outcome.result_ref)
+    except ValueError as error:
+        assert "sensitive-data redaction" in str(error)
+    else:
+        raise AssertionError("redacted task output must not be restored as a valid result")
