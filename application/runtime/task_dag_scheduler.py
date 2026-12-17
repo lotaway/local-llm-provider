@@ -315,14 +315,46 @@ class TaskDAGScheduler:
 
     def retry_validation_failures(self, dag, task_ids, failures):
         states = dict(dag.task_map)
-        for task_id in task_ids:
+        retry_roots = set(task_ids)
+        affected = set(retry_roots)
+        changed = True
+        while changed:
+            changed = False
+            for task in states.values():
+                if task.status == AgentTaskStatus.SKIPPED and task.task_id not in affected:
+                    if any(dependency in affected for dependency in task.dependencies):
+                        affected.add(task.task_id)
+                        changed = True
+        for task_id in retry_roots:
             task = states[task_id]
             reason = failures.get(task_id, "output_validation_failed")
             if task.status == AgentTaskStatus.SUCCEEDED:
                 task = task.invalidate_success(reason)
             if task.status == AgentTaskStatus.FAILED and task.retry_count < task.retry_policy.max_attempts:
-                task = task.transition(AgentTaskStatus.READY)
+                task = replace(
+                    task,
+                    status=AgentTaskStatus.READY,
+                    error=None,
+                    result_ref=None,
+                    pending_id=None,
+                    execution_subject=None,
+                    started_at=None,
+                    finished_at=None,
+                )
             states[task_id] = task
+        for task_id in affected - retry_roots:
+            task = states[task_id]
+            if task.status == AgentTaskStatus.SKIPPED:
+                states[task_id] = replace(
+                    task,
+                    status=AgentTaskStatus.PENDING,
+                    error=None,
+                    result_ref=None,
+                    pending_id=None,
+                    execution_subject=None,
+                    started_at=None,
+                    finished_at=None,
+                )
         return AgentTaskDAG(dag.run_id, tuple(states.values()))
 
     async def resume_pending(self, dag, pending_id, subject, decision, decision_id, handler, result=None):
