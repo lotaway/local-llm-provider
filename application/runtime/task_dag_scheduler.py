@@ -524,7 +524,7 @@ class TaskDAGScheduler:
 
     @staticmethod
     def _can_retry(task):
-        if task.side_effect_state in {"committed", "uncertain"} and task.input.get("effect") in {"idempotent_write", "non_idempotent_write"}:
+        if task.side_effect_state in {"committed", "uncertain"}:
             return task.input.get("effect") == "idempotent_write" and bool(task.input.get("idempotency_key")) and task.retry_count < task.retry_policy.max_attempts
         return task.retry_count < task.retry_policy.max_attempts
 
@@ -630,7 +630,8 @@ class TaskDAGScheduler:
 
     @staticmethod
     def _outcome_side_effect(task, status):
-        if task.input.get("effect") in {"idempotent_write", "non_idempotent_write"}:
+        effect = task.input.get("effect")
+        if effect not in {None, "", "read", "none"}:
             if status == AgentTaskStatus.SUCCEEDED:
                 return "committed"
             if status in {AgentTaskStatus.WAITING_HUMAN, AgentTaskStatus.WAITING_CLIENT}:
