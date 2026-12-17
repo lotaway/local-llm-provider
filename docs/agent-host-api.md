@@ -27,6 +27,7 @@ Session list pagination uses `limit` and `offset`. Conversation history uses an 
 | GET | `/v1/agents/runs/{run_id}` | Read the caller's Run status |
 | GET | `/v1/agents/runs/{run_id}/context` | Read the safe context projection |
 | GET | `/v1/agents/runs/{run_id}/tasks` | Read per-task status, dependencies, retries, and aggregation status |
+| GET | `/v1/agents/runs/{run_id}/events` | Poll sanitized task and Run lifecycle events |
 | GET | `/v1/agents/metrics` | Read aggregate Run and task metrics; admin only |
 | POST | `/v1/agents/runs/{run_id}/decisions` | Submit a decision for the current pending action |
 | POST | `/v1/agents/runs/{run_id}/client-results` | Submit a result for the matching Client Execution |
@@ -47,7 +48,7 @@ A Run request accepts `query` or `messages`, optional `session_id`, `idempotency
 
 `queued`, `running`, `waiting_human`, and `waiting_client` are non-terminal states. A waiting Run is still active and blocks another Run in the same Session. Only a successfully completed Run produces a user-visible assistant Conversation message. Pending approval and Client Execution payloads are Run state, not Conversation messages.
 
-The Run response exposes a safe projection containing Run/Session identity, status, current Agent, pending action summaries, and a filtered state view. The task-status endpoint exposes task IDs, registered Agent names, dependency IDs, status, retry counts, sanitized error codes, side-effect state, and aggregation status. Neither endpoint exposes task inputs, prompts, result payloads, private context, credentials, live transports, or internal tool objects.
+The Run response exposes a safe projection containing Run/Session identity, status, current Agent, pending action summaries, and a filtered state view. The task-status endpoint exposes task IDs, registered Agent names, dependency IDs, status, retry counts, sanitized error codes, side-effect state, and aggregation status. The events endpoint supports `since` timestamp cursors and bounded polling; it exposes queue/start/complete/failure/pending/retry and Run lifecycle events. Neither endpoint exposes task inputs, prompts, result payloads, private context, credentials, live transports, or internal tool objects.
 
 ### Pending decisions
 
