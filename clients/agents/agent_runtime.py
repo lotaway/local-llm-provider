@@ -535,6 +535,7 @@ class AgentRuntime:
                     "created_at": task.created_at.isoformat(),
                     "started_at": task.started_at.isoformat() if task.started_at else None,
                     "finished_at": task.finished_at.isoformat() if task.finished_at else None,
+                    "required": task.required,
                 }
                 for task in dag.tasks
             ],
