@@ -45,15 +45,34 @@ Return only JSON:
     async def execute(self, input_data: Any, context: Dict[str, Any], private_context: Dict[str, Any], stream_callback=None) -> AgentResult:
         messages = self._prepare_messages(input_data, context)
         attempts = self._repair_limit(context) + 1
+        attempt_records = []
+        context["planning_attempts"] = attempt_records
         for attempt in range(attempts):
+            response = None
             try:
                 response = await self._call_llm(messages, stream_callback, temperature=0.2)
-                return self._handle_response(response, context)
+                parsed = self._parse_json_response(response["response"])
+                model_id = response.get("model_id") or response.get("model") or getattr(self.llm_model, "model_name", None)
+                attempt_record = {
+                    "attempt": attempt + 1,
+                    "model_id": str(model_id or "")[:128],
+                    "raw_plan": self._sanitize_plan_snapshot(parsed),
+                }
+                attempt_records.append(attempt_record)
+                response["_parsed_plan"] = parsed
+                result = self._handle_response(response, context)
+                return result
             except PlanValidationError as error:
+                if not attempt_records or attempt_records[-1].get("attempt") != attempt + 1:
+                    attempt_records.append({"attempt": attempt + 1})
+                attempt_records[-1]["validation_error"] = str(error)[:512]
                 if attempt + 1 == attempts:
                     return AgentResult(AgentStatus.FAILURE, None, "InvalidPlan: validation failed")
                 messages = self._repair_messages(messages, response["response"], str(error))
             except Exception as error:
+                if not attempt_records or attempt_records[-1].get("attempt") != attempt + 1:
+                    attempt_records.append({"attempt": attempt + 1})
+                attempt_records[-1]["error_code"] = type(error).__name__
                 return AgentResult(AgentStatus.FAILURE, None, f"PlanningError: {type(error).__name__}")
         return AgentResult(AgentStatus.FAILURE, None, "InvalidPlan: repair limit reached")
 
@@ -80,7 +99,7 @@ Return only JSON:
         )
 
     def _handle_response(self, llm_res: Dict[str, str], context: Dict[str, Any]) -> AgentResult:
-        plan_data = self._parse_json_response(llm_res["response"])
+        plan_data = llm_res.get("_parsed_plan") or self._parse_json_response(llm_res["response"])
         if isinstance(plan_data, dict) and plan_data.get("needs_clarification") is True:
             question = plan_data.get("question")
             if not isinstance(question, str) or not question.strip():
@@ -109,12 +128,24 @@ Return only JSON:
             "version": version,
             "change_reason": str(plan_data.get("change_reason") or ("initial_plan" if version == 1 else "replan")),
             "reasoning": str(plan_data.get("reasoning") or ""),
+            "model_id": str((context.get("planning_attempts") or [{}])[-1].get("model_id") or "")[:128],
+            "repair_count": max(len(context.get("planning_attempts") or []) - 1, 0),
+            "validation_errors": [
+                str(item["validation_error"])[:512]
+                for item in context.get("planning_attempts") or []
+                if item.get("validation_error")
+            ],
+            "raw_plan": self._sanitize_plan_snapshot(plan_data),
+            "normalized_plan": self._sanitize_plan_snapshot(tasks),
             "tasks": tasks,
         }
         context.setdefault("plan_history", []).append({
             "plan_id": plan_id,
             "version": version,
             "change_reason": context["current_plan"]["change_reason"],
+            "model_id": context["current_plan"]["model_id"],
+            "repair_count": context["current_plan"]["repair_count"],
+            "validation_errors": list(context["current_plan"]["validation_errors"]),
             "task_ids": [task["task_id"] for task in tasks],
         })
         next_task = self._next_ready_task(dag)
@@ -162,6 +193,39 @@ Return only JSON:
     def _next_ready_task(dag):
         ready = dag.ready_tasks()
         return max(ready, key=lambda task: (task.priority, task.task_id)) if ready else None
+
+    @classmethod
+    def _sanitize_plan_snapshot(cls, value, depth=0):
+        sensitive_keys = {
+            "api_key",
+            "access_token",
+            "refresh_token",
+            "authorization",
+            "cookie",
+            "credential",
+            "password",
+            "private_key",
+            "secret",
+            "token",
+        }
+        if depth > 8:
+            return "[truncated]"
+        if isinstance(value, dict):
+            result = {}
+            for key, item in list(value.items())[:100]:
+                normalized_key = str(key).lower()
+                if any(secret in normalized_key for secret in sensitive_keys):
+                    result[str(key)] = "[redacted]"
+                else:
+                    result[str(key)] = cls._sanitize_plan_snapshot(item, depth + 1)
+            return result
+        if isinstance(value, (list, tuple)):
+            return [cls._sanitize_plan_snapshot(item, depth + 1) for item in value[:100]]
+        if isinstance(value, str):
+            return value[:4096]
+        if value is None or isinstance(value, (bool, int, float)):
+            return value
+        return str(value)[:512]
 
     @staticmethod
     def _repair_limit(context):
