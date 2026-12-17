@@ -116,6 +116,7 @@ class TaskDAGScheduler:
         self._resume_states = {}
         self._cancelled_runs = set()
         self._state_persister = None
+        self._pending_persister = None
         self._observability = observability
         self._session_id = session_id
 
@@ -296,6 +297,12 @@ class TaskDAGScheduler:
         )
         if outcome.status in {AgentTaskStatus.WAITING_HUMAN, AgentTaskStatus.WAITING_CLIENT}:
             await self._register_pending(task, outcome)
+            if callable(self._pending_persister):
+                persisted = self._pending_persister(task.run_id)
+                persisted = await persisted if inspect.isawaitable(persisted) else persisted
+                if persisted is False:
+                    await self._pending_registry.cancel_run(task.run_id)
+                    raise RuntimeError("failed to persist task pending checkpoint")
             updated = replace(
                 updated,
                 pending_id=outcome.pending_id,
@@ -639,6 +646,9 @@ class TaskDAGScheduler:
 
     def set_state_persister(self, persister):
         self._state_persister = persister
+
+    def set_pending_persister(self, persister):
+        self._pending_persister = persister
 
     @staticmethod
     def _uncertain_side_effect(task):
