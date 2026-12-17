@@ -1812,3 +1812,30 @@ def test_orchestration_lifecycle_covers_dispatch_resume_aggregation_and_verifica
         state.transition(phase)
 
     assert state.phase == OrchestrationPhase.COMPLETED
+
+
+def test_single_agent_fallback_completes_orchestration_lifecycle():
+    from application.runtime.multi_agent_orchestrator import MultiAgentOrchestrator, OrchestrationPhase
+    from clients.agents.agent_runtime import AgentRuntime
+
+    runtime = AgentRuntime(None)
+    dispatcher = AgentTaskDispatcher({}, lambda: runtime.state.context, lambda: {})
+    scheduler = TaskDAGScheduler()
+    runtime.orchestrator = MultiAgentOrchestrator(
+        scheduler,
+        dispatcher,
+        TaskResultAggregator(dispatcher.load_output),
+        allowed_agent_names=set(),
+    )
+    runtime.state.context.update({
+        "run_id": "run-fallback",
+        "execution_mode": "single_agent_fallback",
+    })
+    runtime.orchestrator._set_phase("run-fallback", OrchestrationPhase.PLANNING)
+    runtime.orchestrator._set_phase("run-fallback", OrchestrationPhase.VALIDATING)
+    runtime.orchestrator.mark_single_agent_fallback("run-fallback")
+
+    asyncio.run(runtime._process_result(AgentResult(AgentStatus.COMPLETE, "done")))
+
+    assert runtime.state.status == RuntimeStatus.COMPLETED
+    assert runtime.state.context["orchestration_state"]["phase"] == "completed"
