@@ -311,7 +311,14 @@ class RuntimeFactory:
         )
         runtime.task_scheduler = scheduler
         runtime.task_dispatcher = dispatcher
-        runtime.orchestrator = MultiAgentOrchestrator(scheduler, dispatcher, aggregator)
+        runtime.orchestrator = MultiAgentOrchestrator(
+            scheduler,
+            dispatcher,
+            aggregator,
+            planner=runtime.agents.get("planning"),
+            context_provider=lambda: runtime.state.context,
+            private_contexts_provider=lambda: runtime.state.private_contexts,
+        )
 
     @staticmethod
     def _build_capabilities(skills, mcp_agent, perm, rest_agent=None, authorized_capabilities=None) -> List[Dict]:
