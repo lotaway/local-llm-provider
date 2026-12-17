@@ -180,6 +180,55 @@ class MultiAgentOrchestrator:
         state = self._states.get(run_id)
         return state.to_dict() if state is not None else None
 
+    @staticmethod
+    def _restore_plan(run_id, plan):
+        tasks = []
+        for item in plan.get("tasks") or []:
+            retry = item.get("retry_policy") or {}
+            tasks.append(AgentTask(
+                task_id=str(item["task_id"]),
+                run_id=str(item.get("run_id") or run_id),
+                agent_name=str(item["agent_name"]),
+                input=item.get("input"),
+                dependencies=tuple(item.get("dependencies") or ()),
+                status=AgentTaskStatus(item.get("status") or "pending"),
+                result_ref=item.get("result_ref"),
+                error=item.get("error"),
+                retry_count=int(item.get("retry_count") or 0),
+                priority=int(item.get("priority") or 0),
+                timeout_seconds=float(item.get("timeout_seconds") or 300),
+                retry_policy=TaskRetryPolicy(
+                    max_attempts=int(retry.get("max_attempts") or 1),
+                    backoff_seconds=float(retry.get("backoff_seconds") or 0),
+                    max_backoff_seconds=float(retry.get("max_backoff_seconds") or 60),
+                ),
+                resource_tags=tuple(item.get("resource_tags") or ()),
+                input_schema=dict(item.get("input_schema") or {"type": "object"}),
+                output_schema=dict(item.get("output_schema") or {}),
+                model_id=item.get("model_id"),
+                pending_id=item.get("pending_id"),
+                execution_subject=item.get("execution_subject"),
+                pending_kind=item.get("pending_kind"),
+                pending_payload=item.get("pending_payload"),
+                expires_at=item.get("expires_at"),
+                side_effect_state=item.get("side_effect_state") or "none",
+                created_at=datetime.fromisoformat(item["created_at"]) if item.get("created_at") else datetime.now(timezone.utc),
+                started_at=datetime.fromisoformat(item["started_at"]) if item.get("started_at") else None,
+                finished_at=datetime.fromisoformat(item["finished_at"]) if item.get("finished_at") else None,
+                required=bool(item.get("required", True)),
+            ))
+        return AgentTaskDAG(run_id, tuple(tasks))
+
+    def restore_dag(self, snapshot):
+        if not isinstance(snapshot, Mapping):
+            raise TypeError("DAG snapshot must be a mapping")
+        run_id = str(snapshot.get("run_id") or "")
+        if not run_id:
+            raise ValueError("DAG snapshot run_id is required")
+        dag = self._restore_plan(run_id, snapshot)
+        dag.validate(self._allowed_agent_names, lambda agent_name, value, schema: True)
+        return dag
+
     def bind_cancel_event(self, run_id, event):
         if isinstance(run_id, str) and run_id and event is not None:
             self._cancel_events[run_id] = event
@@ -304,8 +353,8 @@ class MultiAgentOrchestrator:
             subject,
             decision,
             decision_id,
-            result,
             self.dispatcher.resume,
+            result,
         )
         execution, aggregation, history, _final_plan_version = await self._execute_with_replanning(
             resumed.dag,
