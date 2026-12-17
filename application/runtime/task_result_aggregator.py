@@ -1,6 +1,7 @@
 import asyncio
 import inspect
 import time
+from datetime import datetime, timezone
 from dataclasses import dataclass, field
 from types import MappingProxyType
 from typing import Any, Callable, Mapping
@@ -270,7 +271,7 @@ class TaskResultAggregator:
             error_code=task.error,
             retry_count=task.retry_count,
             started_at=task.started_at or task.created_at,
-            finished_at=task.finished_at,
+            finished_at=task.finished_at or datetime.now(timezone.utc),
             metadata={
                 "dependencies": task.dependencies,
                 "model_id": task.model_id,
