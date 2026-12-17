@@ -533,6 +533,7 @@ class AgentRuntime:
 
     async def _run_orchestration(self, current_input, stream_callback=None):
         original_query = self.state.context.get("original_query") or current_input
+        dispatch_started = False
         try:
             from application.runtime.multi_agent_orchestrator import OrchestrationRequest
             request = OrchestrationRequest(
@@ -610,6 +611,11 @@ class AgentRuntime:
 
             if planner_result is None or planner_result.status != AgentStatus.SUCCESS or planned.dag is None:
                 message = getattr(planner_result, "message", "") or "PlanningFailed"
+                if self._can_fallback_from_orchestration(message) and await self._activate_single_agent_fallback(
+                    original_query,
+                    "planner_unavailable",
+                ):
+                    return original_query
                 self.state.status = RuntimeStatus.FAILED
                 self.state.context["orchestration_state"] = self.orchestrator.state_snapshot(
                     str(self.state.context.get("run_id") or "")
@@ -648,6 +654,7 @@ class AgentRuntime:
                 reason_code=delegation["reason_code"],
             )
             previous_replan_count = len(self.state.context.get("replan_history") or [])
+            dispatch_started = True
             result = await self._run_with_deadline(
                 self.orchestrator.execute(
                     planned.dag,
@@ -721,6 +728,12 @@ class AgentRuntime:
                 self.state.context["orchestration_state"] = self.orchestrator.state_snapshot(run_id) or {}
             raise
         except Exception as error:
+            if not dispatch_started and self._can_fallback_from_orchestration(str(error), error):
+                if await self._activate_single_agent_fallback(
+                    original_query,
+                    "orchestration_initialization_failed",
+                ):
+                    return original_query
             self.state.status = RuntimeStatus.FAILED
             run_id = str(self.state.context.get("run_id") or "")
             if self.orchestrator is not None and run_id:
@@ -733,6 +746,53 @@ class AgentRuntime:
             self.state.error_message = redact_persisted_text(f"MultiAgentOrchestrationError: {type(error).__name__}")
             self.logger.exception("Multi-agent orchestration failed")
             return None
+
+    @staticmethod
+    def _can_fallback_from_orchestration(reason, error=None):
+        if os.getenv("AGENT_ORCHESTRATION_FALLBACK_ENABLED", "true").strip().lower() not in {
+            "1", "true", "yes", "on"
+        }:
+            return False
+        if isinstance(error, (PermissionError, ValueError, TypeError)):
+            return False
+        lowered = str(reason).lower()
+        blocked = (
+            "invalidplan",
+            "planvalidation",
+            "schema",
+            "allowlist",
+            "not allowed",
+            "permission",
+            "authorization",
+            "capability",
+            "dependency",
+            "cycle",
+            "outside the run delegation",
+            "unregistered agent",
+        )
+        if any(value in lowered for value in blocked):
+            return False
+        return str(reason).startswith("PlanningError:") or error is not None
+
+    async def _activate_single_agent_fallback(self, original_query, reason_code):
+        run_id = str(self.state.context.get("run_id") or "")
+        if self.orchestrator is None or not run_id or "qa" not in self.agents:
+            return False
+        self.state.status = RuntimeStatus.RUNNING
+        self.state.current_agent = "qa"
+        self.state.context["execution_mode"] = "single_agent_fallback"
+        self.state.context["orchestration_fallback_reason"] = reason_code
+        self.orchestrator.mark_single_agent_fallback(
+            run_id,
+            int(self.state.context.get("plan_version") or 1),
+        )
+        self.state.context["orchestration_state"] = self.orchestrator.state_snapshot(run_id) or {}
+        await self._emit_run_event(
+            "run_degraded",
+            execution_mode="single_agent",
+            reason_code=reason_code,
+        )
+        return True
 
     async def _finalize_task_outputs(self, report, stream_callback=None):
         agent = self.agents.get("task_llm")
