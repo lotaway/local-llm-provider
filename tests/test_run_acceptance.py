@@ -328,3 +328,24 @@ def test_uncertain_user_message_append_is_reconciled_against_retained_run(monkey
     assert response["run_id"] == retained["run_id"]
     assert response["status"] == "failed"
     assert len(service.messages) == 1
+
+
+def test_active_run_admission_enforces_per_session_limit(monkeypatch):
+    manager = build_manager()
+    monkeypatch.setenv("MAX_ACTIVE_RUNS_PER_SESSION", "1")
+    state = FakeRuntimeState()
+    manager.runs["run-1"] = {
+        "run_id": "run-1",
+        "session_id": "session-1",
+        "owner_id": "owner-1",
+        "client_id": "client-1",
+        "state": state,
+    }
+
+    with pytest.raises(HTTPException) as error:
+        asyncio.run(manager._reserve_run_slot("owner-1", "session-1"))
+
+    assert error.value.status_code == 429
+    reservation = asyncio.run(manager._reserve_run_slot("owner-1", "session-2"))
+    assert reservation == ("owner-1", "session-2")
+    asyncio.run(manager._release_run_slot(reservation))
