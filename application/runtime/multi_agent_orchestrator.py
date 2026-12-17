@@ -1,6 +1,9 @@
-from dataclasses import dataclass, replace
+import asyncio
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
-from typing import Any, Callable
+from enum import Enum
+from types import MappingProxyType
+from typing import Any, Callable, Mapping
 
 from application.runtime.task_dag_scheduler import TaskDAGScheduler, TaskDAGExecution
 from application.runtime.task_result_aggregator import (
@@ -11,6 +14,91 @@ from application.runtime.task_result_aggregator import (
 )
 from clients.agents.agent_base import AgentStatus
 from domain.runtime.task_dag import AgentTask, AgentTaskDAG, AgentTaskStatus, TaskRetryPolicy
+
+
+class OrchestrationPhase(str, Enum):
+    CREATED = "created"
+    PLANNING = "planning"
+    VALIDATING = "validating"
+    SINGLE_AGENT_FALLBACK = "single_agent_fallback"
+    EXECUTING = "executing"
+    WAITING = "waiting"
+    AGGREGATING = "aggregating"
+    REPLANNING = "replanning"
+    FINALIZING = "finalizing"
+    COMPLETED = "completed"
+    FAILED = "failed"
+    CANCELLED = "cancelled"
+
+
+@dataclass(frozen=True, slots=True)
+class OrchestrationRequest:
+    run_id: str
+    session_id: str
+    original_query: str
+    context_snapshot: Any = None
+    available_agents: tuple[Mapping[str, Any], ...] = ()
+    execution_policy: Mapping[str, Any] = field(default_factory=dict)
+    llm_budget: Any = None
+    cancel_event: Any = None
+
+    def __post_init__(self):
+        if not isinstance(self.run_id, str) or not self.run_id.strip():
+            raise ValueError("orchestration request run_id is required")
+        if not isinstance(self.original_query, str) or not self.original_query.strip():
+            raise ValueError("orchestration request query is required")
+        object.__setattr__(self, "available_agents", tuple(
+            MappingProxyType(dict(item)) for item in self.available_agents
+        ))
+        object.__setattr__(self, "execution_policy", MappingProxyType(dict(self.execution_policy)))
+
+
+@dataclass(slots=True)
+class OrchestrationState:
+    run_id: str
+    phase: OrchestrationPhase = OrchestrationPhase.CREATED
+    plan_version: int = 1
+    replan_count: int = 0
+    error_code: str | None = None
+    updated_at: str = field(default_factory=lambda: datetime.now(timezone.utc).isoformat())
+
+    _TRANSITIONS = {
+        OrchestrationPhase.CREATED: {OrchestrationPhase.PLANNING, OrchestrationPhase.CANCELLED, OrchestrationPhase.FAILED},
+        OrchestrationPhase.PLANNING: {OrchestrationPhase.VALIDATING, OrchestrationPhase.COMPLETED, OrchestrationPhase.CANCELLED, OrchestrationPhase.FAILED},
+        OrchestrationPhase.VALIDATING: {OrchestrationPhase.SINGLE_AGENT_FALLBACK, OrchestrationPhase.EXECUTING, OrchestrationPhase.CANCELLED, OrchestrationPhase.FAILED},
+        OrchestrationPhase.SINGLE_AGENT_FALLBACK: {OrchestrationPhase.COMPLETED, OrchestrationPhase.CANCELLED, OrchestrationPhase.FAILED},
+        OrchestrationPhase.EXECUTING: {OrchestrationPhase.WAITING, OrchestrationPhase.AGGREGATING, OrchestrationPhase.CANCELLED, OrchestrationPhase.FAILED},
+        OrchestrationPhase.WAITING: {OrchestrationPhase.EXECUTING, OrchestrationPhase.CANCELLED, OrchestrationPhase.FAILED},
+        OrchestrationPhase.AGGREGATING: {OrchestrationPhase.REPLANNING, OrchestrationPhase.FINALIZING, OrchestrationPhase.WAITING, OrchestrationPhase.COMPLETED, OrchestrationPhase.CANCELLED, OrchestrationPhase.FAILED},
+        OrchestrationPhase.REPLANNING: {OrchestrationPhase.EXECUTING, OrchestrationPhase.CANCELLED, OrchestrationPhase.FAILED},
+        OrchestrationPhase.FINALIZING: {OrchestrationPhase.COMPLETED, OrchestrationPhase.CANCELLED, OrchestrationPhase.FAILED},
+        OrchestrationPhase.COMPLETED: set(),
+        OrchestrationPhase.FAILED: set(),
+        OrchestrationPhase.CANCELLED: set(),
+    }
+
+    def transition(self, phase, plan_version=None, replan_count=None, error_code=None):
+        phase = phase if isinstance(phase, OrchestrationPhase) else OrchestrationPhase(phase)
+        if phase != self.phase and phase not in self._TRANSITIONS[self.phase]:
+            raise ValueError(f"invalid orchestration phase transition: {self.phase.value} -> {phase.value}")
+        self.phase = phase
+        if plan_version is not None:
+            self.plan_version = int(plan_version)
+        if replan_count is not None:
+            self.replan_count = int(replan_count)
+        self.error_code = error_code
+        self.updated_at = datetime.now(timezone.utc).isoformat()
+        return self
+
+    def to_dict(self):
+        return {
+            "run_id": self.run_id,
+            "phase": self.phase.value,
+            "plan_version": self.plan_version,
+            "replan_count": self.replan_count,
+            "error_code": self.error_code,
+            "updated_at": self.updated_at,
+        }
 
 
 @dataclass(frozen=True, slots=True)
