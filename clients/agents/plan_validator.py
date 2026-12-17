@@ -82,6 +82,9 @@ class AgentPlanValidator:
         if model_id:
             task_input["model_id"] = model_id
         retry = self._retry_policy(item.get("retry_policy") or {})
+        required = item.get("required", True)
+        if not isinstance(required, bool):
+            raise PlanValidationError("task required must be a boolean")
         return AgentTask(
             task_id=item["task_id"],
             run_id=run_id,
@@ -95,12 +98,13 @@ class AgentPlanValidator:
             input_schema=self._input_schema(agent_type),
             output_schema=self._output_schema(item["output_schema"]),
             model_id=model_id,
+            required=required,
         )
 
     @staticmethod
     def _validate_task_fields(item):
         required = {"task_id", "description", "agent_type", "dependencies", "output_schema"}
-        optional = {"tool_name", "skill_name", "execution_location", "arguments", "priority", "timeout_seconds", "retry_policy", "resource_tags", "model_id"}
+        optional = {"tool_name", "skill_name", "execution_location", "arguments", "priority", "timeout_seconds", "retry_policy", "resource_tags", "model_id", "required"}
         if not required.issubset(item):
             raise PlanValidationError("task is missing required fields")
         if set(item) - required - optional:
