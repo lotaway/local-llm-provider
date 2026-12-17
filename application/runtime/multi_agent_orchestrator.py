@@ -604,12 +604,16 @@ class MultiAgentOrchestrator:
                     AgentTaskStatus.WAITING_HUMAN,
                     AgentTaskStatus.WAITING_CLIENT,
                 }:
-                    attempts = task.retry_count + (
-                        1 if task.status in {
-                            AgentTaskStatus.SUCCEEDED,
-                            AgentTaskStatus.WAITING_HUMAN,
-                            AgentTaskStatus.WAITING_CLIENT,
-                        } else 0
+                    attempts = (
+                        max(task.retry_count, 1)
+                        if task.status == AgentTaskStatus.FAILED
+                        else task.retry_count + (
+                            1 if task.status in {
+                                AgentTaskStatus.SUCCEEDED,
+                                AgentTaskStatus.WAITING_HUMAN,
+                                AgentTaskStatus.WAITING_CLIENT,
+                            } else 0
+                        )
                     )
                     attempt_usage[task.task_id] = max(
                         int(attempt_usage.get(task.task_id, 0)),
