@@ -628,8 +628,11 @@ class AgentRuntime:
                 ):
                     return original_query
                 self.state.status = RuntimeStatus.FAILED
+                run_id = str(self.state.context.get("run_id") or "")
+                if run_id:
+                    self.orchestrator.mark_failed(run_id, "planning_failed")
                 self.state.context["orchestration_state"] = self.orchestrator.state_snapshot(
-                    str(self.state.context.get("run_id") or "")
+                    run_id
                 ) or {}
                 await self._emit_run_event("run_failed", reason_code="planning_failed")
                 self.state.error_message = redact_persisted_text(message)
