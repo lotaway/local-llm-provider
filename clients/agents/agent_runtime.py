@@ -502,6 +502,9 @@ class AgentRuntime:
             if planned.final_answer:
                 self.state.status = RuntimeStatus.COMPLETED
                 self.state.final_result = planned.final_answer
+                self.state.context["orchestration_state"] = self.orchestrator.state_snapshot(
+                    str(self.state.context.get("run_id") or "")
+                ) or {}
                 await self._emit_run_event("run_completed", execution_mode="single_agent")
                 if self.trace_collector:
                     self.trace_collector.persist_workflow(planned.final_answer)
@@ -510,6 +513,9 @@ class AgentRuntime:
             if planner_result is None or planner_result.status != AgentStatus.SUCCESS or planned.dag is None:
                 message = getattr(planner_result, "message", "") or "PlanningFailed"
                 self.state.status = RuntimeStatus.FAILED
+                self.state.context["orchestration_state"] = self.orchestrator.state_snapshot(
+                    str(self.state.context.get("run_id") or "")
+                ) or {}
                 await self._emit_run_event("run_failed", reason_code="planning_failed")
                 self.state.error_message = redact_persisted_text(message)
                 return None
@@ -566,6 +572,9 @@ class AgentRuntime:
             if result.final_result is not None:
                 self.state.status = RuntimeStatus.COMPLETED
                 self.state.final_result = result.final_result.final_answer
+                self.state.context["orchestration_state"] = self.orchestrator.state_snapshot(
+                    str(self.state.context.get("run_id") or "")
+                ) or {}
                 await self._emit_run_event("run_completed", execution_mode="multi_agent")
                 self.state.add_to_history(
                     "task_aggregator",
@@ -581,26 +590,7 @@ class AgentRuntime:
                     pending_count=len(result.execution.waiting_task_ids),
                     execution_mode="multi_agent",
                 )
-                pending_records = await self.task_pending_registry.list_pending(
-                    str(self.state.context.get("run_id") or "")
-                )
-                human_pending = None
-                client_pending = None
-                for record in pending_records:
-                    payload = self._task_pending_payload(record)
-                    if record.kind == "client_execution_required" and client_pending is None:
-                        client_pending = payload
-                    elif human_pending is None:
-                        human_pending = payload
-                if human_pending:
-                    self.state.context["pending_human_tool"] = human_pending
-                if client_pending:
-                    self.state.context["pending_client_execution"] = client_pending
-                self.state.status = (
-                    RuntimeStatus.WAITING_CLIENT
-                    if client_pending and not human_pending
-                    else RuntimeStatus.WAITING_HUMAN
-                )
+                await self._project_task_pending()
                 return None
 
             self.state.status = RuntimeStatus.FAILED
@@ -614,9 +604,17 @@ class AgentRuntime:
             run_id = str(self.state.context.get("run_id") or "")
             if run_id:
                 await self.orchestrator.cancel(run_id)
+                self.state.context["orchestration_state"] = self.orchestrator.state_snapshot(run_id) or {}
             raise
         except Exception as error:
             self.state.status = RuntimeStatus.FAILED
+            run_id = str(self.state.context.get("run_id") or "")
+            if self.orchestrator is not None and run_id:
+                try:
+                    self.orchestrator.mark_failed(run_id, "orchestration_error")
+                    self.state.context["orchestration_state"] = self.orchestrator.state_snapshot(run_id) or {}
+                except ValueError:
+                    pass
             await self._emit_run_event("run_failed", reason_code="orchestration_error")
             self.state.error_message = redact_persisted_text(f"MultiAgentOrchestrationError: {type(error).__name__}")
             self.logger.exception("Multi-agent orchestration failed")
@@ -1166,6 +1164,9 @@ class AgentRuntime:
         self.state.context["task_dag"] = self._serialize_task_dag(result.execution.dag)
         self.state.context["plan_version"] = result.aggregation.plan_version
         self.state.context["replan_history"] = list(result.replan_history)
+        self.state.context["orchestration_state"] = self.orchestrator.state_snapshot(
+            str(self.state.context.get("run_id") or "")
+        ) or {}
         for revision in result.replan_history:
             await self._emit_run_event(
                 "plan_revised",
