@@ -218,10 +218,13 @@ class RuntimeFactory:
     @staticmethod
     def _configured_agent_types():
         value = os.getenv("AGENT_ORCHESTRATION_ALLOWED_AGENT_TYPES")
-        if not value:
+        if value is None:
             return ["llm", "rag", "mcp", "rest", "skill"]
         allowed = {"llm", "rag", "mcp", "rest", "skill"}
-        return sorted({item.strip().lower() for item in value.split(",") if item.strip().lower() in allowed})
+        configured = sorted({item.strip().lower() for item in value.split(",") if item.strip().lower() in allowed})
+        if not configured:
+            raise ValueError("AGENT_ORCHESTRATION_ALLOWED_AGENT_TYPES must include a supported Agent type")
+        return configured
 
     @staticmethod
     def _bounded_env_int(name, default, maximum):
@@ -342,12 +345,17 @@ class RuntimeFactory:
 
         planning_policy = runtime.state.context.get("planning_policy") or {}
         if planning_policy:
-            allowed_types = planning_policy.get("allowed_agent_types") or tuple(AGENT_NAMES)
-            allowed_agent_names = {
-                AGENT_NAMES[agent_type]
-                for agent_type in allowed_types
-                if agent_type in AGENT_NAMES
-            }
+            configured_types = planning_policy.get("allowed_agent_types")
+            if not isinstance(configured_types, (list, tuple)) or not configured_types:
+                raise ValueError("planning policy must contain at least one allowed Agent type")
+            allowed_types = [
+                agent_type for agent_type in configured_types
+                if agent_type in AGENT_NAMES and AGENT_NAMES[agent_type] in runtime.agents
+            ]
+            if not allowed_types:
+                raise ValueError("no configured delegatable Agent is registered in this Run")
+            planning_policy["allowed_agent_types"] = allowed_types
+            allowed_agent_names = {AGENT_NAMES[agent_type] for agent_type in allowed_types}
         else:
             allowed_agent_names = {
                 name for name in runtime.agents
