@@ -69,8 +69,10 @@ Return only JSON:
     def _get_env_info(self, context: Dict[str, Any]) -> str:
         skills = self._format_untrusted_data("skill_catalog", context.get("available_skills") or [])
         capabilities = context.get("capabilities") or []
+        agents = self._format_untrusted_data("available_agents", context.get("available_agents") or [])
         return (
             f"Available Skills:\n{skills}\n"
+            f"Available Agents:\n{agents}\n"
             f"Available Capabilities:\n{capabilities}\n"
             f"Planning Policy:\n{context.get('planning_policy') or {}}"
         )
