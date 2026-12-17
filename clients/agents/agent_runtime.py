@@ -138,7 +138,10 @@ class AgentRuntime:
         self.state.context.pop("pending_human_tool", None)
         self.state.context.pop("pending_client_execution", None)
         self.state.status = RuntimeStatus.CANCELLED
-        await self._emit_run_event("run_cancelled", execution_mode="multi_agent")
+        await self._emit_run_event(
+            "run_cancelled",
+            execution_mode="multi_agent" if isinstance(serialized, dict) else "single_agent",
+        )
         self.state.error_message = ""
         self._save_current_state()
         return self.state
@@ -388,6 +391,7 @@ class AgentRuntime:
             except Exception:
                 self.logger.exception("Failed to cancel expired orchestration Run")
         self.state.status = RuntimeStatus.FAILED
+        await self._emit_run_event("run_failed", reason_code="run_deadline_exceeded")
         self.state.error_message = "RunDeadlineExceeded"
         self._save_current_state()
 
@@ -432,8 +436,14 @@ class AgentRuntime:
             "tasks": tasks,
             "aggregation": {
                 "status": aggregation.get("status"),
-                "failures": dict(aggregation.get("failures") or {}),
-                "optional_failures": dict(aggregation.get("optional_failures") or {}),
+                "failures": {
+                    key: redact_persisted_text(str(value))
+                    for key, value in (aggregation.get("failures") or {}).items()
+                },
+                "optional_failures": {
+                    key: redact_persisted_text(str(value))
+                    for key, value in (aggregation.get("optional_failures") or {}).items()
+                },
                 "retryable_task_ids": list(aggregation.get("retryable_task_ids") or []),
             },
         }
@@ -1106,6 +1116,12 @@ class AgentRuntime:
         self.state.context["task_dag"] = self._serialize_task_dag(result.execution.dag)
         self.state.context["plan_version"] = result.aggregation.plan_version
         self.state.context["replan_history"] = list(result.replan_history)
+        for revision in result.replan_history:
+            await self._emit_run_event(
+                "plan_revised",
+                plan_version=revision["to_plan_version"],
+                replan_count=len(result.replan_history),
+            )
         self.state.context["task_aggregation"] = {
             "status": result.aggregation.status,
             "failures": dict(result.aggregation.failures),
@@ -1124,11 +1140,18 @@ class AgentRuntime:
             )
             if self.trace_collector:
                 self.trace_collector.persist_workflow(result.final_result.final_answer)
+            await self._emit_run_event("run_completed", execution_mode="multi_agent")
             return
         if result.execution.waiting_task_ids:
             await self._project_task_pending()
+            await self._emit_run_event(
+                "run_waiting",
+                pending_count=len(result.execution.waiting_task_ids),
+                execution_mode="multi_agent",
+            )
             return
         self.state.status = RuntimeStatus.FAILED
+        await self._emit_run_event("run_failed", reason_code="task_aggregation_incomplete")
         self.state.error_message = redact_persisted_text(
             "; ".join(f"{task_id}:{reason}" for task_id, reason in result.aggregation.failures.items())
             or "MultiAgentExecutionIncomplete"
