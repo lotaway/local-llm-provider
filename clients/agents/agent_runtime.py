@@ -359,7 +359,15 @@ class AgentRuntime:
                 self._handle_missing_agent(self.state.current_agent)
                 break
 
-            result = await self._step_agent(agent, current_input, stream_callback)
+            orchestration_state = self.state.context.get("orchestration_state") or {}
+            if self.orchestrator is not None and orchestration_state.get("phase") == "single_agent_fallback":
+                result = await self._run_with_deadline(
+                    self._step_agent(agent, current_input, stream_callback)
+                )
+                if result is None:
+                    break
+            else:
+                result = await self._step_agent(agent, current_input, stream_callback)
             current_input = await self._process_result(result)
             if self.orchestrator is not None:
                 run_id = str(self.state.context.get("run_id") or "")
