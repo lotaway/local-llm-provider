@@ -223,6 +223,15 @@ class AgentTaskDispatcher:
         if client_execution:
             payload["execution_location"] = "client"
             payload["client_capabilities"] = list(context.get("client_capabilities") or [])
+        else:
+            agent = self._agents.get(task.agent_name)
+            tools = getattr(agent, "tools", {})
+            tool_info = tools.get(payload["tool"]) if isinstance(tools, Mapping) else None
+            identity_builder = getattr(agent, "_tool_identity_fingerprint", None)
+            if isinstance(tool_info, dict) and callable(identity_builder):
+                payload["tool_identity_fingerprint"] = identity_builder(tool_info)
+                payload.setdefault("tool_schema_version", str(tool_info.get("schema_version") or "1"))
+                payload.setdefault("effect", tool_info.get("effect") or "unknown")
         return TaskExecutionOutcome(
             AgentTaskStatus.WAITING_CLIENT if client_execution else AgentTaskStatus.WAITING_HUMAN,
             pending_id=pending_id,
