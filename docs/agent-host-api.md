@@ -101,7 +101,15 @@ Health endpoints are public and intentionally small: `GET /health/live` reports 
 | `MAX_ACTIVE_RUNS_GLOBAL` | `64` | Maximum active Runs across the process |
 | `MAX_ACTIVE_RUNS_PER_USER` | `4` | Maximum active Runs owned by one user; falls back to `MAX_ACTIVE_RUNS_PER_CLIENT` |
 | `MAX_ACTIVE_RUNS_PER_SESSION` | `4` | Maximum active Runs in one conversation session |
+| `MAX_LLM_REQUESTS_PER_RUN` | `40` | Shared LLM request budget for the Run |
+| `MAX_LLM_TOKENS_PER_RUN` | `32768` | Shared prompt and completion token budget for the Run |
+| `MAX_LLM_CONCURRENCY_PER_RUN` | `4` | Maximum concurrent LLM requests within one Run |
+| `MAX_LLM_CONCURRENCY_GLOBAL` | `16` | Process-wide LLM request concurrency ceiling |
+| `MAX_LLM_OUTPUT_TOKENS` | `2048` | Maximum completion tokens per LLM request |
+| `LLM_CALL_TIMEOUT_SECONDS` | `120` | Timeout for each LLM request |
+| `MAX_TOOL_CALLS_PER_RUN` | `100` | Shared tool-call budget for the Run |
 
 Task execution is serialized per registered Agent instance because Agent objects and their private context may be mutable. Different Agents can execute concurrently. LLM and tool-call budgets are shared across the Run rather than reset for each task.
 
 For recovery across process restarts, configure a persistent context storage backend. The in-memory backend preserves task results and pending decisions only for the lifetime of the process. Non-idempotent operations with uncertain side effects are never automatically replayed.
+A monetary ceiling can be supplied through the `max_cost_usd` argument of `RuntimeFactory.create_with_all_agents`; model rates are supplied through `model_costs`. All task Agents and the Planner share the same per-Run LLM and tool budgets. The process-wide LLM concurrency limiter is shared across Runs.
