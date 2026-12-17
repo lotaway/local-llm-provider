@@ -136,8 +136,12 @@ class AgentTaskDispatcher:
         lock = self._agent_locks.setdefault(task.agent_name, asyncio.Lock())
         async with self._pending_lock:
             async with lock:
-                outcome = self._pending_executor(task, pending, decision, result)
-                outcome = await outcome if asyncio.iscoroutine(outcome) else outcome
+                async with AsyncExitStack() as stack:
+                    if self._resource_lock_manager is not None:
+                        for resource_tag in sorted(task.resource_tags):
+                            await stack.enter_async_context(self._resource_lock_manager.acquire(resource_tag))
+                    outcome = self._pending_executor(task, pending, decision, result)
+                    outcome = await outcome if asyncio.iscoroutine(outcome) else outcome
         if not isinstance(outcome, TaskExecutionOutcome):
             raise TypeError("pending executor must return TaskExecutionOutcome")
         return outcome
