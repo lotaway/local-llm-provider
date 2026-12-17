@@ -170,11 +170,19 @@ def test_runtime_factory_assembles_run_scoped_orchestration_services():
 
     from clients.agents.runtime_factory import RuntimeFactory
 
+    from application.runtime.tool_call_budget import RunToolCallBudget
+
     runtime = SimpleNamespace(
-        agents={"agent_a": StaticAgent("agent_a", "result")},
+        agents={
+            "agent_a": StaticAgent("agent_a", "result"),
+            "task_llm": StaticAgent("task_llm", "result"),
+        },
         state=SimpleNamespace(context=runtime_context(), private_contexts={}),
         task_pending_registry=TaskPendingRegistry(),
         task_observability=None,
+        context_storage=None,
+        tool_call_budget=RunToolCallBudget(max_calls=10),
+        _resume_task_pending=lambda *args: None,
         session_id="session-1",
     )
 
