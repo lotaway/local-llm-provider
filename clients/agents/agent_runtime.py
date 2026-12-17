@@ -784,14 +784,21 @@ class AgentRuntime:
         if pending_id and self.orchestrator is not None and self.state.context.get("task_dag"):
             await self._restore_task_pending_registry()
             from application.runtime.task_pending import TaskPendingNotFoundError
+            if self.state.status == RuntimeStatus.FAILED:
+                self._save_current_state()
+                return self.state
             try:
                 task_pending = await self.task_pending_registry.get(pending_id)
-            except TaskPendingNotFoundError:
-                task_pending = None
-            if task_pending is not None and task_pending.kind != "client_execution_required":
-                return await self._handle_orchestrated_decision(
-                    task_pending, action, feedback, data, decision_id
-                )
+            except TaskPendingNotFoundError as error:
+                self.state.status = RuntimeStatus.FAILED
+                self.state.error_message = "TaskPendingRecordUnavailable"
+                self._save_current_state()
+                raise ValueError("task pending record is unavailable; refusing legacy replay") from error
+            if task_pending.kind == "client_execution_required":
+                raise ValueError("client execution pending requires a client result")
+            return await self._handle_orchestrated_decision(
+                task_pending, action, feedback, data, decision_id
+            )
         if action not in self.ALLOWED_DECISIONS:
             raise ValueError(f"invalid decision: {action}")
         idem = self._idempotent_decision(pending_id, pending, action)
@@ -1368,14 +1375,21 @@ class AgentRuntime:
         if exec_id and self.orchestrator is not None and self.state.context.get("task_dag"):
             await self._restore_task_pending_registry()
             from application.runtime.task_pending import TaskPendingNotFoundError
+            if self.state.status == RuntimeStatus.FAILED:
+                self._save_current_state()
+                return self.state
             try:
                 task_pending = await self.task_pending_registry.get(exec_id)
-            except TaskPendingNotFoundError:
-                task_pending = None
-            if task_pending is not None and task_pending.kind == "client_execution_required":
-                return await self._handle_orchestrated_client_result(
-                    task_pending, result_data, success, error, session_id
-                )
+            except TaskPendingNotFoundError as error:
+                self.state.status = RuntimeStatus.FAILED
+                self.state.error_message = "TaskPendingRecordUnavailable"
+                self._save_current_state()
+                raise ValueError("client task pending record is unavailable; refusing legacy replay") from error
+            if task_pending.kind != "client_execution_required":
+                raise ValueError("execution_id does not identify a client task pending")
+            return await self._handle_orchestrated_client_result(
+                task_pending, result_data, success, error, session_id
+            )
         if not exec_id:
             raise ValueError("execution_id is required")
         self._assert_client_session(session_id)
