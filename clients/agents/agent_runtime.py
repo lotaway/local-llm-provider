@@ -1279,7 +1279,7 @@ class AgentRuntime:
                 error="pending_expired_after_restart",
                 pending_id=None,
                 execution_subject=None,
-                side_effect_state="uncertain" if effect == "non_idempotent_write" else task.side_effect_state,
+                side_effect_state="uncertain" if effect not in {"", "read", "none"} else task.side_effect_state,
                 finished_at=datetime.now(timezone.utc),
             )
             changed = True
