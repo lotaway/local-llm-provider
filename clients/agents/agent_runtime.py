@@ -1036,7 +1036,15 @@ class AgentRuntime:
         self._record_decision(pending, action, feedback, data)
         self.state.context.pop("pending_human_tool", None)
         self.state.status = RuntimeStatus.RUNNING
-        current_input = await self._resolve_decision(action, pending, feedback, data)
+        orchestration_state = self.state.context.get("orchestration_state") or {}
+        if self.orchestrator is not None and orchestration_state.get("phase") == "single_agent_fallback":
+            current_input = await self._run_with_deadline(
+                self._resolve_decision(action, pending, feedback, data)
+            )
+            if self.state.status == RuntimeStatus.FAILED:
+                return self.state
+        else:
+            current_input = await self._resolve_decision(action, pending, feedback, data)
         if self.state.status not in {RuntimeStatus.FAILED, RuntimeStatus.WAITING_HUMAN}:
             self.state.status = RuntimeStatus.RUNNING
         if self.state.status == RuntimeStatus.RUNNING:
