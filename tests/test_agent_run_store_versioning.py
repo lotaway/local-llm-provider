@@ -365,3 +365,47 @@ def test_run_store_fails_closed_when_any_parallel_pending_action_expired():
     assert "pending_human_tool" not in restored["context"]
     assert "pending_client_execution" not in restored["context"]
     assert "pending_tasks" not in restored["context"]
+
+
+def test_run_store_recovers_finalized_task_graph_after_restart_checkpoint():
+    state = {
+        "status": "running",
+        "final_result": "verified final answer",
+        "context": {
+            "task_dag": {
+                "run_id": "run-1",
+                "tasks": [
+                    {"task_id": "required", "status": "succeeded", "required": True},
+                    {"task_id": "optional", "status": "failed", "required": False},
+                ],
+            },
+            "orchestration_state": {"phase": "aggregating"},
+        },
+    }
+
+    restored = AgentRunStoreMixin._normalize_runtime_state(state)
+
+    assert restored["status"] == "completed"
+    assert restored["final_result"] == "verified final answer"
+    assert restored["context"]["orchestration_state"]["phase"] == "completed"
+    assert restored["context"]["task_aggregation"]["status"] == "ready"
+
+
+def test_run_store_does_not_recover_final_result_when_required_task_failed():
+    state = {
+        "status": "running",
+        "final_result": "unverified answer",
+        "context": {
+            "task_dag": {
+                "run_id": "run-1",
+                "tasks": [
+                    {"task_id": "required", "status": "failed", "required": True},
+                ],
+            },
+        },
+    }
+
+    restored = AgentRunStoreMixin._normalize_runtime_state(state)
+
+    assert restored["status"] == "failed"
+    assert restored["error_message"] == "Interrupted by server restart"
