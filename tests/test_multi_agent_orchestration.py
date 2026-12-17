@@ -186,6 +186,7 @@ def test_runtime_factory_assembles_run_scoped_orchestration_services():
         tool_call_budget=RunToolCallBudget(max_calls=10),
         _resume_task_pending=lambda *args: None,
         _persist_task_dag=lambda dag: None,
+        _persist_task_pending_records=lambda run_id: True,
         _cancel_event=asyncio.Event(),
         session_id="session-1",
     )
@@ -195,6 +196,7 @@ def test_runtime_factory_assembles_run_scoped_orchestration_services():
     assert isinstance(runtime.task_scheduler, TaskDAGScheduler)
     assert runtime.task_dispatcher is not None
     assert isinstance(runtime.orchestrator, MultiAgentOrchestrator)
+    assert runtime.state.context["planning_policy"]["allowed_agent_types"] == ["llm"]
 
 def test_orchestrator_uses_planner_and_restores_validated_dag():
     from datetime import datetime, timezone
@@ -1962,3 +1964,34 @@ def test_agent_runtime_executes_planned_dependency_chain_and_commits_one_final_r
     assert state.context["execution_mode"] == "multi_agent"
     assert state.context["orchestration_state"]["phase"] == "completed"
     assert len(state.context["task_dag"]["tasks"]) == 2
+
+
+def test_runtime_factory_enforces_server_configured_delegation_allowlist(monkeypatch):
+    from types import SimpleNamespace
+
+    from application.runtime.tool_call_budget import RunToolCallBudget
+    from clients.agents.runtime_factory import RuntimeFactory
+
+    runtime = SimpleNamespace(
+        agents={
+            "planning": StaticAgent("planning", "unused"),
+            "task_llm": StaticAgent("task_llm", "unused"),
+            "task_rag": StaticAgent("task_rag", "unused"),
+        },
+        state=SimpleNamespace(context=runtime_context(), private_contexts={}),
+        task_pending_registry=TaskPendingRegistry(),
+        task_observability=None,
+        context_storage=None,
+        tool_call_budget=RunToolCallBudget(max_calls=10),
+        _resume_task_pending=lambda *args: None,
+        _persist_task_dag=lambda dag: None,
+        _persist_task_pending_records=lambda run_id: True,
+        _cancel_event=asyncio.Event(),
+        session_id="session-1",
+    )
+    monkeypatch.setenv("AGENT_ORCHESTRATION_ALLOWED_AGENT_TYPES", "rag")
+
+    RuntimeFactory._setup_orchestrator(runtime)
+
+    assert runtime.orchestrator._allowed_agent_names == {"task_rag"}
+    assert runtime.state.context["planning_policy"]["allowed_agent_types"] == ["rag"]
