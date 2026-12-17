@@ -428,83 +428,75 @@ class AgentRuntime:
         agent = self.agents.get("task_llm")
         if agent is None:
             raise RuntimeError("final synthesis Agent is not registered")
-        context = {
-            "run_id": self.state.context.get("run_id"),
-            "session_id": self.state.context.get("session_id") or self.session_id,
-            "original_query": self.state.context.get("original_query"),
-            "current_task": {
+        verification_agent = self.agents.get("verification")
+        private_context = self.state.private_contexts.setdefault("task_llm", {})
+        verification_private = self.state.private_contexts.setdefault("verification", {})
+        feedback = None
+        for attempt in range(2):
+            task_input = {
                 "description": "Synthesize the validated task outputs into one final answer",
                 "task_results": dict(report.outputs),
                 "optional_task_failures": dict(report.optional_failures),
-            },
-            "aggregated_task_outputs": dict(report.outputs),
-            "optional_task_failures": dict(report.optional_failures),
-            "conversation_history": self.state.context.get("conversation_history", []),
-            "session_summary": self.state.context.get("session_summary"),
-            "relevant_memories": self.state.context.get("relevant_memories", []),
-            "context_snapshot": self.state.context.get("context_snapshot"),
-        }
-        private_context = self.state.private_contexts.setdefault("task_llm", {})
-        result = await agent.execute(context["current_task"], context, private_context, stream_callback)
-        if result.status not in {AgentStatus.SUCCESS, AgentStatus.COMPLETE}:
-            raise RuntimeError("final synthesis Agent failed")
-        if not isinstance(result.data, str) or not result.data.strip():
-            raise ValueError("final synthesis Agent returned an empty answer")
-        if result.private_data:
-            private_context.update(result.private_data)
-        self.state.private_contexts["task_llm"] = private_context
-        self.state.add_to_history("task_llm", result)
-        self._notify_trace_collector("task_llm", context["current_task"], result)
-        return result.data
-
-    async def _persist_task_dag(self, dag):
-        self.state.context["task_dag"] = self._serialize_task_dag(dag)
-        run_id = str(self.state.context.get("run_id") or "")
-        if run_id:
-            self.state.context["task_pending_records"] = await self.task_pending_registry.snapshot_run(run_id)
-        await self._project_task_pending()
-        if self.context_storage and not self._save_current_state():
-            raise RuntimeError("Unable to persist task DAG checkpoint")
-
-    async def _restore_task_pending_registry(self):
-        from dataclasses import replace
-        from datetime import datetime, timezone
-        from domain.runtime.task_dag import AgentTaskDAG, AgentTaskStatus
-
-        run_id = str(self.state.context.get("run_id") or "")
-        if not run_id or self._task_pending_restored_run_id == run_id:
-            return
-        snapshot = self.state.context.get("task_pending_records") or []
-        restored = await self.task_pending_registry.restore_run(run_id, snapshot)
-        self._task_pending_restored_run_id = run_id
-        expired = {
-            record.pending_id: record
-            for record in restored
-            if record.status == "expired"
-        }
-        if not expired:
-            return
-        serialized = self.state.context.get("task_dag")
-        if not isinstance(serialized, dict):
-            return
-        dag = self.orchestrator.restore_dag(serialized)
-        tasks = []
-        for task in dag.tasks:
-            record = expired.get(task.pending_id)
-            if record is None:
-                tasks.append(task)
+            }
+            context = {
+                "run_id": self.state.context.get("run_id"),
+                "session_id": self.state.context.get("session_id") or self.session_id,
+                "original_query": self.state.context.get("original_query"),
+                "current_task": task_input,
+                "aggregated_task_outputs": dict(report.outputs),
+                "optional_task_failures": dict(report.optional_failures),
+                "conversation_history": self.state.context.get("conversation_history", []),
+                "session_summary": self.state.context.get("session_summary"),
+                "relevant_memories": self.state.context.get("relevant_memories", []),
+                "context_snapshot": self.state.context.get("context_snapshot"),
+            }
+            if feedback:
+                context["verification_feedback"] = feedback
+            result = await agent.execute(task_input, context, private_context, None)
+            if result.private_data:
+                private_context.update(result.private_data)
+            if result.status not in {AgentStatus.SUCCESS, AgentStatus.COMPLETE}:
+                feedback = result.message or "final_synthesis_failed"
                 continue
-            tasks.append(replace(
-                task,
-                status=AgentTaskStatus.FAILED,
-                error="pending_expired_or_interrupted",
-                side_effect_state="uncertain" if record.payload.get("effect") == "non_idempotent_write" else task.side_effect_state,
-                finished_at=datetime.now(timezone.utc),
-            ))
-        recovered = AgentTaskDAG(dag.run_id, tuple(tasks))
-        self.state.context["task_dag"] = self._serialize_task_dag(recovered)
-        self.state.status = RuntimeStatus.FAILED
-        self.state.error_message = "TaskPendingExpiredOrInterrupted"
+            if not isinstance(result.data, str) or not result.data.strip():
+                feedback = "final_synthesis_returned_empty_answer"
+                continue
+            if verification_agent is None:
+                self.state.private_contexts["task_llm"] = private_context
+                self.state.add_to_history("task_llm", result)
+                self._notify_trace_collector("task_llm", task_input, result)
+                return result.data
+
+            verification_context = {
+                "run_id": context["run_id"],
+                "session_id": context["session_id"],
+                "original_query": context["original_query"],
+                "current_task": {
+                    "description": "Verify the synthesized answer against the required task outputs",
+                    "task_results": dict(report.outputs),
+                },
+                "aggregated_task_outputs": dict(report.outputs),
+                "optional_task_failures": dict(report.optional_failures),
+            }
+            verification = await verification_agent.execute(
+                result.data,
+                verification_context,
+                verification_private,
+                None,
+            )
+            if verification.private_data:
+                verification_private.update(verification.private_data)
+            if verification.status == AgentStatus.SUCCESS and verification.message == "Verified":
+                checks = verification_context.get("verifications") or []
+                self.state.context["task_verification"] = dict(checks[-1]) if checks else {"is_valid": True}
+                self.state.private_contexts["task_llm"] = private_context
+                self.state.private_contexts["verification"] = verification_private
+                self.state.add_to_history("task_llm", result)
+                self._notify_trace_collector("task_llm", task_input, result)
+                self._notify_trace_collector("verification", verification_context["current_task"], verification)
+                return result.data
+            feedback = verification.message or "final_answer_verification_failed"
+        raise RuntimeError("final answer verification failed after the allowed retry")
 
     @staticmethod
     def _serialize_task_dag(dag):
