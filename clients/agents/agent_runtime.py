@@ -1272,14 +1272,17 @@ class AgentRuntime:
             record = expired.get(task.pending_id)
             if record is None:
                 continue
-            effect = str(record.payload.get("effect") or task.input.get("effect") or "")
+            interrupted = (
+                isinstance(record.task_outcome, dict)
+                and record.task_outcome.get("error_code") == "claimed_action_interrupted"
+            )
             states[task.task_id] = replace(
                 task,
                 status=AgentTaskStatus.FAILED,
                 error="pending_expired_after_restart",
                 pending_id=None,
                 execution_subject=None,
-                side_effect_state="uncertain" if effect not in {"", "read", "none"} else task.side_effect_state,
+                side_effect_state="uncertain" if interrupted else task.side_effect_state,
                 finished_at=datetime.now(timezone.utc),
             )
             changed = True
