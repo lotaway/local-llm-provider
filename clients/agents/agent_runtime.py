@@ -1000,7 +1000,9 @@ class AgentRuntime:
     ) -> RuntimeState:
         pending = self.state.context.get("pending_human_tool", {})
         action = self._normalize_decision(decision, approved)
-        if pending_id and self.orchestrator is not None and self.state.context.get("task_dag"):
+        if pending_id and self.state.context.get("task_dag"):
+            if self.orchestrator is None:
+                raise RuntimeError("orchestration recovery is unavailable for this Run")
             await self._restore_task_pending_registry()
             from application.runtime.task_pending import TaskPendingNotFoundError
             if self.state.status in {RuntimeStatus.FAILED, RuntimeStatus.COMPLETED, RuntimeStatus.CANCELLED}:
@@ -1725,10 +1727,12 @@ class AgentRuntime:
     ) -> RuntimeState:
         pending = self.state.context.get("pending_client_execution", {})
         exec_id = str(execution_id or "")
-        if exec_id and self.orchestrator is not None and self.state.context.get("task_dag"):
+        if exec_id and self.state.context.get("task_dag"):
+            if self.orchestrator is None:
+                raise RuntimeError("orchestration recovery is unavailable for this Run")
             await self._restore_task_pending_registry()
             from application.runtime.task_pending import TaskPendingNotFoundError
-            if self.state.status in {RuntimeStatus.FAILED, RuntimeStatus.COMPLETED}:
+            if self.state.status in {RuntimeStatus.FAILED, RuntimeStatus.COMPLETED, RuntimeStatus.CANCELLED}:
                 self._save_current_state()
                 return self.state
             try:
