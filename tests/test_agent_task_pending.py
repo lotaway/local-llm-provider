@@ -81,7 +81,7 @@ def test_scheduler_registers_multiple_waiting_tasks_and_resumes_only_target_task
 
     assert resumed.dag.task_map["a"].status == AgentTaskStatus.SUCCEEDED
     assert resumed.dag.task_map["b"].status == AgentTaskStatus.WAITING_HUMAN
-    assert resumed.dag.task_map["c"].status == AgentTaskStatus.PENDING
+    assert resumed.dag.task_map["c"].status == AgentTaskStatus.WAITING_HUMAN
 
 
 def test_registry_decisions_are_idempotent_and_bound_to_execution_subject():
