@@ -941,6 +941,16 @@ class AgentRuntime:
         ))
 
     async def _process_result(self, result: AgentResult) -> Any:
+        if self.state.context.get("execution_mode") == "single_agent_fallback" and self.orchestrator is not None:
+            run_id = str(self.state.context.get("run_id") or "")
+            if run_id:
+                if result.status == AgentStatus.COMPLETE:
+                    self.orchestrator.complete_single_agent_fallback(run_id)
+                elif result.status in {AgentStatus.NEEDS_HUMAN, AgentStatus.NEEDS_CLIENT_EXECUTION}:
+                    self.orchestrator.mark_single_agent_waiting(run_id)
+                elif result.status == AgentStatus.FAILURE:
+                    self.orchestrator.fail_single_agent_fallback(run_id)
+                self.state.context["orchestration_state"] = self.orchestrator.state_snapshot(run_id) or {}
         handlers = {
             AgentStatus.COMPLETE: self._on_complete,
             AgentStatus.NEEDS_HUMAN: self._on_human_required,
@@ -969,7 +979,10 @@ class AgentRuntime:
 
     async def _on_human_required(self, result: AgentResult) -> Any:
         self.state.status = RuntimeStatus.WAITING_HUMAN
-        self.state.current_agent = result.next_agent or "planning"
+        if self.state.context.get("execution_mode") == "single_agent_fallback":
+            self.state.current_agent = result.next_agent or self.state.current_agent
+        else:
+            self.state.current_agent = result.next_agent or "planning"
         return result.data
 
     async def _on_client_execution_required(self, result: AgentResult) -> Any:
