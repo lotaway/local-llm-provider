@@ -181,6 +181,8 @@ class AgentRunStoreMixin:
             "idempotency_fingerprint": record.get("idempotency_fingerprint"),
             "final_message_id": record.get("final_message_id"),
             "runtime_state": self._snapshot_runtime_state(record),
+            "task_status": self._task_status_snapshot(record),
+            "task_events": self._task_events_snapshot(record),
             "response": self._json_safe(record.get("stored_response") or {}),
             "decisions": self._json_safe(list(record.get("decisions") or [])),
             "client_results": self._json_safe(list(record.get("client_results") or [])),
@@ -304,6 +306,8 @@ class AgentRunStoreMixin:
             "state": None,
             "stored_response": response,
             "runtime_state": runtime_state,
+            "task_status": self._normalize_task_status(item.get("task_status")),
+            "task_events": self._normalize_task_events(item.get("task_events")),
             "decisions": list(item.get("decisions") or []),
             "client_results": list(item.get("client_results") or []),
         }
@@ -330,51 +334,66 @@ class AgentRunStoreMixin:
         human = context.get("pending_human_tool")
         client = context.get("pending_client_execution")
         if human and client:
-            pending = None
-            failure = "Run recovery contains conflicting pending operations"
-        elif status == "running":
-            pending = human or client
-            failure = "Interrupted by server restart" if pending is None else ""
-            if pending is not None:
-                status = "waiting_human" if human else "waiting_client"
-        elif status == "waiting_human":
-            pending = human
-            failure = "" if isinstance(pending, dict) else "Pending human decision is missing"
-        elif status == "waiting_client":
-            pending = client
-            failure = "" if isinstance(pending, dict) else "Pending client execution is missing"
-        elif status in {"completed", "failed", "max_iterations"}:
-            pending = None
-            failure = (
-                "Terminal Run snapshot contains pending operations"
-                if human or client
-                else ""
-            )
+            pendings = [(human, "waiting_human"), (client, "waiting_client")]
+            status = "waiting_human"
+            failure = ""
+        elif human:
+            pendings = [(human, "waiting_human")]
+            status = "waiting_human"
+            failure = ""
+        elif client:
+            pendings = [(client, "waiting_client")]
+            status = "waiting_client"
+            failure = ""
         else:
-            pending = None
-            failure = "Run recovery status is unsupported"
-        if pending is not None:
-            pending_id = (
-                pending.get("pending_id")
-                if isinstance(pending, dict)
-                else None
-            )
-            if status == "waiting_client" and isinstance(pending, dict):
-                pending_id = pending.get("execution_id") or pending_id
-            if not isinstance(pending, dict) or not isinstance(pending_id, str) or not pending_id.strip():
-                failure = "Pending recovery payload is invalid"
-            else:
+            pendings = []
+            failure = ""
+            if status == "running":
+                if AgentRunStoreMixin._has_durable_final_task_result(normalized, context):
+                    status = "completed"
+                    orchestration_state = context.get("orchestration_state")
+                    if isinstance(orchestration_state, dict):
+                        orchestration_state["phase"] = "completed"
+                    context.setdefault("task_aggregation", {"status": "ready", "failures": {}, "optional_failures": {}})
+                else:
+                    failure = "Interrupted by server restart"
+            elif status in {"waiting_human", "waiting_client"}:
+                failure = "Pending operation is missing"
+            elif status not in {"completed", "failed", "max_iterations", "cancelled"}:
+                failure = "Run recovery status is unsupported"
+        if status in {"completed", "failed", "max_iterations", "cancelled"} and pendings:
+            failure = "Terminal Run snapshot contains pending operations"
+        if pendings:
+            for pending, pending_status in pendings:
+                pending_id = pending.get("pending_id") if isinstance(pending, dict) else None
+                if pending_status == "waiting_client" and isinstance(pending, dict):
+                    pending_id = pending.get("execution_id") or pending_id
+                if not isinstance(pending, dict) or not isinstance(pending_id, str) or not pending_id.strip():
+                    failure = "Pending recovery payload is invalid"
+                    break
                 expires_at = pending.get("expires_at")
                 if expires_at is not None:
                     try:
                         expiry = float(expires_at)
                         if not math.isfinite(expiry) or expiry <= time.time():
                             failure = "Pending operation expired before Run recovery"
+                            break
                     except (TypeError, ValueError):
                         failure = "Pending operation expiry is invalid"
+                        break
+        pending_tasks = context.get("pending_tasks")
+        if pending_tasks is not None and (
+            not isinstance(pending_tasks, list)
+            or len(pending_tasks) > 64
+            or any(not isinstance(item, dict) or not isinstance(item.get("pending_id"), str) for item in pending_tasks)
+        ):
+            failure = "Pending task list is invalid"
+        if status in {"completed", "failed", "max_iterations", "cancelled"} and pending_tasks:
+            failure = "Terminal Run snapshot contains pending tasks"
         if failure:
             context.pop("pending_human_tool", None)
             context.pop("pending_client_execution", None)
+            context.pop("pending_tasks", None)
             normalized["status"] = "failed"
             normalized["error_message"] = failure
             normalized["private_contexts"] = {}
@@ -383,6 +402,21 @@ class AgentRunStoreMixin:
         if status != "running":
             normalized["error_message"] = ""
         return normalized
+
+    @staticmethod
+    def _has_durable_final_task_result(state: Dict[str, Any], context: Dict[str, Any]) -> bool:
+        final_result = state.get("final_result")
+        dag = context.get("task_dag")
+        tasks = dag.get("tasks") if isinstance(dag, dict) else None
+        if not isinstance(final_result, str) or not final_result.strip() or not isinstance(tasks, list) or not tasks:
+            return False
+        terminal = {"succeeded", "failed", "skipped", "cancelled"}
+        for task in tasks:
+            if not isinstance(task, dict) or task.get("status") not in terminal:
+                return False
+            if task.get("required", True) and task.get("status") != "succeeded":
+                return False
+        return True
 
     @staticmethod
     def _normalize_stored_response(response: Dict[str, Any]) -> Dict[str, Any]:
@@ -407,6 +441,144 @@ class AgentRunStoreMixin:
         response["error"] = "Interrupted by server restart"
         return response
 
+    def _task_status_snapshot(self, record: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+        runtime = record.get("runtime")
+        if runtime is not None:
+            getter = getattr(runtime, "task_status_snapshot", None)
+            if callable(getter):
+                snapshot = getter()
+                if isinstance(snapshot, dict):
+                    return self._normalize_task_status(snapshot)
+        stored = record.get("task_status")
+        if isinstance(stored, dict):
+            return self._normalize_task_status(stored)
+        state = record.get("runtime_state")
+        context = state.get("context") if isinstance(state, dict) else None
+        dag = context.get("task_dag") if isinstance(context, dict) else None
+        if not isinstance(dag, dict):
+            return None
+        aggregation = context.get("task_aggregation") or {}
+        return self._normalize_task_status({
+            "run_id": dag.get("run_id"),
+            "session_id": record.get("session_id"),
+            "run_status": state.get("status"),
+            "execution_mode": context.get("execution_mode"),
+            "orchestration_phase": (context.get("orchestration_state") or {}).get("phase"),
+            "plan_version": context.get("plan_version"),
+            "tasks": dag.get("tasks") or [],
+            "aggregation": aggregation,
+        })
+
+    @staticmethod
+    def _normalize_task_status(snapshot):
+        if not isinstance(snapshot, dict):
+            return None
+        tasks = []
+        task_items = snapshot.get("tasks")
+        if not isinstance(task_items, (list, tuple)):
+            task_items = []
+        for task in task_items:
+            if not isinstance(task, dict):
+                continue
+            dependencies = task.get("dependencies")
+            if not isinstance(dependencies, (list, tuple)):
+                dependencies = []
+            tasks.append({
+                "task_id": str(task.get("task_id") or "")[:128],
+                "agent_name": str(task.get("agent_name") or "")[:128],
+                "status": str(task.get("status") or "")[:32],
+                "dependencies": [str(value)[:128] for value in dependencies[:32]],
+                "priority": task.get("priority", 0),
+                "retry_count": task.get("retry_count", 0),
+                "started_at": task.get("started_at"),
+                "finished_at": task.get("finished_at"),
+                "error_code": redact_persisted_text(str(task.get("error_code") or ""))[:256] or None,
+                "side_effect_state": str(task.get("side_effect_state") or "none")[:32],
+            })
+        aggregation = snapshot.get("aggregation")
+        if not isinstance(aggregation, dict):
+            aggregation = {}
+        failures = aggregation.get("failures")
+        if not isinstance(failures, dict):
+            failures = {}
+        optional_failures = aggregation.get("optional_failures")
+        if not isinstance(optional_failures, dict):
+            optional_failures = {}
+        retryable = aggregation.get("retryable_task_ids")
+        if not isinstance(retryable, (list, tuple)):
+            retryable = []
+        return {
+            "run_id": str(snapshot.get("run_id") or "")[:128],
+            "session_id": str(snapshot.get("session_id") or "")[:128],
+            "run_status": str(snapshot.get("run_status") or "")[:32],
+            "execution_mode": str(snapshot.get("execution_mode") or "")[:32],
+            "orchestration_phase": str(snapshot.get("orchestration_phase") or "")[:32],
+            "plan_version": snapshot.get("plan_version"),
+            "tasks": tasks[:64],
+            "aggregation": {
+                "status": str(aggregation.get("status") or "")[:32],
+                "failures": {
+                    str(key)[:128]: redact_persisted_text(str(value))[:256]
+                    for key, value in failures.items()
+                },
+                "optional_failures": {
+                    str(key)[:128]: redact_persisted_text(str(value))[:256]
+                    for key, value in optional_failures.items()
+                },
+                "retryable_task_ids": [str(value)[:128] for value in retryable[:64]],
+            },
+        }
+
+    def _task_events_snapshot(self, record):
+        runtime = record.get("runtime")
+        observability = getattr(runtime, "task_observability", None)
+        if observability is not None:
+            try:
+                run_id = str(record.get("run_id") or "")
+                snapshot = observability.event_snapshot(run_id, limit=500)
+                return self._normalize_task_events(snapshot.get("events"))
+            except Exception:
+                pass
+        return self._normalize_task_events(record.get("task_events"))
+
+    @staticmethod
+    def _normalize_task_events(events):
+        if not isinstance(events, list):
+            return []
+        normalized = []
+        for event in events[-500:]:
+            if not isinstance(event, dict):
+                continue
+            metadata = event.get("metadata")
+            if not isinstance(metadata, dict):
+                metadata = {}
+            normalized.append({
+                "event_id": str(event.get("event_id") or "")[:128],
+                "run_id": str(event.get("run_id") or "")[:128],
+                "session_id": str(event.get("session_id") or "")[:128],
+                "task_id": str(event.get("task_id") or "")[:128] or None,
+                "agent_name": str(event.get("agent_name") or "")[:128] or None,
+                "event_type": str(event.get("event_type") or "")[:64],
+                "timestamp": event.get("timestamp"),
+                "status": str(event.get("status") or "")[:32] or None,
+                "duration_ms": event.get("duration_ms"),
+                "queue_wait_ms": event.get("queue_wait_ms"),
+                "error_code": redact_persisted_text(str(event.get("error_code") or ""))[:256] or None,
+                "retry_count": event.get("retry_count"),
+                "metadata": {
+                    str(key)[:64]: redact_persisted_text(str(value))[:256] if isinstance(value, str) else value
+                    for key, value in metadata.items()
+                    if key in {
+                        "model_id", "tool_name", "error_code", "attempt", "dependency_count",
+                        "prompt_tokens", "completion_tokens", "total_tokens", "estimated_cost",
+                        "effect", "side_effect_state", "retry_count", "plan_version",
+                        "task_count", "replan_count", "reason_code", "execution_mode",
+                        "pending_count", "optional_failure_count",
+                    } and (isinstance(value, (str, int, float, bool)) or value is None)
+                },
+            })
+        return normalized
+
     def _response(self, record: Dict[str, Any]) -> Dict[str, Any]:
         runtime = record.get("runtime")
         if runtime is not None:
@@ -425,6 +597,7 @@ class AgentRunStoreMixin:
         context = state.get("context") or {}
         pending_human = self._with_ids(context.get("pending_human_tool"), record)
         pending_client = self._with_ids(context.get("pending_client_execution"), record)
+        pending_tasks = self._with_ids_list(context.get("pending_tasks"), record)
         return {
             "run_id": record["run_id"],
             "session_id": record["session_id"],
@@ -434,6 +607,8 @@ class AgentRunStoreMixin:
             "pending": pending_human or pending_client,
             "pending_human": pending_human,
             "pending_client_execution": pending_client,
+            "pending_tasks": pending_tasks,
+            "task_status": self._task_status_snapshot(record),
             "state": self._public_state_from_dict(state),
         }
 
@@ -449,18 +624,19 @@ class AgentRunStoreMixin:
             "has_final_result": state.get("final_result") is not None or bool(state.get("final_result_available")),
         }
 
-    @staticmethod
-    def _stored_response(record: Dict[str, Any]) -> Dict[str, Any]:
+    def _stored_response(self, record: Dict[str, Any]) -> Dict[str, Any]:
         response = record.get("stored_response") or {}
         response.setdefault("run_id", record.get("run_id"))
         response.setdefault("session_id", record.get("session_id"))
         response.setdefault("final_message_id", record.get("final_message_id"))
+        response.setdefault("task_status", self._task_status_snapshot(record))
         return response
 
     def _runtime_response(self, record: Dict[str, Any], runtime: Any) -> Dict[str, Any]:
         state = runtime.get_state()
         pending_human = self._with_ids(state.context.get("pending_human_tool"), record)
         pending_client = self._with_ids(state.context.get("pending_client_execution"), record)
+        pending_tasks = self._with_ids_list(state.context.get("pending_tasks"), record)
         return {
             "run_id": record["run_id"],
             "session_id": record["session_id"],
@@ -470,6 +646,8 @@ class AgentRunStoreMixin:
             "pending": pending_human or pending_client,
             "pending_human": pending_human,
             "pending_client_execution": pending_client,
+            "pending_tasks": pending_tasks,
+            "task_status": self._task_status_snapshot(record),
             "state": self._public_state(state),
         }
 
@@ -484,6 +662,16 @@ class AgentRunStoreMixin:
             "error_message": state.error_message,
             "has_final_result": state.final_result is not None,
         }
+
+    @staticmethod
+    def _with_ids_list(pendings, record):
+        if not isinstance(pendings, list):
+            return []
+        return [
+            AgentRunStoreMixin._with_ids(item, record)
+            for item in pendings
+            if isinstance(item, dict)
+        ]
 
     @staticmethod
     def _with_ids(

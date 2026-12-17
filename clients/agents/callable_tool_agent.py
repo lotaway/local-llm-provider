@@ -116,6 +116,9 @@ class CallableToolAgent(BaseAgent):
 
     @staticmethod
     def _reserve_tool_call(context):
+        budget = context.get("_tool_call_budget")
+        if callable(getattr(budget, "reserve", None)):
+            return budget.reserve()
         try:
             limit = int(os.getenv("MAX_TOOL_CALLS_PER_RUN", "100"))
         except (TypeError, ValueError):
@@ -185,7 +188,7 @@ class CallableToolAgent(BaseAgent):
         transport = str(tool.get("transport") or "callable")
         candidates = {name, tool.get("permission"), f"{transport}.{name}"}
         candidates.update(tool.get("capability_aliases") or [])
-        if isinstance(authorized, list) and ("*" in authorized or candidates.intersection(authorized)):
+        if isinstance(authorized, (list, tuple, set, frozenset)) and ("*" in authorized or candidates.intersection(authorized)):
             return None
         return AgentResult(AgentStatus.FAILURE, None, "Tool capability is not authorized for this client")
 

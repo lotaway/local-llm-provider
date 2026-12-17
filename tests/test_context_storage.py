@@ -280,3 +280,19 @@ def test_postgres_context_storage_retries_idempotent_upsert():
     assert storage.save("run-1", {"status": "waiting_client"})
     assert attempts == 2
     assert connection.cursor_instance.calls == 1
+
+
+def test_memory_context_storage_deletes_all_run_scoped_result_artifacts():
+    storage = MemoryContextStorage()
+    storage.save("run-1", {"status": "completed"})
+    storage.save("agent_task_result:run-1:task-a:attempt:0", {"value": "private"})
+    storage.save("agent_task_result:run-1:task-b:attempt:1", {"value": "private"})
+    storage.save("agent_run_final_result:run-1", {"final_answer": "private"})
+    storage.save("agent_task_result:run-2:task-a:attempt:0", {"value": "keep"})
+
+    assert storage.delete_run_artifacts("run-1") is True
+    assert storage.load("run-1") is None
+    assert storage.load("agent_task_result:run-1:task-a:attempt:0") is None
+    assert storage.load("agent_task_result:run-1:task-b:attempt:1") is None
+    assert storage.load("agent_run_final_result:run-1") is None
+    assert storage.load("agent_task_result:run-2:task-a:attempt:0") == {"value": "keep"}

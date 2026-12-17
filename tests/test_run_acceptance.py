@@ -328,3 +328,52 @@ def test_uncertain_user_message_append_is_reconciled_against_retained_run(monkey
     assert response["run_id"] == retained["run_id"]
     assert response["status"] == "failed"
     assert len(service.messages) == 1
+
+
+def test_active_run_admission_enforces_per_session_limit(monkeypatch):
+    manager = build_manager()
+    monkeypatch.setenv("MAX_ACTIVE_RUNS_PER_SESSION", "1")
+    state = FakeRuntimeState()
+    manager.runs["run-1"] = {
+        "run_id": "run-1",
+        "session_id": "session-1",
+        "owner_id": "owner-1",
+        "client_id": "client-1",
+        "state": state,
+    }
+
+    async def run():
+        with pytest.raises(HTTPException) as error:
+            await manager._reserve_run_slot("owner-1", "session-1")
+        assert error.value.status_code == 409
+        reservation = await manager._reserve_run_slot("owner-1", "session-2")
+        assert reservation == ("owner-1", "session-2")
+        await manager._release_run_slot(reservation)
+
+    asyncio.run(run())
+
+
+def test_run_context_cannot_inject_internal_dag_or_budget_state():
+    manager = AgentRunManager.__new__(AgentRunManager)
+    manager._authorized_client_capabilities = lambda client_id, identity: []
+    manager._effective_client_capabilities = lambda client_id, identity, requested: requested
+    request = RunRequest(
+        query="execute a task",
+        context={
+            "task_dag": {"run_id": "attacker-run", "tasks": []},
+            "orchestration_state": {"phase": "completed"},
+            "llm_budget_usage": {"requests": 0},
+            "tool_call_budget_usage": {"used": 0},
+            "run_deadline_at": 9999999999,
+            "original_query": "attacker goal",
+        },
+    )
+
+    context = manager._prepared_context(request, "client-1", {})
+
+    assert "task_dag" not in context
+    assert "orchestration_state" not in context
+    assert "llm_budget_usage" not in context
+    assert "tool_call_budget_usage" not in context
+    assert "run_deadline_at" not in context
+    assert "original_query" not in context

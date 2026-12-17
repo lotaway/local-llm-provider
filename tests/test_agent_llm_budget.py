@@ -187,3 +187,48 @@ def test_runtime_factory_llm_quota_environment_is_bounded(monkeypatch):
     assert RuntimeFactory._bounded_env_int("MAX_LLM_TOKENS_PER_RUN", 32768, 131072) == 131072
     assert RuntimeFactory._bounded_env_int("MAX_LLM_CONCURRENCY_PER_RUN", 4, 64) == 8
     assert RuntimeFactory._bounded_env_float("LLM_CALL_TIMEOUT_SECONDS", 120.0, 600.0) == 120.0
+
+
+def test_budget_usage_snapshot_restores_request_token_and_reservation_usage():
+    budget = LLMCallBudget(Counter(), max_requests=2, max_total_tokens=15, max_output_tokens=5)
+    budget.restore_usage({
+        "requests": 1,
+        "used_tokens": 4,
+        "reserved_tokens": 6,
+        "estimated_cost": 0.001,
+        "reserved_cost": 0.002,
+        "unpriced_calls": 0,
+    })
+
+    snapshot = budget.usage_snapshot()
+
+    assert snapshot["requests"] == 1
+    assert snapshot["used_tokens"] == 4
+    assert snapshot["reserved_tokens"] == 6
+    assert budget.snapshot()["used_tokens"] == 10
+    with pytest.raises(LLMBudgetExceededError, match="token budget"):
+        asyncio.run(budget.execute(
+            [{"role": "user", "content": "x"}],
+            lambda: _value("answer"),
+            "model-a",
+        ))
+
+
+def test_budget_restore_rejects_usage_above_current_policy():
+    budget = LLMCallBudget(Counter(), max_requests=1, max_total_tokens=10)
+    with pytest.raises(ValueError, match="exceeds"):
+        budget.restore_usage({"requests": 2})
+
+
+def test_tool_call_budget_usage_survives_runtime_reconstruction():
+    from application.runtime.tool_call_budget import RunToolCallBudget
+
+    budget = RunToolCallBudget(max_calls=2)
+    assert budget.reserve()
+    snapshot = budget.snapshot()
+    restored = RunToolCallBudget(max_calls=2)
+    restored.restore(snapshot)
+
+    assert restored.used == 1
+    assert restored.reserve()
+    assert not restored.reserve()

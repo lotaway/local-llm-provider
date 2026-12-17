@@ -53,10 +53,14 @@ class AgentTask:
     model_id: str | None = None
     pending_id: str | None = None
     execution_subject: str | None = None
+    pending_kind: str | None = None
+    pending_payload: Mapping[str, Any] | None = None
+    expires_at: float | None = None
     side_effect_state: str = "none"
     created_at: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
     started_at: datetime | None = None
     finished_at: datetime | None = None
+    required: bool = True
 
     def __post_init__(self):
         self._freeze_collections()
@@ -69,6 +73,8 @@ class AgentTask:
         object.__setattr__(self, "resource_tags", tuple(self.resource_tags))
         object.__setattr__(self, "input_schema", MappingProxyType(dict(self.input_schema)))
         object.__setattr__(self, "output_schema", MappingProxyType(dict(self.output_schema)))
+        if self.pending_payload is not None:
+            object.__setattr__(self, "pending_payload", MappingProxyType(dict(self.pending_payload)))
 
     def _validate_identity(self):
         values = (self.task_id, self.run_id, self.agent_name)
@@ -94,12 +100,25 @@ class AgentTask:
             raise ValueError("timeout_seconds must be between 0 and 3600 seconds")
         if not isinstance(self.status, AgentTaskStatus):
             raise ValueError("task status is invalid")
+        if not isinstance(self.required, bool):
+            raise ValueError("task required flag must be boolean")
         if not isinstance(self.retry_policy, TaskRetryPolicy):
             raise ValueError("retry_policy is invalid")
         if self.side_effect_state not in {"none", "not_started", "committed", "uncertain"}:
             raise ValueError("side_effect_state is invalid")
         if self.model_id is not None and (not isinstance(self.model_id, str) or not self.model_id.strip()):
             raise ValueError("model_id must be non-empty when provided")
+        if self.expires_at is not None and (
+            isinstance(self.expires_at, bool)
+            or not isinstance(self.expires_at, (int, float))
+            or not math.isfinite(self.expires_at)
+            or self.expires_at <= 0
+        ):
+            raise ValueError("pending expiry must be a positive finite timestamp")
+        if self.pending_id is None and any(value is not None for value in (self.pending_kind, self.pending_payload, self.expires_at)):
+            raise ValueError("pending metadata requires pending_id")
+        if self.pending_payload is not None and not isinstance(self.pending_payload, Mapping):
+            raise ValueError("pending payload must be a mapping")
         if not self.input_schema:
             raise ValueError("input_schema is required")
 
@@ -126,6 +145,9 @@ class AgentTask:
             side_effect_state=side_effect_state or self.side_effect_state,
             pending_id=self.pending_id if status in {AgentTaskStatus.WAITING_HUMAN, AgentTaskStatus.WAITING_CLIENT} else None,
             execution_subject=self.execution_subject if status in {AgentTaskStatus.WAITING_HUMAN, AgentTaskStatus.WAITING_CLIENT} else None,
+            pending_kind=self.pending_kind if status in {AgentTaskStatus.WAITING_HUMAN, AgentTaskStatus.WAITING_CLIENT} else None,
+            pending_payload=self.pending_payload if status in {AgentTaskStatus.WAITING_HUMAN, AgentTaskStatus.WAITING_CLIENT} else None,
+            expires_at=self.expires_at if status in {AgentTaskStatus.WAITING_HUMAN, AgentTaskStatus.WAITING_CLIENT} else None,
             retry_count=retry_count,
             started_at=self.started_at or (now if status == AgentTaskStatus.RUNNING else None),
             finished_at=now if status in {AgentTaskStatus.SUCCEEDED, AgentTaskStatus.FAILED, AgentTaskStatus.CANCELLED, AgentTaskStatus.SKIPPED} else None,

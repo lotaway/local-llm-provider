@@ -24,7 +24,8 @@ class AgentRunAcceptanceMixin:
         ensure_memory_worker = getattr(self, "_ensure_memory_extraction_worker", None)
         if callable(ensure_memory_worker):
             ensure_memory_worker()
-        reservation = await self._reserve_run_slot(client_id or "anonymous")
+        owner_id = str((client_identity or {}).get("user_id") or (client_identity or {}).get("owner_id") or client_id or "anonymous")
+        reservation = await self._reserve_run_slot(owner_id, session_id)
         try:
             async with self._session_start_lock_for(session_id):
                 self._resolve_session_id(session_id, client_id)
@@ -35,6 +36,9 @@ class AgentRunAcceptanceMixin:
             raise HTTPException(status_code=503, detail="Run state persistence is unavailable") from error
         finally:
             await self._release_run_slot(reservation)
+        start_agent = req.start_agent or (
+            "planning" if RuntimeFactory._env_bool("AGENT_ORCHESTRATION_ENABLED", True) else "qa"
+        )
         logger.info(
             "agent_run_accepted",
             extra={
@@ -44,11 +48,11 @@ class AgentRunAcceptanceMixin:
             },
         )
         if req.background:
-            return self._start_background(record, query, req.start_agent, context)
-        return await self._execute_foreground(record, query, req.start_agent, context)
+            return self._start_background(record, query, start_agent, context)
+        return await self._execute_foreground(record, query, start_agent, context)
 
 
-    async def _reserve_run_slot(self, owner_id: str) -> str:
+    async def _reserve_run_slot(self, owner_id: str, session_id: str = "") -> tuple[str, str]:
         lock = getattr(self, "run_admission_lock", None)
         if lock is None:
             self.run_admission_lock = asyncio.Lock()
@@ -61,7 +65,9 @@ class AgentRunAcceptanceMixin:
                     value = default
                 return min(max(value, 1), maximum)
 
-            per_owner_limit = configured("MAX_ACTIVE_RUNS_PER_CLIENT", 4, 256)
+            per_owner_default = configured("MAX_ACTIVE_RUNS_PER_CLIENT", 4, 256)
+            per_owner_limit = configured("MAX_ACTIVE_RUNS_PER_USER", per_owner_default, 256)
+            per_session_limit = configured("MAX_ACTIVE_RUNS_PER_SESSION", 1, 1)
             global_limit = configured("MAX_ACTIVE_RUNS_GLOBAL", 64, 4096)
             active_records = [
                 record for record in self.runs.values()
@@ -69,30 +75,47 @@ class AgentRunAcceptanceMixin:
             ]
             active_owner = sum(
                 1 for record in active_records
-                if str(record.get("client_id") or "anonymous") == owner_id
+                if str(record.get("owner_id") or record.get("client_id") or "anonymous") == owner_id
+            )
+            active_session = sum(
+                1 for record in active_records
+                if str(record.get("session_id") or "") == session_id
             )
             reservations = getattr(self, "run_reservations", {})
+            session_reservations = getattr(self, "session_reservations", {})
             reserved_owner = reservations.get(owner_id, 0)
+            reserved_session = session_reservations.get(session_id, 0)
             reserved_total = sum(reservations.values())
             if active_owner + reserved_owner >= per_owner_limit:
                 raise HTTPException(status_code=429, detail="active_run_client_limit_exceeded")
+            if active_session + reserved_session >= per_session_limit:
+                raise HTTPException(status_code=409, detail="active_run_session_conflict")
             if len(active_records) + reserved_total >= global_limit:
                 raise HTTPException(status_code=429, detail="active_run_global_limit_exceeded")
             reservations[owner_id] = reserved_owner + 1
+            session_reservations[session_id] = reserved_session + 1
             self.run_reservations = reservations
-            return owner_id
+            self.session_reservations = session_reservations
+            return owner_id, session_id
 
-    async def _release_run_slot(self, owner_id: str) -> None:
+    async def _release_run_slot(self, reservation: tuple[str, str]) -> None:
         lock = getattr(self, "run_admission_lock", None)
         if lock is None:
             return
+        owner_id, session_id = reservation
         async with lock:
             reservations = getattr(self, "run_reservations", {})
+            session_reservations = getattr(self, "session_reservations", {})
             remaining = reservations.get(owner_id, 0) - 1
             if remaining > 0:
                 reservations[owner_id] = remaining
             else:
                 reservations.pop(owner_id, None)
+            session_remaining = session_reservations.get(session_id, 0) - 1
+            if session_remaining > 0:
+                session_reservations[session_id] = session_remaining
+            else:
+                session_reservations.pop(session_id, None)
 
     def get_run_by_idempotency_key(
         self, session_id: str, client_id: str, key: str, fingerprint: str
@@ -127,6 +150,13 @@ class AgentRunAcceptanceMixin:
         run_id = str(uuid.uuid4())
         query = req.query if req.query is not None else (req.messages or "")
         context = self._prepared_context(req, client_id, client_identity)
+        context["owner_id"] = str(
+            (client_identity or {}).get("user_id")
+            or (client_identity or {}).get("owner_id")
+            or context.get("owner_id")
+            or client_id
+            or "anonymous"
+        )
         context.update({"run_id": run_id, "session_id": session_id})
         runtime = self._create_initialized_runtime(
             session_id, run_id, query, req.start_agent, context

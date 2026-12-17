@@ -314,3 +314,98 @@ def test_pending_run_without_execution_identity_fails_closed():
     assert restored["status"] == "failed"
     assert restored["error_message"] == "Pending recovery payload is invalid"
     assert "pending_client_execution" not in restored["context"]
+
+
+def test_run_store_restores_human_and_client_pending_tasks_together():
+    expiry = time.time() + 60
+    state = {
+        "status": "running",
+        "context": {
+            "pending_human_tool": {"pending_id": "human-1", "expires_at": expiry},
+            "pending_client_execution": {
+                "pending_id": "client-1",
+                "execution_id": "client-1",
+                "expires_at": expiry,
+            },
+            "pending_tasks": [
+                {"pending_id": "human-1", "kind": "tool_approval"},
+                {"pending_id": "client-1", "kind": "client_execution_required"},
+            ],
+        },
+    }
+
+    restored = AgentRunStoreMixin._normalize_runtime_state(state)
+
+    assert restored["status"] == "waiting_human"
+    assert restored["context"]["pending_human_tool"]["pending_id"] == "human-1"
+    assert restored["context"]["pending_client_execution"]["execution_id"] == "client-1"
+    assert len(restored["context"]["pending_tasks"]) == 2
+
+
+def test_run_store_fails_closed_when_any_parallel_pending_action_expired():
+    state = {
+        "status": "waiting_human",
+        "context": {
+            "pending_human_tool": {"pending_id": "human-1", "expires_at": time.time() + 60},
+            "pending_client_execution": {
+                "pending_id": "client-1",
+                "execution_id": "client-1",
+                "expires_at": time.time() - 1,
+            },
+            "pending_tasks": [
+                {"pending_id": "human-1"},
+                {"pending_id": "client-1"},
+            ],
+        },
+    }
+
+    restored = AgentRunStoreMixin._normalize_runtime_state(state)
+
+    assert restored["status"] == "failed"
+    assert "pending_human_tool" not in restored["context"]
+    assert "pending_client_execution" not in restored["context"]
+    assert "pending_tasks" not in restored["context"]
+
+
+def test_run_store_recovers_finalized_task_graph_after_restart_checkpoint():
+    state = {
+        "status": "running",
+        "final_result": "verified final answer",
+        "context": {
+            "task_dag": {
+                "run_id": "run-1",
+                "tasks": [
+                    {"task_id": "required", "status": "succeeded", "required": True},
+                    {"task_id": "optional", "status": "failed", "required": False},
+                ],
+            },
+            "orchestration_state": {"phase": "aggregating"},
+        },
+    }
+
+    restored = AgentRunStoreMixin._normalize_runtime_state(state)
+
+    assert restored["status"] == "completed"
+    assert restored["final_result"] == "verified final answer"
+    assert restored["context"]["orchestration_state"]["phase"] == "completed"
+    assert restored["context"]["task_aggregation"]["status"] == "ready"
+
+
+def test_run_store_does_not_recover_final_result_when_required_task_failed():
+    state = {
+        "status": "running",
+        "final_result": "unverified answer",
+        "context": {
+            "task_dag": {
+                "run_id": "run-1",
+                "tasks": [
+                    {"task_id": "required", "status": "failed", "required": True},
+                ],
+            },
+        },
+    }
+
+    restored = AgentRunStoreMixin._normalize_runtime_state(state)
+
+    assert restored["status"] == "failed"
+    assert restored["error_message"] == "Interrupted by server restart"

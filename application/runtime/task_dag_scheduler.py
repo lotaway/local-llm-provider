@@ -111,10 +111,12 @@ class TaskDAGScheduler:
             pending_registry = TaskPendingRegistry()
         self._pending_registry = pending_registry
         self._run_tasks = {}
+        self._run_states = {}
         self._resume_tasks = {}
         self._resume_states = {}
         self._cancelled_runs = set()
         self._state_persister = None
+        self._pending_persister = None
         self._observability = observability
         self._session_id = session_id
 
@@ -131,6 +133,7 @@ class TaskDAGScheduler:
             raise ValueError("Run already has an active task scheduler")
         self._run_tasks[run_id] = current_run
         states = dag.task_map.copy()
+        self._run_states[run_id] = states
         for task in dag.tasks:
             await self._emit("task_queued", task)
         semaphore = asyncio.Semaphore(self._max_concurrency)
@@ -147,22 +150,25 @@ class TaskDAGScheduler:
             raise
         finally:
             self._run_tasks.pop(run_id, None)
+            if run_id not in self._cancelled_runs:
+                self._run_states.pop(run_id, None)
 
     async def _execute_loop(self, dag, states, handler, semaphore):
         while True:
             self._skip_blocked(states)
-            if self._has_waiting(states):
-                break
+            await self._persist_states(dag.run_id, states)
             await self._emit_dependency_wait(states)
             ready = await self._ready_batch(states)
             if not ready:
                 break
             active = self._mark_running(states, ready)
+            await self._persist_states(dag.run_id, states)
             try:
                 outcomes = await self._execute_batch(active, handler, semaphore)
             except asyncio.CancelledError:
                 raise
             states.update(outcomes)
+            await self._persist_states(dag.run_id, states)
         return TaskDAGExecution(AgentTaskDAG(dag.run_id, tuple(states.values())))
 
     async def _emit(self, event_type, task, **metadata):
@@ -185,9 +191,13 @@ class TaskDAGScheduler:
             key=lambda task: (-task.priority, task.created_at, task.task_id),
         )
         available = []
+        selected_agents = set()
         for task in tasks:
+            if task.agent_name in selected_agents:
+                continue
             if await self._has_resources(task):
                 available.append(task)
+                selected_agents.add(task.agent_name)
             else:
                 await self._emit("resource_wait", task)
             if len(available) == self._max_concurrency:
@@ -291,8 +301,21 @@ class TaskDAGScheduler:
         )
         if outcome.status in {AgentTaskStatus.WAITING_HUMAN, AgentTaskStatus.WAITING_CLIENT}:
             await self._register_pending(task, outcome)
-            updated = replace(updated, pending_id=outcome.pending_id, execution_subject=outcome.execution_subject)
-            await self._emit("task_pending", updated, tool_name=task.input.get("tool_name"), effect=task.input.get("effect"))
+            if callable(self._pending_persister):
+                persisted = self._pending_persister(task.run_id)
+                persisted = await persisted if inspect.isawaitable(persisted) else persisted
+                if persisted is False:
+                    await self._pending_registry.cancel_run(task.run_id)
+                    raise RuntimeError("failed to persist task pending checkpoint")
+            updated = replace(
+                updated,
+                pending_id=outcome.pending_id,
+                execution_subject=outcome.execution_subject,
+                pending_kind=outcome.pending_kind,
+                pending_payload=outcome.pending_payload,
+                expires_at=outcome.expires_at,
+            )
+            await self._emit("task_waiting", updated, tool_name=task.input.get("tool_name"), effect=task.input.get("effect"))
         elif outcome.status == AgentTaskStatus.SUCCEEDED:
             await self._emit("task_completed", updated, model_id=task.model_id, tool_name=task.input.get("tool_name"), side_effect_state=updated.side_effect_state)
             if task.input.get("tool_name"):
@@ -314,14 +337,46 @@ class TaskDAGScheduler:
 
     def retry_validation_failures(self, dag, task_ids, failures):
         states = dict(dag.task_map)
-        for task_id in task_ids:
+        retry_roots = set(task_ids)
+        affected = set(retry_roots)
+        changed = True
+        while changed:
+            changed = False
+            for task in states.values():
+                if task.status == AgentTaskStatus.SKIPPED and task.task_id not in affected:
+                    if any(dependency in affected for dependency in task.dependencies):
+                        affected.add(task.task_id)
+                        changed = True
+        for task_id in retry_roots:
             task = states[task_id]
             reason = failures.get(task_id, "output_validation_failed")
             if task.status == AgentTaskStatus.SUCCEEDED:
                 task = task.invalidate_success(reason)
             if task.status == AgentTaskStatus.FAILED and task.retry_count < task.retry_policy.max_attempts:
-                task = task.transition(AgentTaskStatus.READY)
+                task = replace(
+                    task,
+                    status=AgentTaskStatus.READY,
+                    error=None,
+                    result_ref=None,
+                    pending_id=None,
+                    execution_subject=None,
+                    started_at=None,
+                    finished_at=None,
+                )
             states[task_id] = task
+        for task_id in affected - retry_roots:
+            task = states[task_id]
+            if task.status == AgentTaskStatus.SKIPPED:
+                states[task_id] = replace(
+                    task,
+                    status=AgentTaskStatus.PENDING,
+                    error=None,
+                    result_ref=None,
+                    pending_id=None,
+                    execution_subject=None,
+                    started_at=None,
+                    finished_at=None,
+                )
         return AgentTaskDAG(dag.run_id, tuple(states.values()))
 
     async def resume_pending(self, dag, pending_id, subject, decision, decision_id, handler, result=None):
@@ -343,6 +398,7 @@ class TaskDAGScheduler:
             )
             states = dict(dag.task_map)
             states[task.task_id] = updated
+            await self._persist_states(dag.run_id, states)
             return TaskDAGExecution(AgentTaskDAG(dag.run_id, tuple(states.values())))
         finally:
             active = self._resume_tasks.get(dag.run_id)
@@ -455,24 +511,40 @@ class TaskDAGScheduler:
             "retry_count": task.retry_count,
             "pending_id": task.pending_id,
             "execution_subject": task.execution_subject,
+            "pending_kind": task.pending_kind,
+            "pending_payload": dict(task.pending_payload) if task.pending_payload is not None else None,
+            "expires_at": task.expires_at,
             "side_effect_state": task.side_effect_state,
             "started_at": task.started_at.isoformat() if task.started_at else None,
             "finished_at": task.finished_at.isoformat() if task.finished_at else None,
         }
 
     @staticmethod
+    def restore_task_outcome(task, outcome):
+        return TaskDAGScheduler._restore_task_outcome(task, outcome)
+
+    @staticmethod
     def _restore_task_outcome(task, outcome):
-        started_at = datetime.fromisoformat(outcome["started_at"]) if outcome.get("started_at") else None
-        finished_at = datetime.fromisoformat(outcome["finished_at"]) if outcome.get("finished_at") else None
+        status = AgentTaskStatus(outcome["status"])
+        now = datetime.now(timezone.utc)
+        started_at = datetime.fromisoformat(outcome["started_at"]) if outcome.get("started_at") else task.started_at
+        finished_at = datetime.fromisoformat(outcome["finished_at"]) if outcome.get("finished_at") else (
+            now if status in {AgentTaskStatus.SUCCEEDED, AgentTaskStatus.FAILED, AgentTaskStatus.CANCELLED, AgentTaskStatus.SKIPPED} else None
+        )
+        if status in {AgentTaskStatus.SUCCEEDED, AgentTaskStatus.FAILED} and started_at is None:
+            started_at = task.started_at or task.created_at
         return replace(
             task,
-            status=AgentTaskStatus(outcome["status"]),
+            status=status,
             result_ref=outcome.get("result_ref"),
             error=outcome.get("error"),
             retry_count=int(outcome.get("retry_count", task.retry_count)),
             pending_id=outcome.get("pending_id"),
             execution_subject=outcome.get("execution_subject"),
-            side_effect_state=outcome.get("side_effect_state"),
+            pending_kind=outcome.get("pending_kind"),
+            pending_payload=outcome.get("pending_payload"),
+            expires_at=outcome.get("expires_at"),
+            side_effect_state=outcome.get("side_effect_state") or task.side_effect_state,
             started_at=started_at,
             finished_at=finished_at,
         )
@@ -486,7 +558,7 @@ class TaskDAGScheduler:
 
     @staticmethod
     def _can_retry(task):
-        if task.side_effect_state in {"committed", "uncertain"} and task.input.get("effect") in {"idempotent_write", "non_idempotent_write"}:
+        if task.side_effect_state in {"committed", "uncertain"}:
             return task.input.get("effect") == "idempotent_write" and bool(task.input.get("idempotency_key")) and task.retry_count < task.retry_policy.max_attempts
         return task.retry_count < task.retry_policy.max_attempts
 
@@ -526,12 +598,23 @@ class TaskDAGScheduler:
                     side_effect_state=TaskDAGScheduler._uncertain_side_effect(task),
                 )
 
+    async def _persist_states(self, run_id, states):
+        if not callable(self._state_persister):
+            return
+        result = self._state_persister(AgentTaskDAG(run_id, tuple(states.values())))
+        if inspect.isawaitable(result):
+            result = await result
+        if result is False:
+            raise RuntimeError("failed to persist task DAG checkpoint")
+
     async def _persist_cancelled(self, run_id, states):
         if not callable(self._state_persister):
             return
         result = self._state_persister(AgentTaskDAG(run_id, tuple(states.values())))
         if inspect.isawaitable(result):
-            await result
+            result = await result
+        if result is False:
+            raise RuntimeError("failed to persist cancelled task DAG checkpoint")
 
     async def cancel_run(self, run_id, dag=None):
         self._cancelled_runs.add(run_id)
@@ -552,23 +635,31 @@ class TaskDAGScheduler:
                 *(resume_task for resume_task in resume_tasks if resume_task is not current),
                 return_exceptions=True,
             )
+        if dag is None and run_id in self._run_states:
+            dag = AgentTaskDAG(run_id, tuple(self._run_states[run_id].values()))
         if dag is not None:
             return await self.cancel_dag(dag)
         await self._pending_registry.cancel_run(run_id)
         self._resume_states.pop(run_id, None)
+        self._run_states.pop(run_id, None)
 
     async def cancel_dag(self, dag):
         self._cancelled_runs.add(dag.run_id)
         states = dict(dag.task_map)
+        states.update(self._run_states.get(dag.run_id, {}))
         states.update(self._resume_states.get(dag.run_id, {}))
         self._cancel_states(states)
         await self._pending_registry.cancel_run(dag.run_id)
         await self._persist_cancelled(dag.run_id, states)
         self._resume_states.pop(dag.run_id, None)
+        self._run_states.pop(dag.run_id, None)
         return TaskDAGExecution(AgentTaskDAG(dag.run_id, tuple(states.values())))
 
     def set_state_persister(self, persister):
         self._state_persister = persister
+
+    def set_pending_persister(self, persister):
+        self._pending_persister = persister
 
     @staticmethod
     def _uncertain_side_effect(task):
@@ -580,7 +671,8 @@ class TaskDAGScheduler:
 
     @staticmethod
     def _outcome_side_effect(task, status):
-        if task.input.get("effect") in {"idempotent_write", "non_idempotent_write"}:
+        effect = task.input.get("effect")
+        if effect not in {None, "", "read", "none"}:
             if status == AgentTaskStatus.SUCCEEDED:
                 return "committed"
             if status in {AgentTaskStatus.WAITING_HUMAN, AgentTaskStatus.WAITING_CLIENT}:

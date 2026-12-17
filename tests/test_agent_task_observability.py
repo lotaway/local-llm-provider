@@ -248,3 +248,41 @@ def test_llm_failure_metrics_include_latency_without_provider_error_payload():
     assert metrics["llm_average_duration_ms"] >= 0
     assert "private provider response" not in str(event)
     assert "private prompt" not in str(event)
+
+
+def test_run_event_snapshot_uses_safe_metadata_and_cursor():
+    observability = TaskObservability()
+    asyncio.run(observability.emit_run_event(
+        "run-1",
+        "session-1",
+        "run_started",
+        execution_mode="multi_agent",
+        reason_code="accepted",
+        private_prompt="do not expose",
+    ))
+
+    snapshot = observability.event_snapshot("run-1")
+
+    assert len(snapshot["events"]) == 1
+    event = snapshot["events"][0]
+    assert event["event_type"] == "run_started"
+    assert event["metadata"]["execution_mode"] == "multi_agent"
+    assert event["metadata"]["reason_code"] == "accepted"
+    assert "private_prompt" not in str(snapshot)
+    assert snapshot["next_cursor"] == event["timestamp"]
+
+
+def test_run_event_cursor_does_not_skip_events_with_identical_wall_clock_time(monkeypatch):
+    monkeypatch.setattr("application.runtime.task_observability.time.time", lambda: 100.0)
+    observability = TaskObservability()
+
+    async def emit():
+        first = await observability.emit_run_event("run-1", "session-1", "run_started")
+        second = await observability.emit_run_event("run-1", "session-1", "run_waiting")
+        return first, second
+
+    first, second = asyncio.run(emit())
+    snapshot = observability.event_snapshot("run-1", since=first.timestamp)
+
+    assert second.timestamp > first.timestamp
+    assert [event["event_type"] for event in snapshot["events"]] == ["run_waiting"]

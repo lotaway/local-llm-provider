@@ -110,11 +110,7 @@ class TaskContextFactory:
 
     @staticmethod
     def _build_task_seed(runtime_context):
-        return _clone({
-            key: value
-            for key, value in runtime_context.items()
-            if key not in SHARED_CONTEXT_KEYS | FORBIDDEN_TASK_CONTEXT_KEYS
-        })
+        return {}
 
 
 def _freeze(value):

@@ -9,6 +9,7 @@ import uuid
 from typing import Any, Dict, Literal, Optional
 
 from fastapi import APIRouter, Header, HTTPException, Query, Request
+from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, model_validator
 
 from clients.agents.agent_runtime import AgentRuntime, RUNTIME_ENVIRONMENT_CONTEXT_KEYS
@@ -68,7 +69,7 @@ class RunRequest(BaseModel):
     session_id: Optional[str] = Field(default=None, max_length=128)
     idempotency_key: Optional[str] = Field(default=None, min_length=1, max_length=128)
     _idempotency_fingerprint: Optional[str] = PrivateAttr(default=None)
-    start_agent: str = Field(default="qa", min_length=1, max_length=128)
+    start_agent: Optional[str] = Field(default=None, min_length=1, max_length=128)
     context: Dict[str, Any] = Field(default_factory=dict)
     client_capabilities: list[str] = Field(default_factory=list, max_length=64)
     context_policy: ContextPolicyRequest = Field(default_factory=ContextPolicyRequest)
@@ -133,6 +134,7 @@ class AgentRunManager(AgentRunAcceptanceMixin, AgentRunStoreMixin, AgentRunConve
         self.session_start_locks: Dict[str, asyncio.Lock] = {}
         self.run_admission_lock = asyncio.Lock()
         self.run_reservations: Dict[str, int] = {}
+        self.session_reservations: Dict[str, int] = {}
         self.client_registry: Dict[str, Dict[str, Any]] = {}
         self._shared_context_storage = None
         self.session_context_service = None
@@ -407,6 +409,12 @@ class AgentRunManager(AgentRunAcceptanceMixin, AgentRunStoreMixin, AgentRunConve
             "available_skills", "skill_load_errors", "available_figma_tools",
             "planning_policy", "llm_budget_policy", "default_model_id",
             "model_router", "model_catalog", "agent_registry", "tool_registry",
+            "task_dag", "task_pending_records", "pending_tasks", "orchestration_state",
+            "orchestration_attempted", "execution_mode", "current_plan", "plan_history",
+            "plan_version", "replan_history", "task_aggregation", "task_verification",
+            "llm_budget_usage", "tool_call_budget_usage", "run_deadline_at",
+            "decided_pending_ids", "write_outcome_results", "task_observability",
+            "llm_budget", "tool_call_budget", "_tool_call_budget",
         }:
             context.pop(key, None)
         context["owner_id"] = client_id
@@ -442,9 +450,11 @@ class AgentRunManager(AgentRunAcceptanceMixin, AgentRunStoreMixin, AgentRunConve
         try:
             record["state"] = await runtime.execute(query, start_agent=start_agent, initial_context=context)
         except asyncio.CancelledError:
+            await runtime.cancel()
             state = runtime.get_state()
-            state.status = RuntimeStatus.FAILED
-            state.error_message = "Run cancelled"
+            if state.status != RuntimeStatus.CANCELLED:
+                state.status = RuntimeStatus.CANCELLED
+                state.error_message = ""
             record["state"] = state
             raise
         except Exception as exc:
@@ -487,6 +497,12 @@ class AgentRunManager(AgentRunAcceptanceMixin, AgentRunStoreMixin, AgentRunConve
         if runtime is not None:
             try:
                 return str(runtime.get_state().status.value)
+            except Exception:
+                pass
+        state = record.get("state")
+        if state is not None:
+            try:
+                return str(state.status.value)
             except Exception:
                 pass
         runtime_state = record.get("runtime_state")
@@ -533,6 +549,57 @@ class AgentRunManager(AgentRunAcceptanceMixin, AgentRunStoreMixin, AgentRunConve
             raise HTTPException(status_code=503, detail="Run state persistence failed")
         return self._response(record)
 
+    def get_task_events(
+        self,
+        run_id: str,
+        client_id: str = "",
+        client_identity: Optional[Dict[str, Any]] = None,
+        since: float = 0.0,
+        limit: int = 100,
+    ) -> Dict[str, Any]:
+        record = self.runs.get(run_id)
+        if not record:
+            raise HTTPException(status_code=404, detail="Run not found")
+        self._assert_owner(record, client_id, client_identity)
+        runtime = record.get("runtime")
+        observability = getattr(runtime, "task_observability", None)
+        if observability is not None:
+            return observability.event_snapshot(run_id, since, limit)
+        events = [
+            event for event in (record.get("task_events") or [])
+            if float(event.get("timestamp") or 0) > since
+        ][-min(max(limit, 1), 500):]
+        return {
+            "run_id": run_id,
+            "events": events,
+            "next_cursor": events[-1].get("timestamp", since) if events else since,
+        }
+
+    def get_task_status(
+        self, run_id: str, client_id: str = "",
+        client_identity: Optional[Dict[str, Any]] = None,
+    ) -> Dict[str, Any]:
+        record = self.runs.get(run_id)
+        if not record:
+            raise HTTPException(status_code=404, detail="Run not found")
+        self._assert_owner(record, client_id, client_identity)
+        snapshot = self._task_status_snapshot(record)
+        if snapshot is not None:
+            return snapshot
+        return {
+            "run_id": run_id,
+            "session_id": record.get("session_id", ""),
+            "run_status": self._record_status(record),
+            "plan_version": None,
+            "tasks": [],
+            "aggregation": {
+                "status": "",
+                "failures": {},
+                "optional_failures": {},
+                "retryable_task_ids": [],
+            },
+        }
+
     def get_context_metadata(
         self, run_id: str, client_id: str = "",
         client_identity: Optional[Dict[str, Any]] = None,
@@ -577,7 +644,7 @@ class AgentRunManager(AgentRunAcceptanceMixin, AgentRunStoreMixin, AgentRunConve
             for run_id, record in self.runs.items()
             if record.get("session_id") == session_id and record.get("client_id") == owner_id
         ]
-        storage = getattr(self, "_shared_context_storage", None)
+        storage = self._context_storage() if run_ids else None
         for run_id in run_ids:
             task = self.tasks.get(run_id)
             if task is not None and not task.done():
@@ -592,7 +659,9 @@ class AgentRunManager(AgentRunAcceptanceMixin, AgentRunStoreMixin, AgentRunConve
             if record is not None:
                 await self._acleanup_runtime_mcp(record)
             if storage is not None:
-                deleted = await asyncio.to_thread(storage.delete, run_id)
+                delete_artifacts = getattr(storage, "delete_run_artifacts", None)
+                delete = delete_artifacts if callable(delete_artifacts) else storage.delete
+                deleted = await asyncio.to_thread(delete, run_id)
                 if deleted is False:
                     raise RuntimeError("Run ContextStorage deletion failed")
             self.tasks.pop(run_id, None)
@@ -834,7 +903,19 @@ class AgentRunManager(AgentRunAcceptanceMixin, AgentRunStoreMixin, AgentRunConve
         self._assert_session(record, req.session_id)
         async with self._lock_for(run_id):
             runtime = self._require_resumable_runtime(record)
-            pending = runtime.state.context.get("pending_client_execution") or {}
+            pending_tasks = runtime.state.context.get("pending_tasks") or []
+            pending = next(
+                (
+                    item for item in pending_tasks
+                    if isinstance(item, dict)
+                    and str(item.get("execution_id") or item.get("pending_id") or "") == req.execution_id
+                ),
+                None,
+            )
+            if pending is None:
+                current_pending = runtime.state.context.get("pending_client_execution") or {}
+                if str(current_pending.get("execution_id") or current_pending.get("pending_id") or "") == req.execution_id:
+                    pending = current_pending
             if pending:
                 pending_client_id = str(pending.get("client_id") or "")
                 if pending_client_id and pending_client_id != client_id:
@@ -956,25 +1037,37 @@ class AgentRunManager(AgentRunAcceptanceMixin, AgentRunStoreMixin, AgentRunConve
         if runtime is None:
             self._mark_stored_cancelled(record)
             return
-        self._mark_runtime_cancelled(runtime)
+        cancel = getattr(runtime, "cancel", None)
+        if callable(cancel):
+            await cancel()
+        else:
+            self._mark_runtime_cancelled(runtime)
         await self._acleanup_runtime_mcp(record)
 
     @staticmethod
     def _mark_runtime_cancelled(runtime: AgentRuntime) -> None:
         state = runtime.get_state()
         if state.status.value in {"running", "waiting_human", "waiting_client"}:
-            state.status = RuntimeStatus.FAILED
-            state.error_message = "Run cancelled"
+            state.status = RuntimeStatus.CANCELLED
+            state.error_message = ""
 
     @staticmethod
     def _mark_stored_cancelled(record: Dict[str, Any]) -> None:
         stored = record.get("stored_response") or {}
-        stored["status"] = "failed"
+        stored["status"] = "cancelled"
+        stored["pending"] = None
+        stored["pending_human"] = None
+        stored["pending_client_execution"] = None
+        stored["pending_tasks"] = []
         state = stored.setdefault("state", {})
         if isinstance(state, dict):
-            state["status"] = "failed"
-            state["error_message"] = "Run cancelled"
+            state["status"] = "cancelled"
+            state["error_message"] = ""
         record["stored_response"] = stored
+        runtime_state = record.get("runtime_state")
+        if isinstance(runtime_state, dict):
+            runtime_state["status"] = "cancelled"
+            runtime_state["error_message"] = ""
 
     def metrics_snapshot(self) -> Dict[str, Any]:
         statuses: Dict[str, int] = {}
@@ -1068,6 +1161,86 @@ async def create_run(
     if identity:
         return await create_run_with_conversation(req, identity, idempotency_key, manager)
     return await manager.start_run(req, client_identity=identity)
+
+
+@router.get("/runs/{run_id}/events")
+async def get_run_events(
+    run_id: str,
+    request: Request,
+    since: float = Query(default=0.0, ge=0),
+    limit: int = Query(default=100, ge=1, le=500),
+):
+    identity = _client_identity(request)
+    return get_manager().get_task_events(
+        run_id,
+        client_id=_client_id(request),
+        client_identity=identity,
+        since=since,
+        limit=limit,
+    )
+
+
+@router.get("/runs/{run_id}/events/stream")
+async def stream_run_events(
+    run_id: str,
+    request: Request,
+    since: float = Query(default=0.0, ge=0),
+    limit: int = Query(default=100, ge=1, le=500),
+):
+    identity = _client_identity(request)
+    owner_id = _client_id(request)
+    run_manager = get_manager()
+    run_manager.get_task_events(
+        run_id,
+        client_id=owner_id,
+        client_identity=identity,
+        since=since,
+        limit=limit,
+    )
+
+    async def generate():
+        cursor = since
+        last_heartbeat = time.monotonic()
+        while not await request.is_disconnected():
+            snapshot = run_manager.get_task_events(
+                run_id,
+                client_id=owner_id,
+                client_identity=identity,
+                since=cursor,
+                limit=limit,
+            )
+            events = snapshot.get("events") or []
+            for event in events:
+                timestamp = float(event.get("timestamp") or cursor)
+                cursor = max(cursor, timestamp)
+                event_name = str(event.get("event_type") or "message")
+                event_id = str(event.get("event_id") or "")
+                payload = json.dumps(event, ensure_ascii=False, separators=(",", ":"))
+                yield f"id: {event_id}\nevent: {event_name}\ndata: {payload}\n\n"
+            if events:
+                continue
+            record = run_manager.runs.get(run_id)
+            status = run_manager._record_status(record) if record is not None else "failed"
+            if status in {"completed", "failed", "cancelled", "waiting_human", "waiting_client"}:
+                break
+            if time.monotonic() - last_heartbeat >= 15:
+                yield ": keep-alive\n\n"
+                last_heartbeat = time.monotonic()
+            await asyncio.sleep(0.5)
+
+    return StreamingResponse(
+        generate(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
+
+
+@router.get("/runs/{run_id}/tasks")
+async def get_run_tasks(run_id: str, request: Request):
+    identity = _client_identity(request)
+    return get_manager().get_task_status(
+        run_id, client_id=_client_id(request), client_identity=identity
+    )
 
 
 @router.get("/runs/{run_id}/context")

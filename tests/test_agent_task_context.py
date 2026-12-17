@@ -108,3 +108,43 @@ def test_task_result_requires_scoped_identity_and_terminal_reference():
 
     with pytest.raises(ValueError, match="requires result_ref"):
         TaskResult("a", "run-1", "task_llm", AgentTaskStatus.SUCCEEDED, None, None, 0, now, now)
+
+
+def test_task_context_excludes_orchestration_and_decision_state():
+    context = runtime_context()
+    context.update({
+        "current_plan": {"run_id": "run-1"},
+        "task_dag": {"run_id": "run-1"},
+        "task_aggregation": {"status": "waiting"},
+        "human_decision": {"decision": "approve"},
+        "last_client_execution": {"success": True},
+        "decided_pending_ids": {"pending-1": {"decision": "approve"}},
+    })
+
+    execution = TaskContextFactory("run-1", context).create(task("a"))
+    agent_context = execution.agent_context()
+
+    assert "current_plan" not in agent_context
+    assert "task_dag" not in agent_context
+    assert "task_aggregation" not in agent_context
+    assert "human_decision" not in agent_context
+    assert "last_client_execution" not in agent_context
+    assert "decided_pending_ids" not in agent_context
+
+
+def test_delegated_client_capability_accepts_immutable_authorization_snapshot():
+    from clients.agents.execution_policy import client_capability_allowed
+
+    task_value = {
+        "tool_name": "read_file",
+        "description": "Read a local file",
+        "agent_type": "mcp",
+        "execution_location": "client",
+    }
+    context = {
+        "run_id": "run-1",
+        "client_capabilities": ("filesystem",),
+        "authorized_capabilities": ("filesystem",),
+    }
+
+    assert client_capability_allowed(task_value, context)

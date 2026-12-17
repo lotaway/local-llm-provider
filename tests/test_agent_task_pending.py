@@ -81,7 +81,7 @@ def test_scheduler_registers_multiple_waiting_tasks_and_resumes_only_target_task
 
     assert resumed.dag.task_map["a"].status == AgentTaskStatus.SUCCEEDED
     assert resumed.dag.task_map["b"].status == AgentTaskStatus.WAITING_HUMAN
-    assert resumed.dag.task_map["c"].status == AgentTaskStatus.PENDING
+    assert resumed.dag.task_map["c"].status == AgentTaskStatus.WAITING_HUMAN
 
 
 def test_registry_decisions_are_idempotent_and_bound_to_execution_subject():
@@ -756,3 +756,181 @@ def test_uncertain_non_idempotent_resume_creates_write_outcome_pending():
         assert updated.side_effect_state == "uncertain"
 
     asyncio.run(run())
+
+
+def test_registry_snapshots_and_restores_pending_decisions_safely():
+    async def run():
+        source = TaskPendingRegistry()
+        await source.register(
+            "run-1",
+            "read-task",
+            "task_mcp",
+            "pending-read",
+            "client-1",
+            "tool_approval",
+            {"effect": "read"},
+        )
+        await source.claim_decision(
+            "run-1",
+            "read-task",
+            "task_mcp",
+            "pending-read",
+            "client-1",
+            "approve",
+            "decision-read",
+        )
+        await source.register(
+            "run-1",
+            "write-task",
+            "task_mcp",
+            "pending-write",
+            "client-1",
+            "operation_approval",
+            {"effect": "non_idempotent_write"},
+        )
+        await source.claim_decision(
+            "run-1",
+            "write-task",
+            "task_mcp",
+            "pending-write",
+            "client-1",
+            "approve",
+            "decision-write",
+        )
+        await source.register(
+            "run-1",
+            "recovery-task",
+            "task_mcp",
+            "pending-recovery",
+            "client-1",
+            "write_outcome_confirmation",
+            {"effect": "non_idempotent_write"},
+        )
+        await source.claim_decision(
+            "run-1",
+            "recovery-task",
+            "task_mcp",
+            "pending-recovery",
+            "client-1",
+            "mark_completed",
+            "decision-recovery",
+        )
+        snapshot = await source.snapshot_run("run-1")
+
+        restored = TaskPendingRegistry()
+        await restored.restore_run("run-1", snapshot)
+
+        return restored
+
+    registry = asyncio.run(run())
+
+    async def inspect():
+        read = await registry.get("pending-read")
+        write = await registry.get("pending-write")
+        recovery = await registry.get("pending-recovery")
+        assert read.status == "pending"
+        assert read.decision_id is None
+        assert write.status == "expired"
+        assert recovery.status == "pending"
+        assert recovery.decision_id is None
+
+    asyncio.run(inspect())
+
+
+def test_restore_expires_claimed_write_actions_but_replays_same_key_idempotent_actions():
+    async def run():
+        source = TaskPendingRegistry()
+        await source.register(
+            "run-1",
+            "tool-write",
+            "task_mcp",
+            "pending-tool-write",
+            "client-1",
+            "tool_approval",
+            {"effect": "write"},
+        )
+        await source.claim_decision(
+            "run-1",
+            "tool-write",
+            "task_mcp",
+            "pending-tool-write",
+            "client-1",
+            "approve",
+            "decision-tool-write",
+        )
+        await source.register(
+            "run-1",
+            "client-write",
+            "task_mcp",
+            "pending-client-write",
+            "client-1",
+            "client_execution_required",
+            {
+                "effect": "non_idempotent_write",
+                "client_id": "client-1",
+                "execution_id": "pending-client-write",
+            },
+        )
+        await source.claim_decision(
+            "run-1",
+            "client-write",
+            "task_mcp",
+            "pending-client-write",
+            "client-1",
+            "client_result",
+            "decision-client-write",
+        )
+        await source.register(
+            "run-1",
+            "idempotent-write",
+            "task_mcp",
+            "pending-idempotent",
+            "client-1",
+            "operation_approval",
+            {"effect": "idempotent_write", "idempotency_key": "operation-1"},
+        )
+        await source.claim_decision(
+            "run-1",
+            "idempotent-write",
+            "task_mcp",
+            "pending-idempotent",
+            "client-1",
+            "approve",
+            "decision-idempotent",
+        )
+        restored = TaskPendingRegistry()
+        await restored.restore_run("run-1", await source.snapshot_run("run-1"))
+        return restored
+
+    registry = asyncio.run(run())
+
+    async def inspect():
+        tool_write = await registry.get("pending-tool-write")
+        client_write = await registry.get("pending-client-write")
+        idempotent = await registry.get("pending-idempotent")
+        assert tool_write.status == "expired"
+        assert tool_write.task_outcome["error_code"] == "claimed_action_interrupted"
+        assert client_write.status == "expired"
+        assert idempotent.status == "pending"
+        assert idempotent.decision_id is None
+
+    asyncio.run(inspect())
+
+
+def test_resumed_task_snapshot_preserves_replacement_pending_metadata():
+    original = replace(
+        task("a"),
+        status=AgentTaskStatus.WAITING_HUMAN,
+        pending_id="pending-new",
+        execution_subject="client-1",
+        pending_kind="write_outcome_confirmation",
+        pending_payload={"tool": "write", "effect": "non_idempotent_write"},
+        expires_at=time.time() + 60,
+    )
+    snapshot = TaskDAGScheduler._task_outcome_snapshot(original)
+    restored = TaskDAGScheduler._restore_task_outcome(task("a"), snapshot)
+
+    assert restored.pending_id == "pending-new"
+    assert restored.pending_kind == "write_outcome_confirmation"
+    assert dict(restored.pending_payload) == {"tool": "write", "effect": "non_idempotent_write"}
+    assert restored.expires_at == original.expires_at

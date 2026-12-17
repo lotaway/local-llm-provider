@@ -1,6 +1,7 @@
 import asyncio
 import inspect
 import time
+from datetime import datetime, timezone
 from dataclasses import dataclass, field
 from types import MappingProxyType
 from typing import Any, Callable, Mapping
@@ -22,6 +23,7 @@ class ResolvedTaskOutput:
     result_ref: str
     value: Any
     quality_score: float | None = None
+    agent_name: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -34,10 +36,12 @@ class AggregationReport:
     retryable_task_ids: tuple[str, ...]
     can_replan: bool
     plan_version: int
+    optional_failures: Mapping[str, str] = field(default_factory=dict)
 
     def __post_init__(self):
         object.__setattr__(self, "outputs", MappingProxyType(dict(self.outputs)))
         object.__setattr__(self, "failures", MappingProxyType(dict(self.failures)))
+        object.__setattr__(self, "optional_failures", MappingProxyType(dict(self.optional_failures)))
 
 
 @dataclass(frozen=True, slots=True)
@@ -53,7 +57,8 @@ class RunFinalResultConflictError(ValueError):
 
 
 class RunFinalResultRegistry:
-    def __init__(self):
+    def __init__(self, storage=None):
+        self._storage = storage
         self._guard = asyncio.Lock()
         self._locks = {}
         self._results = {}
@@ -61,19 +66,61 @@ class RunFinalResultRegistry:
     async def finalize_once(self, run_id, finalizer, report):
         lock = await self._run_lock(run_id)
         async with lock:
-            existing = self._results.get(run_id)
-            if existing:
+            existing = self._results.get(run_id) or self._load(run_id)
+            if existing is not None:
+                self._results[run_id] = existing
                 return existing
             answer = finalizer(report)
             answer = await answer if inspect.isawaitable(answer) else answer
             if not isinstance(answer, str) or not answer.strip():
                 raise ValueError("final answer must be a non-empty string")
             result = RunFinalResult(run_id, f"{run_id}:final:v1", answer, time.time())
+            self._persist(result)
             self._results[run_id] = result
             return result
 
     async def get(self, run_id):
-        return self._results.get(run_id)
+        existing = self._results.get(run_id) or self._load(run_id)
+        if existing is not None:
+            self._results[run_id] = existing
+        return existing
+
+    def _load(self, run_id):
+        if self._storage is None:
+            return None
+        record = self._storage.load(self._storage_key(run_id))
+        if record is None:
+            return None
+        if (
+            not isinstance(record, dict)
+            or record.get("schema_version") != 1
+            or record.get("run_id") != run_id
+            or record.get("result_ref") != f"{run_id}:final:v1"
+            or not isinstance(record.get("final_answer"), str)
+            or not record["final_answer"].strip()
+        ):
+            raise ValueError("persisted final Run result is invalid")
+        return RunFinalResult(run_id, record["result_ref"], record["final_answer"], float(record["created_at"]))
+
+    def _persist(self, result):
+        if self._storage is None:
+            return
+        saved = self._storage.save(
+            self._storage_key(result.run_id),
+            {
+                "schema_version": 1,
+                "run_id": result.run_id,
+                "result_ref": result.result_ref,
+                "final_answer": result.final_answer,
+                "created_at": result.created_at,
+            },
+        )
+        if not saved:
+            raise RuntimeError("final Run result persistence failed")
+
+    @staticmethod
+    def _storage_key(run_id):
+        return f"agent_run_final_result:{run_id}"
 
     async def _run_lock(self, run_id):
         async with self._guard:
@@ -97,6 +144,10 @@ class TaskResultAggregator:
         self._max_replans = max_replans
         self._final_results = final_result_registry or RunFinalResultRegistry()
 
+    @property
+    def max_replans(self):
+        return self._max_replans
+
     async def aggregate(self, dag: AgentTaskDAG, plan_version: int = 1, replan_count: int = 0):
         if isinstance(replan_count, bool) or not isinstance(replan_count, int) or replan_count < 0:
             raise ValueError("replan_count must be a non-negative integer")
@@ -111,11 +162,16 @@ class TaskResultAggregator:
         results = tuple(self._task_result(task) for task in dag.tasks if task.status in result_statuses)
         if not self._all_terminal(dag):
             return self._report(dag, AggregationStatus.WAITING, results, {}, {}, (), False, plan_version)
-        outputs, failures = await self._collect_outputs(dag)
+        outputs, failures, optional_failures = await self._collect_outputs(dag)
         retryable = self._retryable_tasks(dag, failures)
-        status = AggregationStatus.READY if not failures and len(outputs) == len(dag.tasks) else AggregationStatus.INCOMPLETE
-        can_replan = bool(failures and replan_count < self._max_replans and "side_effect_uncertain" not in failures.values())
-        return self._report(dag, status, results, outputs, failures, retryable, can_replan, plan_version)
+        required_task_ids = {task.task_id for task in dag.tasks if task.required}
+        status = AggregationStatus.READY if not failures and required_task_ids.issubset(outputs) else AggregationStatus.INCOMPLETE
+        side_effect_committed = any(
+            task.task_id in failures and task.side_effect_state in {"committed", "uncertain"}
+            for task in dag.tasks
+        )
+        can_replan = bool(failures and replan_count < self._max_replans and not side_effect_committed)
+        return self._report(dag, status, results, outputs, failures, retryable, can_replan, plan_version, optional_failures)
 
     async def finalize(self, report: AggregationReport, finalizer):
         if report.status != AggregationStatus.READY:
@@ -125,19 +181,21 @@ class TaskResultAggregator:
     async def _collect_outputs(self, dag):
         outputs = {}
         failures = {}
+        optional_failures = {}
         refs = self._duplicate_refs(dag)
         for task in dag.tasks:
+            target = failures if task.required else optional_failures
             if task.side_effect_state == "uncertain":
                 failures[task.task_id] = "side_effect_uncertain"
             elif task.status != AgentTaskStatus.SUCCEEDED:
-                failures[task.task_id] = f"task_{task.status.value}"
+                target[task.task_id] = f"task_{task.status.value}"
             elif task.result_ref in refs:
-                failures[task.task_id] = "duplicate_result_reference"
+                target[task.task_id] = "duplicate_result_reference"
             else:
-                await self._collect_task_output(task, outputs, failures, dag.run_id)
-        return outputs, failures
+                await self._collect_task_output(task, outputs, failures, optional_failures, dag.run_id)
+        return outputs, failures, optional_failures
 
-    async def _collect_task_output(self, task, outputs, failures, run_id):
+    async def _collect_task_output(self, task, outputs, failures, optional_failures, run_id):
         try:
             output = await self._load_output(task.result_ref)
             self._validate_output_identity(output, run_id, task)
@@ -147,7 +205,8 @@ class TaskResultAggregator:
                 raise ValueError("output_quality_below_threshold")
             outputs[task.task_id] = output.value
         except Exception as error:
-            failures[task.task_id] = str(error) if isinstance(error, ValueError) else f"result_load_failed:{type(error).__name__}"
+            target = failures if task.required else optional_failures
+            target[task.task_id] = str(error) if isinstance(error, ValueError) else f"result_load_failed:{type(error).__name__}"
 
     async def _load_output(self, result_ref):
         output = self._result_loader(result_ref)
@@ -164,6 +223,8 @@ class TaskResultAggregator:
             raise ValueError("result_loader must return ResolvedTaskOutput")
         if (output.run_id, output.task_id, output.result_ref) != (run_id, task.task_id, task.result_ref):
             raise ValueError("task output identity or result reference conflicts")
+        if output.agent_name and output.agent_name != task.agent_name:
+            raise ValueError("task output Agent identity conflicts")
 
     @classmethod
     def _validate_output_schema(cls, value, schema):
@@ -224,7 +285,14 @@ class TaskResultAggregator:
                 else tasks[task_id].retry_count + 1 < tasks[task_id].retry_policy.max_attempts
             )
             and reason != "duplicate_result_reference"
-            and tasks[task_id].side_effect_state == "none"
+            and (
+                tasks[task_id].side_effect_state == "none"
+                or (
+                    tasks[task_id].side_effect_state in {"committed", "uncertain"}
+                    and tasks[task_id].input.get("effect") == "idempotent_write"
+                    and bool(tasks[task_id].input.get("idempotency_key"))
+                )
+            )
         )
 
     @staticmethod
@@ -246,19 +314,28 @@ class TaskResultAggregator:
             error_code=task.error,
             retry_count=task.retry_count,
             started_at=task.started_at or task.created_at,
-            finished_at=task.finished_at,
+            finished_at=task.finished_at or datetime.now(timezone.utc),
             metadata={
                 "dependencies": task.dependencies,
                 "model_id": task.model_id,
                 "priority": task.priority,
                 "side_effect_state": task.side_effect_state,
                 "effect": task.input.get("effect"),
+                "required": task.required,
                 "effect": task.input.get("effect"),
             },
         )
 
     @staticmethod
-    def _report(dag, status, results, outputs, failures, retryable, can_replan, plan_version):
+    def _report(dag, status, results, outputs, failures, retryable, can_replan, plan_version, optional_failures=None):
         return AggregationReport(
-            dag.run_id, status, results, outputs, failures, retryable, can_replan, plan_version
+            dag.run_id,
+            status,
+            results,
+            outputs,
+            failures,
+            retryable,
+            can_replan,
+            plan_version,
+            optional_failures or {},
         )

@@ -381,7 +381,7 @@ def test_cancel_run(monkeypatch):
     res = client.post(f"/v1/agents/runs/{created['run_id']}/cancel")
     assert res.status_code == 200
     body = res.json()
-    assert body["status"] == "failed"
+    assert body["status"] == "cancelled"
 
 
 def test_waiting_run_can_be_rehydrated_after_restart(monkeypatch, tmp_path):
@@ -683,7 +683,7 @@ def test_background_cancel_does_not_raise(monkeypatch):
     run_id = created["run_id"]
     res = c.post(f"/v1/agents/runs/{run_id}/cancel")
     assert res.status_code == 200
-    assert res.json()["status"] == "failed"
+    assert res.json()["status"] == "cancelled"
 
 def test_client_capability_registration_lifecycle(monkeypatch):
     _stub_session_service(monkeypatch)
@@ -758,3 +758,218 @@ def test_run_recovery_failure_is_persisted_when_runtime_factory_is_unavailable(m
     assert response["status"] == "failed"
     assert response["state"]["error_message"] == "Runtime reconstruction failed (RuntimeError)"
     assert record["runtime_state"] is None
+
+
+def test_task_status_endpoint_returns_only_safe_task_metadata(monkeypatch):
+    from datetime import datetime, timezone
+
+    from domain.runtime.task_dag import AgentTask, AgentTaskDAG, AgentTaskStatus
+
+    client, manager = _client(
+        monkeypatch,
+        lambda session_id: _runtime(CompleteAgent()),
+        identity={"client_id": "admin", "token_id": "admin", "role": "admin"},
+    )
+    created = client.post(
+        "/v1/agents/runs",
+        json={"query": "hello", "session_id": "task-status-session", "background": False},
+    ).json()
+    runtime = manager.runs[created["run_id"]]["runtime"]
+    now = datetime.now(timezone.utc)
+    dag = AgentTaskDAG(created["run_id"], (
+        AgentTask(
+            "task-safe",
+            created["run_id"],
+            "task_llm",
+            {"description": "safe", "api_key": "must-not-be-exposed"},
+            status=AgentTaskStatus.SUCCEEDED,
+            result_ref=f"task-result://{created['run_id']}/task-safe",
+            created_at=now,
+            started_at=now,
+            finished_at=now,
+            input_schema={"type": "object"},
+        ),
+    ))
+    runtime.state.context["task_dag"] = runtime._serialize_task_dag(dag)
+    runtime.state.context["plan_version"] = 2
+    runtime.state.context["task_aggregation"] = {
+        "status": "ready",
+        "failures": {},
+        "optional_failures": {},
+        "retryable_task_ids": [],
+    }
+
+    response = client.get(f"/v1/agents/runs/{created['run_id']}/tasks")
+
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["tasks"][0]["task_id"] == "task-safe"
+    assert payload["tasks"][0]["status"] == "succeeded"
+    assert payload["plan_version"] == 2
+    assert payload["total_task_count"] == 1
+    assert payload["completed_task_count"] == 1
+    assert payload["progress"] == 1.0
+    assert "api_key" not in response.text
+    assert "must-not-be-exposed" not in response.text
+    assert "task-result://" not in response.text
+
+
+def test_task_events_endpoint_returns_only_allowlisted_metadata(monkeypatch):
+    import asyncio
+
+    client, manager = _client(
+        monkeypatch,
+        lambda session_id: _runtime(CompleteAgent()),
+        identity={"client_id": "admin", "token_id": "admin", "role": "admin"},
+    )
+    created = client.post(
+        "/v1/agents/runs",
+        json={"query": "hello", "session_id": "task-events-session", "background": False},
+    ).json()
+    runtime = manager.runs[created["run_id"]]["runtime"]
+    asyncio.run(runtime.task_observability.emit_run_event(
+        created["run_id"],
+        "task-events-session",
+        "plan_created",
+        plan_version=3,
+        task_count=2,
+        secret="must-not-be-exposed",
+    ))
+
+    response = client.get(f"/v1/agents/runs/{created['run_id']}/events")
+
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["events"][0]["event_type"] == "plan_created"
+    assert payload["events"][0]["metadata"]["plan_version"] == 3
+    assert "secret" not in response.text
+    assert "must-not-be-exposed" not in response.text
+
+
+def test_run_response_includes_all_pending_task_summaries(monkeypatch):
+    client, manager = _client(
+        monkeypatch,
+        lambda session_id: _runtime(CompleteAgent()),
+        identity={"client_id": "admin", "token_id": "admin", "role": "admin"},
+    )
+    created = client.post(
+        "/v1/agents/runs",
+        json={"query": "hello", "session_id": "pending-list-session", "background": False},
+    ).json()
+    runtime = manager.runs[created["run_id"]]["runtime"]
+    runtime.state.status = RuntimeStatus.WAITING_HUMAN
+    runtime.state.context["pending_tasks"] = [
+        {
+            "pending_id": "pending-a",
+            "execution_id": "pending-a",
+            "task_id": "task-a",
+            "agent_name": "task_mcp",
+            "kind": "tool_approval",
+            "tool": "write_file",
+            "description": "Write a file",
+            "expires_at": 9999999999,
+        },
+        {
+            "pending_id": "pending-b",
+            "execution_id": "pending-b",
+            "task_id": "task-b",
+            "agent_name": "task_skill",
+            "kind": "client_execution_required",
+            "description": "Read a local file",
+            "expires_at": 9999999999,
+        },
+    ]
+
+    response = client.get(f"/v1/agents/runs/{created['run_id']}")
+
+    assert response.status_code == 200
+    payload = response.json()
+    assert [item["pending_id"] for item in payload["pending_tasks"]] == ["pending-a", "pending-b"]
+    assert "arguments" not in response.text
+
+
+def test_client_result_selects_matching_pending_task_when_other_task_waits_for_human():
+    from interfaces.http.routes.agent_routes import ClientExecutionResultRequest
+
+    manager = agent_routes.AgentRunManager()
+    runtime = AgentRuntime(None, max_iterations=5)
+    runtime.session_id = "session-1"
+    runtime.state.status = RuntimeStatus.WAITING_HUMAN
+    runtime.state.context["pending_tasks"] = [
+        {
+            "pending_id": "human-pending",
+            "execution_id": "human-pending",
+            "kind": "tool_approval",
+            "client_id": "client-1",
+        },
+        {
+            "pending_id": "client-pending",
+            "execution_id": "client-execution-2",
+            "kind": "client_execution_required",
+            "client_id": "client-1",
+            "required_capability": "filesystem",
+        },
+    ]
+    captured = {}
+
+    async def handle_client_result(**kwargs):
+        captured.update(kwargs)
+
+    async def save_record(record):
+        return record
+
+    runtime.handle_client_result = handle_client_result
+    manager._save_updated_record = save_record
+    manager.runs["run-1"] = {
+        "run_id": "run-1",
+        "session_id": "session-1",
+        "client_id": "client-1",
+        "runtime": runtime,
+        "runtime_state": runtime.state.to_dict(),
+    }
+
+    result = asyncio.run(manager.submit_client_result(
+        "run-1",
+        ClientExecutionResultRequest(
+            session_id="session-1",
+            execution_id="client-execution-2",
+            success=True,
+            data={"ok": True},
+        ),
+        client_id="client-1",
+        client_identity={"client_id": "client-1", "role": "admin"},
+    ))
+
+    assert result["run_id"] == "run-1"
+    assert captured["execution_id"] == "client-execution-2"
+    assert captured["result_data"] == {"ok": True}
+
+
+def test_task_events_sse_stream_emits_safe_lifecycle_events(monkeypatch):
+    import asyncio
+
+    client, manager = _client(
+        monkeypatch,
+        lambda session_id: _runtime(CompleteAgent()),
+        identity={"client_id": "admin", "token_id": "admin", "role": "admin"},
+    )
+    created = client.post(
+        "/v1/agents/runs",
+        json={"query": "hello", "session_id": "task-events-stream-session", "background": False},
+    ).json()
+    runtime = manager.runs[created["run_id"]]["runtime"]
+    asyncio.run(runtime.task_observability.emit_run_event(
+        created["run_id"],
+        "task-events-stream-session",
+        "task_completed",
+        task_count=2,
+        secret="must-not-be-exposed",
+    ))
+
+    response = client.get(f"/v1/agents/runs/{created['run_id']}/events/stream")
+
+    assert response.status_code == 200
+    assert "text/event-stream" in response.headers["content-type"]
+    assert "event: task_completed" in response.text
+    assert "data:" in response.text
+    assert "must-not-be-exposed" not in response.text

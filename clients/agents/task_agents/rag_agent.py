@@ -29,7 +29,14 @@ class RAGTaskAgent(BaseAgent):
         task = input_data if isinstance(input_data, dict) else {}
         desc = task.get("description", "")
         origin = context.get("original_query", "")
-        return f"{origin}\nTask: {desc}" if desc else origin
+        dependencies = context.get("dependency_results") or {}
+        untrusted_dependencies = (
+            self._format_untrusted_data("upstream_task_results", dependencies)
+            if dependencies
+            else ""
+        )
+        parts = [origin, untrusted_dependencies, f"Task: {desc}" if desc else ""]
+        return "\n".join(part for part in parts if part)
 
     def _ensure_rag(self):
         if self.rag:

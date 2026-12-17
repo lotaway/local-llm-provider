@@ -230,3 +230,114 @@ def test_uncertain_side_effect_requires_reconciliation_before_replanning():
     report = asyncio.run(TaskResultAggregator(lambda ref: None).aggregate(AgentTaskDAG("run-1", (item,))))
 
     assert report.can_replan is False
+
+
+def test_optional_task_failure_is_reported_without_blocking_required_results():
+    required = task("required")
+    optional = replace(
+        AgentTask(
+            "optional",
+            "run-1",
+            "task_rag",
+            {},
+            status=AgentTaskStatus.FAILED,
+            error="provider_unavailable",
+            retry_count=1,
+            created_at=required.created_at,
+            started_at=required.started_at,
+            finished_at=required.finished_at,
+            input_schema={"type": "object"},
+            output_schema=required.output_schema,
+        ),
+        required=False,
+    )
+    dag = AgentTaskDAG("run-1", (required, optional))
+    aggregator = TaskResultAggregator(lambda ref: output("required", {"answer": "complete"}))
+
+    report = asyncio.run(aggregator.aggregate(dag))
+
+    assert report.status == AggregationStatus.READY
+    assert report.outputs["required"]["answer"] == "complete"
+    assert report.failures == {}
+    assert report.optional_failures == {"optional": "task_failed"}
+
+
+def test_aggregation_allows_same_key_idempotent_retry_but_blocks_planner_replan_after_side_effect():
+    now = datetime.now(timezone.utc)
+    retryable = AgentTask(
+        "idempotent",
+        "run-1",
+        "task_mcp",
+        {"effect": "idempotent_write", "idempotency_key": "operation-1"},
+        status=AgentTaskStatus.FAILED,
+        error="provider_timeout",
+        retry_count=0,
+        side_effect_state="uncertain",
+        created_at=now,
+        started_at=now,
+        finished_at=now,
+        retry_policy=TaskRetryPolicy(max_attempts=2),
+        input_schema={"type": "object"},
+    )
+    report = asyncio.run(TaskResultAggregator(lambda ref: None, max_replans=2).aggregate(
+        AgentTaskDAG("run-1", (retryable,))
+    ))
+
+    assert report.retryable_task_ids == ("idempotent",)
+    assert report.can_replan is False
+
+
+def test_aggregation_allows_planner_replan_only_when_failed_tasks_have_no_side_effect():
+    now = datetime.now(timezone.utc)
+    failed = AgentTask(
+        "failed",
+        "run-1",
+        "task_llm",
+        {},
+        status=AgentTaskStatus.FAILED,
+        error="provider_timeout",
+        retry_count=2,
+        side_effect_state="none",
+        created_at=now,
+        started_at=now,
+        finished_at=now,
+        retry_policy=TaskRetryPolicy(max_attempts=2),
+        input_schema={"type": "object"},
+    )
+    report = asyncio.run(TaskResultAggregator(lambda ref: None, max_replans=1).aggregate(
+        AgentTaskDAG("run-1", (failed,))
+    ))
+
+    assert report.retryable_task_ids == ()
+    assert report.can_replan is True
+
+
+def test_finalization_result_survives_registry_recreation():
+    from clients.agents.context_storage import MemoryContextStorage
+
+    storage = MemoryContextStorage()
+    report = asyncio.run(TaskResultAggregator(
+        lambda ref: output("a", {"answer": "done"})
+    ).aggregate(AgentTaskDAG("run-1", (task("a"),))))
+    calls = []
+
+    async def first_finalizer(value):
+        calls.append("first")
+        return "done"
+
+    async def second_finalizer(value):
+        calls.append("second")
+        return "different"
+
+    first = asyncio.run(TaskResultAggregator(
+        lambda ref: output("a", {"answer": "done"}),
+        final_result_registry=RunFinalResultRegistry(storage),
+    ).finalize(report, first_finalizer))
+    second = asyncio.run(TaskResultAggregator(
+        lambda ref: output("a", {"answer": "done"}),
+        final_result_registry=RunFinalResultRegistry(storage),
+    ).finalize(report, second_finalizer))
+
+    assert first == second
+    assert second.final_answer == "done"
+    assert calls == ["first"]
