@@ -94,10 +94,16 @@ Health endpoints are public and intentionally small: `GET /health/live` reports 
 | `AGENT_ORCHESTRATION_ENABLED` | `true` | Enables DAG planning and parallel task execution; `false` retains the legacy single-agent path |
 | `AGENT_ORCHESTRATION_ALLOWED_AGENT_TYPES` | `llm,rag,mcp,rest,skill` | Planner delegation allowlist, intersected with Agents registered by the Runtime |
 | `MAX_AGENT_TASKS_PER_RUN` | `12` | Maximum planned tasks in one Run |
+| `MAX_AGENT_DEPENDENCIES_PER_RUN` | `36` | Maximum dependency edges in one Run |
+| `MAX_AGENT_DEPENDENCY_DEPTH` | `8` | Maximum DAG dependency depth |
 | `MAX_AGENT_TASK_CONCURRENCY_PER_RUN` | `4` | Maximum parallel tasks within one Run |
-| `MAX_AGENT_PLAN_REVISIONS` | `2` | Maximum bounded retry or Planner replan revisions |
+| `MAX_AGENT_TASK_CONCURRENCY_GLOBAL` | `32` | Process-wide task concurrency ceiling |
+| `MAX_AGENT_PLAN_REPAIR_ATTEMPTS` | `1` | Maximum invalid-plan repair attempts |
+| `MAX_AGENT_PLAN_REVISIONS` | `2` | Maximum total plan versions, including the initial plan |
+| `MAX_AGENT_TOTAL_ATTEMPTS` | `24` | Maximum total planned task attempts |
 | `MAX_AGENT_TASK_TIMEOUT_SECONDS` | `600` | Per-task timeout ceiling |
 | `MAX_AGENT_TOTAL_TIMEOUT_SECONDS` | `1800` | Total task graph timeout ceiling |
+| `MAX_AGENT_RUN_TIMEOUT_SECONDS` | `1800` | Absolute Run deadline |
 | `MAX_ACTIVE_RUNS_GLOBAL` | `64` | Maximum active Runs across the process |
 | `MAX_ACTIVE_RUNS_PER_USER` | `4` | Maximum active Runs owned by one user; falls back to `MAX_ACTIVE_RUNS_PER_CLIENT` |
 | `MAX_ACTIVE_RUNS_PER_SESSION` | `4` | Maximum active Runs in one conversation session |
@@ -109,7 +115,7 @@ Health endpoints are public and intentionally small: `GET /health/live` reports 
 | `LLM_CALL_TIMEOUT_SECONDS` | `120` | Timeout for each LLM request |
 | `MAX_TOOL_CALLS_PER_RUN` | `100` | Shared tool-call budget for the Run |
 
-Task execution is serialized per registered Agent instance because Agent objects and their private context may be mutable. Different Agents can execute concurrently. LLM and tool-call budgets are shared across the Run rather than reset for each task.
+Task execution is serialized per registered Agent instance because Agent objects and their private context may be mutable. Different Agents can execute concurrently. LLM and tool-call budgets are shared across the Run rather than reset for each task. LLM request reservations, token usage, estimated cost, and tool-call usage are checkpointed in Runtime state and restored when a pending Run resumes after process reconstruction. In-flight LLM reservations are conservatively charged against the restored token and cost budget.
 
 For recovery across process restarts, configure a persistent context storage backend. The in-memory backend preserves task results and pending decisions only for the lifetime of the process. Non-idempotent operations with uncertain side effects are never automatically replayed.
 A monetary ceiling can be supplied through the `max_cost_usd` argument of `RuntimeFactory.create_with_all_agents`; model rates are supplied through `model_costs`. All task Agents and the Planner share the same per-Run LLM and tool budgets. The process-wide LLM concurrency limiter is shared across Runs.
