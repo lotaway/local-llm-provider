@@ -1010,10 +1010,20 @@ class AgentRuntime:
         self.state.status = RuntimeStatus.MAX_ITERATIONS
         self.state.iteration_count_round += 1
         self.state.error_message = "IterationLimitReached"
+        if self.state.context.get("execution_mode") == "single_agent_fallback" and self.orchestrator is not None:
+            run_id = str(self.state.context.get("run_id") or "")
+            if run_id:
+                self.orchestrator.fail_single_agent_fallback(run_id, "iteration_limit_reached")
+                self.state.context["orchestration_state"] = self.orchestrator.state_snapshot(run_id) or {}
 
     def _handle_missing_agent(self, name):
         self.state.status = RuntimeStatus.FAILED
         self.state.error_message = f"AgentNotFound: {name}"
+        if self.state.context.get("execution_mode") == "single_agent_fallback" and self.orchestrator is not None:
+            run_id = str(self.state.context.get("run_id") or "")
+            if run_id:
+                self.orchestrator.fail_single_agent_fallback(run_id, "agent_not_registered")
+                self.state.context["orchestration_state"] = self.orchestrator.state_snapshot(run_id) or {}
 
     def _save_current_state(self):
         if not self.context_storage:
