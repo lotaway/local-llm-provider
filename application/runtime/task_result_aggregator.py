@@ -174,6 +174,8 @@ class TaskResultAggregator:
             raise ValueError("result_loader must return ResolvedTaskOutput")
         if (output.run_id, output.task_id, output.result_ref) != (run_id, task.task_id, task.result_ref):
             raise ValueError("task output identity or result reference conflicts")
+        if output.agent_name and output.agent_name != task.agent_name:
+            raise ValueError("task output Agent identity conflicts")
 
     @classmethod
     def _validate_output_schema(cls, value, schema):
