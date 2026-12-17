@@ -2313,3 +2313,25 @@ def test_dispatcher_revalidates_schema_after_dependency_bindings():
         assert "schema" in str(error).lower()
     else:
         raise AssertionError("dependency binding must not bypass task input schema validation")
+
+
+def test_dispatcher_rejects_registered_agents_outside_run_allowlist():
+    dispatcher = AgentTaskDispatcher(
+        {
+            "agent_a": StaticAgent("agent_a", "allowed"),
+            "agent_b": StaticAgent("agent_b", "blocked"),
+        },
+        runtime_context,
+        lambda: {},
+        allowed_agent_names={"agent_a"},
+    )
+
+    async def run():
+        try:
+            await dispatcher.execute(task("blocked", "agent_b"))
+        except PermissionError as error:
+            assert "allowlist" in str(error)
+        else:
+            raise AssertionError("registered Agents outside the Run allowlist must be rejected")
+
+    asyncio.run(run())
