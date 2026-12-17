@@ -9,6 +9,7 @@ import uuid
 from typing import Any, Dict, Literal, Optional
 
 from fastapi import APIRouter, Header, HTTPException, Query, Request
+from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, model_validator
 
 from clients.agents.agent_runtime import AgentRuntime, RUNTIME_ENVIRONMENT_CONTEXT_KEYS
@@ -1174,6 +1175,61 @@ async def get_run_events(
         client_identity=identity,
         since=since,
         limit=limit,
+    )
+
+
+@router.get("/runs/{run_id}/events/stream")
+async def stream_run_events(
+    run_id: str,
+    request: Request,
+    since: float = Query(default=0.0, ge=0),
+    limit: int = Query(default=100, ge=1, le=500),
+):
+    identity = _client_identity(request)
+    owner_id = _client_id(request)
+    run_manager = get_manager()
+    run_manager.get_task_events(
+        run_id,
+        client_id=owner_id,
+        client_identity=identity,
+        since=since,
+        limit=limit,
+    )
+
+    async def generate():
+        cursor = since
+        last_heartbeat = time.monotonic()
+        while not await request.is_disconnected():
+            snapshot = run_manager.get_task_events(
+                run_id,
+                client_id=owner_id,
+                client_identity=identity,
+                since=cursor,
+                limit=limit,
+            )
+            events = snapshot.get("events") or []
+            for event in events:
+                timestamp = float(event.get("timestamp") or cursor)
+                cursor = max(cursor, timestamp)
+                event_name = str(event.get("event_type") or "message")
+                event_id = str(event.get("event_id") or "")
+                payload = json.dumps(event, ensure_ascii=False, separators=(",", ":"))
+                yield f"id: {event_id}\nevent: {event_name}\ndata: {payload}\n\n"
+            if events:
+                continue
+            record = run_manager.runs.get(run_id)
+            status = run_manager._record_status(record) if record is not None else "failed"
+            if status in {"completed", "failed", "cancelled", "waiting_human", "waiting_client"}:
+                break
+            if time.monotonic() - last_heartbeat >= 15:
+                yield ": keep-alive\n\n"
+                last_heartbeat = time.monotonic()
+            await asyncio.sleep(0.5)
+
+    return StreamingResponse(
+        generate(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
     )
 
 
