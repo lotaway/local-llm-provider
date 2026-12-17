@@ -260,3 +260,53 @@ def test_optional_task_failure_is_reported_without_blocking_required_results():
     assert report.outputs["required"]["answer"] == "complete"
     assert report.failures == {}
     assert report.optional_failures == {"optional": "task_failed"}
+
+
+def test_aggregation_allows_same_key_idempotent_retry_but_blocks_planner_replan_after_side_effect():
+    now = datetime.now(timezone.utc)
+    retryable = AgentTask(
+        "idempotent",
+        "run-1",
+        "task_mcp",
+        {"effect": "idempotent_write", "idempotency_key": "operation-1"},
+        status=AgentTaskStatus.FAILED,
+        error="provider_timeout",
+        retry_count=0,
+        side_effect_state="uncertain",
+        created_at=now,
+        started_at=now,
+        finished_at=now,
+        retry_policy=TaskRetryPolicy(max_attempts=2),
+        input_schema={"type": "object"},
+    )
+    report = asyncio.run(TaskResultAggregator(lambda ref: None, max_replans=2).aggregate(
+        AgentTaskDAG("run-1", (retryable,))
+    ))
+
+    assert report.retryable_task_ids == ("idempotent",)
+    assert report.can_replan is False
+
+
+def test_aggregation_allows_planner_replan_only_when_failed_tasks_have_no_side_effect():
+    now = datetime.now(timezone.utc)
+    failed = AgentTask(
+        "failed",
+        "run-1",
+        "task_llm",
+        {},
+        status=AgentTaskStatus.FAILED,
+        error="provider_timeout",
+        retry_count=2,
+        side_effect_state="none",
+        created_at=now,
+        started_at=now,
+        finished_at=now,
+        retry_policy=TaskRetryPolicy(max_attempts=2),
+        input_schema={"type": "object"},
+    )
+    report = asyncio.run(TaskResultAggregator(lambda ref: None, max_replans=1).aggregate(
+        AgentTaskDAG("run-1", (failed,))
+    ))
+
+    assert report.retryable_task_ids == ()
+    assert report.can_replan is True
