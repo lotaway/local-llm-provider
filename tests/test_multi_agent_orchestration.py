@@ -1601,7 +1601,7 @@ def test_dispatcher_injects_only_verified_upstream_task_outputs():
     asyncio.run(dispatcher.execute(task("task-a", "agent_a")))
     downstream = asyncio.run(dispatcher.execute(downstream_task))
 
-    assert dispatcher.load_output(downstream.result_ref).value == {"answer": "verified"}
+    assert dispatcher.load_output(downstream.result_ref).value == {"answer": "verified", "id": "file-123"}
     assert observed["dependency_result_refs"] == {"task-a": upstream.result_ref}
     assert observed["task_output_schema"] == {"type": "string"}
     assert observed["task_attempt"] == 1
