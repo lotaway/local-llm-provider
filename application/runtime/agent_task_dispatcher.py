@@ -65,15 +65,18 @@ class AgentTaskDispatcher:
                 private_contexts = self._private_contexts_provider()
                 factory = TaskContextFactory(task.run_id, context, private_contexts)
                 execution = factory.create(task)
+                execution_input, dependency_results, dependency_refs = self._prepare_task_input(task, context)
                 agent_context = execution.agent_context()
-                agent_context["dependency_results"] = self._load_dependency_results(task, context)
-                agent_context["dependency_result_refs"] = self._dependency_result_refs(task, context)
+                agent_context["current_task"] = _clone(execution_input)
+                agent_context["task_input"] = _clone(execution_input)
+                agent_context["dependency_results"] = dependency_results
+                agent_context["dependency_result_refs"] = dependency_refs
                 agent_context["task_output_schema"] = dict(task.output_schema)
                 agent_context["task_attempt"] = task.retry_count + 1
                 if self._tool_call_budget is not None:
                     agent_context["_tool_call_budget"] = self._tool_call_budget
                 result = await agent.execute(
-                    _clone(task.input),
+                    execution_input,
                     agent_context,
                     execution.private_context,
                     self._task_stream_callback(),
@@ -81,7 +84,7 @@ class AgentTaskDispatcher:
                 if result.private_data:
                     execution.private_context.update(result.private_data)
                 private_contexts[task.agent_name] = execution.private_context
-                return self._outcome(task, result)
+                return self._outcome(task, result, execution_input)
 
     async def resume(self, task, pending, decision, result):
         existing = self._existing_result_outcome(task)
@@ -100,7 +103,14 @@ class AgentTaskDispatcher:
                 context = self._context_provider()
                 private_contexts = self._private_contexts_provider()
                 execution = TaskContextFactory(task.run_id, context, private_contexts).create(task)
+                execution_input, dependency_results, dependency_refs = self._prepare_task_input(task, context)
                 agent_context = execution.agent_context()
+                agent_context["current_task"] = _clone(execution_input)
+                agent_context["task_input"] = _clone(execution_input)
+                agent_context["dependency_results"] = dependency_results
+                agent_context["dependency_result_refs"] = dependency_refs
+                agent_context["task_output_schema"] = dict(task.output_schema)
+                agent_context["task_attempt"] = task.retry_count + 1
                 if self._tool_call_budget is not None:
                     agent_context["_tool_call_budget"] = self._tool_call_budget
                 agent_context["last_client_execution"] = {
@@ -110,7 +120,7 @@ class AgentTaskDispatcher:
                     "execution_id": pending.execution_id,
                 }
                 agent_result = await agent.execute(
-                    _clone(task.input),
+                    execution_input,
                     agent_context,
                     execution.private_context,
                     self._task_stream_callback(),
@@ -118,7 +128,7 @@ class AgentTaskDispatcher:
                 if agent_result.private_data:
                     execution.private_context.update(agent_result.private_data)
                 private_contexts[task.agent_name] = execution.private_context
-                return self._outcome(task, agent_result)
+                return self._outcome(task, agent_result, execution_input)
 
         if not callable(self._pending_executor):
             raise RuntimeError("human pending execution handler is not configured")
@@ -129,6 +139,54 @@ class AgentTaskDispatcher:
         if not isinstance(outcome, TaskExecutionOutcome):
             raise TypeError("pending executor must return TaskExecutionOutcome")
         return outcome
+
+    def _prepare_task_input(self, task, context):
+        dependency_refs = self._dependency_result_refs(task, context)
+        dependency_results = {}
+        for dependency_id, result_ref in dependency_refs.items():
+            output = self.load_output(result_ref)
+            if output is None or output.run_id != task.run_id or output.task_id != dependency_id:
+                raise ValueError(f"dependency task result is unavailable: {dependency_id}")
+            dependency_results[dependency_id] = _clone(output.value)
+        execution_input = _clone(task.input)
+        bindings = execution_input.pop("input_bindings", [])
+        for binding in bindings:
+            source_task_id = binding["source_task_id"]
+            if source_task_id not in dependency_results:
+                raise ValueError("input binding references an unavailable dependency")
+            value = self._resolve_json_pointer(dependency_results[source_task_id], binding["source_path"])
+            target_parts = binding["target"].split(".")[1:]
+            target = execution_input.setdefault("arguments", {})
+            if not isinstance(target, dict):
+                raise ValueError("input binding arguments target is not an object")
+            for part in target_parts[:-1]:
+                nested = target.setdefault(part, {})
+                if not isinstance(nested, dict):
+                    raise ValueError("input binding target path crosses a non-object value")
+                target = nested
+            target[target_parts[-1]] = _clone(value)
+        return execution_input, dependency_results, dependency_refs
+
+    @staticmethod
+    def _resolve_json_pointer(value, pointer):
+        current = value
+        for raw_part in pointer.split("/")[1:]:
+            part = raw_part.replace("~1", "/").replace("~0", "~")
+            if isinstance(current, Mapping):
+                if part not in current:
+                    raise ValueError("input binding source path does not exist")
+                current = current[part]
+            elif isinstance(current, (list, tuple)):
+                try:
+                    index = int(part)
+                except (TypeError, ValueError) as error:
+                    raise ValueError("input binding array index is invalid") from error
+                if index < 0 or index >= len(current):
+                    raise ValueError("input binding array index is out of range")
+                current = current[index]
+            else:
+                raise ValueError("input binding source path crosses a scalar value")
+        return current
 
     def _dependency_result_refs(self, task, context):
         if not task.dependencies:
