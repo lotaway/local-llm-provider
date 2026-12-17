@@ -34,10 +34,12 @@ class AggregationReport:
     retryable_task_ids: tuple[str, ...]
     can_replan: bool
     plan_version: int
+    optional_failures: Mapping[str, str] = field(default_factory=dict)
 
     def __post_init__(self):
         object.__setattr__(self, "outputs", MappingProxyType(dict(self.outputs)))
         object.__setattr__(self, "failures", MappingProxyType(dict(self.failures)))
+        object.__setattr__(self, "optional_failures", MappingProxyType(dict(self.optional_failures)))
 
 
 @dataclass(frozen=True, slots=True)
@@ -115,11 +117,12 @@ class TaskResultAggregator:
         results = tuple(self._task_result(task) for task in dag.tasks if task.status in result_statuses)
         if not self._all_terminal(dag):
             return self._report(dag, AggregationStatus.WAITING, results, {}, {}, (), False, plan_version)
-        outputs, failures = await self._collect_outputs(dag)
+        outputs, failures, optional_failures = await self._collect_outputs(dag)
         retryable = self._retryable_tasks(dag, failures)
-        status = AggregationStatus.READY if not failures and len(outputs) == len(dag.tasks) else AggregationStatus.INCOMPLETE
+        required_task_ids = {task.task_id for task in dag.tasks if task.required}
+        status = AggregationStatus.READY if not failures and required_task_ids.issubset(outputs) else AggregationStatus.INCOMPLETE
         can_replan = bool(failures and replan_count < self._max_replans and "side_effect_uncertain" not in failures.values())
-        return self._report(dag, status, results, outputs, failures, retryable, can_replan, plan_version)
+        return self._report(dag, status, results, outputs, failures, retryable, can_replan, plan_version, optional_failures)
 
     async def finalize(self, report: AggregationReport, finalizer):
         if report.status != AggregationStatus.READY:
@@ -129,19 +132,21 @@ class TaskResultAggregator:
     async def _collect_outputs(self, dag):
         outputs = {}
         failures = {}
+        optional_failures = {}
         refs = self._duplicate_refs(dag)
         for task in dag.tasks:
+            target = failures if task.required else optional_failures
             if task.side_effect_state == "uncertain":
                 failures[task.task_id] = "side_effect_uncertain"
             elif task.status != AgentTaskStatus.SUCCEEDED:
-                failures[task.task_id] = f"task_{task.status.value}"
+                target[task.task_id] = f"task_{task.status.value}"
             elif task.result_ref in refs:
-                failures[task.task_id] = "duplicate_result_reference"
+                target[task.task_id] = "duplicate_result_reference"
             else:
-                await self._collect_task_output(task, outputs, failures, dag.run_id)
-        return outputs, failures
+                await self._collect_task_output(task, outputs, failures, optional_failures, dag.run_id)
+        return outputs, failures, optional_failures
 
-    async def _collect_task_output(self, task, outputs, failures, run_id):
+    async def _collect_task_output(self, task, outputs, failures, optional_failures, run_id):
         try:
             output = await self._load_output(task.result_ref)
             self._validate_output_identity(output, run_id, task)
@@ -151,7 +156,8 @@ class TaskResultAggregator:
                 raise ValueError("output_quality_below_threshold")
             outputs[task.task_id] = output.value
         except Exception as error:
-            failures[task.task_id] = str(error) if isinstance(error, ValueError) else f"result_load_failed:{type(error).__name__}"
+            target = failures if task.required else optional_failures
+            target[task.task_id] = str(error) if isinstance(error, ValueError) else f"result_load_failed:{type(error).__name__}"
 
     async def _load_output(self, result_ref):
         output = self._result_loader(result_ref)
@@ -257,12 +263,21 @@ class TaskResultAggregator:
                 "priority": task.priority,
                 "side_effect_state": task.side_effect_state,
                 "effect": task.input.get("effect"),
+                "required": task.required,
                 "effect": task.input.get("effect"),
             },
         )
 
     @staticmethod
-    def _report(dag, status, results, outputs, failures, retryable, can_replan, plan_version):
+    def _report(dag, status, results, outputs, failures, retryable, can_replan, plan_version, optional_failures=None):
         return AggregationReport(
-            dag.run_id, status, results, outputs, failures, retryable, can_replan, plan_version
+            dag.run_id,
+            status,
+            results,
+            outputs,
+            failures,
+            retryable,
+            can_replan,
+            plan_version,
+            optional_failures or {},
         )
