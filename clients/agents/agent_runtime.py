@@ -868,10 +868,12 @@ class AgentRuntime:
 
     def _save_current_state(self):
         if not self.context_storage:
+            if callable(self._persist_callback):
+                return self._persist_callback() is not False
             return False
         run_id = str(self.state.context.get("run_id") or "")
         if not run_id:
-            return
+            return False
         try:
             data = dict(self.state.to_dict())
             data["run_id"] = run_id
@@ -885,7 +887,12 @@ class AgentRuntime:
                 for key in ("conversation_history", "session_summary", "relevant_memories"):
                     ctx.pop(key, None)
             data = redact_persisted_data(self._json_safe_snapshot(data))
-            return bool(self.context_storage.save(run_id, data))
+            saved = bool(self.context_storage.save(run_id, data))
+            if saved and callable(self._persist_callback):
+                persisted = self._persist_callback()
+                if persisted is False:
+                    return False
+            return saved
         except Exception:
             self.logger.error("Failed to save runtime state")
             return False
