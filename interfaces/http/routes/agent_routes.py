@@ -659,7 +659,9 @@ class AgentRunManager(AgentRunAcceptanceMixin, AgentRunStoreMixin, AgentRunConve
             if record is not None:
                 await self._acleanup_runtime_mcp(record)
             if storage is not None:
-                deleted = await asyncio.to_thread(storage.delete, run_id)
+                delete_artifacts = getattr(storage, "delete_run_artifacts", None)
+                delete = delete_artifacts if callable(delete_artifacts) else storage.delete
+                deleted = await asyncio.to_thread(delete, run_id)
                 if deleted is False:
                     raise RuntimeError("Run ContextStorage deletion failed")
             self.tasks.pop(run_id, None)
