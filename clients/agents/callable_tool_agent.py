@@ -116,6 +116,9 @@ class CallableToolAgent(BaseAgent):
 
     @staticmethod
     def _reserve_tool_call(context):
+        budget = context.get("_tool_call_budget")
+        if callable(getattr(budget, "reserve", None)):
+            return budget.reserve()
         try:
             limit = int(os.getenv("MAX_TOOL_CALLS_PER_RUN", "100"))
         except (TypeError, ValueError):
