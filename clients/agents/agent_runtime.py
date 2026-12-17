@@ -302,6 +302,9 @@ class AgentRuntime:
         elif self.state.context.get("initial_input") != initial_input:
             raise RuntimeError("Runtime was initialized for a different input")
 
+        if self.task_dispatcher is not None:
+            self.task_dispatcher.set_stream_callback(stream_callback)
+
         if self.trace_collector:
             self.trace_collector.start_workflow(self.session_id or "default", str(initial_input))
 
