@@ -312,10 +312,12 @@ class AgentTaskDispatcher:
             "available": available,
             "value": safe_value if available else None,
         }
-        self._result_storage.save(
+        saved = self._result_storage.save(
             self._result_storage_key(output.run_id, output.task_id),
             record,
         )
+        if not saved:
+            raise RuntimeError("task result persistence failed")
 
     @staticmethod
     def _result_storage_key(run_id, task_id):
