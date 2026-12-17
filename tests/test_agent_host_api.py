@@ -381,7 +381,7 @@ def test_cancel_run(monkeypatch):
     res = client.post(f"/v1/agents/runs/{created['run_id']}/cancel")
     assert res.status_code == 200
     body = res.json()
-    assert body["status"] == "failed"
+    assert body["status"] == "cancelled"
 
 
 def test_waiting_run_can_be_rehydrated_after_restart(monkeypatch, tmp_path):
@@ -683,7 +683,7 @@ def test_background_cancel_does_not_raise(monkeypatch):
     run_id = created["run_id"]
     res = c.post(f"/v1/agents/runs/{run_id}/cancel")
     assert res.status_code == 200
-    assert res.json()["status"] == "failed"
+    assert res.json()["status"] == "cancelled"
 
 def test_client_capability_registration_lifecycle(monkeypatch):
     _stub_session_service(monkeypatch)
