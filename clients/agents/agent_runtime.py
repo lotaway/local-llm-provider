@@ -86,6 +86,8 @@ class AgentRuntime:
         self.task_observability = TaskObservability()
         from application.runtime.tool_call_budget import RunToolCallBudget
         self.tool_call_budget = RunToolCallBudget()
+        self.tool_call_budget.set_change_callback(self._persist_budget_usage)
+        self._budget_restored_run_id = None
         self.task_scheduler = None
         self.task_dispatcher = None
         self.orchestrator = None
@@ -99,6 +101,26 @@ class AgentRuntime:
         self._persist_callback = None
         self._task_pending_restored_run_id = None
 
+
+    def _persist_budget_usage(self):
+        if self.llm_budget is not None:
+            self.state.context["llm_budget_usage"] = self.llm_budget.usage_snapshot()
+        if self.tool_call_budget is not None:
+            self.state.context["tool_call_budget_usage"] = self.tool_call_budget.snapshot()
+        if self.state.context.get("run_id") and self._run_prepared:
+            self._save_current_state()
+
+    def _restore_run_budgets(self):
+        run_id = str(self.state.context.get("run_id") or "")
+        if not run_id or self._budget_restored_run_id == run_id:
+            return
+        llm_usage = self.state.context.get("llm_budget_usage")
+        tool_usage = self.state.context.get("tool_call_budget_usage")
+        if self.llm_budget is not None and isinstance(llm_usage, dict):
+            self.llm_budget.restore_usage(llm_usage)
+        if self.tool_call_budget is not None and isinstance(tool_usage, dict):
+            self.tool_call_budget.restore(tool_usage)
+        self._budget_restored_run_id = run_id
 
     def set_llm_budget(self, budget, model_router):
         self.llm_budget = budget
@@ -338,6 +360,7 @@ class AgentRuntime:
             raise TypeError("context_snapshot must be a dictionary")
 
     async def _run_loop(self, current_input: Any, stream_callback=None) -> RuntimeState:
+        self._restore_run_budgets()
         while self.state.status == RuntimeStatus.RUNNING:
             if self.state.iteration_count >= self.state.max_iterations:
                 self._handle_iteration_limit()
@@ -1049,6 +1072,7 @@ class AgentRuntime:
         self, approved: bool = False, feedback: str = "", data: Any = None,
         decision: str = "", pending_id: str = "", decision_id: str = "",
     ) -> RuntimeState:
+        self._restore_run_budgets()
         pending = self.state.context.get("pending_human_tool", {})
         action = self._normalize_decision(decision, approved)
         if self.state.context.get("task_dag"):
@@ -1940,6 +1964,7 @@ class AgentRuntime:
         execution_id: str = "",
         session_id: str = "",
     ) -> RuntimeState:
+        self._restore_run_budgets()
         pending = self.state.context.get("pending_client_execution", {})
         exec_id = str(execution_id or "")
         if self.state.context.get("task_dag"):
