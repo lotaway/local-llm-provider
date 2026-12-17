@@ -1341,6 +1341,11 @@ class AgentRuntime:
         serialized = self.state.context.get("task_dag")
         if not isinstance(serialized, dict) or self.orchestrator is None:
             if any(record.status in {"pending", "expired", "claimed"} for record in records):
+                await self.task_pending_registry.cancel_run(run_id)
+                self.state.context.pop("pending_human_tool", None)
+                self.state.context.pop("pending_client_execution", None)
+                self.state.context.pop("pending_tasks", None)
+                self.state.context["task_pending_records"] = await self.task_pending_registry.snapshot_run(run_id)
                 self.state.status = RuntimeStatus.FAILED
                 self.state.error_message = "TaskDagRecoveryUnavailable"
                 await self._emit_run_event("run_failed", reason_code="task_dag_recovery_unavailable")
@@ -1355,7 +1360,6 @@ class AgentRuntime:
         states = dict(dag.task_map)
         records_by_id = {record.pending_id: record for record in records}
         now = datetime.now(timezone.utc)
-        changed = False
         inconsistent = False
         action_pending_kinds = {
             "operation_approval",
@@ -1384,7 +1388,6 @@ class AgentRuntime:
                         side_effect_state="uncertain" if uncertain else task.side_effect_state,
                         finished_at=now,
                     )
-                    changed = True
                 continue
             if record.task_id != task.task_id or record.agent_name != task.agent_name:
                 inconsistent = True
@@ -1480,6 +1483,7 @@ class AgentRuntime:
                 inconsistent = True
                 break
         if inconsistent:
+            self.state.context["task_dag"] = self._serialize_task_dag(restored_dag)
             await self.task_pending_registry.cancel_run(run_id)
             self.state.context.pop("pending_human_tool", None)
             self.state.context.pop("pending_client_execution", None)
