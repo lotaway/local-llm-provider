@@ -987,3 +987,53 @@ def test_agent_runtime_restores_pending_dag_and_completed_task_outputs_after_res
     assert waiting.status.value == "waiting_human"
     assert completed.status.value == "completed"
     assert completed.final_result == "approved:independent"
+
+
+def test_final_synthesis_retries_once_when_verification_requests_changes():
+    from types import SimpleNamespace
+
+    from clients.agents.agent_runtime import AgentRuntime
+
+    class FinalAgent:
+        def __init__(self):
+            self.calls = 0
+
+        async def execute(self, input_data, context, private_context, stream_callback=None):
+            self.calls += 1
+            return AgentResult(AgentStatus.SUCCESS, f"answer-{self.calls}")
+
+    class VerificationAgent:
+        def __init__(self):
+            self.calls = 0
+
+        async def execute(self, input_data, context, private_context, stream_callback=None):
+            self.calls += 1
+            if self.calls == 1:
+                return AgentResult(AgentStatus.NEEDS_RETRY, None, "Retry: missing detail")
+            context["verifications"] = [{
+                "is_valid": True,
+                "confidence": 0.95,
+                "quality_score": 0.95,
+                "issues": [],
+                "needs_retry": False,
+            }]
+            return AgentResult(AgentStatus.SUCCESS, input_data, "Verified")
+
+    runtime = AgentRuntime(None, max_iterations=10)
+    final_agent = FinalAgent()
+    verification_agent = VerificationAgent()
+    runtime.register_agent("task_llm", final_agent)
+    runtime.register_agent("verification", verification_agent)
+    runtime.initialize()
+    runtime.state.context["original_query"] = "answer the question"
+    report = SimpleNamespace(
+        outputs={"task-a": "source result"},
+        optional_failures={"task-optional": "task_failed"},
+    )
+
+    answer = asyncio.run(runtime._finalize_task_outputs(report))
+
+    assert answer == "answer-2"
+    assert final_agent.calls == 2
+    assert verification_agent.calls == 2
+    assert runtime.state.context["task_verification"]["is_valid"] is True
