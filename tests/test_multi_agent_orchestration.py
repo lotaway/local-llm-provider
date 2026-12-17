@@ -1930,6 +1930,8 @@ def test_agent_runtime_executes_planned_dependency_chain_and_commits_one_final_r
     }
     runtime = AgentRuntime(agents, max_iterations=8)
     scheduler = TaskDAGScheduler(pending_registry=runtime.task_pending_registry)
+    scheduler.set_state_persister(runtime._persist_task_dag)
+    scheduler.set_pending_persister(runtime._persist_task_pending_records)
     dispatcher = AgentTaskDispatcher(
         agents,
         lambda: runtime.state.context,
