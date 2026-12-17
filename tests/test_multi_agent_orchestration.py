@@ -2339,3 +2339,100 @@ def test_dispatcher_rejects_registered_agents_outside_run_allowlist():
             raise AssertionError("registered Agents outside the Run allowlist must be rejected")
 
     asyncio.run(run())
+
+
+def test_planner_provider_failure_falls_back_to_single_agent():
+    from clients.agents.agent_runtime import AgentRuntime
+
+    class Planner:
+        name = "planning"
+
+        async def execute(self, input_data, context, private_context, stream_callback=None):
+            return AgentResult(AgentStatus.FAILURE, None, "PlanningError: provider_unavailable")
+
+    class QAAgent:
+        name = "qa"
+
+        async def execute(self, input_data, context, private_context, stream_callback=None):
+            return AgentResult(AgentStatus.COMPLETE, "single-agent fallback answer")
+
+    runtime = AgentRuntime(None, max_iterations=5)
+    runtime.register_agent("planning", Planner())
+    runtime.register_agent("qa", QAAgent())
+    runtime.register_agent("task_llm", StaticAgent("task_llm", "unused"))
+    runtime.initialize()
+    dispatcher = AgentTaskDispatcher(
+        {"task_llm": runtime.agents["task_llm"]},
+        lambda: runtime.state.context,
+        lambda: runtime.state.private_contexts,
+        allowed_agent_names={"task_llm"},
+    )
+    runtime.task_dispatcher = dispatcher
+    runtime.orchestrator = MultiAgentOrchestrator(
+        TaskDAGScheduler(),
+        dispatcher,
+        TaskResultAggregator(dispatcher.load_output),
+        planner=runtime.agents["planning"],
+        context_provider=lambda: runtime.state.context,
+        private_contexts_provider=lambda: runtime.state.private_contexts,
+        allowed_agent_names={"task_llm"},
+    )
+
+    result = asyncio.run(runtime.execute(
+        "answer this",
+        initial_context={"run_id": "run-fallback", "session_id": "session-fallback"},
+    ))
+
+    assert result.status == RuntimeStatus.COMPLETED
+    assert result.final_result == "single-agent fallback answer"
+    assert result.context["execution_mode"] == "single_agent_fallback"
+    assert result.context["orchestration_state"]["phase"] == "completed"
+
+
+def test_planner_schema_or_permission_failures_never_fall_back():
+    from clients.agents.agent_runtime import AgentRuntime
+
+    class Planner:
+        name = "planning"
+
+        async def execute(self, input_data, context, private_context, stream_callback=None):
+            return AgentResult(AgentStatus.FAILURE, None, "InvalidPlan: schema validation failed")
+
+    class QAAgent:
+        name = "qa"
+        calls = 0
+
+        async def execute(self, input_data, context, private_context, stream_callback=None):
+            self.calls += 1
+            return AgentResult(AgentStatus.COMPLETE, "must not run")
+
+    runtime = AgentRuntime(None, max_iterations=5)
+    qa = QAAgent()
+    runtime.register_agent("planning", Planner())
+    runtime.register_agent("qa", qa)
+    runtime.register_agent("task_llm", StaticAgent("task_llm", "unused"))
+    runtime.initialize()
+    dispatcher = AgentTaskDispatcher(
+        {"task_llm": runtime.agents["task_llm"]},
+        lambda: runtime.state.context,
+        lambda: runtime.state.private_contexts,
+        allowed_agent_names={"task_llm"},
+    )
+    runtime.task_dispatcher = dispatcher
+    runtime.orchestrator = MultiAgentOrchestrator(
+        TaskDAGScheduler(),
+        dispatcher,
+        TaskResultAggregator(dispatcher.load_output),
+        planner=runtime.agents["planning"],
+        context_provider=lambda: runtime.state.context,
+        private_contexts_provider=lambda: runtime.state.private_contexts,
+        allowed_agent_names={"task_llm"},
+    )
+
+    result = asyncio.run(runtime.execute(
+        "answer this",
+        initial_context={"run_id": "run-no-fallback", "session_id": "session-no-fallback"},
+    ))
+
+    assert result.status == RuntimeStatus.FAILED
+    assert qa.calls == 0
