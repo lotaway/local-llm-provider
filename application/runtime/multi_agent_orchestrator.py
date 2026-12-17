@@ -66,7 +66,7 @@ class OrchestrationState:
     updated_at: str = field(default_factory=lambda: datetime.now(timezone.utc).isoformat())
 
     _TRANSITIONS: ClassVar[dict] = {
-        OrchestrationPhase.CREATED: {OrchestrationPhase.PLANNING, OrchestrationPhase.EXECUTING, OrchestrationPhase.CANCELLED, OrchestrationPhase.FAILED},
+        OrchestrationPhase.CREATED: {OrchestrationPhase.PLANNING, OrchestrationPhase.DISPATCHING, OrchestrationPhase.EXECUTING, OrchestrationPhase.CANCELLED, OrchestrationPhase.FAILED},
         OrchestrationPhase.PLANNING: {OrchestrationPhase.VALIDATING, OrchestrationPhase.WAITING, OrchestrationPhase.COMPLETED, OrchestrationPhase.CANCELLED, OrchestrationPhase.FAILED},
         OrchestrationPhase.VALIDATING: {OrchestrationPhase.SINGLE_AGENT_FALLBACK, OrchestrationPhase.DISPATCHING, OrchestrationPhase.CANCELLED, OrchestrationPhase.FAILED},
         OrchestrationPhase.DISPATCHING: {OrchestrationPhase.EXECUTING, OrchestrationPhase.WAITING, OrchestrationPhase.CANCELLED, OrchestrationPhase.FAILED},
@@ -399,7 +399,6 @@ class MultiAgentOrchestrator:
         if not isinstance(dag, AgentTaskDAG):
             raise TypeError("dag must be an AgentTaskDAG")
         self._check_cancelled(dag.run_id)
-        self._set_phase(dag.run_id, OrchestrationPhase.EXECUTING, plan_version=plan_version)
         execution, aggregation, history, _final_plan_version = await self._execute_with_replanning(
             dag,
             plan_version,
