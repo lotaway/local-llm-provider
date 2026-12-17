@@ -33,7 +33,7 @@ Session list pagination uses `limit` and `offset`. Conversation history uses an 
 | POST | `/v1/agents/runs/{run_id}/client-results` | Submit a result for the matching Client Execution |
 | POST | `/v1/agents/runs/{run_id}/cancel` | Cancel a Run |
 
-A Run request accepts `query` or `messages`, optional `session_id`, `idempotency_key`, `start_agent`, `context`, `client_capabilities`, `context_policy`, and `background`.
+A Run request accepts `query` or `messages`, optional `session_id`, `idempotency_key`, `start_agent`, `context`, `client_capabilities`, `context_policy`, and `background`. When `start_agent` is omitted, the Host selects `planning` if `AGENT_ORCHESTRATION_ENABLED=true`, otherwise `qa`. Supplying an explicit Agent name preserves the direct single-Agent entry path.
 
 ### Idempotency and Session selection
 
