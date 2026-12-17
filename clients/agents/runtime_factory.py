@@ -317,7 +317,7 @@ class RuntimeFactory:
         from application.runtime.agent_task_dispatcher import AgentTaskDispatcher
         from application.runtime.multi_agent_orchestrator import MultiAgentOrchestrator
         from application.runtime.task_dag_scheduler import TaskDAGScheduler
-        from application.runtime.task_result_aggregator import TaskResultAggregator
+        from application.runtime.task_result_aggregator import RunFinalResultRegistry, TaskResultAggregator
         from application.runtime.resource_lock import get_global_resource_lock_manager
 
         scheduler = TaskDAGScheduler(
@@ -340,6 +340,7 @@ class RuntimeFactory:
         aggregator = TaskResultAggregator(
             dispatcher.load_output,
             max_replans=RuntimeFactory._bounded_env_int("MAX_AGENT_PLAN_REVISIONS", 2, 6) - 1,
+            final_result_registry=RunFinalResultRegistry(runtime.context_storage),
         )
         runtime.task_scheduler = scheduler
         runtime.task_dispatcher = dispatcher
