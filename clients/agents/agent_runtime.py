@@ -1121,7 +1121,7 @@ class AgentRuntime:
             original_query = str(self.state.context.get("original_query") or "")
             self.state.context["original_query"] = f"{original_query}\n\nUser clarification: {answer}"
             self.state.status = RuntimeStatus.RUNNING
-            self.orchestration_attempted = False
+            self.state.context["orchestration_attempted"] = False
             await self._run_loop(self.state.context["original_query"])
             self._save_current_state()
             return self.state
