@@ -442,9 +442,11 @@ class AgentRunManager(AgentRunAcceptanceMixin, AgentRunStoreMixin, AgentRunConve
         try:
             record["state"] = await runtime.execute(query, start_agent=start_agent, initial_context=context)
         except asyncio.CancelledError:
+            await runtime.cancel()
             state = runtime.get_state()
-            state.status = RuntimeStatus.FAILED
-            state.error_message = "Run cancelled"
+            if state.status != RuntimeStatus.CANCELLED:
+                state.status = RuntimeStatus.CANCELLED
+                state.error_message = ""
             record["state"] = state
             raise
         except Exception as exc:
