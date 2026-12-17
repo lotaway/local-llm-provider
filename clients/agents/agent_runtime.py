@@ -1399,6 +1399,8 @@ class AgentRuntime:
         if not isinstance(run_id, str) or not run_id:
             return False
         self.state.context["task_pending_records"] = await self.task_pending_registry.snapshot_run(run_id)
+        if self.context_storage is None and self._persist_callback is None:
+            return True
         return self._save_current_state()
 
     async def _restore_task_pending_registry(self):
