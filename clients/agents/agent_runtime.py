@@ -267,7 +267,7 @@ class AgentRuntime:
     async def execute(
         self,
         initial_input: Any,
-        start_agent: str = "qa",
+        start_agent: Optional[str] = None,
         stream_callback=None,
         initial_context: Dict[str, Any] = None,
     ) -> RuntimeState:
@@ -275,7 +275,8 @@ class AgentRuntime:
             raise RuntimeError("Runtime is closed")
         if not self._run_prepared:
             context = self._validated_context(initial_context)
-            self.initialize_run(str(context.get("run_id") or ""), initial_input, start_agent, context)
+            resolved_start_agent = start_agent or ("planning" if self.orchestrator is not None else "qa")
+            self.initialize_run(str(context.get("run_id") or ""), initial_input, resolved_start_agent, context)
         elif self.state.context.get("initial_input") != initial_input:
             raise RuntimeError("Runtime was initialized for a different input")
 
