@@ -36,6 +36,9 @@ class AgentRunAcceptanceMixin:
             raise HTTPException(status_code=503, detail="Run state persistence is unavailable") from error
         finally:
             await self._release_run_slot(reservation)
+        start_agent = req.start_agent or (
+            "planning" if RuntimeFactory._env_bool("AGENT_ORCHESTRATION_ENABLED", True) else "qa"
+        )
         logger.info(
             "agent_run_accepted",
             extra={
@@ -45,8 +48,8 @@ class AgentRunAcceptanceMixin:
             },
         )
         if req.background:
-            return self._start_background(record, query, req.start_agent, context)
-        return await self._execute_foreground(record, query, req.start_agent, context)
+            return self._start_background(record, query, start_agent, context)
+        return await self._execute_foreground(record, query, start_agent, context)
 
 
     async def _reserve_run_slot(self, owner_id: str, session_id: str = "") -> tuple[str, str]:
