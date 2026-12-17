@@ -36,6 +36,7 @@ class MultiAgentOrchestrator:
         planner=None,
         context_provider: Callable[[], dict] | None = None,
         private_contexts_provider: Callable[[], dict] | None = None,
+        allowed_agent_names=None,
     ):
         if not isinstance(scheduler, TaskDAGScheduler):
             raise TypeError("scheduler must be a TaskDAGScheduler")
@@ -53,6 +54,11 @@ class MultiAgentOrchestrator:
         self.planner = planner
         self._context_provider = context_provider
         self._private_contexts_provider = private_contexts_provider
+        self._allowed_agent_names = frozenset(
+            allowed_agent_names if allowed_agent_names is not None else dispatcher.agent_names
+        )
+        if not self._allowed_agent_names.issubset(dispatcher.agent_names):
+            raise ValueError("delegation allowlist contains an unregistered Agent")
 
     async def create_plan(self, original_query: Any, stream_callback=None) -> PlannedTaskGraph:
         if self.planner is None:
@@ -82,10 +88,9 @@ class MultiAgentOrchestrator:
             raise ValueError("Planner plan contains no tasks")
         normalized = tuple(self._restore_task(item, run_id) for item in tasks)
         dag = AgentTaskDAG(run_id, normalized)
-        registered = set(self.dispatcher.agent_names)
-        missing = sorted({task.agent_name for task in dag.tasks} - registered)
+        missing = sorted({task.agent_name for task in dag.tasks} - self._allowed_agent_names)
         if missing:
-            raise ValueError(f"Planner selected unregistered Agents: {', '.join(missing)}")
+            raise ValueError(f"Planner selected Agents outside the delegation allowlist: {', '.join(missing)}")
         return PlannedTaskGraph(dag, result)
 
     @staticmethod
