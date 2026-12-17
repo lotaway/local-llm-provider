@@ -2109,3 +2109,93 @@ def test_pending_resumes_are_serialized_across_different_agents():
 
     asyncio.run(run())
     assert peak == 1
+
+
+def test_pending_projection_keeps_run_active_when_independent_tasks_are_ready():
+    from clients.agents.agent_runtime import AgentRuntime
+
+    runtime = AgentRuntime(None)
+    runtime.register_agent("agent_a", StaticAgent("agent_a", "ok"))
+    runtime.initialize()
+    runtime.state.context.update({
+        "run_id": "run-projection",
+        "session_id": "session-projection",
+        "task_dag": {
+            "run_id": "run-projection",
+            "tasks": [
+                {
+                    "task_id": "waiting",
+                    "agent_name": "agent_a",
+                    "status": "waiting_human",
+                    "dependencies": [],
+                    "pending_id": "pending-waiting",
+                },
+                {
+                    "task_id": "ready",
+                    "agent_name": "agent_a",
+                    "status": "pending",
+                    "dependencies": [],
+                },
+            ],
+        },
+    })
+
+    async def run():
+        await runtime.task_pending_registry.register(
+            "run-projection",
+            "waiting",
+            "agent_a",
+            "pending-waiting",
+            "owner-projection",
+            "operation_approval",
+            {"session_id": "session-projection", "owner_id": "owner-projection"},
+        )
+        await runtime._project_task_pending()
+
+    asyncio.run(run())
+    assert runtime.state.status == RuntimeStatus.RUNNING
+
+
+def test_pending_projection_waits_when_only_blocked_dependents_remain():
+    from clients.agents.agent_runtime import AgentRuntime
+
+    runtime = AgentRuntime(None)
+    runtime.register_agent("agent_a", StaticAgent("agent_a", "ok"))
+    runtime.initialize()
+    runtime.state.context.update({
+        "run_id": "run-blocked-projection",
+        "session_id": "session-projection",
+        "task_dag": {
+            "run_id": "run-blocked-projection",
+            "tasks": [
+                {
+                    "task_id": "waiting",
+                    "agent_name": "agent_a",
+                    "status": "waiting_human",
+                    "dependencies": [],
+                    "pending_id": "pending-waiting",
+                },
+                {
+                    "task_id": "blocked",
+                    "agent_name": "agent_a",
+                    "status": "pending",
+                    "dependencies": ["waiting"],
+                },
+            ],
+        },
+    })
+
+    async def run():
+        await runtime.task_pending_registry.register(
+            "run-blocked-projection",
+            "waiting",
+            "agent_a",
+            "pending-waiting",
+            "owner-projection",
+            "operation_approval",
+            {"session_id": "session-projection", "owner_id": "owner-projection"},
+        )
+        await runtime._project_task_pending()
+
+    asyncio.run(run())
+    assert runtime.state.status == RuntimeStatus.WAITING_HUMAN
