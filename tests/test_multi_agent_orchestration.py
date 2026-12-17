@@ -1250,3 +1250,19 @@ def test_dispatcher_reuses_persisted_attempt_and_uses_new_reference_for_retry():
     assert recovered_outcome.result_ref == first_outcome.result_ref
     assert retry_outcome.result_ref.endswith("?attempt=1")
     assert never.calls == 1
+
+
+def test_runtime_factory_feature_flag_disables_orchestration_without_partial_setup(monkeypatch):
+    from types import SimpleNamespace
+
+    from clients.agents.runtime_factory import RuntimeFactory
+
+    monkeypatch.setenv("AGENT_ORCHESTRATION_ENABLED", "false")
+    runtime = SimpleNamespace()
+
+    RuntimeFactory._setup_orchestrator(runtime)
+
+    assert runtime.orchestrator is None
+    assert runtime.task_scheduler is None
+    assert runtime.task_dispatcher is None
+    assert runtime.orchestration_mode == "single_agent_disabled"
