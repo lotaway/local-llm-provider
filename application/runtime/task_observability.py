@@ -16,7 +16,9 @@ logger = logging.getLogger("agent.task_observability")
 SAFE_METADATA_KEYS = frozenset({
     "model_id", "tool_name", "error_code", "attempt", "dependency_count",
     "prompt_tokens", "completion_tokens", "total_tokens", "estimated_cost",
-    "effect", "side_effect_state", "retry_count",
+    "effect", "side_effect_state", "retry_count", "plan_version",
+    "task_count", "replan_count", "reason_code", "execution_mode",
+    "pending_count", "optional_failure_count",
 })
 
 
@@ -59,6 +61,27 @@ class TaskObservability:
 
     async def emit(self, event_type, task, session_id="", **metadata):
         event = self._task_event(event_type, task, session_id, metadata)
+        self._record(event)
+        self._send(event)
+        return event
+
+    async def emit_run_event(self, run_id, session_id, event_type, **metadata):
+        safe = {key: value for key, value in metadata.items() if key in SAFE_METADATA_KEYS}
+        event = TaskTraceEvent(
+            str(uuid.uuid4()),
+            run_id,
+            session_id or "",
+            None,
+            None,
+            event_type,
+            time.time(),
+            None,
+            None,
+            None,
+            safe.get("reason_code"),
+            None,
+            safe,
+        )
         self._record(event)
         self._send(event)
         return event
