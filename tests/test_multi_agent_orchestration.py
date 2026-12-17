@@ -2078,3 +2078,34 @@ def test_dispatcher_forwards_child_agent_stream_chunks():
 
     asyncio.run(run())
     assert chunks == ["child-agent-output"]
+
+
+def test_pending_resumes_are_serialized_across_different_agents():
+    from types import SimpleNamespace
+
+    active = 0
+    peak = 0
+
+    async def pending_executor(item, pending, decision, result):
+        nonlocal active, peak
+        active += 1
+        peak = max(peak, active)
+        await asyncio.sleep(0.01)
+        active -= 1
+        return TaskExecutionOutcome(AgentTaskStatus.SUCCEEDED, result_ref=f"result://{item.task_id}")
+
+    dispatcher = AgentTaskDispatcher(
+        {"agent_a": StaticAgent("agent_a", "a"), "agent_b": StaticAgent("agent_b", "b")},
+        runtime_context,
+        lambda: {},
+        pending_executor=pending_executor,
+    )
+
+    async def run():
+        await asyncio.gather(
+            dispatcher.resume(task("a", "agent_a"), SimpleNamespace(kind="operation_approval"), "approve", {}),
+            dispatcher.resume(task("b", "agent_b"), SimpleNamespace(kind="operation_approval"), "approve", {}),
+        )
+
+    asyncio.run(run())
+    assert peak == 1
