@@ -1027,7 +1027,7 @@ class AgentRuntime:
         except Exception:
             return redact_persisted_text(str(value))
 
-    ALLOWED_DECISIONS = {"approve", "reject", "authorization_completed", "cancel", "mark_completed", "confirm_retry"}
+    ALLOWED_DECISIONS = {"approve", "reject", "authorization_completed", "cancel", "mark_completed", "confirm_retry", "answer", "clarify"}
     PENDING_DECISIONS = {
         "mcp_auth_required": {"authorization_completed", "reject", "cancel"},
         "operation_approval": {"approve", "reject", "cancel"},
