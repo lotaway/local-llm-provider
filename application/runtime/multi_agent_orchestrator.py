@@ -588,7 +588,10 @@ class MultiAgentOrchestrator:
         attempt_usage = context.setdefault("orchestration_attempt_usage", {})
         if not isinstance(attempt_usage, dict):
             raise ValueError("persisted orchestration attempt usage is invalid")
-        history = []
+        previous_history = context.get("replan_history") or []
+        if not isinstance(previous_history, list) or any(not isinstance(item, Mapping) for item in previous_history):
+            raise ValueError("persisted replan history is invalid")
+        history = [dict(item) for item in previous_history]
         while True:
             self._check_cancelled(current_dag.run_id)
             self._set_phase(
