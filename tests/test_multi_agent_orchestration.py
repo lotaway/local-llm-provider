@@ -512,3 +512,111 @@ def test_orchestrator_resumes_client_execution_into_the_waiting_task():
     assert waiting.execution.waiting_task_ids == ("task-a",)
     assert resumed.execution.dag.task_map["task-a"].status == AgentTaskStatus.SUCCEEDED
     assert resumed.final_result.final_answer == "file contents"
+
+
+def test_agent_runtime_decision_resumes_the_matching_pending_dag_task():
+    from datetime import datetime, timezone
+
+    from application.runtime.agent_task_dispatcher import AgentTaskDispatcher
+    from application.runtime.multi_agent_orchestrator import MultiAgentOrchestrator
+    from application.runtime.task_dag_scheduler import TaskDAGScheduler
+    from application.runtime.task_result_aggregator import TaskResultAggregator
+    from clients.agents.agent_runtime import AgentRuntime
+
+    class PlannedAgent:
+        async def execute(self, input_data, context, private_context, stream_callback=None):
+            tasks = []
+            for task_id, agent_name in (("task-a", "agent_a"), ("task-b", "agent_b")):
+                tasks.append({
+                    "task_id": task_id,
+                    "run_id": "run-pending",
+                    "agent_name": agent_name,
+                    "input": {
+                        "task_id": task_id,
+                        "description": task_id,
+                        "agent_type": "llm",
+                        "dependencies": [],
+                    },
+                    "dependencies": [],
+                    "status": "pending",
+                    "result_ref": None,
+                    "error": None,
+                    "retry_count": 0,
+                    "priority": 0,
+                    "timeout_seconds": 30,
+                    "retry_policy": {"max_attempts": 1, "backoff_seconds": 0, "max_backoff_seconds": 60},
+                    "resource_tags": [],
+                    "input_schema": {"type": "object"},
+                    "output_schema": {"type": "string"},
+                    "model_id": None,
+                    "created_at": datetime.now(timezone.utc).isoformat(),
+                })
+            context["current_plan"] = {"run_id": "run-pending", "version": 1, "tasks": tasks}
+            return AgentResult(AgentStatus.SUCCESS, {"planned": True})
+
+    class PendingAgent:
+        name = "agent_a"
+        tools = {"write": {"effect": "read", "schema_version": "1"}}
+
+        def _tool_identity_fingerprint(self, tool):
+            return "registered-tool-fingerprint"
+
+        async def execute(self, input_data, context, private_context, stream_callback=None):
+            return AgentResult(
+                AgentStatus.NEEDS_HUMAN,
+                {"kind": "tool_approval", "tool": "write", "arguments": {"value": 1}},
+            )
+
+    class FinalAgent:
+        async def execute(self, input_data, context, private_context, stream_callback=None):
+            values = input_data["task_results"]
+            return AgentResult(AgentStatus.SUCCESS, f"{values['task-a']}:{values['task-b']}")
+
+    runtime = AgentRuntime(None, max_iterations=10, session_id="session-pending")
+    runtime.register_agent("planning", PlannedAgent())
+    runtime.register_agent("agent_a", PendingAgent())
+    runtime.register_agent("agent_b", StaticAgent("agent_b", "independent"))
+    runtime.register_agent("task_llm", FinalAgent())
+    runtime.initialize()
+    dispatcher = AgentTaskDispatcher(
+        runtime.agents,
+        lambda: runtime.state.context,
+        lambda: runtime.state.private_contexts,
+        pending_executor=runtime._resume_task_pending,
+    )
+    runtime.orchestrator = MultiAgentOrchestrator(
+        TaskDAGScheduler(pending_registry=runtime.task_pending_registry),
+        dispatcher,
+        TaskResultAggregator(dispatcher.load_output),
+        planner=runtime.agents["planning"],
+        context_provider=lambda: runtime.state.context,
+        private_contexts_provider=lambda: runtime.state.private_contexts,
+    )
+
+    async def execute_pending(pending, data, approval_required=False):
+        return "approved"
+
+    runtime._execute_pending = execute_pending
+    runtime.initialize_run(
+        "run-pending",
+        "complete the task",
+        start_agent="planning",
+        initial_context={
+            "run_id": "run-pending",
+            "session_id": "session-pending",
+            "owner_id": "owner-pending",
+            "client_id": "client-pending",
+        },
+    )
+
+    waiting = asyncio.run(runtime.execute("complete the task"))
+    pending_id = waiting.context["pending_human_tool"]["pending_id"]
+    completed = asyncio.run(runtime.handle_decision(
+        decision="approve",
+        pending_id=pending_id,
+        decision_id="decision-pending-1",
+    ))
+
+    assert waiting.status.value == "waiting_human"
+    assert completed.status.value == "completed"
+    assert completed.final_result == "approved:independent"
