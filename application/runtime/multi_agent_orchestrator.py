@@ -200,7 +200,10 @@ class MultiAgentOrchestrator:
         return self._set_phase(run_id, OrchestrationPhase.COMPLETED)
 
     def mark_failed(self, run_id, error_code="orchestration_failed"):
-        return self._set_phase(run_id, OrchestrationPhase.FAILED, error_code=error_code)
+        state = self._state(run_id)
+        if state.phase in {OrchestrationPhase.COMPLETED, OrchestrationPhase.FAILED}:
+            return state
+        return state.transition(OrchestrationPhase.FAILED, error_code=error_code)
 
     def _check_cancelled(self, run_id):
         event = self._cancel_events.get(run_id)
