@@ -1511,3 +1511,27 @@ def test_agent_runtime_resumes_planning_after_user_clarification():
     assert runtime.state.final_result == "final answer"
     assert "United States" in runtime.state.context["original_query"]
     assert runtime.state.context["orchestration_state"]["phase"] == "completed"
+
+
+def test_planning_agent_returns_structured_clarification_instead_of_guessing():
+    import json
+
+    from clients.agents.planning_agent import PlanningAgent
+
+    planner = object.__new__(PlanningAgent)
+    result = planner._handle_response(
+        {
+            "response": json.dumps({
+                "needs_clarification": True,
+                "question": "Which region should be used?",
+            }),
+            "thought": "internal",
+        },
+        {"run_id": "run-1"},
+    )
+
+    assert result.status == AgentStatus.NEEDS_HUMAN
+    assert result.data == {
+        "kind": "clarification_required",
+        "question": "Which region should be used?",
+    }
