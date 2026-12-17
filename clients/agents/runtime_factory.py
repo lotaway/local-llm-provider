@@ -46,6 +46,7 @@ class RuntimeFactory:
             RuntimeFactory._register_agents(runtime, llm_model, rag, perm)
             RuntimeFactory._setup_llm_runtime(runtime, llm_model, rag, model_registry, model_costs, max_cost_usd, trace_collector)
             RuntimeFactory._setup_context(runtime, perm)
+            RuntimeFactory._setup_orchestrator(runtime)
             runtime.initialize()
             return runtime
         except Exception:
@@ -284,6 +285,33 @@ class RuntimeFactory:
             "max_cost_usd": None,
         }
         runtime.state.context["runtime_environment_version"] = "1"
+
+    @staticmethod
+    def _setup_orchestrator(runtime):
+        from application.runtime.agent_task_dispatcher import AgentTaskDispatcher
+        from application.runtime.multi_agent_orchestrator import MultiAgentOrchestrator
+        from application.runtime.task_dag_scheduler import TaskDAGScheduler
+        from application.runtime.task_result_aggregator import TaskResultAggregator
+        from application.runtime.resource_lock import get_global_resource_lock_manager
+
+        scheduler = TaskDAGScheduler(
+            pending_registry=runtime.task_pending_registry,
+            observability=runtime.task_observability,
+            session_id=runtime.session_id or "",
+        )
+        dispatcher = AgentTaskDispatcher(
+            runtime.agents,
+            lambda: runtime.state.context,
+            lambda: runtime.state.private_contexts,
+            resource_lock_manager=get_global_resource_lock_manager(),
+        )
+        aggregator = TaskResultAggregator(
+            dispatcher.load_output,
+            max_replans=RuntimeFactory._bounded_env_int("MAX_AGENT_PLAN_REVISIONS", 1, 5) - 1,
+        )
+        runtime.task_scheduler = scheduler
+        runtime.task_dispatcher = dispatcher
+        runtime.orchestrator = MultiAgentOrchestrator(scheduler, dispatcher, aggregator)
 
     @staticmethod
     def _build_capabilities(skills, mcp_agent, perm, rest_agent=None, authorized_capabilities=None) -> List[Dict]:
