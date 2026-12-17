@@ -47,6 +47,9 @@ class AgentTaskDispatcher:
             raise TypeError("task input must be a mapping")
         from clients.agents.plan_validator import AgentPlanValidator
         AgentPlanValidator._validate_json_schema(dict(task.input), task.input_schema)
+        agent = self._agents.get(task.agent_name)
+        if agent is None:
+            raise ValueError(f"agent is not registered: {task.agent_name}")
         result_ref = self.result_ref_for(task)
         try:
             persisted = self.load_output(result_ref)
@@ -62,9 +65,6 @@ class AgentTaskDispatcher:
                 result_ref=result_ref,
                 side_effect_state=self._success_side_effect(task),
             )
-        agent = self._agents.get(task.agent_name)
-        if agent is None:
-            raise ValueError(f"agent is not registered: {task.agent_name}")
         lock = self._agent_locks.setdefault(task.agent_name, asyncio.Lock())
         async with lock:
             async with AsyncExitStack() as stack:
@@ -148,6 +148,7 @@ class AgentTaskDispatcher:
                 result_ref,
                 result.data,
                 quality,
+                task.agent_name,
             )
             self._outputs[result_ref] = output
             self._persist_output(output)
@@ -305,6 +306,7 @@ class AgentTaskDispatcher:
             result_ref,
             record.get("value"),
             record.get("quality_score"),
+            record.get("agent_name"),
         )
         self._outputs[result_ref] = output
         return output
@@ -327,6 +329,7 @@ class AgentTaskDispatcher:
             "schema_version": 1,
             "run_id": output.run_id,
             "task_id": output.task_id,
+            "agent_name": output.agent_name,
             "attempt": attempt,
             "result_ref": output.result_ref,
             "quality_score": output.quality_score,
