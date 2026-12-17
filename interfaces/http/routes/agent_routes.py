@@ -68,7 +68,7 @@ class RunRequest(BaseModel):
     session_id: Optional[str] = Field(default=None, max_length=128)
     idempotency_key: Optional[str] = Field(default=None, min_length=1, max_length=128)
     _idempotency_fingerprint: Optional[str] = PrivateAttr(default=None)
-    start_agent: str = Field(default="qa", min_length=1, max_length=128)
+    start_agent: Optional[str] = Field(default=None, min_length=1, max_length=128)
     context: Dict[str, Any] = Field(default_factory=dict)
     client_capabilities: list[str] = Field(default_factory=list, max_length=64)
     context_policy: ContextPolicyRequest = Field(default_factory=ContextPolicyRequest)
