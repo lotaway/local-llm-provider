@@ -97,6 +97,10 @@ class TaskResultAggregator:
         self._max_replans = max_replans
         self._final_results = final_result_registry or RunFinalResultRegistry()
 
+    @property
+    def max_replans(self):
+        return self._max_replans
+
     async def aggregate(self, dag: AgentTaskDAG, plan_version: int = 1, replan_count: int = 0):
         if isinstance(replan_count, bool) or not isinstance(replan_count, int) or replan_count < 0:
             raise ValueError("replan_count must be a non-negative integer")
