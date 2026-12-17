@@ -854,6 +854,7 @@ def test_run_response_includes_all_pending_task_summaries(monkeypatch):
         json={"query": "hello", "session_id": "pending-list-session", "background": False},
     ).json()
     runtime = manager.runs[created["run_id"]]["runtime"]
+    runtime.state.status = RuntimeStatus.WAITING_HUMAN
     runtime.state.context["pending_tasks"] = [
         {
             "pending_id": "pending-a",
