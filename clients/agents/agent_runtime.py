@@ -409,8 +409,16 @@ class AgentRuntime:
                 if orchestration_state and orchestration_state.get("phase") == "single_agent_fallback":
                     if self.state.status == RuntimeStatus.COMPLETED:
                         self.orchestrator.mark_completed(run_id)
+                        await self._emit_run_event("run_completed", execution_mode="single_agent")
                     elif self.state.status == RuntimeStatus.FAILED:
                         self.orchestrator.mark_failed(run_id, "single_agent_execution_failed")
+                        await self._emit_run_event("run_failed", reason_code="single_agent_execution_failed")
+                    elif self.state.status in {RuntimeStatus.WAITING_HUMAN, RuntimeStatus.WAITING_CLIENT}:
+                        self.orchestrator.mark_single_agent_waiting(run_id)
+                        await self._emit_run_event(
+                            "run_waiting_human" if self.state.status == RuntimeStatus.WAITING_HUMAN else "run_waiting_client",
+                            execution_mode="single_agent",
+                        )
                     if self.orchestrator.state_snapshot(run_id):
                         self.state.context["orchestration_state"] = self.orchestrator.state_snapshot(run_id)
 
