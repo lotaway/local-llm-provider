@@ -70,6 +70,9 @@ class AgentRuntime:
         self.task_pending_registry = TaskPendingRegistry()
         from application.runtime.task_observability import TaskObservability
         self.task_observability = TaskObservability()
+        self.task_scheduler = None
+        self.task_dispatcher = None
+        self.orchestrator = None
         self.skill_registry = None
         self._initialized = False
         self._run_prepared = False
