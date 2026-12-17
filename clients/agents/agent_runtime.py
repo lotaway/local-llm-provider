@@ -1417,7 +1417,7 @@ class AgentRuntime:
                     uncertain = (
                         task.pending_kind == "write_outcome_confirmation"
                         or task.side_effect_state in {"committed", "uncertain"}
-                        or effect == "non_idempotent_write"
+                        or effect in {"write", "idempotent_write", "non_idempotent_write"}
                     )
                     states[task.task_id] = replace(
                         task,
