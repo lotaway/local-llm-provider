@@ -267,10 +267,11 @@ def test_run_cancellation_waits_for_cleanup_and_marks_side_effect_state():
 
     assert cleaned.is_set()
     assert persisted
-    assert persisted[0].task_map["active"].status == AgentTaskStatus.CANCELLED
-    assert persisted[0].task_map["active"].side_effect_state == "uncertain"
-    assert persisted[0].task_map["queued"].status == AgentTaskStatus.CANCELLED
-    assert persisted[0].task_map["queued"].side_effect_state == "not_started"
+    cancelled = persisted[-1]
+    assert cancelled.task_map["active"].status == AgentTaskStatus.CANCELLED
+    assert cancelled.task_map["active"].side_effect_state == "uncertain"
+    assert cancelled.task_map["queued"].status == AgentTaskStatus.CANCELLED
+    assert cancelled.task_map["queued"].side_effect_state == "not_started"
 
 
 def test_provider_disconnects_receive_a_distinct_failure_classification():
