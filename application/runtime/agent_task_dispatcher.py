@@ -45,6 +45,8 @@ class AgentTaskDispatcher:
     async def execute(self, task: AgentTask) -> TaskExecutionOutcome:
         if not isinstance(task.input, Mapping):
             raise TypeError("task input must be a mapping")
+        from clients.agents.plan_validator import AgentPlanValidator
+        AgentPlanValidator._validate_json_schema(dict(task.input), task.input_schema)
         agent = self._agents.get(task.agent_name)
         if agent is None:
             raise ValueError(f"agent is not registered: {task.agent_name}")
