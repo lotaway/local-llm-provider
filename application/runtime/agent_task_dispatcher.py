@@ -102,36 +102,40 @@ class AgentTaskDispatcher:
                 raise ValueError(f"agent is not registered: {task.agent_name}")
             lock = self._agent_locks.setdefault(task.agent_name, asyncio.Lock())
             async with lock:
-                context = self._context_provider()
-                private_contexts = self._private_contexts_provider()
-                execution = TaskContextFactory(task.run_id, context, private_contexts).create(task)
-                execution_input, dependency_results, dependency_refs = self._prepare_task_input(task, context)
-                AgentPlanValidator._validate_json_schema(execution_input, task.input_schema)
-                agent_context = execution.agent_context()
-                agent_context["current_task"] = _clone(execution_input)
-                agent_context["task_input"] = _clone(execution_input)
-                agent_context["dependency_results"] = dependency_results
-                agent_context["dependency_result_refs"] = dependency_refs
-                agent_context["task_output_schema"] = dict(task.output_schema)
-                agent_context["task_attempt"] = task.retry_count + 1
-                if self._tool_call_budget is not None:
-                    agent_context["_tool_call_budget"] = self._tool_call_budget
-                agent_context["last_client_execution"] = {
-                    "success": result["success"],
-                    "data": result.get("data"),
-                    "error": result.get("error", ""),
-                    "execution_id": pending.execution_id,
-                }
-                agent_result = await agent.execute(
-                    execution_input,
-                    agent_context,
-                    execution.private_context,
-                    self._task_stream_callback(),
-                )
-                if agent_result.private_data:
-                    execution.private_context.update(agent_result.private_data)
-                private_contexts[task.agent_name] = execution.private_context
-                return self._outcome(task, agent_result, execution_input)
+                async with AsyncExitStack() as stack:
+                    if self._resource_lock_manager is not None:
+                        for resource_tag in sorted(task.resource_tags):
+                            await stack.enter_async_context(self._resource_lock_manager.acquire(resource_tag))
+                    context = self._context_provider()
+                    private_contexts = self._private_contexts_provider()
+                    execution = TaskContextFactory(task.run_id, context, private_contexts).create(task)
+                    execution_input, dependency_results, dependency_refs = self._prepare_task_input(task, context)
+                    AgentPlanValidator._validate_json_schema(execution_input, task.input_schema)
+                    agent_context = execution.agent_context()
+                    agent_context["current_task"] = _clone(execution_input)
+                    agent_context["task_input"] = _clone(execution_input)
+                    agent_context["dependency_results"] = dependency_results
+                    agent_context["dependency_result_refs"] = dependency_refs
+                    agent_context["task_output_schema"] = dict(task.output_schema)
+                    agent_context["task_attempt"] = task.retry_count + 1
+                    if self._tool_call_budget is not None:
+                        agent_context["_tool_call_budget"] = self._tool_call_budget
+                    agent_context["last_client_execution"] = {
+                        "success": result["success"],
+                        "data": result.get("data"),
+                        "error": result.get("error", ""),
+                        "execution_id": pending.execution_id,
+                    }
+                    agent_result = await agent.execute(
+                        execution_input,
+                        agent_context,
+                        execution.private_context,
+                        self._task_stream_callback(),
+                    )
+                    if agent_result.private_data:
+                        execution.private_context.update(agent_result.private_data)
+                    private_contexts[task.agent_name] = execution.private_context
+                    return self._outcome(task, agent_result, execution_input)
 
         if not callable(self._pending_executor):
             raise RuntimeError("human pending execution handler is not configured")
