@@ -841,3 +841,44 @@ def test_task_events_endpoint_returns_only_allowlisted_metadata(monkeypatch):
     assert payload["events"][0]["metadata"]["plan_version"] == 3
     assert "secret" not in response.text
     assert "must-not-be-exposed" not in response.text
+
+
+def test_run_response_includes_all_pending_task_summaries(monkeypatch):
+    client, manager = _client(
+        monkeypatch,
+        lambda session_id: _runtime(CompleteAgent()),
+        identity={"client_id": "admin", "token_id": "admin", "role": "admin"},
+    )
+    created = client.post(
+        "/v1/agents/runs",
+        json={"query": "hello", "session_id": "pending-list-session", "background": False},
+    ).json()
+    runtime = manager.runs[created["run_id"]]["runtime"]
+    runtime.state.context["pending_tasks"] = [
+        {
+            "pending_id": "pending-a",
+            "execution_id": "pending-a",
+            "task_id": "task-a",
+            "agent_name": "task_mcp",
+            "kind": "tool_approval",
+            "tool": "write_file",
+            "description": "Write a file",
+            "expires_at": 9999999999,
+        },
+        {
+            "pending_id": "pending-b",
+            "execution_id": "pending-b",
+            "task_id": "task-b",
+            "agent_name": "task_skill",
+            "kind": "client_execution_required",
+            "description": "Read a local file",
+            "expires_at": 9999999999,
+        },
+    ]
+
+    response = client.get(f"/v1/agents/runs/{created['run_id']}")
+
+    assert response.status_code == 200
+    payload = response.json()
+    assert [item["pending_id"] for item in payload["pending_tasks"]] == ["pending-a", "pending-b"]
+    assert "arguments" not in response.text
