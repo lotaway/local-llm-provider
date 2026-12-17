@@ -2240,3 +2240,54 @@ def test_replanning_rejects_replay_of_completed_side_effect_operations():
         raise AssertionError("replanning must not repeat a completed side effect")
 
     MultiAgentOrchestrator._assert_no_completed_side_effect_replay([completed], [distinct])
+
+
+def test_dispatcher_revalidates_schema_after_dependency_bindings():
+    from dataclasses import replace
+
+    contexts = runtime_context()
+    dispatcher = AgentTaskDispatcher(
+        {"agent_a": StaticAgent("agent_a", {"value": 1}), "agent_b": StaticAgent("agent_b", "unused")},
+        lambda: contexts,
+        lambda: {},
+    )
+    upstream = asyncio.run(dispatcher.execute(task("source", "agent_a")))
+    contexts["task_dag"] = {
+        "run_id": "run-1",
+        "tasks": [{
+            "task_id": "source",
+            "status": AgentTaskStatus.SUCCEEDED.value,
+            "result_ref": upstream.result_ref,
+        }],
+    }
+    downstream = replace(
+        task("consumer", "agent_b", ("source",)),
+        input={
+            "description": "consume upstream value",
+            "arguments": {"value": "placeholder"},
+            "input_bindings": [{
+                "target": "arguments.value",
+                "source_task_id": "source",
+                "source_path": "/value",
+            }],
+        },
+        input_schema={
+            "type": "object",
+            "properties": {
+                "description": {"type": "string"},
+                "arguments": {
+                    "type": "object",
+                    "properties": {"value": {"type": "string"}},
+                    "required": ["value"],
+                },
+            },
+            "required": ["arguments"],
+        },
+    )
+
+    try:
+        asyncio.run(dispatcher.execute(downstream))
+    except ValueError as error:
+        assert "schema" in str(error).lower()
+    else:
+        raise AssertionError("dependency binding must not bypass task input schema validation")
