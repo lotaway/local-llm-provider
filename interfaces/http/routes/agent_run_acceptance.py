@@ -67,7 +67,7 @@ class AgentRunAcceptanceMixin:
 
             per_owner_default = configured("MAX_ACTIVE_RUNS_PER_CLIENT", 4, 256)
             per_owner_limit = configured("MAX_ACTIVE_RUNS_PER_USER", per_owner_default, 256)
-            per_session_limit = configured("MAX_ACTIVE_RUNS_PER_SESSION", 1, 256)
+            per_session_limit = configured("MAX_ACTIVE_RUNS_PER_SESSION", 1, 1)
             global_limit = configured("MAX_ACTIVE_RUNS_GLOBAL", 64, 4096)
             active_records = [
                 record for record in self.runs.values()
