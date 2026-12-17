@@ -150,6 +150,8 @@ class AgentTaskDispatcher:
             dependency_results[dependency_id] = _clone(output.value)
         execution_input = _clone(task.input)
         bindings = execution_input.pop("input_bindings", [])
+        from clients.agents.plan_validator import AgentPlanValidator
+        bindings = AgentPlanValidator._normalize_input_bindings(bindings, task.dependencies)
         for binding in bindings:
             source_task_id = binding["source_task_id"]
             if source_task_id not in dependency_results:
