@@ -38,7 +38,7 @@ A Run request accepts `query` or `messages`, optional `session_id`, `idempotency
 
 ### Run task status and lifecycle events
 
-- `GET /agent/runs/{run_id}/tasks` returns the Run status, execution mode, orchestration phase, plan version, a sanitized task summary, and aggregation status.
+- `GET /agent/runs/{run_id}/tasks` returns the Run status, execution mode, orchestration phase, plan version, total/completed task counts, a completion ratio, a sanitized task summary, and aggregation status. The ratio counts terminal success, failure, cancellation, and skipped tasks as completed work.
 - `GET /agent/runs/{run_id}/events?since={cursor}&limit=100` returns lifecycle events for the authenticated Run owner. Pass the returned `next_cursor` as `since` to continue polling.
 - `GET /agent/runs/{run_id}/events/stream?since={cursor}&limit=100` streams the same sanitized events as SSE. Each event uses its `event_id` as the SSE ID, `event_type` as the event name, and the event object as JSON data. Reconnect with the last event timestamp in `since`; the stream closes when the Run reaches a terminal or waiting state.
 - Events include `plan_created`, `task_queued`, `task_started`, `task_waiting`, `task_completed`, `task_failed`, `plan_revised`, and Run lifecycle events. Each event has a unique `event_id`, Run/session identity, event type, timestamp, and only allowlisted metadata.
