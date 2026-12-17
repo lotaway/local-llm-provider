@@ -38,6 +38,7 @@ CLIENT_FORBIDDEN_CONTEXT_KEYS = frozenset({
     "plan_history",
     "decided_pending_ids",
     "decided_client_execution_ids",
+    "run_deadline_at",
 })
 
 RUNTIME_ENVIRONMENT_CONTEXT_KEYS = (
@@ -329,10 +330,54 @@ class AgentRuntime:
 
         return self.state
 
+    def _ensure_run_deadline(self):
+        deadline = self.state.context.get("run_deadline_at")
+        if isinstance(deadline, (int, float)) and not isinstance(deadline, bool) and math.isfinite(deadline):
+            return float(deadline)
+        policy = self.state.context.get("planning_policy") or {}
+        try:
+            duration = float(policy.get("max_run_timeout_seconds", os.getenv("MAX_AGENT_RUN_TIMEOUT_SECONDS", 1800)))
+        except (TypeError, ValueError):
+            duration = 1800.0
+        if not math.isfinite(duration) or not 1 <= duration <= 86400:
+            duration = 1800.0
+        deadline = time.time() + duration
+        self.state.context["run_deadline_at"] = deadline
+        return deadline
+
+    async def _run_with_deadline(self, awaitable):
+        remaining = self._ensure_run_deadline() - time.time()
+        if remaining <= 0:
+            await self._expire_run_deadline()
+            return None
+        try:
+            async with asyncio.timeout(remaining):
+                return await awaitable
+        except TimeoutError:
+            await self._expire_run_deadline()
+            return None
+
+    async def _expire_run_deadline(self):
+        serialized = self.state.context.get("task_dag")
+        if self.orchestrator is not None and isinstance(serialized, dict):
+            try:
+                dag = self.orchestrator.restore_dag(serialized)
+                cancelled = await self.orchestrator.cancel(dag.run_id, dag)
+                self.state.context["task_dag"] = self._serialize_task_dag(cancelled.dag)
+            except Exception:
+                self.logger.exception("Failed to cancel expired orchestration Run")
+        self.state.status = RuntimeStatus.FAILED
+        self.state.error_message = "RunDeadlineExceeded"
+        self._save_current_state()
+
     async def _run_orchestration(self, current_input, stream_callback=None):
         original_query = self.state.context.get("original_query") or current_input
         try:
-            planned = await self.orchestrator.create_plan(original_query, stream_callback)
+            planned = await self._run_with_deadline(
+                self.orchestrator.create_plan(original_query, stream_callback)
+            )
+            if planned is None:
+                return None
             planner_result = planned.planner_result
             if planner_result is not None:
                 self.state.add_to_history("planning", planner_result)
@@ -357,11 +402,15 @@ class AgentRuntime:
 
             self.state.context["task_dag"] = self._serialize_task_dag(planned.dag)
             self.state.context["plan_version"] = int((self.state.context.get("current_plan") or {}).get("version", 1))
-            result = await self.orchestrator.execute(
-                planned.dag,
-                finalizer=lambda report: self._finalize_task_outputs(report, stream_callback),
-                plan_version=self.state.context["plan_version"],
+            result = await self._run_with_deadline(
+                self.orchestrator.execute(
+                    planned.dag,
+                    finalizer=lambda report: self._finalize_task_outputs(report, stream_callback),
+                    plan_version=self.state.context["plan_version"],
+                )
             )
+            if result is None:
+                return None
             self.state.context["task_dag"] = self._serialize_task_dag(result.execution.dag)
             self.state.context["plan_version"] = result.aggregation.plan_version
             self.state.context["replan_history"] = list(result.replan_history)
@@ -906,16 +955,20 @@ class AgentRuntime:
             self._validate_registered_pending(pending)
         self._record_decision(pending, action, feedback, data)
         dag = self.orchestrator.restore_dag(self.state.context["task_dag"])
-        result = await self.orchestrator.resume_pending(
-            dag,
-            record.pending_id,
-            record.execution_subject,
-            action,
-            decision_id or f"{record.pending_id}:{action}",
-            {"feedback": feedback, "data": data},
-            finalizer=lambda report: self._finalize_task_outputs(report),
-            plan_version=int(self.state.context.get("plan_version") or 1),
+        result = await self._run_with_deadline(
+            self.orchestrator.resume_pending(
+                dag,
+                record.pending_id,
+                record.execution_subject,
+                action,
+                decision_id or f"{record.pending_id}:{action}",
+                {"feedback": feedback, "data": data},
+                finalizer=lambda report: self._finalize_task_outputs(report),
+                plan_version=int(self.state.context.get("plan_version") or 1),
+            )
         )
+        if result is None:
+            return self.state
         await self._apply_orchestration_result(result)
         self._save_current_state()
         return self.state
@@ -926,16 +979,20 @@ class AgentRuntime:
         self._assert_client_execution(record.execution_id, session_id, pending)
         self._validate_client_result(pending, success, result_data, error)
         dag = self.orchestrator.restore_dag(self.state.context["task_dag"])
-        result = await self.orchestrator.resume_pending(
-            dag,
-            record.pending_id,
-            record.execution_subject,
-            "client_result",
-            f"{record.execution_id}:client_result",
-            {"success": success, "data": result_data, "error": error},
-            finalizer=lambda report: self._finalize_task_outputs(report),
-            plan_version=int(self.state.context.get("plan_version") or 1),
+        result = await self._run_with_deadline(
+            self.orchestrator.resume_pending(
+                dag,
+                record.pending_id,
+                record.execution_subject,
+                "client_result",
+                f"{record.execution_id}:client_result",
+                {"success": success, "data": result_data, "error": error},
+                finalizer=lambda report: self._finalize_task_outputs(report),
+                plan_version=int(self.state.context.get("plan_version") or 1),
+            )
         )
+        if result is None:
+            return self.state
         self._apply_client_result_record(record.execution_id, success, result_data, error)
         await self._apply_orchestration_result(result)
         self._save_current_state()
