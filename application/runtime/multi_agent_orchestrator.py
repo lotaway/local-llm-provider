@@ -450,8 +450,8 @@ class MultiAgentOrchestrator:
             )
             if (
                 aggregation.status != AggregationStatus.INCOMPLETE
-                or not aggregation.can_replan
                 or current_replan_count >= self.aggregator.max_replans
+                or (not aggregation.retryable_task_ids and not aggregation.can_replan)
             ):
                 return execution, aggregation, tuple(history), current_version
             self._set_phase(
