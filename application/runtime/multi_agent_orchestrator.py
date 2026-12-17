@@ -280,6 +280,15 @@ class MultiAgentOrchestrator:
     def fail_single_agent_fallback(self, run_id, error_code="single_agent_fallback_failed"):
         return self._set_phase(run_id, OrchestrationPhase.FAILED, error_code=error_code)
 
+    @staticmethod
+    def delegation_decision(dag):
+        if len(dag.tasks) == 1:
+            return {"execution_mode": "single_agent", "reason_code": "single_task_plan"}
+        agent_names = {task.agent_name for task in dag.tasks}
+        if len(agent_names) == 1:
+            return {"execution_mode": "single_agent", "reason_code": "single_agent_serialization"}
+        return {"execution_mode": "multi_agent", "reason_code": "multi_agent_task_graph"}
+
     def mark_single_agent_fallback(self, run_id, plan_version=1):
         return self._set_phase(run_id, OrchestrationPhase.SINGLE_AGENT_FALLBACK, plan_version=plan_version)
 
