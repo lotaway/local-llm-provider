@@ -708,10 +708,20 @@ class AgentRuntime:
 
     async def handle_decision(
         self, approved: bool = False, feedback: str = "", data: Any = None,
-        decision: str = "", pending_id: str = "",
+        decision: str = "", pending_id: str = "", decision_id: str = "",
     ) -> RuntimeState:
         pending = self.state.context.get("pending_human_tool", {})
         action = self._normalize_decision(decision, approved)
+        if pending_id and self.orchestrator is not None and self.state.context.get("task_dag"):
+            from application.runtime.task_pending import TaskPendingNotFoundError
+            try:
+                task_pending = await self.task_pending_registry.get(pending_id)
+            except TaskPendingNotFoundError:
+                task_pending = None
+            if task_pending is not None and task_pending.kind != "client_execution_required":
+                return await self._handle_orchestrated_decision(
+                    task_pending, action, feedback, data, decision_id
+                )
         if action not in self.ALLOWED_DECISIONS:
             raise ValueError(f"invalid decision: {action}")
         idem = self._idempotent_decision(pending_id, pending, action)
@@ -747,6 +757,167 @@ class AgentRuntime:
             result = self.state
         self._save_current_state()
         return result
+
+    async def _resume_task_pending(self, task, pending, decision, result):
+        payload = dict(pending.payload)
+        self.state.context["pending_human_tool"] = payload
+        if decision == "confirm_retry":
+            retry_pending = dict(payload)
+            retry_pending["pending_id"] = str(uuid.uuid4())
+            retry_pending["kind"] = "operation_approval"
+            retry_pending["action"] = "operation_approval"
+            retry_pending["status"] = "pending"
+            approval = self._create_operation_approval(retry_pending)
+            return self.task_dispatcher._pending_outcome(
+                task,
+                AgentResult(AgentStatus.NEEDS_HUMAN, approval, "Operation retry requires approval"),
+                False,
+            )
+        if decision == "mark_completed":
+            result_value = "The user confirmed that the operation completed."
+            return self.task_dispatcher._outcome(
+                task,
+                AgentResult(AgentStatus.SUCCESS, result_value, "Operation completion confirmed"),
+            )
+        approval_required = decision in {"approve"}
+        resumed = await self._execute_pending(payload, result, approval_required=approval_required)
+        if isinstance(resumed, dict) and resumed.get("kind"):
+            return self.task_dispatcher._pending_outcome(
+                task,
+                AgentResult(AgentStatus.NEEDS_HUMAN, resumed, "Additional approval is required"),
+                False,
+            )
+        if isinstance(resumed, AgentResult):
+            if resumed.status == AgentStatus.NEEDS_HUMAN:
+                return self.task_dispatcher._outcome(task, resumed)
+            return self.task_dispatcher._outcome(task, resumed)
+        if self.state.status == RuntimeStatus.FAILED:
+            return self.task_dispatcher._outcome(
+                task,
+                AgentResult(AgentStatus.FAILURE, None, self.state.error_message or "Pending task execution failed"),
+            )
+        return self.task_dispatcher._outcome(
+            task,
+            AgentResult(AgentStatus.SUCCESS, resumed, "Pending task resumed"),
+        )
+
+    async def _handle_orchestrated_decision(self, record, action, feedback, data, decision_id):
+        if action not in self.ALLOWED_DECISIONS:
+            raise ValueError(f"invalid decision: {action}")
+        pending = dict(record.payload)
+        self._validate_pending_identity(pending)
+        if record.expires_at <= time.time():
+            raise ValueError("pending has expired")
+        self._validate_pending_decision(pending, action)
+        if action == "authorization_completed":
+            self._assert_authorized(pending)
+            self._validate_auth_resume_effect(pending)
+            self._validate_registered_pending(pending)
+        if action in {"approve", "confirm_retry"}:
+            if pending.get("kind") in {"operation_approval", "write_outcome_confirmation"}:
+                self._validate_operation_pending(pending)
+            self._validate_registered_pending(pending)
+        if action == "mark_completed":
+            self._validate_operation_pending(pending)
+            self._validate_registered_pending(pending)
+        self._record_decision(pending, action, feedback, data)
+        dag = self.orchestrator.restore_dag(self.state.context["task_dag"])
+        result = await self.orchestrator.resume_pending(
+            dag,
+            record.pending_id,
+            record.execution_subject,
+            action,
+            decision_id or f"{record.pending_id}:{action}",
+            {"feedback": feedback, "data": data},
+            finalizer=lambda report: self._finalize_task_outputs(report),
+            plan_version=int(self.state.context.get("plan_version") or 1),
+        )
+        await self._apply_orchestration_result(result)
+        self._save_current_state()
+        return self.state
+
+    async def _handle_orchestrated_client_result(self, record, result_data, success, error, session_id):
+        pending = dict(record.payload)
+        self._validate_pending_identity(pending)
+        self._assert_client_execution(record.execution_id, session_id, pending)
+        self._validate_client_result(pending, success, result_data, error)
+        dag = self.orchestrator.restore_dag(self.state.context["task_dag"])
+        result = await self.orchestrator.resume_pending(
+            dag,
+            record.pending_id,
+            record.execution_subject,
+            "client_result",
+            f"{record.execution_id}:client_result",
+            {"success": success, "data": result_data, "error": error},
+            finalizer=lambda report: self._finalize_task_outputs(report),
+            plan_version=int(self.state.context.get("plan_version") or 1),
+        )
+        self._apply_client_result_record(record.execution_id, success, result_data, error)
+        await self._apply_orchestration_result(result)
+        self._save_current_state()
+        return self.state
+
+    def _apply_client_result_record(self, execution_id, success, result_data, error):
+        decided = self.state.context.setdefault("decided_client_execution_ids", {})
+        decided[execution_id] = {
+            "success": success,
+            "at": time.time(),
+            "fingerprint": self._client_result_fingerprint(success, result_data, error),
+        }
+
+    async def _apply_orchestration_result(self, result):
+        self.state.context["task_dag"] = self._serialize_task_dag(result.execution.dag)
+        self.state.context["task_aggregation"] = {
+            "status": result.aggregation.status,
+            "failures": dict(result.aggregation.failures),
+            "retryable_task_ids": list(result.aggregation.retryable_task_ids),
+            "plan_version": result.aggregation.plan_version,
+        }
+        if result.final_result is not None:
+            self.state.status = RuntimeStatus.COMPLETED
+            self.state.final_result = result.final_result.final_answer
+            self.state.context.pop("pending_human_tool", None)
+            self.state.context.pop("pending_client_execution", None)
+            self.state.add_to_history(
+                "task_aggregator",
+                AgentResult(AgentStatus.COMPLETE, result.final_result.final_answer, "Multi-agent task graph completed"),
+            )
+            if self.trace_collector:
+                self.trace_collector.persist_workflow(result.final_result.final_answer)
+            return
+        if result.execution.waiting_task_ids:
+            await self._project_task_pending()
+            return
+        self.state.status = RuntimeStatus.FAILED
+        self.state.error_message = redact_persisted_text(
+            "; ".join(f"{task_id}:{reason}" for task_id, reason in result.aggregation.failures.items())
+            or "MultiAgentExecutionIncomplete"
+        )
+
+    async def _project_task_pending(self):
+        run_id = str(self.state.context.get("run_id") or "")
+        records = await self.task_pending_registry.list_pending(run_id)
+        human_pending = None
+        client_pending = None
+        for record in records:
+            payload = dict(record.payload)
+            if record.kind == "client_execution_required" and client_pending is None:
+                client_pending = payload
+            elif human_pending is None:
+                human_pending = payload
+        if human_pending:
+            self.state.context["pending_human_tool"] = human_pending
+        else:
+            self.state.context.pop("pending_human_tool", None)
+        if client_pending:
+            self.state.context["pending_client_execution"] = client_pending
+        else:
+            self.state.context.pop("pending_client_execution", None)
+        self.state.status = (
+            RuntimeStatus.WAITING_CLIENT
+            if client_pending and not human_pending
+            else RuntimeStatus.WAITING_HUMAN
+        )
 
     def _idempotent_decision(self, pending_id: str, pending: Dict[str, Any], action: str = ""):
         current = str(pending.get("pending_id") or "")
@@ -1110,6 +1281,16 @@ class AgentRuntime:
     ) -> RuntimeState:
         pending = self.state.context.get("pending_client_execution", {})
         exec_id = str(execution_id or "")
+        if exec_id and self.orchestrator is not None and self.state.context.get("task_dag"):
+            from application.runtime.task_pending import TaskPendingNotFoundError
+            try:
+                task_pending = await self.task_pending_registry.get(exec_id)
+            except TaskPendingNotFoundError:
+                task_pending = None
+            if task_pending is not None and task_pending.kind == "client_execution_required":
+                return await self._handle_orchestrated_client_result(
+                    task_pending, result_data, success, error, session_id
+                )
         if not exec_id:
             raise ValueError("execution_id is required")
         self._assert_client_session(session_id)
