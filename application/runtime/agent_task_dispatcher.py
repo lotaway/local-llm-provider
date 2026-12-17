@@ -303,6 +303,23 @@ class AgentTaskDispatcher:
     def agent_names(self):
         return frozenset(self._agents)
 
+    @property
+    def agent_descriptions(self):
+        descriptions = []
+        for name, agent in sorted(self._agents.items()):
+            description = getattr(agent, "description", None)
+            if not isinstance(description, str) or not description.strip():
+                description = agent.__class__.__name__
+            capabilities = getattr(agent, "capabilities", ())
+            if not isinstance(capabilities, (list, tuple, set, frozenset)):
+                capabilities = ()
+            descriptions.append({
+                "agent_name": name,
+                "description": description[:256],
+                "capabilities": [str(value)[:64] for value in list(capabilities)[:16]],
+            })
+        return tuple(descriptions)
+
     def load_output(self, result_ref: str):
         output = self._outputs.get(result_ref)
         if output is not None or self._result_storage is None:
