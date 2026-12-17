@@ -375,7 +375,7 @@ class AgentRuntime:
                 human_pending = None
                 client_pending = None
                 for record in pending_records:
-                    payload = dict(record.payload)
+                    payload = self._task_pending_payload(record)
                     if record.kind == "client_execution_required" and client_pending is None:
                         client_pending = payload
                     elif human_pending is None:
@@ -819,7 +819,7 @@ class AgentRuntime:
     async def _handle_orchestrated_decision(self, record, action, feedback, data, decision_id):
         if action not in self.ALLOWED_DECISIONS:
             raise ValueError(f"invalid decision: {action}")
-        pending = dict(record.payload)
+        pending = self._task_pending_payload(record)
         self._validate_pending_identity(pending)
         if record.expires_at <= time.time():
             raise ValueError("pending has expired")
@@ -852,7 +852,7 @@ class AgentRuntime:
         return self.state
 
     async def _handle_orchestrated_client_result(self, record, result_data, success, error, session_id):
-        pending = dict(record.payload)
+        pending = self._task_pending_payload(record)
         self._validate_pending_identity(pending)
         self._assert_client_execution(record.execution_id, session_id, pending)
         self._validate_client_result(pending, success, result_data, error)
@@ -909,13 +909,19 @@ class AgentRuntime:
             or "MultiAgentExecutionIncomplete"
         )
 
+    @staticmethod
+    def _task_pending_payload(record):
+        from application.runtime.task_pending import _thaw_payload
+
+        return _thaw_payload(record.payload)
+
     async def _project_task_pending(self):
         run_id = str(self.state.context.get("run_id") or "")
         records = await self.task_pending_registry.list_pending(run_id)
         human_pending = None
         client_pending = None
         for record in records:
-            payload = dict(record.payload)
+            payload = self._task_pending_payload(record)
             if record.kind == "client_execution_required" and client_pending is None:
                 client_pending = payload
             elif human_pending is None:
