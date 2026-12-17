@@ -1,4 +1,5 @@
 import asyncio
+import math
 import os
 import time
 import threading
@@ -119,6 +120,44 @@ class LLMCallBudget:
         self._active_calls = 0
         self._metrics = []
         self._unpriced_calls = 0
+
+    def usage_snapshot(self):
+        return {
+            "requests": self._requests,
+            "used_tokens": self._used_tokens,
+            "reserved_tokens": self._reserved_tokens,
+            "estimated_cost": self._estimated_cost,
+            "reserved_cost": self._reserved_cost,
+            "unpriced_calls": self._unpriced_calls,
+        }
+
+    def restore_usage(self, snapshot):
+        if not isinstance(snapshot, dict):
+            raise ValueError("LLM budget snapshot must be a mapping")
+        requests = snapshot.get("requests", 0)
+        used_tokens = snapshot.get("used_tokens", 0)
+        reserved_tokens = snapshot.get("reserved_tokens", 0)
+        estimated_cost = snapshot.get("estimated_cost", 0.0)
+        reserved_cost = snapshot.get("reserved_cost", 0.0)
+        unpriced_calls = snapshot.get("unpriced_calls", 0)
+        if any(isinstance(value, bool) or not isinstance(value, int) or value < 0 for value in (requests, used_tokens, reserved_tokens, unpriced_calls)):
+            raise ValueError("LLM budget counters are invalid")
+        if any(isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) or value < 0 for value in (estimated_cost, reserved_cost)):
+            raise ValueError("LLM budget cost counters are invalid")
+        if requests > self._max_requests or used_tokens + reserved_tokens > self._max_total_tokens:
+            raise ValueError("persisted LLM usage exceeds the configured Run budget")
+        if self._max_cost is not None and estimated_cost + reserved_cost > self._max_cost:
+            raise ValueError("persisted LLM cost exceeds the configured Run budget")
+        if self._active_calls:
+            raise RuntimeError("cannot restore an active LLM budget")
+        self._requests = requests
+        self._used_tokens = used_tokens + reserved_tokens
+        self._reserved_tokens = 0
+        self._estimated_cost = float(estimated_cost + reserved_cost)
+        self._reserved_cost = 0.0
+        self._active_calls = 0
+        self._unpriced_calls = unpriced_calls
+        self._metrics = []
 
     def snapshot(self):
         return {
