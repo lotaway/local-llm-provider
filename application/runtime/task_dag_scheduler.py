@@ -601,6 +601,7 @@ class TaskDAGScheduler:
     async def cancel_dag(self, dag):
         self._cancelled_runs.add(dag.run_id)
         states = dict(dag.task_map)
+        states.update(self._run_states.get(dag.run_id, {}))
         states.update(self._resume_states.get(dag.run_id, {}))
         self._cancel_states(states)
         await self._pending_registry.cancel_run(dag.run_id)
