@@ -835,3 +835,83 @@ def test_registry_snapshots_and_restores_pending_decisions_safely():
         assert recovery.decision_id is None
 
     asyncio.run(inspect())
+
+
+def test_restore_expires_claimed_write_actions_but_replays_same_key_idempotent_actions():
+    async def run():
+        source = TaskPendingRegistry()
+        await source.register(
+            "run-1",
+            "tool-write",
+            "task_mcp",
+            "pending-tool-write",
+            "client-1",
+            "tool_approval",
+            {"effect": "write"},
+        )
+        await source.claim_decision(
+            "run-1",
+            "tool-write",
+            "task_mcp",
+            "pending-tool-write",
+            "client-1",
+            "approve",
+            "decision-tool-write",
+        )
+        await source.register(
+            "run-1",
+            "client-write",
+            "task_mcp",
+            "pending-client-write",
+            "client-1",
+            "client_execution_required",
+            {
+                "effect": "non_idempotent_write",
+                "client_id": "client-1",
+                "execution_id": "pending-client-write",
+            },
+        )
+        await source.claim_decision(
+            "run-1",
+            "client-write",
+            "task_mcp",
+            "pending-client-write",
+            "client-1",
+            "submit_result",
+            "decision-client-write",
+        )
+        await source.register(
+            "run-1",
+            "idempotent-write",
+            "task_mcp",
+            "pending-idempotent",
+            "client-1",
+            "operation_approval",
+            {"effect": "idempotent_write", "idempotency_key": "operation-1"},
+        )
+        await source.claim_decision(
+            "run-1",
+            "idempotent-write",
+            "task_mcp",
+            "pending-idempotent",
+            "client-1",
+            "approve",
+            "decision-idempotent",
+        )
+        restored = TaskPendingRegistry()
+        await restored.restore_run("run-1", await source.snapshot_run("run-1"))
+        return restored
+
+    registry = asyncio.run(run())
+
+    async def inspect():
+        tool_write = await registry.get("pending-tool-write")
+        client_write = await registry.get("pending-client-write")
+        idempotent = await registry.get("pending-idempotent")
+        assert tool_write.status == "expired"
+        assert tool_write.task_outcome["error_code"] == "claimed_action_interrupted"
+        assert client_write.status == "expired"
+        assert idempotent.status == "pending"
+        assert idempotent.decision_id is None
+
+    asyncio.run(inspect())
