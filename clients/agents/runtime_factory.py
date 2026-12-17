@@ -209,6 +209,21 @@ class RuntimeFactory:
         runtime.state.context["default_model_id"] = default_id
 
     @staticmethod
+    def _env_bool(name, default=True):
+        value = os.getenv(name)
+        if value is None:
+            return default
+        return value.strip().lower() in {"1", "true", "yes", "on"}
+
+    @staticmethod
+    def _configured_agent_types():
+        value = os.getenv("AGENT_ORCHESTRATION_ALLOWED_AGENT_TYPES")
+        if not value:
+            return ["llm", "rag", "mcp", "rest", "skill"]
+        allowed = {"llm", "rag", "mcp", "rest", "skill"}
+        return sorted({item.strip().lower() for item in value.split(",") if item.strip().lower() in allowed})
+
+    @staticmethod
     def _bounded_env_int(name, default, maximum):
         try:
             value = int(os.getenv(name, str(default)))
@@ -266,15 +281,15 @@ class RuntimeFactory:
         runtime.state.context["capabilities"] = caps
         runtime.state.context["planning_hints"] = {"capabilities": caps}
         runtime.state.context["planning_policy"] = {
-            "allowed_agent_types": ["llm", "rag", "mcp", "rest", "skill"],
-            "max_tasks": 12,
-            "max_dependencies": 36,
-            "max_dependency_depth": 8,
-            "max_total_timeout_seconds": 1800,
+            "allowed_agent_types": RuntimeFactory._configured_agent_types(),
+            "max_tasks": RuntimeFactory._bounded_env_int("MAX_AGENT_TASKS_PER_RUN", 12, 64),
+            "max_dependencies": RuntimeFactory._bounded_env_int("MAX_AGENT_DEPENDENCIES_PER_RUN", 36, 192),
+            "max_dependency_depth": RuntimeFactory._bounded_env_int("MAX_AGENT_DEPENDENCY_DEPTH", 8, 16),
+            "max_total_timeout_seconds": RuntimeFactory._bounded_env_int("MAX_AGENT_TOTAL_TIMEOUT_SECONDS", 1800, 86400),
             "max_run_timeout_seconds": RuntimeFactory._bounded_env_int("MAX_AGENT_RUN_TIMEOUT_SECONDS", 1800, 86400),
-            "max_task_timeout_seconds": 600,
-            "max_total_attempts": 24,
-            "max_repair_attempts": 1,
+            "max_task_timeout_seconds": RuntimeFactory._bounded_env_int("MAX_AGENT_TASK_TIMEOUT_SECONDS", 600, 3600),
+            "max_total_attempts": RuntimeFactory._bounded_env_int("MAX_AGENT_TOTAL_ATTEMPTS", 24, 256),
+            "max_repair_attempts": RuntimeFactory._bounded_env_int("MAX_AGENT_PLAN_REPAIR_ATTEMPTS", 1, 3),
             "allowed_model_ids": list(runtime.model_router.allowed_model_ids),
         }
         runtime.state.context["llm_budget_policy"] = {
@@ -289,6 +304,12 @@ class RuntimeFactory:
 
     @staticmethod
     def _setup_orchestrator(runtime):
+        if not RuntimeFactory._env_bool("AGENT_ORCHESTRATION_ENABLED", True):
+            runtime.orchestrator = None
+            runtime.task_scheduler = None
+            runtime.task_dispatcher = None
+            runtime.orchestration_mode = "single_agent_disabled"
+            return
         from application.runtime.agent_task_dispatcher import AgentTaskDispatcher
         from application.runtime.multi_agent_orchestrator import MultiAgentOrchestrator
         from application.runtime.task_dag_scheduler import TaskDAGScheduler
@@ -296,6 +317,7 @@ class RuntimeFactory:
         from application.runtime.resource_lock import get_global_resource_lock_manager
 
         scheduler = TaskDAGScheduler(
+            max_concurrency=RuntimeFactory._bounded_env_int("MAX_AGENT_TASK_CONCURRENCY_PER_RUN", 4, 64),
             pending_registry=runtime.task_pending_registry,
             observability=runtime.task_observability,
             session_id=runtime.session_id or "",
@@ -331,15 +353,21 @@ class RuntimeFactory:
                 name for name in runtime.agents
                 if name.startswith("task_")
             }
+        planner = runtime.agents.get("planning")
+        if planner is None:
+            raise RuntimeError("Multi-Agent orchestration is enabled but Planner is not registered")
+        if not allowed_agent_names:
+            raise RuntimeError("Multi-Agent orchestration has no registered Agent in its delegation allowlist")
         runtime.orchestrator = MultiAgentOrchestrator(
             scheduler,
             dispatcher,
             aggregator,
-            planner=runtime.agents.get("planning"),
+            planner=planner,
             context_provider=lambda: runtime.state.context,
             private_contexts_provider=lambda: runtime.state.private_contexts,
             allowed_agent_names=allowed_agent_names,
         )
+        runtime.orchestration_mode = "multi_agent_enabled"
 
     @staticmethod
     def _build_capabilities(skills, mcp_agent, perm, rest_agent=None, authorized_capabilities=None) -> List[Dict]:
