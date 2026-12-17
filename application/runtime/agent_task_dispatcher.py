@@ -1,0 +1,198 @@
+import asyncio
+import os
+import time
+import uuid
+from contextlib import AsyncExitStack
+from typing import Any, Callable, Mapping
+
+from application.runtime.task_context import TaskContextFactory
+from application.runtime.task_dag_scheduler import TaskExecutionOutcome
+from application.runtime.task_result_aggregator import ResolvedTaskOutput
+from domain.runtime.task_dag import AgentTask, AgentTaskStatus
+from clients.agents.agent_base import AgentStatus
+
+
+class AgentTaskDispatcher:
+    def __init__(
+        self,
+        agents: Mapping[str, Any],
+        context_provider: Callable[[], Mapping[str, Any]],
+        private_contexts_provider: Callable[[], dict],
+        resource_lock_manager=None,
+        stream_callback=None,
+    ):
+        if not isinstance(agents, Mapping):
+            raise TypeError("agents must be a mapping")
+        if not callable(context_provider) or not callable(private_contexts_provider):
+            raise TypeError("runtime context providers must be callable")
+        self._agents = agents
+        self._context_provider = context_provider
+        self._private_contexts_provider = private_contexts_provider
+        self._resource_lock_manager = resource_lock_manager
+        self._stream_callback = stream_callback
+        self._agent_locks = {}
+        self._outputs = {}
+
+    async def execute(self, task: AgentTask) -> TaskExecutionOutcome:
+        agent = self._agents.get(task.agent_name)
+        if agent is None:
+            raise ValueError(f"agent is not registered: {task.agent_name}")
+        lock = self._agent_locks.setdefault(task.agent_name, asyncio.Lock())
+        async with lock:
+            async with AsyncExitStack() as stack:
+                if self._resource_lock_manager is not None:
+                    for resource_tag in sorted(task.resource_tags):
+                        await stack.enter_async_context(self._resource_lock_manager.acquire(resource_tag))
+                context = self._context_provider()
+                private_contexts = self._private_contexts_provider()
+                factory = TaskContextFactory(task.run_id, context, private_contexts)
+                execution = factory.create(task)
+                result = await agent.execute(
+                    task.input,
+                    execution.agent_context(),
+                    execution.private_context,
+                    self._stream_callback,
+                )
+                if result.private_data:
+                    execution.private_context.update(result.private_data)
+                private_contexts[task.agent_name] = execution.private_context
+                return self._outcome(task, result)
+
+    def _outcome(self, task, result):
+        if result.status in {AgentStatus.SUCCESS, AgentStatus.CONTINUE, AgentStatus.COMPLETE}:
+            result_ref = f"task-result://{task.run_id}/{task.task_id}"
+            quality = result.metadata.get("quality_score") if isinstance(result.metadata, dict) else None
+            self._outputs[result_ref] = ResolvedTaskOutput(
+                task.run_id,
+                task.task_id,
+                result_ref,
+                result.data,
+                quality,
+            )
+            side_effect = "committed" if task.input.get("effect") in {"write", "idempotent_write", "non_idempotent_write"} else "none"
+            return TaskExecutionOutcome(
+                AgentTaskStatus.SUCCEEDED,
+                result_ref=result_ref,
+                side_effect_state=side_effect,
+            )
+        if result.status == AgentStatus.NEEDS_HUMAN:
+            return self._pending_outcome(task, result, False)
+        if result.status == AgentStatus.NEEDS_CLIENT_EXECUTION:
+            return self._pending_outcome(task, result, True)
+        if result.status == AgentStatus.FAILURE:
+            return TaskExecutionOutcome(
+                AgentTaskStatus.FAILED,
+                error="agent_execution_failed",
+                side_effect_state=self._failure_side_effect(task),
+            )
+        if result.status == AgentStatus.NEEDS_RETRY:
+            return TaskExecutionOutcome(
+                AgentTaskStatus.FAILED,
+                error="agent_requested_retry",
+                side_effect_state=self._failure_side_effect(task),
+            )
+        return TaskExecutionOutcome(
+            AgentTaskStatus.FAILED,
+            error="unsupported_agent_status",
+            side_effect_state=self._failure_side_effect(task),
+        )
+
+    def _pending_outcome(self, task, result, client_execution):
+        context = self._context_provider()
+        data = result.data if isinstance(result.data, dict) else {}
+        pending_id = str(uuid.uuid4())
+        client_id = context.get("client_id")
+        owner_id = context.get("owner_id")
+        subject = str(client_id or owner_id or "").strip()
+        if not subject:
+            raise ValueError("pending execution requires an authenticated execution subject")
+        if client_execution:
+            kind = "client_execution_required"
+            ttl_name = "CLIENT_EXECUTION_PENDING_TTL_SECONDS"
+            default_ttl = 900
+        else:
+            allowed = {
+                "operation_approval",
+                "tool_approval",
+                "mcp_auth_required",
+                "write_outcome_confirmation",
+            }
+            kind = data.get("kind") or data.get("action") or "tool_approval"
+            if kind not in allowed:
+                kind = "tool_approval"
+            ttl_name = "HUMAN_APPROVAL_PENDING_TTL_SECONDS"
+            default_ttl = 600
+        try:
+            ttl = float(os.getenv(ttl_name, str(default_ttl)))
+        except (TypeError, ValueError):
+            ttl = float(default_ttl)
+        if not 0 < ttl <= 86400:
+            ttl = float(default_ttl)
+        expires_at = time.time() + ttl
+        payload = {
+            "pending_id": pending_id,
+            "execution_id": pending_id,
+            "run_id": task.run_id,
+            "task_id": task.task_id,
+            "agent": task.agent_name,
+            "agent_name": task.agent_name,
+            "session_id": context.get("session_id") or "",
+            "owner_id": owner_id or "",
+            "client_id": client_id or "",
+            "tool": data.get("tool") or data.get("tool_name") or task.input.get("tool_name") or "",
+            "task": data.get("task") or data.get("description") or task.input.get("description") or "",
+            "arguments": data.get("arguments") or task.input.get("arguments") or {},
+            "original_query": context.get("original_query") or "",
+            "kind": kind,
+            "status": "pending",
+            "expires_at": expires_at,
+            "resume_strategy": "resume_after_client_result" if client_execution else "resume_after_decision",
+        }
+        for key in (
+            "action",
+            "provider",
+            "resource_metadata",
+            "safety",
+            "scope",
+            "authorize_url",
+            "state",
+            "redirect_uri",
+            "effect",
+            "operation",
+            "arguments_fingerprint",
+            "tool_schema_version",
+            "tool_identity_fingerprint",
+            "request_correlation_id",
+            "required_capability",
+            "backend_available",
+            "reason",
+        ):
+            if data.get(key) not in (None, ""):
+                payload[key] = data[key]
+        if client_execution:
+            payload["execution_location"] = "client"
+            payload["client_capabilities"] = list(context.get("client_capabilities") or [])
+        return TaskExecutionOutcome(
+            AgentTaskStatus.WAITING_CLIENT if client_execution else AgentTaskStatus.WAITING_HUMAN,
+            pending_id=pending_id,
+            agent_name=task.agent_name,
+            execution_subject=subject,
+            pending_kind=kind,
+            pending_payload=payload,
+            expires_at=expires_at,
+            side_effect_state="not_started",
+        )
+
+    @staticmethod
+    def _failure_side_effect(task):
+        return "uncertain" if task.input.get("effect") == "non_idempotent_write" else "none"
+
+    def load_output(self, result_ref: str):
+        return self._outputs.get(result_ref)
+
+    def get_output(self, result_ref: str):
+        return self._outputs.get(result_ref)
+
+    @property
+    def outputs(self):
+        return dict(self._outputs)
