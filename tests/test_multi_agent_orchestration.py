@@ -164,3 +164,22 @@ def test_orchestrator_does_not_finalize_while_a_task_is_waiting():
 
     assert result.aggregation.status == AggregationStatus.WAITING
     assert result.final_result is None
+
+def test_runtime_factory_assembles_run_scoped_orchestration_services():
+    from types import SimpleNamespace
+
+    from clients.agents.runtime_factory import RuntimeFactory
+
+    runtime = SimpleNamespace(
+        agents={"agent_a": StaticAgent("agent_a", "result")},
+        state=SimpleNamespace(context=runtime_context(), private_contexts={}),
+        task_pending_registry=TaskPendingRegistry(),
+        task_observability=None,
+        session_id="session-1",
+    )
+
+    RuntimeFactory._setup_orchestrator(runtime)
+
+    assert isinstance(runtime.task_scheduler, TaskDAGScheduler)
+    assert runtime.task_dispatcher is not None
+    assert isinstance(runtime.orchestrator, MultiAgentOrchestrator)
