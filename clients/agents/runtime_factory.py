@@ -374,6 +374,7 @@ class RuntimeFactory:
             context_provider=lambda: runtime.state.context,
             private_contexts_provider=lambda: runtime.state.private_contexts,
             allowed_agent_names=allowed_agent_names,
+            cancel_event_provider=lambda: runtime._cancel_event,
         )
         runtime.orchestration_mode = "multi_agent_enabled"
 
