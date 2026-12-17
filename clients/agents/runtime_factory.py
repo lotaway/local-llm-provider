@@ -305,6 +305,7 @@ class RuntimeFactory:
             lambda: runtime.state.private_contexts,
             resource_lock_manager=get_global_resource_lock_manager(),
             pending_executor=runtime._resume_task_pending,
+            result_storage=runtime.context_storage,
         )
         aggregator = TaskResultAggregator(
             dispatcher.load_output,
