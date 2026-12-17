@@ -1136,6 +1136,7 @@ class AgentRuntime:
             self.state.final_result = result.final_result.final_answer
             self.state.context.pop("pending_human_tool", None)
             self.state.context.pop("pending_client_execution", None)
+            self.state.context.pop("pending_tasks", None)
             self.state.add_to_history(
                 "task_aggregator",
                 AgentResult(AgentStatus.COMPLETE, result.final_result.final_answer, "Multi-agent task graph completed"),
