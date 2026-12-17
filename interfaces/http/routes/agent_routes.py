@@ -644,7 +644,7 @@ class AgentRunManager(AgentRunAcceptanceMixin, AgentRunStoreMixin, AgentRunConve
             for run_id, record in self.runs.items()
             if record.get("session_id") == session_id and record.get("client_id") == owner_id
         ]
-        storage = getattr(self, "_shared_context_storage", None)
+        storage = self._context_storage() if run_ids else None
         for run_id in run_ids:
             task = self.tasks.get(run_id)
             if task is not None and not task.done():
