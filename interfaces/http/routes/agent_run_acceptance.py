@@ -146,6 +146,13 @@ class AgentRunAcceptanceMixin:
         run_id = str(uuid.uuid4())
         query = req.query if req.query is not None else (req.messages or "")
         context = self._prepared_context(req, client_id, client_identity)
+        context["owner_id"] = str(
+            (client_identity or {}).get("user_id")
+            or (client_identity or {}).get("owner_id")
+            or context.get("owner_id")
+            or client_id
+            or "anonymous"
+        )
         context.update({"run_id": run_id, "session_id": session_id})
         runtime = self._create_initialized_runtime(
             session_id, run_id, query, req.start_agent, context
