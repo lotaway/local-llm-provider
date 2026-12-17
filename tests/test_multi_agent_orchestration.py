@@ -1859,3 +1859,104 @@ def test_single_agent_fallback_completes_orchestration_lifecycle():
 
     assert runtime.state.status == RuntimeStatus.COMPLETED
     assert runtime.state.context["orchestration_state"]["phase"] == "completed"
+
+
+def test_agent_runtime_executes_planned_dependency_chain_and_commits_one_final_result():
+    from clients.agents.agent_runtime import AgentRuntime
+
+    class Planner:
+        name = "planning"
+
+        async def execute(self, input_data, context, private_context, stream_callback=None):
+            context["current_plan"] = {
+                "plan_id": "plan-e2e",
+                "run_id": context["run_id"],
+                "version": 1,
+                "tasks": [
+                    {
+                        "task_id": "task-a",
+                        "run_id": context["run_id"],
+                        "agent_name": "task_llm",
+                        "input": {
+                            "task_id": "task-a",
+                            "description": "Resolve the file identifier",
+                            "agent_type": "llm",
+                            "dependencies": [],
+                        },
+                        "dependencies": [],
+                        "input_schema": {"type": "object"},
+                        "output_schema": {"type": "object", "required": ["id"]},
+                    },
+                    {
+                        "task_id": "task-b",
+                        "run_id": context["run_id"],
+                        "agent_name": "task_rag",
+                        "input": {
+                            "task_id": "task-b",
+                            "description": "Use the resolved file identifier",
+                            "agent_type": "rag",
+                            "dependencies": ["task-a"],
+                            "arguments": {"file_id": None},
+                            "input_bindings": [{
+                                "target": "arguments.file_id",
+                                "source_task_id": "task-a",
+                                "source_path": "/id",
+                            }],
+                        },
+                        "dependencies": ["task-a"],
+                        "input_schema": {"type": "object"},
+                        "output_schema": {"type": "object", "required": ["result"]},
+                    },
+                ],
+            }
+            return AgentResult(AgentStatus.SUCCESS, {"plan_id": "plan-e2e"})
+
+    class FileResolver:
+        name = "task_llm"
+
+        async def execute(self, input_data, context, private_context, stream_callback=None):
+            return AgentResult(AgentStatus.SUCCESS, {"id": "file-123"})
+
+    class FileConsumer:
+        name = "task_rag"
+
+        async def execute(self, input_data, context, private_context, stream_callback=None):
+            return AgentResult(AgentStatus.SUCCESS, {"result": input_data["arguments"]["file_id"]})
+
+    agents = {
+        "planning": Planner(),
+        "task_llm": FileResolver(),
+        "task_rag": FileConsumer(),
+    }
+    runtime = AgentRuntime(agents, max_iterations=8)
+    scheduler = TaskDAGScheduler(pending_registry=runtime.task_pending_registry)
+    dispatcher = AgentTaskDispatcher(
+        agents,
+        lambda: runtime.state.context,
+        lambda: runtime.state.private_contexts,
+        result_storage=runtime.context_storage,
+    )
+    runtime.task_scheduler = scheduler
+    runtime.task_dispatcher = dispatcher
+    runtime.orchestrator = MultiAgentOrchestrator(
+        scheduler,
+        dispatcher,
+        TaskResultAggregator(dispatcher.load_output, max_replans=0),
+        planner=agents["planning"],
+        context_provider=lambda: runtime.state.context,
+        private_contexts_provider=lambda: runtime.state.private_contexts,
+        allowed_agent_names={"task_llm", "task_rag"},
+        cancel_event_provider=lambda: runtime._cancel_event,
+    )
+
+    async def finalize(report):
+        return f"Final result: {report.outputs['task-b'].value['result']}"
+
+    runtime._finalize_task_outputs = finalize
+    state = asyncio.run(runtime.execute("Find the relevant file and use it"))
+
+    assert state.status == RuntimeStatus.COMPLETED
+    assert state.final_result == "Final result: file-123"
+    assert state.context["execution_mode"] == "multi_agent"
+    assert state.context["orchestration_state"]["phase"] == "completed"
+    assert len(state.context["task_dag"]["tasks"]) == 2
