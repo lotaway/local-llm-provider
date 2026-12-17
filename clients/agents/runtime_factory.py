@@ -306,6 +306,7 @@ class RuntimeFactory:
             resource_lock_manager=get_global_resource_lock_manager(),
             pending_executor=runtime._resume_task_pending,
             result_storage=runtime.context_storage,
+            tool_call_budget=runtime.tool_call_budget,
         )
         aggregator = TaskResultAggregator(
             dispatcher.load_output,
