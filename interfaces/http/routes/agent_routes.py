@@ -133,6 +133,7 @@ class AgentRunManager(AgentRunAcceptanceMixin, AgentRunStoreMixin, AgentRunConve
         self.session_start_locks: Dict[str, asyncio.Lock] = {}
         self.run_admission_lock = asyncio.Lock()
         self.run_reservations: Dict[str, int] = {}
+        self.session_reservations: Dict[str, int] = {}
         self.client_registry: Dict[str, Dict[str, Any]] = {}
         self._shared_context_storage = None
         self.session_context_service = None
