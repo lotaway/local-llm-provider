@@ -885,7 +885,19 @@ class AgentRunManager(AgentRunAcceptanceMixin, AgentRunStoreMixin, AgentRunConve
         self._assert_session(record, req.session_id)
         async with self._lock_for(run_id):
             runtime = self._require_resumable_runtime(record)
-            pending = runtime.state.context.get("pending_client_execution") or {}
+            pending_tasks = runtime.state.context.get("pending_tasks") or []
+            pending = next(
+                (
+                    item for item in pending_tasks
+                    if isinstance(item, dict)
+                    and str(item.get("execution_id") or item.get("pending_id") or "") == req.execution_id
+                ),
+                None,
+            )
+            if pending is None:
+                current_pending = runtime.state.context.get("pending_client_execution") or {}
+                if str(current_pending.get("execution_id") or current_pending.get("pending_id") or "") == req.execution_id:
+                    pending = current_pending
             if pending:
                 pending_client_id = str(pending.get("client_id") or "")
                 if pending_client_id and pending_client_id != client_id:
