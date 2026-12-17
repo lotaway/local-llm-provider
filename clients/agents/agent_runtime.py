@@ -1260,7 +1260,17 @@ class AgentRuntime:
             if record.status == "expired"
         }
         serialized = self.state.context.get("task_dag")
-        if not expired or not isinstance(serialized, dict) or self.orchestrator is None:
+        has_pending = any(record.status == "pending" for record in restored)
+        if (has_pending or expired) and (not isinstance(serialized, dict) or self.orchestrator is None):
+            self.state.context.pop("pending_human_tool", None)
+            self.state.context.pop("pending_client_execution", None)
+            self.state.context.pop("pending_tasks", None)
+            self.state.status = RuntimeStatus.FAILED
+            self.state.error_message = "TaskDagRecoveryUnavailable"
+            await self._emit_run_event("run_failed", reason_code="task_dag_recovery_unavailable")
+            self._save_current_state()
+            return
+        if not expired:
             return
         from dataclasses import replace
         from domain.runtime.task_dag import AgentTaskStatus
