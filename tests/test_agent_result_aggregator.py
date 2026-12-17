@@ -310,3 +310,34 @@ def test_aggregation_allows_planner_replan_only_when_failed_tasks_have_no_side_e
 
     assert report.retryable_task_ids == ()
     assert report.can_replan is True
+
+
+def test_finalization_result_survives_registry_recreation():
+    from clients.agents.context_storage import MemoryContextStorage
+
+    storage = MemoryContextStorage()
+    report = asyncio.run(TaskResultAggregator(
+        lambda ref: output("a", {"answer": "done"})
+    ).aggregate(AgentTaskDAG("run-1", (task("a"),))))
+    calls = []
+
+    async def first_finalizer(value):
+        calls.append("first")
+        return "done"
+
+    async def second_finalizer(value):
+        calls.append("second")
+        return "different"
+
+    first = asyncio.run(TaskResultAggregator(
+        lambda ref: output("a", {"answer": "done"}),
+        final_result_registry=RunFinalResultRegistry(storage),
+    ).finalize(report, first_finalizer))
+    second = asyncio.run(TaskResultAggregator(
+        lambda ref: output("a", {"answer": "done"}),
+        final_result_registry=RunFinalResultRegistry(storage),
+    ).finalize(report, second_finalizer))
+
+    assert first == second
+    assert second.final_answer == "done"
+    assert calls == ["first"]
