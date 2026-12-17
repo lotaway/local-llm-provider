@@ -225,25 +225,46 @@ def test_orchestrator_uses_planner_and_restores_validated_dag():
             }
             return AgentResult(AgentStatus.SUCCESS, {"task_id": "planned-a"})
 
+    from application.runtime.multi_agent_orchestrator import OrchestrationPhase, OrchestrationRequest
+
+    context = runtime_context()
+    private_contexts = {}
     dispatcher = AgentTaskDispatcher(
         {"agent_a": StaticAgent("agent_a", "result")},
-        runtime_context,
-        dict,
+        lambda: context,
+        lambda: private_contexts,
     )
     orchestrator = MultiAgentOrchestrator(
         TaskDAGScheduler(),
         dispatcher,
         TaskResultAggregator(dispatcher.load_output),
         planner=Planner(),
-        context_provider=runtime_context,
-        private_contexts_provider=dict,
+        context_provider=lambda: context,
+        private_contexts_provider=lambda: private_contexts,
+    )
+    llm_budget = object()
+    cancel_event = asyncio.Event()
+    request = OrchestrationRequest(
+        "run-1",
+        "session-1",
+        "do the task",
+        context_snapshot={"conversation_version": 1},
+        available_agents=orchestrator.available_agents,
+        execution_policy={"allowed_agent_types": ["llm"]},
+        llm_budget=llm_budget,
+        cancel_event=cancel_event,
     )
 
-    planned = asyncio.run(orchestrator.create_plan("do the task"))
+    planned = asyncio.run(orchestrator.create_plan(request))
 
     assert planned.dag.run_id == "run-1"
     assert planned.dag.tasks[0].task_id == "planned-a"
     assert planned.dag.tasks[0].agent_name == "agent_a"
+    assert context["available_agents"][0]["agent_name"] == "agent_a"
+    assert context["planning_policy"]["allowed_agent_types"] == ["llm"]
+    assert orchestrator._llm_budgets["run-1"] is llm_budget
+    assert orchestrator._cancel_events["run-1"] is cancel_event
+    assert orchestrator.state_snapshot("run-1")["phase"] == OrchestrationPhase.VALIDATING.value
 
 
 def test_orchestrator_rejects_planner_agent_outside_runtime_registry():
