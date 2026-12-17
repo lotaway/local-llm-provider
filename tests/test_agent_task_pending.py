@@ -756,3 +756,82 @@ def test_uncertain_non_idempotent_resume_creates_write_outcome_pending():
         assert updated.side_effect_state == "uncertain"
 
     asyncio.run(run())
+
+
+def test_registry_snapshots_and_restores_pending_decisions_safely():
+    async def run():
+        source = TaskPendingRegistry()
+        await source.register(
+            "run-1",
+            "read-task",
+            "task_mcp",
+            "pending-read",
+            "client-1",
+            "tool_approval",
+            {"effect": "read"},
+        )
+        await source.claim_decision(
+            "run-1",
+            "read-task",
+            "task_mcp",
+            "pending-read",
+            "client-1",
+            "approve",
+            "decision-read",
+        )
+        await source.register(
+            "run-1",
+            "write-task",
+            "task_mcp",
+            "pending-write",
+            "client-1",
+            "operation_approval",
+            {"effect": "non_idempotent_write"},
+        )
+        await source.claim_decision(
+            "run-1",
+            "write-task",
+            "task_mcp",
+            "pending-write",
+            "client-1",
+            "approve",
+            "decision-write",
+        )
+        await source.register(
+            "run-1",
+            "recovery-task",
+            "task_mcp",
+            "pending-recovery",
+            "client-1",
+            "write_outcome_confirmation",
+            {"effect": "non_idempotent_write"},
+        )
+        await source.claim_decision(
+            "run-1",
+            "recovery-task",
+            "task_mcp",
+            "pending-recovery",
+            "client-1",
+            "mark_completed",
+            "decision-recovery",
+        )
+        snapshot = await source.snapshot_run("run-1")
+
+        restored = TaskPendingRegistry()
+        await restored.restore_run("run-1", snapshot)
+
+        return restored
+
+    registry = asyncio.run(run())
+
+    async def inspect():
+        read = await registry.get("pending-read")
+        write = await registry.get("pending-write")
+        recovery = await registry.get("pending-recovery")
+        assert read.status == "pending"
+        assert read.decision_id is None
+        assert write.status == "expired"
+        assert recovery.status == "pending"
+        assert recovery.decision_id is None
+
+    asyncio.run(inspect())
