@@ -1448,6 +1448,18 @@ class AgentRuntime:
             if record.task_id != task.task_id or record.agent_name != task.agent_name:
                 inconsistent = True
                 break
+            expected_session = str(self.state.context.get("session_id") or self.session_id or "")
+            expected_client = str(self.state.context.get("client_id") or "")
+            expected_owner = str(self.state.context.get("owner_id") or "")
+            expected_subject = expected_client or expected_owner
+            if (
+                (expected_subject and record.subject != expected_subject)
+                or (expected_session and str(record.payload.get("session_id") or "") != expected_session)
+                or (expected_client and str(record.payload.get("client_id") or "") != expected_client)
+                or (expected_owner and str(record.payload.get("owner_id") or "") != expected_owner)
+            ):
+                inconsistent = True
+                break
             if record.status == "pending":
                 if record.kind not in action_pending_kinds:
                     inconsistent = True
