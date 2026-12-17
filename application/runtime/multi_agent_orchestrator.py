@@ -403,11 +403,30 @@ class MultiAgentOrchestrator:
         from clients.agents.plan_validator import AgentPlanValidator
         for task in new_dag.tasks:
             AgentPlanValidator._validate_json_schema(dict(task.input), task.input_schema)
-        completed_ids = {task.task_id for task in completed_tasks}
-        repeated = sorted({task.task_id for task in new_dag.tasks} & completed_ids)
-        if repeated:
-            raise ValueError(f"replacement plan repeated completed tasks: {', '.join(repeated)}")
-        return AgentTaskDAG(dag.run_id, tuple(completed_tasks) + tuple(new_dag.tasks))
+        import hashlib
+
+        id_map = {}
+        previous_ids = {task.task_id for task in dag.tasks}
+        for task in new_dag.tasks:
+            base_id = f"replan{next_plan_version}-{task.task_id}"
+            if len(base_id) > 112:
+                suffix = hashlib.sha256(task.task_id.encode("utf-8")).hexdigest()[:10]
+                base_id = f"replan{next_plan_version}-{task.task_id[:90]}-{suffix}"
+            if base_id in previous_ids:
+                raise ValueError("replacement task identity conflicts with an earlier plan")
+            id_map[task.task_id] = base_id
+        replacement_tasks = []
+        for task in new_dag.tasks:
+            task_id = id_map[task.task_id]
+            task_input = dict(task.input)
+            task_input["task_id"] = task_id
+            replacement_tasks.append(replace(
+                task,
+                task_id=task_id,
+                input=task_input,
+                dependencies=tuple(id_map[dependency] for dependency in task.dependencies),
+            ))
+        return AgentTaskDAG(dag.run_id, tuple(completed_tasks) + tuple(replacement_tasks))
 
     async def _execute_with_replanning(self, dag, plan_version, replan_count=0):
         current_dag = dag
