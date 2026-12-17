@@ -230,7 +230,7 @@ Return only JSON:
     @staticmethod
     def _repair_limit(context):
         policy = context.get("planning_policy") or {}
-        return min(max(int(policy.get("max_repair_attempts", 1)), 0), 1)
+        return min(max(int(policy.get("max_repair_attempts", 1)), 0), 3)
 
     def _repair_messages(self, messages, invalid_response, reason):
         payload = self._format_untrusted_data("invalid_plan_response", invalid_response)
