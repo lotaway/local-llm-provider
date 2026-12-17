@@ -784,7 +784,7 @@ class AgentRuntime:
         if pending_id and self.orchestrator is not None and self.state.context.get("task_dag"):
             await self._restore_task_pending_registry()
             from application.runtime.task_pending import TaskPendingNotFoundError
-            if self.state.status == RuntimeStatus.FAILED:
+            if self.state.status in {RuntimeStatus.FAILED, RuntimeStatus.COMPLETED}:
                 self._save_current_state()
                 return self.state
             try:
@@ -1375,7 +1375,7 @@ class AgentRuntime:
         if exec_id and self.orchestrator is not None and self.state.context.get("task_dag"):
             await self._restore_task_pending_registry()
             from application.runtime.task_pending import TaskPendingNotFoundError
-            if self.state.status == RuntimeStatus.FAILED:
+            if self.state.status in {RuntimeStatus.FAILED, RuntimeStatus.COMPLETED}:
                 self._save_current_state()
                 return self.state
             try:
