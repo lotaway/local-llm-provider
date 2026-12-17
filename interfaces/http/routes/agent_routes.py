@@ -533,6 +533,32 @@ class AgentRunManager(AgentRunAcceptanceMixin, AgentRunStoreMixin, AgentRunConve
             raise HTTPException(status_code=503, detail="Run state persistence failed")
         return self._response(record)
 
+    def get_task_events(
+        self,
+        run_id: str,
+        client_id: str = "",
+        client_identity: Optional[Dict[str, Any]] = None,
+        since: float = 0.0,
+        limit: int = 100,
+    ) -> Dict[str, Any]:
+        record = self.runs.get(run_id)
+        if not record:
+            raise HTTPException(status_code=404, detail="Run not found")
+        self._assert_owner(record, client_id, client_identity)
+        runtime = record.get("runtime")
+        observability = getattr(runtime, "task_observability", None)
+        if observability is not None:
+            return observability.event_snapshot(run_id, since, limit)
+        events = [
+            event for event in (record.get("task_events") or [])
+            if float(event.get("timestamp") or 0) > since
+        ][-min(max(limit, 1), 500):]
+        return {
+            "run_id": run_id,
+            "events": events,
+            "next_cursor": events[-1].get("timestamp", since) if events else since,
+        }
+
     def get_task_status(
         self, run_id: str, client_id: str = "",
         client_identity: Optional[Dict[str, Any]] = None,
@@ -1101,6 +1127,23 @@ async def create_run(
     if identity:
         return await create_run_with_conversation(req, identity, idempotency_key, manager)
     return await manager.start_run(req, client_identity=identity)
+
+
+@router.get("/runs/{run_id}/events")
+async def get_run_events(
+    run_id: str,
+    request: Request,
+    since: float = Query(default=0.0, ge=0),
+    limit: int = Query(default=100, ge=1, le=500),
+):
+    identity = _client_identity(request)
+    return get_manager().get_task_events(
+        run_id,
+        client_id=_client_id(request),
+        client_identity=identity,
+        since=since,
+        limit=limit,
+    )
 
 
 @router.get("/runs/{run_id}/tasks")
