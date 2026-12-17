@@ -440,6 +440,8 @@ class AgentRunStoreMixin:
             "run_id": dag.get("run_id"),
             "session_id": record.get("session_id"),
             "run_status": state.get("status"),
+            "execution_mode": context.get("execution_mode"),
+            "orchestration_phase": (context.get("orchestration_state") or {}).get("phase"),
             "plan_version": context.get("plan_version"),
             "tasks": dag.get("tasks") or [],
             "aggregation": aggregation,
