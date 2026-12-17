@@ -1078,3 +1078,64 @@ def test_agent_runtime_enforces_persisted_run_deadline_before_planning():
     assert result.status.value == "failed"
     assert result.error_message == "RunDeadlineExceeded"
     assert planner.calls == 0
+
+
+def test_agent_runtime_cancel_marks_waiting_dag_tasks_and_pending_records_cancelled():
+    import time
+    from datetime import datetime, timezone
+
+    from application.runtime.agent_task_dispatcher import AgentTaskDispatcher
+    from application.runtime.multi_agent_orchestrator import MultiAgentOrchestrator
+    from application.runtime.task_dag_scheduler import TaskDAGScheduler
+    from application.runtime.task_result_aggregator import TaskResultAggregator
+    from clients.agents.agent_runtime import AgentRuntime
+    from domain.runtime.task_dag import AgentTask, AgentTaskDAG, AgentTaskStatus
+
+    runtime = AgentRuntime(None, max_iterations=10)
+    runtime.register_agent("task_llm", StaticAgent("task_llm", "unused"))
+    runtime.initialize()
+    dispatcher = AgentTaskDispatcher(runtime.agents, lambda: runtime.state.context, dict)
+    scheduler = TaskDAGScheduler(pending_registry=runtime.task_pending_registry)
+    runtime.orchestrator = MultiAgentOrchestrator(
+        scheduler,
+        dispatcher,
+        TaskResultAggregator(dispatcher.load_output),
+    )
+    now = datetime.now(timezone.utc)
+    dag = AgentTaskDAG("run-cancel", (
+        AgentTask(
+            "task-a",
+            "run-cancel",
+            "task_llm",
+            {"description": "wait"},
+            status=AgentTaskStatus.WAITING_HUMAN,
+            pending_id="pending-cancel",
+            execution_subject="owner-cancel",
+            created_at=now,
+            started_at=now,
+            input_schema={"type": "object"},
+        ),
+    ))
+    asyncio.run(runtime.task_pending_registry.register(
+        "run-cancel",
+        "task-a",
+        "task_llm",
+        "pending-cancel",
+        "owner-cancel",
+        "tool_approval",
+        {"tool": "write"},
+        time.time() + 60,
+    ))
+    runtime.state.context.update({
+        "run_id": "run-cancel",
+        "task_dag": runtime._serialize_task_dag(dag),
+    })
+    runtime.state.status = RuntimeStatus.WAITING_HUMAN
+
+    result = asyncio.run(runtime.cancel())
+    pending = asyncio.run(runtime.task_pending_registry.get("pending-cancel"))
+    restored_dag = runtime.orchestrator.restore_dag(result.context["task_dag"])
+
+    assert result.status == RuntimeStatus.CANCELLED
+    assert restored_dag.task_map["task-a"].status == AgentTaskStatus.CANCELLED
+    assert pending.status == "cancelled"
