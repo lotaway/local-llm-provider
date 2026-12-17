@@ -334,51 +334,57 @@ class AgentRunStoreMixin:
         human = context.get("pending_human_tool")
         client = context.get("pending_client_execution")
         if human and client:
-            pending = None
-            failure = "Run recovery contains conflicting pending operations"
-        elif status == "running":
-            pending = human or client
-            failure = "Interrupted by server restart" if pending is None else ""
-            if pending is not None:
-                status = "waiting_human" if human else "waiting_client"
-        elif status == "waiting_human":
-            pending = human
-            failure = "" if isinstance(pending, dict) else "Pending human decision is missing"
-        elif status == "waiting_client":
-            pending = client
-            failure = "" if isinstance(pending, dict) else "Pending client execution is missing"
-        elif status in {"completed", "failed", "max_iterations", "cancelled"}:
-            pending = None
-            failure = (
-                "Terminal Run snapshot contains pending operations"
-                if human or client
-                else ""
-            )
+            pendings = [(human, "waiting_human"), (client, "waiting_client")]
+            status = "waiting_human"
+            failure = ""
+        elif human:
+            pendings = [(human, "waiting_human")]
+            status = "waiting_human"
+            failure = ""
+        elif client:
+            pendings = [(client, "waiting_client")]
+            status = "waiting_client"
+            failure = ""
         else:
-            pending = None
-            failure = "Run recovery status is unsupported"
-        if pending is not None:
-            pending_id = (
-                pending.get("pending_id")
-                if isinstance(pending, dict)
-                else None
-            )
-            if status == "waiting_client" and isinstance(pending, dict):
-                pending_id = pending.get("execution_id") or pending_id
-            if not isinstance(pending, dict) or not isinstance(pending_id, str) or not pending_id.strip():
-                failure = "Pending recovery payload is invalid"
-            else:
+            pendings = []
+            failure = ""
+            if status == "running":
+                failure = "Interrupted by server restart"
+            elif status in {"waiting_human", "waiting_client"}:
+                failure = "Pending operation is missing"
+            elif status not in {"completed", "failed", "max_iterations", "cancelled"}:
+                failure = "Run recovery status is unsupported"
+        if status in {"completed", "failed", "max_iterations", "cancelled"} and pendings:
+            failure = "Terminal Run snapshot contains pending operations"
+        if pendings:
+            for pending, pending_status in pendings:
+                pending_id = pending.get("pending_id") if isinstance(pending, dict) else None
+                if pending_status == "waiting_client" and isinstance(pending, dict):
+                    pending_id = pending.get("execution_id") or pending_id
+                if not isinstance(pending, dict) or not isinstance(pending_id, str) or not pending_id.strip():
+                    failure = "Pending recovery payload is invalid"
+                    break
                 expires_at = pending.get("expires_at")
                 if expires_at is not None:
                     try:
                         expiry = float(expires_at)
                         if not math.isfinite(expiry) or expiry <= time.time():
                             failure = "Pending operation expired before Run recovery"
+                            break
                     except (TypeError, ValueError):
                         failure = "Pending operation expiry is invalid"
+                        break
+        pending_tasks = context.get("pending_tasks")
+        if pending_tasks is not None and (
+            not isinstance(pending_tasks, list)
+            or len(pending_tasks) > 64
+            or any(not isinstance(item, dict) or not isinstance(item.get("pending_id"), str) for item in pending_tasks)
+        ):
+            failure = "Pending task list is invalid"
         if failure:
             context.pop("pending_human_tool", None)
             context.pop("pending_client_execution", None)
+            context.pop("pending_tasks", None)
             normalized["status"] = "failed"
             normalized["error_message"] = failure
             normalized["private_contexts"] = {}
