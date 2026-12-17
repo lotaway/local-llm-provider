@@ -270,3 +270,19 @@ def test_run_event_snapshot_uses_safe_metadata_and_cursor():
     assert event["metadata"]["reason_code"] == "accepted"
     assert "private_prompt" not in str(snapshot)
     assert snapshot["next_cursor"] == event["timestamp"]
+
+
+def test_run_event_cursor_does_not_skip_events_with_identical_wall_clock_time(monkeypatch):
+    monkeypatch.setattr("application.runtime.task_observability.time.time", lambda: 100.0)
+    observability = TaskObservability()
+
+    async def emit():
+        first = await observability.emit_run_event("run-1", "session-1", "run_started")
+        second = await observability.emit_run_event("run-1", "session-1", "run_waiting")
+        return first, second
+
+    first, second = asyncio.run(emit())
+    snapshot = observability.event_snapshot("run-1", since=first.timestamp)
+
+    assert second.timestamp > first.timestamp
+    assert [event["event_type"] for event in snapshot["events"]] == ["run_waiting"]
