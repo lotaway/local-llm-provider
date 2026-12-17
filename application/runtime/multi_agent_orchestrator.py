@@ -381,6 +381,7 @@ class MultiAgentOrchestrator:
         result: Any = None,
         finalizer: Callable[[AggregationReport], Any] | None = None,
         plan_version: int = 1,
+        replan_count: int = 0,
     ) -> OrchestrationResult:
         self._check_cancelled(dag.run_id)
         self._set_phase(dag.run_id, OrchestrationPhase.RESUMING, plan_version=plan_version)
@@ -396,6 +397,7 @@ class MultiAgentOrchestrator:
         execution, aggregation, history, _final_plan_version = await self._execute_with_replanning(
             resumed.dag,
             plan_version,
+            replan_count,
         )
         final_result = None
         if aggregation.status == AggregationStatus.READY:
