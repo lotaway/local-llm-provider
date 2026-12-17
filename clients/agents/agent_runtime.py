@@ -70,6 +70,8 @@ class AgentRuntime:
         self.task_pending_registry = TaskPendingRegistry()
         from application.runtime.task_observability import TaskObservability
         self.task_observability = TaskObservability()
+        from application.runtime.tool_call_budget import RunToolCallBudget
+        self.tool_call_budget = RunToolCallBudget()
         self.task_scheduler = None
         self.task_dispatcher = None
         self.orchestrator = None
@@ -193,6 +195,7 @@ class AgentRuntime:
         context = self._validated_initial_context(initial_context)
         if self.llm_budget:
             self.llm_budget.reset()
+        self.tool_call_budget.reset()
         context["run_id"] = run_id
         assembled = self._assemble_session_context(current_input, context)
         environment = {
@@ -1161,6 +1164,7 @@ class AgentRuntime:
                 "consumed_for_execution": True,
             }
         context = self._replay_context(pending)
+        context["_tool_call_budget"] = self.tool_call_budget
         try:
             self._validate_pending_identity(pending, context)
         except ValueError as error:
