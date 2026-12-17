@@ -25,6 +25,7 @@ class AgentTaskDispatcher:
         stream_callback=None,
         pending_executor=None,
         result_storage=None,
+        tool_call_budget=None,
     ):
         if not isinstance(agents, Mapping):
             raise TypeError("agents must be a mapping")
@@ -37,6 +38,7 @@ class AgentTaskDispatcher:
         self._stream_callback = stream_callback
         self._pending_executor = pending_executor
         self._result_storage = result_storage
+        self._tool_call_budget = tool_call_budget
         self._agent_locks = {}
         self._outputs = {}
 
@@ -56,9 +58,12 @@ class AgentTaskDispatcher:
                 private_contexts = self._private_contexts_provider()
                 factory = TaskContextFactory(task.run_id, context, private_contexts)
                 execution = factory.create(task)
+                agent_context = execution.agent_context()
+                if self._tool_call_budget is not None:
+                    agent_context["_tool_call_budget"] = self._tool_call_budget
                 result = await agent.execute(
                     task.input,
-                    execution.agent_context(),
+                    agent_context,
                     execution.private_context,
                     self._stream_callback,
                 )
@@ -82,6 +87,8 @@ class AgentTaskDispatcher:
                 private_contexts = self._private_contexts_provider()
                 execution = TaskContextFactory(task.run_id, context, private_contexts).create(task)
                 agent_context = execution.agent_context()
+                if self._tool_call_budget is not None:
+                    agent_context["_tool_call_budget"] = self._tool_call_budget
                 agent_context["last_client_execution"] = {
                     "success": result["success"],
                     "data": result.get("data"),
