@@ -940,3 +940,33 @@ def test_client_result_selects_matching_pending_task_when_other_task_waits_for_h
     assert result["run_id"] == "run-1"
     assert captured["execution_id"] == "client-execution-2"
     assert captured["result_data"] == {"ok": True}
+
+
+def test_task_events_sse_stream_emits_safe_lifecycle_events(monkeypatch):
+    import asyncio
+
+    client, manager = _client(
+        monkeypatch,
+        lambda session_id: _runtime(CompleteAgent()),
+        identity={"client_id": "admin", "token_id": "admin", "role": "admin"},
+    )
+    created = client.post(
+        "/v1/agents/runs",
+        json={"query": "hello", "session_id": "task-events-stream-session", "background": False},
+    ).json()
+    runtime = manager.runs[created["run_id"]]["runtime"]
+    asyncio.run(runtime.task_observability.emit_run_event(
+        created["run_id"],
+        "task-events-stream-session",
+        "task_completed",
+        task_count=2,
+        secret="must-not-be-exposed",
+    ))
+
+    response = client.get(f"/v1/agents/runs/{created['run_id']}/events/stream")
+
+    assert response.status_code == 200
+    assert "text/event-stream" in response.headers["content-type"]
+    assert "event: task_completed" in response.text
+    assert "data:" in response.text
+    assert "must-not-be-exposed" not in response.text
