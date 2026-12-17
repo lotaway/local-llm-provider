@@ -915,3 +915,22 @@ def test_restore_expires_claimed_write_actions_but_replays_same_key_idempotent_a
         assert idempotent.decision_id is None
 
     asyncio.run(inspect())
+
+
+def test_resumed_task_snapshot_preserves_replacement_pending_metadata():
+    original = replace(
+        task("a"),
+        status=AgentTaskStatus.WAITING_HUMAN,
+        pending_id="pending-new",
+        execution_subject="client-1",
+        pending_kind="write_outcome_confirmation",
+        pending_payload={"tool": "write", "effect": "non_idempotent_write"},
+        expires_at=time.time() + 60,
+    )
+    snapshot = TaskDAGScheduler._task_outcome_snapshot(original)
+    restored = TaskDAGScheduler._restore_task_outcome(task("a"), snapshot)
+
+    assert restored.pending_id == "pending-new"
+    assert restored.pending_kind == "write_outcome_confirmation"
+    assert dict(restored.pending_payload) == {"tool": "write", "effect": "non_idempotent_write"}
+    assert restored.expires_at == original.expires_at
