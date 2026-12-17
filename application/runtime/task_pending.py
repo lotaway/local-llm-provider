@@ -270,7 +270,7 @@ class TaskPendingRegistry:
                         "client_execution_required",
                     }
                     effect = payload.get("effect")
-                    replay_safe = effect == "read" or (
+                    replay_safe = effect in {"read", "none"} or (
                         effect == "idempotent_write" and bool(payload.get("idempotency_key"))
                     )
                     if action_pending and not replay_safe:
