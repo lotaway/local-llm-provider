@@ -74,7 +74,7 @@ class OrchestrationState:
         OrchestrationPhase.FINALIZING: {OrchestrationPhase.COMPLETED, OrchestrationPhase.CANCELLED, OrchestrationPhase.FAILED},
         OrchestrationPhase.COMPLETED: set(),
         OrchestrationPhase.FAILED: set(),
-        OrchestrationPhase.CANCELLED: set(),
+        OrchestrationPhase.CANCELLED: {OrchestrationPhase.FAILED},
     }
 
     def transition(self, phase, plan_version=None, replan_count=None, error_code=None):
