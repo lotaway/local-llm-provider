@@ -327,6 +327,7 @@ class RuntimeFactory:
             session_id=runtime.session_id or "",
         )
         scheduler.set_state_persister(runtime._persist_task_dag)
+        scheduler.set_pending_persister(runtime._persist_task_pending_records)
         dispatcher = AgentTaskDispatcher(
             runtime.agents,
             lambda: runtime.state.context,
