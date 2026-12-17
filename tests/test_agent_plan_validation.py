@@ -224,3 +224,50 @@ def test_planner_accepts_only_server_allowlisted_model_ids():
             data,
             "run-1",
         )
+
+
+def test_plan_accepts_json_pointer_binding_from_a_declared_dependency():
+    dag = AgentPlanValidator(context()["planning_policy"]).validate(
+        plan([
+            plan_task("T1"),
+            plan_task("T2", ["T1"], input_bindings=[{
+                "target": "arguments.file_id",
+                "source_task_id": "T1",
+                "source_path": "/id",
+            }]),
+        ]),
+        context(),
+        "run-1",
+    )
+
+    assert dag.task_map["T2"].input["input_bindings"] == [{
+        "target": "arguments.file_id",
+        "source_task_id": "T1",
+        "source_path": "/id",
+    }]
+
+
+@pytest.mark.parametrize("binding", [
+    {
+        "target": "arguments.file_id",
+        "source_task_id": "T1",
+        "source_path": "/id",
+    },
+    {
+        "target": "description",
+        "source_task_id": "T1",
+        "source_path": "/id",
+    },
+    {
+        "target": "arguments.__proto__.polluted",
+        "source_task_id": "T1",
+        "source_path": "/id",
+    },
+])
+def test_plan_rejects_input_bindings_outside_declared_dependencies_and_argument_paths(binding):
+    with pytest.raises(PlanValidationError):
+        AgentPlanValidator(context()["planning_policy"]).validate(
+            plan([plan_task("T1"), plan_task("T2", [], input_bindings=[binding])]),
+            context(),
+            "run-1",
+        )
