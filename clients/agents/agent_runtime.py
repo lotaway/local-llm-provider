@@ -32,6 +32,7 @@ CLIENT_FORBIDDEN_CONTEXT_KEYS = frozenset({
     "task_pending_records",
     "task_aggregation",
     "plan_version",
+    "replan_history",
     "orchestration_attempted",
     "current_plan",
     "plan_history",
@@ -362,6 +363,8 @@ class AgentRuntime:
                 plan_version=self.state.context["plan_version"],
             )
             self.state.context["task_dag"] = self._serialize_task_dag(result.execution.dag)
+            self.state.context["plan_version"] = result.aggregation.plan_version
+            self.state.context["replan_history"] = list(result.replan_history)
             self.state.context["task_aggregation"] = {
                 "status": result.aggregation.status,
                 "failures": dict(result.aggregation.failures),
@@ -952,6 +955,8 @@ class AgentRuntime:
 
     async def _apply_orchestration_result(self, result):
         self.state.context["task_dag"] = self._serialize_task_dag(result.execution.dag)
+        self.state.context["plan_version"] = result.aggregation.plan_version
+        self.state.context["replan_history"] = list(result.replan_history)
         self.state.context["task_aggregation"] = {
             "status": result.aggregation.status,
             "failures": dict(result.aggregation.failures),
