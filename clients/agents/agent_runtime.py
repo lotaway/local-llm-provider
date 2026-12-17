@@ -138,6 +138,7 @@ class AgentRuntime:
         self.state.context.pop("pending_human_tool", None)
         self.state.context.pop("pending_client_execution", None)
         self.state.status = RuntimeStatus.CANCELLED
+        await self._emit_run_event("run_cancelled", execution_mode="multi_agent")
         self.state.error_message = ""
         self._save_current_state()
         return self.state
@@ -390,6 +391,53 @@ class AgentRuntime:
         self.state.error_message = "RunDeadlineExceeded"
         self._save_current_state()
 
+    async def _emit_run_event(self, event_type, **metadata):
+        if self.task_observability is None:
+            return
+        run_id = str(self.state.context.get("run_id") or "")
+        if run_id:
+            await self.task_observability.emit_run_event(
+                run_id,
+                self.state.context.get("session_id") or self.session_id or "",
+                event_type,
+                **metadata,
+            )
+
+    def task_status_snapshot(self):
+        dag = self.state.context.get("task_dag")
+        if not isinstance(dag, dict):
+            return None
+        tasks = []
+        for task in dag.get("tasks", []):
+            if not isinstance(task, dict):
+                continue
+            tasks.append({
+                "task_id": task.get("task_id"),
+                "agent_name": task.get("agent_name"),
+                "status": task.get("status"),
+                "dependencies": list(task.get("dependencies") or []),
+                "priority": task.get("priority", 0),
+                "retry_count": task.get("retry_count", 0),
+                "started_at": task.get("started_at"),
+                "finished_at": task.get("finished_at"),
+                "error_code": redact_persisted_text(task.get("error") or "") or None,
+                "side_effect_state": task.get("side_effect_state", "none"),
+            })
+        aggregation = self.state.context.get("task_aggregation") or {}
+        return {
+            "run_id": dag.get("run_id"),
+            "session_id": self.state.context.get("session_id") or self.session_id or "",
+            "run_status": self.state.status.value,
+            "plan_version": self.state.context.get("plan_version"),
+            "tasks": tasks,
+            "aggregation": {
+                "status": aggregation.get("status"),
+                "failures": dict(aggregation.get("failures") or {}),
+                "optional_failures": dict(aggregation.get("optional_failures") or {}),
+                "retryable_task_ids": list(aggregation.get("retryable_task_ids") or []),
+            },
+        }
+
     async def _run_orchestration(self, current_input, stream_callback=None):
         original_query = self.state.context.get("original_query") or current_input
         try:
@@ -406,6 +454,7 @@ class AgentRuntime:
             if planned.final_answer:
                 self.state.status = RuntimeStatus.COMPLETED
                 self.state.final_result = planned.final_answer
+                await self._emit_run_event("run_completed", execution_mode="single_agent")
                 if self.trace_collector:
                     self.trace_collector.persist_workflow(planned.final_answer)
                 return None
@@ -413,15 +462,28 @@ class AgentRuntime:
             if planner_result is None or planner_result.status != AgentStatus.SUCCESS or planned.dag is None:
                 message = getattr(planner_result, "message", "") or "PlanningFailed"
                 self.state.status = RuntimeStatus.FAILED
+                await self._emit_run_event("run_failed", reason_code="planning_failed")
                 self.state.error_message = redact_persisted_text(message)
                 return None
 
             if len(planned.dag.tasks) == 1:
+                await self._emit_run_event(
+                    "plan_created",
+                    plan_version=self.state.context["plan_version"],
+                    task_count=1,
+                    execution_mode="single_agent",
+                )
                 self.state.current_agent = planned.dag.tasks[0].agent_name
                 return dict(planned.dag.tasks[0].input)
 
             self.state.context["task_dag"] = self._serialize_task_dag(planned.dag)
             self.state.context["plan_version"] = int((self.state.context.get("current_plan") or {}).get("version", 1))
+            await self._emit_run_event(
+                "plan_created",
+                plan_version=self.state.context["plan_version"],
+                task_count=len(planned.dag.tasks),
+                execution_mode="multi_agent",
+            )
             result = await self._run_with_deadline(
                 self.orchestrator.execute(
                     planned.dag,
@@ -434,6 +496,12 @@ class AgentRuntime:
             self.state.context["task_dag"] = self._serialize_task_dag(result.execution.dag)
             self.state.context["plan_version"] = result.aggregation.plan_version
             self.state.context["replan_history"] = list(result.replan_history)
+            for revision in result.replan_history:
+                await self._emit_run_event(
+                    "plan_revised",
+                    plan_version=revision["to_plan_version"],
+                    replan_count=len(result.replan_history),
+                )
             self.state.context["task_aggregation"] = {
                 "status": result.aggregation.status,
                 "failures": dict(result.aggregation.failures),
@@ -445,6 +513,7 @@ class AgentRuntime:
             if result.final_result is not None:
                 self.state.status = RuntimeStatus.COMPLETED
                 self.state.final_result = result.final_result.final_answer
+                await self._emit_run_event("run_completed", execution_mode="multi_agent")
                 self.state.add_to_history(
                     "task_aggregator",
                     AgentResult(AgentStatus.COMPLETE, result.final_result.final_answer, "Multi-agent task graph completed"),
@@ -454,6 +523,11 @@ class AgentRuntime:
                 return None
 
             if result.execution.waiting_task_ids:
+                await self._emit_run_event(
+                    "run_waiting",
+                    pending_count=len(result.execution.waiting_task_ids),
+                    execution_mode="multi_agent",
+                )
                 pending_records = await self.task_pending_registry.list_pending(
                     str(self.state.context.get("run_id") or "")
                 )
@@ -477,6 +551,7 @@ class AgentRuntime:
                 return None
 
             self.state.status = RuntimeStatus.FAILED
+            await self._emit_run_event("run_failed", reason_code="task_aggregation_incomplete")
             self.state.error_message = redact_persisted_text(
                 "; ".join(f"{task_id}:{reason}" for task_id, reason in result.aggregation.failures.items())
                 or "MultiAgentExecutionIncomplete"
@@ -489,6 +564,7 @@ class AgentRuntime:
             raise
         except Exception as error:
             self.state.status = RuntimeStatus.FAILED
+            await self._emit_run_event("run_failed", reason_code="orchestration_error")
             self.state.error_message = redact_persisted_text(f"MultiAgentOrchestrationError: {type(error).__name__}")
             self.logger.exception("Multi-agent orchestration failed")
             return None
