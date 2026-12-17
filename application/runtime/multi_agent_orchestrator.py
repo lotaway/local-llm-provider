@@ -63,7 +63,7 @@ class OrchestrationState:
     updated_at: str = field(default_factory=lambda: datetime.now(timezone.utc).isoformat())
 
     _TRANSITIONS: ClassVar[dict] = {
-        OrchestrationPhase.CREATED: {OrchestrationPhase.PLANNING, OrchestrationPhase.CANCELLED, OrchestrationPhase.FAILED},
+        OrchestrationPhase.CREATED: {OrchestrationPhase.PLANNING, OrchestrationPhase.EXECUTING, OrchestrationPhase.CANCELLED, OrchestrationPhase.FAILED},
         OrchestrationPhase.PLANNING: {OrchestrationPhase.VALIDATING, OrchestrationPhase.COMPLETED, OrchestrationPhase.CANCELLED, OrchestrationPhase.FAILED},
         OrchestrationPhase.VALIDATING: {OrchestrationPhase.SINGLE_AGENT_FALLBACK, OrchestrationPhase.EXECUTING, OrchestrationPhase.CANCELLED, OrchestrationPhase.FAILED},
         OrchestrationPhase.SINGLE_AGENT_FALLBACK: {OrchestrationPhase.COMPLETED, OrchestrationPhase.CANCELLED, OrchestrationPhase.FAILED},
@@ -154,6 +154,56 @@ class MultiAgentOrchestrator:
         self._cancel_events: dict[str, Any] = {}
         self._llm_budgets: dict[str, Any] = {}
 
+    def _state(self, run_id):
+        state = self._states.get(run_id)
+        if state is None:
+            state = OrchestrationState(run_id)
+            self._states[run_id] = state
+        return state
+
+    def _set_phase(self, run_id, phase, plan_version=None, replan_count=None, error_code=None):
+        return self._state(run_id).transition(
+            phase,
+            plan_version=plan_version,
+            replan_count=replan_count,
+            error_code=error_code,
+        )
+
+    def state_snapshot(self, run_id):
+        state = self._states.get(run_id)
+        return state.to_dict() if state is not None else None
+
+    def restore_state(self, snapshot):
+        if not isinstance(snapshot, dict):
+            return None
+        run_id = snapshot.get("run_id")
+        if not isinstance(run_id, str) or not run_id:
+            return None
+        try:
+            state = OrchestrationState(
+                run_id=run_id,
+                phase=OrchestrationPhase(snapshot.get("phase", "created")),
+                plan_version=int(snapshot.get("plan_version", 1)),
+                replan_count=int(snapshot.get("replan_count", 0)),
+                error_code=snapshot.get("error_code"),
+                updated_at=str(snapshot.get("updated_at") or datetime.now(timezone.utc).isoformat()),
+            )
+        except (TypeError, ValueError):
+            return None
+        self._states[run_id] = state
+        return state
+
+    def mark_single_agent_fallback(self, run_id, plan_version=1):
+        return self._set_phase(run_id, OrchestrationPhase.SINGLE_AGENT_FALLBACK, plan_version=plan_version)
+
+    def mark_completed(self, run_id):
+        return self._set_phase(run_id, OrchestrationPhase.COMPLETED)
+
+    def _check_cancelled(self, run_id):
+        event = self._cancel_events.get(run_id)
+        if event is not None and event.is_set():
+            raise asyncio.CancelledError
+
     async def create_plan(self, request, stream_callback=None):
         if self.planner is None:
             raise RuntimeError("Planner is not configured")
@@ -226,22 +276,35 @@ class MultiAgentOrchestrator:
         finalizer: Callable[[AggregationReport], Any] | None = None,
         plan_version: int = 1,
     ) -> OrchestrationResult:
+        self._check_cancelled(dag.run_id)
+        self._set_phase(dag.run_id, OrchestrationPhase.EXECUTING, plan_version=plan_version)
         resumed = await self.scheduler.resume_pending(
             dag,
             pending_id,
             subject,
             decision,
             decision_id,
-            self.dispatcher.resume,
             result,
+            self.dispatcher.resume,
         )
         execution, aggregation, history, _final_plan_version = await self._execute_with_replanning(
             resumed.dag,
             plan_version,
         )
         final_result = None
-        if aggregation.status == AggregationStatus.READY and finalizer is not None:
-            final_result = await self.aggregator.finalize(aggregation, finalizer)
+        if aggregation.status == AggregationStatus.READY:
+            self._set_phase(dag.run_id, OrchestrationPhase.FINALIZING, plan_version=aggregation.plan_version)
+            try:
+                if finalizer is not None:
+                    final_result = await self.aggregator.finalize(aggregation, finalizer)
+                self._set_phase(dag.run_id, OrchestrationPhase.COMPLETED, plan_version=aggregation.plan_version)
+            except Exception:
+                self._set_phase(dag.run_id, OrchestrationPhase.FAILED, error_code="finalization_failed")
+                raise
+        elif aggregation.status == AggregationStatus.WAITING:
+            self._set_phase(dag.run_id, OrchestrationPhase.WAITING, plan_version=aggregation.plan_version)
+        else:
+            self._set_phase(dag.run_id, OrchestrationPhase.FAILED, error_code="aggregation_incomplete")
         return OrchestrationResult(execution, aggregation, final_result, history)
 
     async def execute(
@@ -253,14 +316,27 @@ class MultiAgentOrchestrator:
     ) -> OrchestrationResult:
         if not isinstance(dag, AgentTaskDAG):
             raise TypeError("dag must be an AgentTaskDAG")
+        self._check_cancelled(dag.run_id)
+        self._set_phase(dag.run_id, OrchestrationPhase.EXECUTING, plan_version=plan_version)
         execution, aggregation, history, _final_plan_version = await self._execute_with_replanning(
             dag,
             plan_version,
             replan_count,
         )
         final_result = None
-        if aggregation.status == AggregationStatus.READY and finalizer is not None:
-            final_result = await self.aggregator.finalize(aggregation, finalizer)
+        if aggregation.status == AggregationStatus.READY:
+            self._set_phase(dag.run_id, OrchestrationPhase.FINALIZING, plan_version=aggregation.plan_version)
+            try:
+                if finalizer is not None:
+                    final_result = await self.aggregator.finalize(aggregation, finalizer)
+                self._set_phase(dag.run_id, OrchestrationPhase.COMPLETED, plan_version=aggregation.plan_version)
+            except Exception:
+                self._set_phase(dag.run_id, OrchestrationPhase.FAILED, error_code="finalization_failed")
+                raise
+        elif aggregation.status == AggregationStatus.WAITING:
+            self._set_phase(dag.run_id, OrchestrationPhase.WAITING, plan_version=aggregation.plan_version)
+        else:
+            self._set_phase(dag.run_id, OrchestrationPhase.FAILED, error_code="aggregation_incomplete")
         return OrchestrationResult(execution, aggregation, final_result, history)
 
     async def _execute_with_replanning(self, dag, plan_version, replan_count=0):
@@ -269,7 +345,15 @@ class MultiAgentOrchestrator:
         current_replan_count = replan_count
         history = []
         while True:
+            self._check_cancelled(current_dag.run_id)
+            self._set_phase(
+                current_dag.run_id,
+                OrchestrationPhase.EXECUTING,
+                plan_version=current_version,
+                replan_count=current_replan_count,
+            )
             execution = await self.scheduler.execute(current_dag, self.dispatcher.execute)
+            self._set_phase(current_dag.run_id, OrchestrationPhase.AGGREGATING)
             aggregation = await self.aggregator.aggregate(
                 execution.dag,
                 plan_version=current_version,
@@ -282,6 +366,12 @@ class MultiAgentOrchestrator:
                 or current_replan_count >= self.aggregator.max_replans
             ):
                 return execution, aggregation, tuple(history), current_version
+            self._set_phase(
+                current_dag.run_id,
+                OrchestrationPhase.REPLANNING,
+                plan_version=current_version,
+                replan_count=current_replan_count + 1,
+            )
             next_dag = self.scheduler.retry_validation_failures(
                 execution.dag,
                 aggregation.retryable_task_ids,
@@ -298,7 +388,12 @@ class MultiAgentOrchestrator:
             current_replan_count += 1
 
     async def cancel(self, run_id: str, dag: AgentTaskDAG | None = None):
-        return await self.scheduler.cancel_run(run_id, dag)
+        event = self._cancel_events.get(run_id)
+        if event is not None:
+            event.set()
+        execution = await self.scheduler.cancel_run(run_id, dag)
+        self._set_phase(run_id, OrchestrationPhase.CANCELLED)
+        return execution
 
     def load_output(self, result_ref: str):
         loader = getattr(self.dispatcher, "load_output", None)
