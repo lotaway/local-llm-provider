@@ -499,6 +499,10 @@ class TaskDAGScheduler:
         }
 
     @staticmethod
+    def restore_task_outcome(task, outcome):
+        return TaskDAGScheduler._restore_task_outcome(task, outcome)
+
+    @staticmethod
     def _restore_task_outcome(task, outcome):
         started_at = datetime.fromisoformat(outcome["started_at"]) if outcome.get("started_at") else None
         finished_at = datetime.fromisoformat(outcome["finished_at"]) if outcome.get("finished_at") else None
