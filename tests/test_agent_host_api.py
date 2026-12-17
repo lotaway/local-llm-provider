@@ -758,3 +758,54 @@ def test_run_recovery_failure_is_persisted_when_runtime_factory_is_unavailable(m
     assert response["status"] == "failed"
     assert response["state"]["error_message"] == "Runtime reconstruction failed (RuntimeError)"
     assert record["runtime_state"] is None
+
+
+def test_task_status_endpoint_returns_only_safe_task_metadata(monkeypatch):
+    from datetime import datetime, timezone
+
+    from domain.runtime.task_dag import AgentTask, AgentTaskDAG, AgentTaskStatus
+
+    client, manager = _client(
+        monkeypatch,
+        lambda session_id: _runtime(CompleteAgent()),
+        identity={"client_id": "admin", "token_id": "admin", "role": "admin"},
+    )
+    created = client.post(
+        "/v1/agents/runs",
+        json={"query": "hello", "session_id": "task-status-session", "background": False},
+    ).json()
+    runtime = manager.runs[created["run_id"]]["runtime"]
+    now = datetime.now(timezone.utc)
+    dag = AgentTaskDAG(created["run_id"], (
+        AgentTask(
+            "task-safe",
+            created["run_id"],
+            "task_llm",
+            {"description": "safe", "api_key": "must-not-be-exposed"},
+            status=AgentTaskStatus.SUCCEEDED,
+            result_ref=f"task-result://{created['run_id']}/task-safe",
+            created_at=now,
+            started_at=now,
+            finished_at=now,
+            input_schema={"type": "object"},
+        ),
+    ))
+    runtime.state.context["task_dag"] = runtime._serialize_task_dag(dag)
+    runtime.state.context["plan_version"] = 2
+    runtime.state.context["task_aggregation"] = {
+        "status": "ready",
+        "failures": {},
+        "optional_failures": {},
+        "retryable_task_ids": [],
+    }
+
+    response = client.get(f"/v1/agents/runs/{created['run_id']}/tasks")
+
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["tasks"][0]["task_id"] == "task-safe"
+    assert payload["tasks"][0]["status"] == "succeeded"
+    assert payload["plan_version"] == 2
+    assert "api_key" not in response.text
+    assert "must-not-be-exposed" not in response.text
+    assert "task-result://" not in response.text
