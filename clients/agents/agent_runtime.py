@@ -763,7 +763,17 @@ class AgentRuntime:
                 if verification_agent is not None and callable(stream_callback)
                 else forward_chunk if callable(stream_callback) else None
             )
-            result = await agent.execute(task_input, context, private_context, final_stream_callback)
+            from application.runtime.task_observability import TASK_TRACE_CONTEXT
+            trace_token = TASK_TRACE_CONTEXT.set({
+                "run_id": context.get("run_id"),
+                "task_id": None,
+                "session_id": context.get("session_id") or "",
+                "agent_name": "task_llm",
+            })
+            try:
+                result = await agent.execute(task_input, context, private_context, final_stream_callback)
+            finally:
+                TASK_TRACE_CONTEXT.reset(trace_token)
             if result.private_data:
                 private_context.update(result.private_data)
             if result.status not in {AgentStatus.SUCCESS, AgentStatus.COMPLETE}:
@@ -795,12 +805,21 @@ class AgentRuntime:
                 "optional_task_failures": dict(report.optional_failures),
                 "_tool_call_budget": self.tool_call_budget,
             }
-            verification = await verification_agent.execute(
-                result.data,
-                verification_context,
-                verification_private,
-                None,
-            )
+            verification_token = TASK_TRACE_CONTEXT.set({
+                "run_id": context.get("run_id"),
+                "task_id": None,
+                "session_id": context.get("session_id") or "",
+                "agent_name": "verification",
+            })
+            try:
+                verification = await verification_agent.execute(
+                    result.data,
+                    verification_context,
+                    verification_private,
+                    None,
+                )
+            finally:
+                TASK_TRACE_CONTEXT.reset(verification_token)
             if verification.private_data:
                 verification_private.update(verification.private_data)
             if verification.status == AgentStatus.SUCCESS and verification.message == "Verified":
