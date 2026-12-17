@@ -827,9 +827,21 @@ class AgentRuntime:
 
     async def _step_agent(self, agent, current_input, stream_callback) -> AgentResult:
         private = self.state.private_contexts.get(agent.name, {})
-        result = await agent.execute(
-            current_input, self.state.context, private, stream_callback
-        )
+        context = self.state.context
+        had_budget = "_tool_call_budget" in context
+        previous_budget = context.get("_tool_call_budget")
+        if self.tool_call_budget is not None:
+            context["_tool_call_budget"] = self.tool_call_budget
+        try:
+            result = await agent.execute(
+                current_input, context, private, stream_callback
+            )
+        finally:
+            if self.tool_call_budget is not None:
+                if had_budget:
+                    context["_tool_call_budget"] = previous_budget
+                else:
+                    context.pop("_tool_call_budget", None)
 
         if result.private_data:
             self.state.private_contexts.setdefault(agent.name, {}).update(result.private_data)
