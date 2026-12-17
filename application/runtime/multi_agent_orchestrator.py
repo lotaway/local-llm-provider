@@ -582,7 +582,10 @@ class MultiAgentOrchestrator:
         current_dag = dag
         current_version = plan_version
         current_replan_count = replan_count
-        total_attempts_used = 0
+        context = self._context_provider()
+        attempt_usage = context.setdefault("orchestration_attempt_usage", {})
+        if not isinstance(attempt_usage, dict):
+            raise ValueError("persisted orchestration attempt usage is invalid")
         history = []
         while True:
             self._check_cancelled(current_dag.run_id)
@@ -594,11 +597,25 @@ class MultiAgentOrchestrator:
             )
             self._set_phase(current_dag.run_id, OrchestrationPhase.EXECUTING)
             execution = await self.scheduler.execute(current_dag, self.dispatcher.execute)
-            total_attempts_used += sum(
-                task.retry_count + (1 if task.status == AgentTaskStatus.SUCCEEDED else 0)
-                for task in execution.dag.tasks
-                if task.status in {AgentTaskStatus.SUCCEEDED, AgentTaskStatus.FAILED}
-            )
+            for task in execution.dag.tasks:
+                if task.status in {
+                    AgentTaskStatus.SUCCEEDED,
+                    AgentTaskStatus.FAILED,
+                    AgentTaskStatus.WAITING_HUMAN,
+                    AgentTaskStatus.WAITING_CLIENT,
+                }:
+                    attempts = task.retry_count + (
+                        1 if task.status in {
+                            AgentTaskStatus.SUCCEEDED,
+                            AgentTaskStatus.WAITING_HUMAN,
+                            AgentTaskStatus.WAITING_CLIENT,
+                        } else 0
+                    )
+                    attempt_usage[task.task_id] = max(
+                        int(attempt_usage.get(task.task_id, 0)),
+                        attempts,
+                    )
+            total_attempts_used = sum(int(value) for value in attempt_usage.values())
             self._set_phase(current_dag.run_id, OrchestrationPhase.AGGREGATING)
             aggregation = await self.aggregator.aggregate(
                 execution.dag,
