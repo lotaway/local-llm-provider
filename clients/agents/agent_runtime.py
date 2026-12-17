@@ -1242,7 +1242,7 @@ class AgentRuntime:
         if orchestration_state is not None:
             self.state.context["orchestration_state"] = orchestration_state
         await self._project_task_pending()
-        if not self._save_current_state():
+        if (self.context_storage is not None or callable(self._persist_callback)) and not self._save_current_state():
             raise RuntimeError("failed to persist orchestration checkpoint")
 
     async def _restore_task_pending_registry(self):
