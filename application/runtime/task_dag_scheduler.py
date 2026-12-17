@@ -111,6 +111,7 @@ class TaskDAGScheduler:
             pending_registry = TaskPendingRegistry()
         self._pending_registry = pending_registry
         self._run_tasks = {}
+        self._run_states = {}
         self._resume_tasks = {}
         self._resume_states = {}
         self._cancelled_runs = set()
@@ -131,6 +132,7 @@ class TaskDAGScheduler:
             raise ValueError("Run already has an active task scheduler")
         self._run_tasks[run_id] = current_run
         states = dag.task_map.copy()
+        self._run_states[run_id] = states
         for task in dag.tasks:
             await self._emit("task_queued", task)
         semaphore = asyncio.Semaphore(self._max_concurrency)
@@ -147,6 +149,8 @@ class TaskDAGScheduler:
             raise
         finally:
             self._run_tasks.pop(run_id, None)
+            if run_id not in self._cancelled_runs:
+                self._run_states.pop(run_id, None)
 
     async def _execute_loop(self, dag, states, handler, semaphore):
         while True:
@@ -593,10 +597,13 @@ class TaskDAGScheduler:
                 *(resume_task for resume_task in resume_tasks if resume_task is not current),
                 return_exceptions=True,
             )
+        if dag is None and run_id in self._run_states:
+            dag = AgentTaskDAG(run_id, tuple(self._run_states[run_id].values()))
         if dag is not None:
             return await self.cancel_dag(dag)
         await self._pending_registry.cancel_run(run_id)
         self._resume_states.pop(run_id, None)
+        self._run_states.pop(run_id, None)
 
     async def cancel_dag(self, dag):
         self._cancelled_runs.add(dag.run_id)
@@ -607,6 +614,7 @@ class TaskDAGScheduler:
         await self._pending_registry.cancel_run(dag.run_id)
         await self._persist_cancelled(dag.run_id, states)
         self._resume_states.pop(dag.run_id, None)
+        self._run_states.pop(dag.run_id, None)
         return TaskDAGExecution(AgentTaskDAG(dag.run_id, tuple(states.values())))
 
     def set_state_persister(self, persister):
