@@ -386,6 +386,7 @@ class MultiAgentOrchestrator:
                 private_context,
                 None,
             )
+            self._check_cancelled(dag.run_id)
         finally:
             context.pop("replan_request", None)
         if result.private_data:
@@ -419,7 +420,8 @@ class MultiAgentOrchestrator:
         for task in new_dag.tasks:
             task_id = id_map[task.task_id]
             task_input = dict(task.input)
-            task_input["task_id"] = task_id
+            if "task_id" in task_input:
+                task_input["task_id"] = task_id
             replacement_tasks.append(replace(
                 task,
                 task_id=task_id,
