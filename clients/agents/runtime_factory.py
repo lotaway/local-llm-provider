@@ -201,6 +201,7 @@ class RuntimeFactory:
             max_cost=max_cost_usd,
             cost_per_1k_tokens=rates or None,
             metric_sink=observability.record_llm_metric,
+            usage_sink=runtime._persist_budget_usage,
         )
         runtime.set_llm_budget(budget, router)
         runtime.task_observability = observability
