@@ -1643,3 +1643,113 @@ def test_agent_runtime_restores_both_run_budgets_from_persisted_context():
     assert restored.llm_budget.usage_snapshot()["requests"] == 2
     assert restored.llm_budget.usage_snapshot()["used_tokens"] == 20
     assert restored.tool_call_budget.used == 1
+
+
+def test_runtime_recovers_pending_record_created_before_dag_checkpoint():
+    from datetime import datetime, timezone
+
+    from application.runtime.multi_agent_orchestrator import MultiAgentOrchestrator
+    from application.runtime.task_pending import TaskPendingRegistry
+    from clients.agents.agent_runtime import AgentRuntime
+
+    async def create_snapshot():
+        registry = TaskPendingRegistry()
+        await registry.register(
+            "run-orphan-pending",
+            "task-a",
+            "task_mcp",
+            "pending-a",
+            "owner-a",
+            "tool_approval",
+            {"tool": "write_file", "effect": "write"},
+        )
+        return await registry.snapshot_run("run-orphan-pending")
+
+    snapshot = asyncio.run(create_snapshot())
+    runtime = AgentRuntime(None, max_iterations=5)
+    runtime.session_id = "session-a"
+    dispatcher = AgentTaskDispatcher(
+        {"task_mcp": StaticAgent("task_mcp", "unused")},
+        lambda: runtime.state.context,
+        lambda: runtime.state.private_contexts,
+    )
+    scheduler = TaskDAGScheduler(pending_registry=runtime.task_pending_registry)
+    runtime.task_dispatcher = dispatcher
+    runtime.task_scheduler = scheduler
+    runtime.orchestrator = MultiAgentOrchestrator(
+        scheduler,
+        dispatcher,
+        TaskResultAggregator(dispatcher.load_output),
+        allowed_agent_names={"task_mcp"},
+    )
+    now = datetime.now(timezone.utc)
+    dag = AgentTaskDAG("run-orphan-pending", (
+        AgentTask(
+            "task-a",
+            "run-orphan-pending",
+            "task_mcp",
+            {"description": "write a file", "effect": "write"},
+            status=AgentTaskStatus.RUNNING,
+            created_at=now,
+            started_at=now,
+            input_schema={"type": "object"},
+        ),
+    ))
+    runtime.state.context.update({
+        "run_id": "run-orphan-pending",
+        "task_dag": runtime._serialize_task_dag(dag),
+        "task_pending_records": snapshot,
+    })
+
+    asyncio.run(runtime._restore_task_pending_registry())
+
+    restored = runtime.orchestrator.restore_dag(runtime.state.context["task_dag"])
+    assert restored.tasks[0].status == AgentTaskStatus.WAITING_HUMAN
+    assert restored.tasks[0].pending_id == "pending-a"
+    assert runtime.state.status == RuntimeStatus.WAITING_HUMAN
+
+
+def test_runtime_marks_uncheckpointed_running_write_uncertain_after_restart():
+    from datetime import datetime, timezone
+
+    from application.runtime.multi_agent_orchestrator import MultiAgentOrchestrator
+    from clients.agents.agent_runtime import AgentRuntime
+
+    runtime = AgentRuntime(None, max_iterations=5)
+    dispatcher = AgentTaskDispatcher(
+        {"task_mcp": StaticAgent("task_mcp", "unused")},
+        lambda: runtime.state.context,
+        lambda: runtime.state.private_contexts,
+    )
+    scheduler = TaskDAGScheduler(pending_registry=runtime.task_pending_registry)
+    runtime.task_dispatcher = dispatcher
+    runtime.task_scheduler = scheduler
+    runtime.orchestrator = MultiAgentOrchestrator(
+        scheduler,
+        dispatcher,
+        TaskResultAggregator(dispatcher.load_output),
+        allowed_agent_names={"task_mcp"},
+    )
+    now = datetime.now(timezone.utc)
+    dag = AgentTaskDAG("run-interrupted-write", (
+        AgentTask(
+            "task-a",
+            "run-interrupted-write",
+            "task_mcp",
+            {"description": "write a file", "effect": "non_idempotent_write"},
+            status=AgentTaskStatus.RUNNING,
+            created_at=now,
+            started_at=now,
+            input_schema={"type": "object"},
+        ),
+    ))
+    runtime.state.context.update({
+        "run_id": "run-interrupted-write",
+        "task_dag": runtime._serialize_task_dag(dag),
+    })
+
+    asyncio.run(runtime._restore_task_pending_registry())
+
+    restored = runtime.orchestrator.restore_dag(runtime.state.context["task_dag"])
+    assert restored.tasks[0].status == AgentTaskStatus.FAILED
+    assert restored.tasks[0].side_effect_state == "uncertain"
