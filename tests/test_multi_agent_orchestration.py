@@ -1753,3 +1753,29 @@ def test_runtime_marks_uncheckpointed_running_write_uncertain_after_restart():
     restored = runtime.orchestrator.restore_dag(runtime.state.context["task_dag"])
     assert restored.tasks[0].status == AgentTaskStatus.FAILED
     assert restored.tasks[0].side_effect_state == "uncertain"
+
+
+def test_scheduler_persists_pending_registry_before_committing_waiting_task():
+    registry = TaskPendingRegistry()
+    dispatcher = AgentTaskDispatcher(
+        {"agent_a": WaitingAgent()},
+        runtime_context,
+        lambda: {},
+    )
+    scheduler = TaskDAGScheduler(pending_registry=registry)
+    checkpoints = []
+
+    async def persist_pending(run_id):
+        records = await registry.snapshot_run(run_id)
+        checkpoints.append(records)
+        return True
+
+    scheduler.set_pending_persister(persist_pending)
+    result = asyncio.run(scheduler.execute(
+        AgentTaskDAG("run-1", (task("task-a", "agent_a"),)),
+        dispatcher.execute,
+    ))
+
+    assert result.dag.task_map["task-a"].status == AgentTaskStatus.WAITING_HUMAN
+    assert len(checkpoints) == 1
+    assert checkpoints[0][0]["pending_id"] == result.dag.task_map["task-a"].pending_id
