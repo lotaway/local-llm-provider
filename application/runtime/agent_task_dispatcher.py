@@ -72,7 +72,7 @@ class AgentTaskDispatcher:
                     _clone(task.input),
                     agent_context,
                     execution.private_context,
-                    self._stream_callback,
+                    self._task_stream_callback(),
                 )
                 if result.private_data:
                     execution.private_context.update(result.private_data)
@@ -109,7 +109,7 @@ class AgentTaskDispatcher:
                     _clone(task.input),
                     agent_context,
                     execution.private_context,
-                    self._stream_callback,
+                    self._task_stream_callback(),
                 )
                 if agent_result.private_data:
                     execution.private_context.update(agent_result.private_data)
