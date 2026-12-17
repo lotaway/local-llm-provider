@@ -353,16 +353,17 @@ class RuntimeFactory:
         ]
         if not allowed_types:
             raise ValueError("no configured delegatable Agent is registered in this Run")
-        planning_policy = {
+        planning_policy = dict(runtime.state.context.get("planning_policy") or {})
+        planning_policy.update({
             "allowed_agent_types": allowed_types,
             "max_tasks": RuntimeFactory._bounded_env_int("MAX_AGENT_TASKS_PER_RUN", 12, 64),
             "max_dependencies": RuntimeFactory._bounded_env_int("MAX_AGENT_DEPENDENCIES_PER_RUN", 36, 256),
             "max_dependency_depth": RuntimeFactory._bounded_env_int("MAX_AGENT_DEPENDENCY_DEPTH", 8, 32),
-            "max_total_timeout_seconds": RuntimeFactory._bounded_env_float("MAX_AGENT_TOTAL_TIMEOUT_SECONDS", 1800.0, 7200.0),
+            "max_total_timeout_seconds": RuntimeFactory._bounded_env_float("MAX_AGENT_TOTAL_TIMEOUT_SECONDS", 1800.0, 86400.0),
             "max_task_timeout_seconds": RuntimeFactory._bounded_env_float("MAX_AGENT_TASK_TIMEOUT_SECONDS", 600.0, 3600.0),
             "max_total_attempts": RuntimeFactory._bounded_env_int("MAX_AGENT_TOTAL_ATTEMPTS", 24, 256),
             "max_repair_attempts": RuntimeFactory._bounded_env_int("MAX_AGENT_PLAN_REPAIR_ATTEMPTS", 1, 3),
-        }
+        })
         runtime.state.context["planning_policy"] = planning_policy
         allowed_agent_names = {AGENT_NAMES[agent_type] for agent_type in allowed_types}
         planner = runtime.agents.get("planning")
