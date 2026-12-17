@@ -228,7 +228,11 @@ class MultiAgentOrchestrator:
         if not run_id:
             raise ValueError("DAG snapshot run_id is required")
         dag = self._restore_plan(run_id, snapshot)
-        dag.validate(self._allowed_agent_names, lambda agent_name, value, schema: True)
+        from clients.agents.plan_validator import AgentPlanValidator
+        validator = AgentPlanValidator()
+        dag.validate(self._allowed_agent_names, validator._validate_task_input)
+        for task in dag.tasks:
+            AgentPlanValidator._validate_json_schema(dict(task.input), task.input_schema)
         return dag
 
     def bind_cancel_event(self, run_id, event):
