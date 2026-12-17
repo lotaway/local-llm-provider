@@ -232,6 +232,8 @@ class MultiAgentOrchestrator:
         if not run_id:
             raise ValueError("DAG snapshot run_id is required")
         dag = self._restore_plan(run_id, snapshot)
+        if not dag.tasks:
+            raise ValueError("restored DAG must contain at least one task")
         from clients.agents.plan_validator import AgentPlanValidator
         validator = AgentPlanValidator()
         dag.validate(self._allowed_agent_names, validator._validate_task_input)
