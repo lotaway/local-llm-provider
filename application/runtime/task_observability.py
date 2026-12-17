@@ -60,10 +60,11 @@ class TaskObservability:
         self._max_pending_sinks = max_pending_sinks
         self._events = []
         self._sink_tasks = set()
+        self._last_timestamp_by_run = {}
 
     async def emit(self, event_type, task, session_id="", **metadata):
         event = self._task_event(event_type, task, session_id, metadata)
-        self._record(event)
+        event = self._record(event)
         self._send(event)
         return event
 
@@ -157,6 +158,12 @@ class TaskObservability:
         }
 
     def _record(self, event):
+        previous = self._last_timestamp_by_run.get(event.run_id, 0.0)
+        timestamp = max(event.timestamp, previous + 0.000001)
+        if timestamp != event.timestamp:
+            from dataclasses import replace
+            event = replace(event, timestamp=timestamp)
+        self._last_timestamp_by_run[event.run_id] = timestamp
         self._events.append(event)
         overflow = len(self._events) - self._max_events
         if overflow > 0:
