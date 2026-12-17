@@ -1202,3 +1202,42 @@ def test_runtime_projects_every_concurrent_pending_task_without_arguments():
     assert runtime.state.context["pending_human_tool"]["pending_id"] == "pending-human-a"
     assert runtime.state.context["pending_client_execution"]["execution_id"] == "pending-client"
     assert "arguments" not in runtime.state.context["pending_tasks"][0]
+
+
+def test_dispatcher_reuses_persisted_attempt_and_uses_new_reference_for_retry():
+    from dataclasses import replace
+
+    from clients.agents.context_storage import MemoryContextStorage
+
+    class NeverAgent:
+        def __init__(self):
+            self.calls = 0
+
+        async def execute(self, input_data, context, private_context, stream_callback=None):
+            self.calls += 1
+            return AgentResult(AgentStatus.SUCCESS, "unexpected")
+
+    storage = MemoryContextStorage()
+    first = AgentTaskDispatcher(
+        {"agent_a": StaticAgent("agent_a", "attempt-zero")},
+        runtime_context,
+        dict,
+        result_storage=storage,
+    )
+    original = task("task-a", "agent_a")
+    first_outcome = asyncio.run(first.execute(original))
+    never = NeverAgent()
+    restored = AgentTaskDispatcher(
+        {"agent_a": never},
+        runtime_context,
+        dict,
+        result_storage=storage,
+    )
+
+    recovered_outcome = asyncio.run(restored.execute(original))
+    retry_outcome = asyncio.run(restored.execute(replace(original, retry_count=1)))
+
+    assert first_outcome.result_ref.endswith("?attempt=0")
+    assert recovered_outcome.result_ref == first_outcome.result_ref
+    assert retry_outcome.result_ref.endswith("?attempt=1")
+    assert never.calls == 1
