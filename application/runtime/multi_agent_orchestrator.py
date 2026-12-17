@@ -444,7 +444,7 @@ class MultiAgentOrchestrator:
             self._set_phase(dag.run_id, OrchestrationPhase.FAILED, error_code="aggregation_incomplete")
         return OrchestrationResult(execution, aggregation, final_result, history)
 
-    async def _generate_replan(self, dag, aggregation, next_plan_version):
+    async def _generate_replan(self, dag, aggregation, next_plan_version, remaining_attempts, remaining_tasks):
         if self.planner is None:
             raise RuntimeError("Planner is not configured for replanning")
         context = self._context_provider()
@@ -468,6 +468,15 @@ class MultiAgentOrchestrator:
             for task in dag.tasks
             if task.task_id in aggregation.failures and task.required
         ]
+        policy = dict(context.get("planning_policy") or {})
+        if remaining_attempts < 1 or remaining_tasks < 1:
+            raise RuntimeError("Run task execution budget is exhausted")
+        original_policy = context.get("planning_policy")
+        context["planning_policy"] = {
+            **policy,
+            "max_total_attempts": remaining_attempts,
+            "max_tasks": remaining_tasks,
+        }
         context["plan_version"] = next_plan_version - 1
         context["replan_request"] = {
             "plan_version": next_plan_version,
@@ -488,6 +497,10 @@ class MultiAgentOrchestrator:
             self._check_cancelled(dag.run_id)
         finally:
             context.pop("replan_request", None)
+            if original_policy is None:
+                context.pop("planning_policy", None)
+            else:
+                context["planning_policy"] = original_policy
         if result.private_data:
             private_context.update(result.private_data)
         if result.status != AgentStatus.SUCCESS:
@@ -569,6 +582,7 @@ class MultiAgentOrchestrator:
         current_dag = dag
         current_version = plan_version
         current_replan_count = replan_count
+        total_attempts_used = 0
         history = []
         while True:
             self._check_cancelled(current_dag.run_id)
@@ -580,6 +594,11 @@ class MultiAgentOrchestrator:
             )
             self._set_phase(current_dag.run_id, OrchestrationPhase.EXECUTING)
             execution = await self.scheduler.execute(current_dag, self.dispatcher.execute)
+            total_attempts_used += sum(
+                task.retry_count + (1 if task.status == AgentTaskStatus.SUCCEEDED else 0)
+                for task in execution.dag.tasks
+                if task.status in {AgentTaskStatus.SUCCEEDED, AgentTaskStatus.FAILED}
+            )
             self._set_phase(current_dag.run_id, OrchestrationPhase.AGGREGATING)
             aggregation = await self.aggregator.aggregate(
                 execution.dag,
@@ -609,7 +628,23 @@ class MultiAgentOrchestrator:
                 task_ids = list(aggregation.retryable_task_ids)
             else:
                 try:
-                    next_dag = await self._generate_replan(execution.dag, aggregation, next_version)
+                    context = self._context_provider()
+                    policy = context.get("planning_policy") or {}
+                    max_attempts = int(policy.get("max_total_attempts", 24))
+                    max_tasks = int(policy.get("max_tasks", 12))
+                    plan_history = context.get("plan_history") or []
+                    planned_count = sum(
+                        len(item.get("task_ids") or [])
+                        for item in plan_history
+                        if isinstance(item, Mapping)
+                    )
+                    next_dag = await self._generate_replan(
+                        execution.dag,
+                        aggregation,
+                        next_version,
+                        max_attempts - total_attempts_used,
+                        max_tasks - planned_count,
+                    )
                 except Exception:
                     self._set_phase(
                         current_dag.run_id,
