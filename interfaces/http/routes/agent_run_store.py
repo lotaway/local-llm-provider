@@ -450,14 +450,20 @@ class AgentRunStoreMixin:
         if not isinstance(snapshot, dict):
             return None
         tasks = []
-        for task in snapshot.get("tasks") or []:
+        task_items = snapshot.get("tasks")
+        if not isinstance(task_items, (list, tuple)):
+            task_items = []
+        for task in task_items:
             if not isinstance(task, dict):
                 continue
+            dependencies = task.get("dependencies")
+            if not isinstance(dependencies, (list, tuple)):
+                dependencies = []
             tasks.append({
                 "task_id": str(task.get("task_id") or "")[:128],
                 "agent_name": str(task.get("agent_name") or "")[:128],
                 "status": str(task.get("status") or "")[:32],
-                "dependencies": [str(value)[:128] for value in (task.get("dependencies") or [])[:32]],
+                "dependencies": [str(value)[:128] for value in dependencies[:32]],
                 "priority": task.get("priority", 0),
                 "retry_count": task.get("retry_count", 0),
                 "started_at": task.get("started_at"),
@@ -465,7 +471,18 @@ class AgentRunStoreMixin:
                 "error_code": redact_persisted_text(str(task.get("error_code") or ""))[:256] or None,
                 "side_effect_state": str(task.get("side_effect_state") or "none")[:32],
             })
-        aggregation = snapshot.get("aggregation") or {}
+        aggregation = snapshot.get("aggregation")
+        if not isinstance(aggregation, dict):
+            aggregation = {}
+        failures = aggregation.get("failures")
+        if not isinstance(failures, dict):
+            failures = {}
+        optional_failures = aggregation.get("optional_failures")
+        if not isinstance(optional_failures, dict):
+            optional_failures = {}
+        retryable = aggregation.get("retryable_task_ids")
+        if not isinstance(retryable, (list, tuple)):
+            retryable = []
         return {
             "run_id": str(snapshot.get("run_id") or "")[:128],
             "session_id": str(snapshot.get("session_id") or "")[:128],
@@ -476,13 +493,13 @@ class AgentRunStoreMixin:
                 "status": str(aggregation.get("status") or "")[:32],
                 "failures": {
                     str(key)[:128]: redact_persisted_text(str(value))[:256]
-                    for key, value in (aggregation.get("failures") or {}).items()
+                    for key, value in failures.items()
                 },
                 "optional_failures": {
                     str(key)[:128]: redact_persisted_text(str(value))[:256]
-                    for key, value in (aggregation.get("optional_failures") or {}).items()
+                    for key, value in optional_failures.items()
                 },
-                "retryable_task_ids": [str(value)[:128] for value in (aggregation.get("retryable_task_ids") or [])[:64]],
+                "retryable_task_ids": [str(value)[:128] for value in retryable[:64]],
             },
         }
 
@@ -490,8 +507,12 @@ class AgentRunStoreMixin:
         runtime = record.get("runtime")
         observability = getattr(runtime, "task_observability", None)
         if observability is not None:
-            run_id = str(record.get("run_id") or "")
-            return self._normalize_task_events(observability.event_snapshot(run_id, limit=500).get("events"))
+            try:
+                run_id = str(record.get("run_id") or "")
+                snapshot = observability.event_snapshot(run_id, limit=500)
+                return self._normalize_task_events(snapshot.get("events"))
+            except Exception:
+                pass
         return self._normalize_task_events(record.get("task_events"))
 
     @staticmethod
@@ -502,7 +523,9 @@ class AgentRunStoreMixin:
         for event in events[-500:]:
             if not isinstance(event, dict):
                 continue
-            metadata = event.get("metadata") or {}
+            metadata = event.get("metadata")
+            if not isinstance(metadata, dict):
+                metadata = {}
             normalized.append({
                 "event_id": str(event.get("event_id") or "")[:128],
                 "run_id": str(event.get("run_id") or "")[:128],
