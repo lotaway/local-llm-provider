@@ -940,6 +940,14 @@ class AgentRuntime:
             tool_calls=result.tool_calls
         ))
 
+    def _resume_single_agent_fallback_phase(self):
+        if self.state.context.get("execution_mode") != "single_agent_fallback" or self.orchestrator is None:
+            return
+        run_id = str(self.state.context.get("run_id") or "")
+        if run_id:
+            self.orchestrator.resume_single_agent_fallback(run_id)
+            self.state.context["orchestration_state"] = self.orchestrator.state_snapshot(run_id) or {}
+
     async def _process_result(self, result: AgentResult) -> Any:
         if self.state.context.get("execution_mode") == "single_agent_fallback" and self.orchestrator is not None:
             run_id = str(self.state.context.get("run_id") or "")
@@ -1176,8 +1184,7 @@ class AgentRuntime:
         self._record_decision(pending, action, feedback, data)
         self.state.context.pop("pending_human_tool", None)
         self.state.status = RuntimeStatus.RUNNING
-        orchestration_state = self.state.context.get("orchestration_state") or {}
-        if self.orchestrator is not None and orchestration_state.get("phase") == "single_agent_fallback":
+        if self.orchestrator is not None and self.state.context.get("execution_mode") == "single_agent_fallback":
             current_input = await self._run_with_deadline(
                 self._resolve_decision(action, pending, feedback, data)
             )
@@ -1188,6 +1195,7 @@ class AgentRuntime:
         if self.state.status not in {RuntimeStatus.FAILED, RuntimeStatus.WAITING_HUMAN}:
             self.state.status = RuntimeStatus.RUNNING
         if self.state.status == RuntimeStatus.RUNNING:
+            self._resume_single_agent_fallback_phase()
             result = await self._run_loop(current_input)
         else:
             result = self.state
@@ -2075,6 +2083,7 @@ class AgentRuntime:
             else formatter.format_data("client_execution_error", error)
         )
         self.state.status = RuntimeStatus.RUNNING
+        self._resume_single_agent_fallback_phase()
         result = await self._run_loop(current_input)
         self._save_current_state()
         return result
