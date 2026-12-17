@@ -63,6 +63,9 @@ class ContextStorage(ABC):
             True if successful, False otherwise
         """
         pass
+
+    def delete_run_artifacts(self, run_id: str) -> bool:
+        return self.delete(run_id)
     
     @abstractmethod
     def exists(self, session_id: str) -> bool:
@@ -110,6 +113,18 @@ class MemoryContextStorage(ContextStorage):
             logger.error(f"Failed to delete context from memory: {e}")
             return False
     
+    def delete_run_artifacts(self, run_id: str) -> bool:
+        try:
+            prefixes = (f"agent_task_result:{run_id}:",)
+            exact = {run_id, f"agent_run_final_result:{run_id}"}
+            for key in tuple(self.storage):
+                if key in exact or any(key.startswith(prefix) for prefix in prefixes):
+                    self.storage.pop(key, None)
+            return True
+        except Exception as error:
+            logger.error("Failed to delete Run artifacts from memory", extra={"error_type": type(error).__name__})
+            return False
+
     def exists(self, session_id: str) -> bool:
         return session_id in self.storage
 
@@ -229,6 +244,20 @@ class RedisContextStorage(ContextStorage):
             return True
         except Exception as error:
             logger.error("Failed to delete Run snapshot from Redis", extra={"error_type": type(error).__name__})
+            return False
+
+    def delete_run_artifacts(self, run_id: str) -> bool:
+        try:
+            keys = [
+                self._make_key(run_id),
+                self._make_key(f"agent_run_final_result:{run_id}"),
+            ]
+            keys.extend(self.client.scan_iter(match=self._make_key(f"agent_task_result:{run_id}:*"), count=200))
+            for offset in range(0, len(keys), 200):
+                self.client.delete(*keys[offset:offset + 200])
+            return True
+        except Exception as error:
+            logger.error("Failed to delete Run artifacts from Redis", extra={"error_type": type(error).__name__})
             return False
 
     def exists(self, session_id: str) -> bool:
@@ -354,6 +383,24 @@ class PostgreSQLContextStorage(ContextStorage):
             return True
         except Exception as error:
             logger.error("Failed to delete Run snapshot from PostgreSQL", extra={"error_type": type(error).__name__})
+            return False
+
+    def delete_run_artifacts(self, run_id: str) -> bool:
+        try:
+            value = self._validate_run_id(run_id)
+            with self._connection() as connection:
+                with connection.cursor() as cursor:
+                    cursor.execute(
+                        "DELETE FROM agent_run_contexts WHERE run_id = %s OR run_id = %s OR run_id LIKE %s",
+                        (
+                            value,
+                            f"agent_run_final_result:{value}",
+                            f"agent_task_result:{value}:%",
+                        ),
+                    )
+            return True
+        except Exception as error:
+            logger.error("Failed to delete Run artifacts from PostgreSQL", extra={"error_type": type(error).__name__})
             return False
 
     def exists(self, session_id: str) -> bool:
