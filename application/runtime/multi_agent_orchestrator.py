@@ -64,11 +64,11 @@ class OrchestrationState:
 
     _TRANSITIONS: ClassVar[dict] = {
         OrchestrationPhase.CREATED: {OrchestrationPhase.PLANNING, OrchestrationPhase.EXECUTING, OrchestrationPhase.CANCELLED, OrchestrationPhase.FAILED},
-        OrchestrationPhase.PLANNING: {OrchestrationPhase.VALIDATING, OrchestrationPhase.COMPLETED, OrchestrationPhase.CANCELLED, OrchestrationPhase.FAILED},
+        OrchestrationPhase.PLANNING: {OrchestrationPhase.VALIDATING, OrchestrationPhase.WAITING, OrchestrationPhase.COMPLETED, OrchestrationPhase.CANCELLED, OrchestrationPhase.FAILED},
         OrchestrationPhase.VALIDATING: {OrchestrationPhase.SINGLE_AGENT_FALLBACK, OrchestrationPhase.EXECUTING, OrchestrationPhase.CANCELLED, OrchestrationPhase.FAILED},
         OrchestrationPhase.SINGLE_AGENT_FALLBACK: {OrchestrationPhase.COMPLETED, OrchestrationPhase.CANCELLED, OrchestrationPhase.FAILED},
         OrchestrationPhase.EXECUTING: {OrchestrationPhase.WAITING, OrchestrationPhase.AGGREGATING, OrchestrationPhase.CANCELLED, OrchestrationPhase.FAILED},
-        OrchestrationPhase.WAITING: {OrchestrationPhase.EXECUTING, OrchestrationPhase.CANCELLED, OrchestrationPhase.FAILED},
+        OrchestrationPhase.WAITING: {OrchestrationPhase.PLANNING, OrchestrationPhase.EXECUTING, OrchestrationPhase.CANCELLED, OrchestrationPhase.FAILED},
         OrchestrationPhase.AGGREGATING: {OrchestrationPhase.REPLANNING, OrchestrationPhase.FINALIZING, OrchestrationPhase.WAITING, OrchestrationPhase.COMPLETED, OrchestrationPhase.CANCELLED, OrchestrationPhase.FAILED},
         OrchestrationPhase.REPLANNING: {OrchestrationPhase.EXECUTING, OrchestrationPhase.CANCELLED, OrchestrationPhase.FAILED},
         OrchestrationPhase.FINALIZING: {OrchestrationPhase.COMPLETED, OrchestrationPhase.CANCELLED, OrchestrationPhase.FAILED},
@@ -259,6 +259,9 @@ class MultiAgentOrchestrator:
         if result.status == AgentStatus.COMPLETE:
             self._set_phase(request.run_id, OrchestrationPhase.COMPLETED)
             return PlannedTaskGraph(None, result, result.data if isinstance(result.data, str) else None)
+        if result.status == AgentStatus.NEEDS_HUMAN:
+            self._set_phase(request.run_id, OrchestrationPhase.WAITING)
+            return PlannedTaskGraph(None, result)
         if result.status != AgentStatus.SUCCESS:
             self._set_phase(request.run_id, OrchestrationPhase.FAILED, error_code="planning_failed")
             return PlannedTaskGraph(None, result)
