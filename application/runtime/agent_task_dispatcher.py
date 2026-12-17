@@ -1,4 +1,5 @@
 import asyncio
+import math
 import os
 import time
 import uuid
@@ -34,6 +35,8 @@ class AgentTaskDispatcher:
         self._outputs = {}
 
     async def execute(self, task: AgentTask) -> TaskExecutionOutcome:
+        if not isinstance(task.input, Mapping):
+            raise TypeError("task input must be a mapping")
         agent = self._agents.get(task.agent_name)
         if agent is None:
             raise ValueError(f"agent is not registered: {task.agent_name}")
@@ -62,6 +65,13 @@ class AgentTaskDispatcher:
         if result.status in {AgentStatus.SUCCESS, AgentStatus.CONTINUE, AgentStatus.COMPLETE}:
             result_ref = f"task-result://{task.run_id}/{task.task_id}"
             quality = result.metadata.get("quality_score") if isinstance(result.metadata, dict) else None
+            if quality is not None and (
+                isinstance(quality, bool)
+                or not isinstance(quality, (int, float))
+                or not math.isfinite(quality)
+                or not 0 <= quality <= 1
+            ):
+                quality = 0.0
             self._outputs[result_ref] = ResolvedTaskOutput(
                 task.run_id,
                 task.task_id,
@@ -117,9 +127,8 @@ class AgentTaskDispatcher:
                 "mcp_auth_required",
                 "write_outcome_confirmation",
             }
-            kind = data.get("kind") or data.get("action") or "tool_approval"
-            if kind not in allowed:
-                kind = "tool_approval"
+            candidate = data.get("kind") or data.get("action") or "tool_approval"
+            kind = candidate if isinstance(candidate, str) and candidate in allowed else "tool_approval"
             ttl_name = "HUMAN_APPROVAL_PENDING_TTL_SECONDS"
             default_ttl = 600
         try:
