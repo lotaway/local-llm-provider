@@ -494,7 +494,7 @@ class AgentRuntime:
                 session_id=str(self.state.context.get("session_id") or self.session_id or ""),
                 original_query=original_query,
                 context_snapshot=self.state.context.get("context_snapshot"),
-                available_agents=self.orchestrator.dispatcher.agent_descriptions,
+                available_agents=self.orchestrator.available_agents,
                 execution_policy=self.state.context.get("planning_policy") or {},
                 llm_budget=self.llm_budget,
                 cancel_event=self._cancel_event,
