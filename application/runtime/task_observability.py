@@ -168,6 +168,10 @@ class TaskObservability:
         overflow = len(self._events) - self._max_events
         if overflow > 0:
             del self._events[:overflow]
+            retained_runs = {item.run_id for item in self._events}
+            for run_id in tuple(self._last_timestamp_by_run):
+                if run_id not in retained_runs:
+                    self._last_timestamp_by_run.pop(run_id, None)
 
     def _send(self, event):
         if not self._event_sink:
