@@ -714,7 +714,7 @@ class AgentRuntime:
             if not isinstance(result.data, str) or not result.data.strip():
                 feedback = "final_synthesis_returned_empty_answer"
                 continue
-            if self.orchestrator is not None:
+            if verification_agent is not None and self.orchestrator is not None:
                 self.orchestrator.mark_verifying(str(self.state.context.get("run_id") or ""))
                 self.state.context["orchestration_state"] = self.orchestrator.state_snapshot(
                     str(self.state.context.get("run_id") or "")
