@@ -1113,7 +1113,7 @@ class AgentRuntime:
             self.state.context["original_query"] = f"{original_query}\n\nUser clarification: {answer}"
             self.state.status = RuntimeStatus.RUNNING
             self.orchestration_attempted = False
-            await self._run_loop(self.state.context["original_query"], stream_callback)
+            await self._run_loop(self.state.context["original_query"])
             self._save_current_state()
             return self.state
         if action == "authorization_completed":
