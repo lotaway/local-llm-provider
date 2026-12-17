@@ -64,7 +64,7 @@ class AgentTaskDispatcher:
                 if self._tool_call_budget is not None:
                     agent_context["_tool_call_budget"] = self._tool_call_budget
                 result = await agent.execute(
-                    task.input,
+                    _clone(task.input),
                     agent_context,
                     execution.private_context,
                     self._stream_callback,
@@ -98,7 +98,7 @@ class AgentTaskDispatcher:
                     "execution_id": pending.execution_id,
                 }
                 agent_result = await agent.execute(
-                    task.input,
+                    _clone(task.input),
                     agent_context,
                     execution.private_context,
                     self._stream_callback,
@@ -360,3 +360,12 @@ def _json_value(value):
     if isinstance(value, float) and math.isfinite(value):
         return value
     return _UNAVAILABLE
+
+
+
+def _clone(value):
+    if isinstance(value, Mapping):
+        return {key: _clone(item) for key, item in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_clone(item) for item in value]
+    return value
