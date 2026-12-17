@@ -956,25 +956,33 @@ class AgentRunManager(AgentRunAcceptanceMixin, AgentRunStoreMixin, AgentRunConve
         if runtime is None:
             self._mark_stored_cancelled(record)
             return
-        self._mark_runtime_cancelled(runtime)
+        cancel = getattr(runtime, "cancel", None)
+        if callable(cancel):
+            await cancel()
+        else:
+            self._mark_runtime_cancelled(runtime)
         await self._acleanup_runtime_mcp(record)
 
     @staticmethod
     def _mark_runtime_cancelled(runtime: AgentRuntime) -> None:
         state = runtime.get_state()
         if state.status.value in {"running", "waiting_human", "waiting_client"}:
-            state.status = RuntimeStatus.FAILED
-            state.error_message = "Run cancelled"
+            state.status = RuntimeStatus.CANCELLED
+            state.error_message = ""
 
     @staticmethod
     def _mark_stored_cancelled(record: Dict[str, Any]) -> None:
         stored = record.get("stored_response") or {}
-        stored["status"] = "failed"
+        stored["status"] = "cancelled"
         state = stored.setdefault("state", {})
         if isinstance(state, dict):
-            state["status"] = "failed"
-            state["error_message"] = "Run cancelled"
+            state["status"] = "cancelled"
+            state["error_message"] = ""
         record["stored_response"] = stored
+        runtime_state = record.get("runtime_state")
+        if isinstance(runtime_state, dict):
+            runtime_state["status"] = "cancelled"
+            runtime_state["error_message"] = ""
 
     def metrics_snapshot(self) -> Dict[str, Any]:
         statuses: Dict[str, int] = {}
