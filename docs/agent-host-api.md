@@ -35,6 +35,14 @@ Session list pagination uses `limit` and `offset`. Conversation history uses an 
 
 A Run request accepts `query` or `messages`, optional `session_id`, `idempotency_key`, `start_agent`, `context`, `client_capabilities`, `context_policy`, and `background`. When `start_agent` is omitted, the Host selects `planning` if `AGENT_ORCHESTRATION_ENABLED=true`, otherwise `qa`. Supplying an explicit Agent name preserves the direct single-Agent entry path.
 
+### Run task status and lifecycle events
+
+- `GET /agent/runs/{run_id}/tasks` returns the Run status, execution mode, orchestration phase, plan version, a sanitized task summary, and aggregation status.
+- `GET /agent/runs/{run_id}/events?since={cursor}&limit=100` returns lifecycle events for the authenticated Run owner. Pass the returned `next_cursor` as `since` to continue polling.
+- Events include `plan_created`, `task_queued`, `task_started`, `task_waiting`, `task_completed`, `task_failed`, `plan_revised`, and Run lifecycle events. Each event has a unique `event_id`, Run/session identity, event type, timestamp, and only allowlisted metadata.
+- Per-Run event timestamps are monotonic, so a timestamp cursor does not skip events when multiple events share the same wall-clock time. Event history is bounded by the in-memory observability retention limit; consumers should poll frequently and treat a reconnect older than retained history as a partial view.
+- Task summaries never include private context, prompts, tool credentials, approval tokens, or raw task outputs.
+
 ### Idempotency and Session selection
 
 - Supply a trimmed `Idempotency-Key` header or the `idempotency_key` body field. If both are present, they must match.
