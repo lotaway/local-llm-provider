@@ -257,12 +257,12 @@ class AgentTaskDispatcher:
             pending_kind=kind,
             pending_payload=payload,
             expires_at=expires_at,
-            side_effect_state="not_started",
+            side_effect_state="uncertain" if kind == "write_outcome_confirmation" else "not_started",
         )
 
     @staticmethod
     def _failure_side_effect(task):
-        return "uncertain" if task.input.get("effect") == "non_idempotent_write" else "none"
+        return "uncertain" if task.input.get("effect") in {"idempotent_write", "non_idempotent_write"} else "none"
 
     @property
     def agent_names(self):
