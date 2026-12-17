@@ -151,8 +151,6 @@ class TaskDAGScheduler:
     async def _execute_loop(self, dag, states, handler, semaphore):
         while True:
             self._skip_blocked(states)
-            if self._has_waiting(states):
-                break
             await self._emit_dependency_wait(states)
             ready = await self._ready_batch(states)
             if not ready:
