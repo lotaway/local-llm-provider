@@ -28,6 +28,15 @@ CLIENT_FORBIDDEN_CONTEXT_KEYS = frozenset({
     "tool_permissions",
     "authorization_context",
     "approval_token",
+    "task_dag",
+    "task_pending_records",
+    "task_aggregation",
+    "plan_version",
+    "orchestration_attempted",
+    "current_plan",
+    "plan_history",
+    "decided_pending_ids",
+    "decided_client_execution_ids",
 })
 
 RUNTIME_ENVIRONMENT_CONTEXT_KEYS = (
@@ -180,6 +189,7 @@ class AgentRuntime:
         context = self._preserved_context()
         self.state = RuntimeState(max_iterations=self.state.max_iterations)
         self.state.context.update(context)
+        self._task_pending_restored_run_id = None
         self._initialized = False
         self._run_prepared = False
 
@@ -196,6 +206,7 @@ class AgentRuntime:
         if self.llm_budget:
             self.llm_budget.reset()
         self.tool_call_budget.reset()
+        self._task_pending_restored_run_id = None
         context["run_id"] = run_id
         assembled = self._assemble_session_context(current_input, context)
         environment = {
@@ -439,6 +450,50 @@ class AgentRuntime:
         self._notify_trace_collector("task_llm", context["current_task"], result)
         return result.data
 
+    async def _persist_task_dag(self, dag):
+        self.state.context["task_dag"] = self._serialize_task_dag(dag)
+        run_id = str(self.state.context.get("run_id") or "")
+        if run_id:
+            self.state.context["task_pending_records"] = await self.task_pending_registry.snapshot_run(run_id)
+        if self.context_storage and not self._save_current_state():
+            raise RuntimeError("Unable to persist task DAG checkpoint")
+
+    async def _restore_task_pending_registry(self):
+        run_id = str(self.state.context.get("run_id") or "")
+        if not run_id or self._task_pending_restored_run_id == run_id:
+            return
+        snapshot = self.state.context.get("task_pending_records") or []
+        restored = await self.task_pending_registry.restore_run(run_id, snapshot)
+        self._task_pending_restored_run_id = run_id
+        expired = {
+            record.pending_id: record
+            for record in restored
+            if record.status == "expired"
+        }
+        if not expired:
+            return
+        serialized = self.state.context.get("task_dag")
+        if not isinstance(serialized, dict):
+            return
+        dag = self.orchestrator.restore_dag(serialized)
+        tasks = []
+        for task in dag.tasks:
+            record = expired.get(task.pending_id)
+            if record is None:
+                tasks.append(task)
+                continue
+            tasks.append(replace(
+                task,
+                status=AgentTaskStatus.FAILED,
+                error="pending_expired_or_interrupted",
+                side_effect_state="uncertain" if record.payload.get("effect") == "non_idempotent_write" else task.side_effect_state,
+                finished_at=datetime.now(timezone.utc),
+            ))
+        recovered = AgentTaskDAG(dag.run_id, tuple(tasks))
+        self.state.context["task_dag"] = self._serialize_task_dag(recovered)
+        self.state.status = RuntimeStatus.FAILED
+        self.state.error_message = "TaskPendingExpiredOrInterrupted"
+
     @staticmethod
     def _serialize_task_dag(dag):
         return {
@@ -651,7 +706,7 @@ class AgentRuntime:
 
     def _save_current_state(self):
         if not self.context_storage:
-            return
+            return False
         run_id = str(self.state.context.get("run_id") or "")
         if not run_id:
             return
@@ -668,9 +723,10 @@ class AgentRuntime:
                 for key in ("conversation_history", "session_summary", "relevant_memories"):
                     ctx.pop(key, None)
             data = redact_persisted_data(self._json_safe_snapshot(data))
-            self.context_storage.save(run_id, data)
+            return bool(self.context_storage.save(run_id, data))
         except Exception:
             self.logger.error("Failed to save runtime state")
+            return False
 
     @staticmethod
     def _json_safe_snapshot(value: Any, depth: int = 0) -> Any:
