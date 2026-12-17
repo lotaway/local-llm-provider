@@ -9,6 +9,7 @@ class RunToolCallBudget:
             raise ValueError("max_calls must be between 1 and 10000")
         self._lock = threading.Lock()
         self._used = 0
+        self._on_change = None
 
     @staticmethod
     def _configured_limit():
@@ -23,7 +24,25 @@ class RunToolCallBudget:
             if self._used >= self._max_calls:
                 return False
             self._used += 1
-            return True
+            callback = self._on_change
+        if callable(callback):
+            callback()
+        return True
+
+    def set_change_callback(self, callback):
+        self._on_change = callback
+
+    def snapshot(self):
+        return {"used": self.used}
+
+    def restore(self, snapshot):
+        if not isinstance(snapshot, dict):
+            raise ValueError("tool budget snapshot must be a mapping")
+        used = snapshot.get("used", 0)
+        if isinstance(used, bool) or not isinstance(used, int) or not 0 <= used <= self._max_calls:
+            raise ValueError("persisted tool usage exceeds the configured Run budget")
+        with self._lock:
+            self._used = used
 
     @property
     def used(self):
