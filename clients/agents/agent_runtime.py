@@ -1,4 +1,5 @@
 import logging
+import inspect
 import asyncio
 import math
 import os
@@ -742,7 +743,17 @@ class AgentRuntime:
             }
             if feedback:
                 context["verification_feedback"] = feedback
-            result = await agent.execute(task_input, context, private_context, None)
+            buffered_chunks = []
+
+            async def buffer_chunk(chunk):
+                buffered_chunks.append(chunk)
+
+            final_stream_callback = (
+                buffer_chunk
+                if verification_agent is not None and callable(stream_callback)
+                else stream_callback
+            )
+            result = await agent.execute(task_input, context, private_context, final_stream_callback)
             if result.private_data:
                 private_context.update(result.private_data)
             if result.status not in {AgentStatus.SUCCESS, AgentStatus.COMPLETE}:
@@ -789,6 +800,11 @@ class AgentRuntime:
                 self.state.add_to_history("task_llm", result)
                 self._notify_trace_collector("task_llm", task_input, result)
                 self._notify_trace_collector("verification", verification_context["current_task"], verification)
+                if verification_agent is not None and callable(stream_callback):
+                    for chunk in buffered_chunks:
+                        delivered = stream_callback(chunk)
+                        if inspect.isawaitable(delivered):
+                            await delivered
                 return result.data
             feedback = verification.message or "final_answer_verification_failed"
         raise RuntimeError("final answer verification failed after the allowed retry")
