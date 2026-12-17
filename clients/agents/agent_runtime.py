@@ -1703,11 +1703,37 @@ class AgentRuntime:
         else:
             self.state.context.pop("pending_client_execution", None)
         self.state.context["pending_tasks"] = pending_tasks
-        self.state.status = (
-            RuntimeStatus.WAITING_CLIENT
-            if client_pending and not human_pending
-            else RuntimeStatus.WAITING_HUMAN
-        )
+        dag = self.state.context.get("task_dag")
+        tasks = dag.get("tasks") if isinstance(dag, dict) else None
+        active_task_exists = False
+        if isinstance(tasks, list):
+            by_id = {
+                item.get("task_id"): item
+                for item in tasks
+                if isinstance(item, dict) and isinstance(item.get("task_id"), str)
+            }
+            for item in by_id.values():
+                status = item.get("status")
+                if status in {"ready", "running"}:
+                    active_task_exists = True
+                    break
+                if status == "pending":
+                    dependencies = item.get("dependencies") or []
+                    if all(
+                        isinstance(by_id.get(dependency), dict)
+                        and by_id[dependency].get("status") == "succeeded"
+                        for dependency in dependencies
+                    ):
+                        active_task_exists = True
+                        break
+        if active_task_exists:
+            self.state.status = RuntimeStatus.RUNNING
+        else:
+            self.state.status = (
+                RuntimeStatus.WAITING_CLIENT
+                if client_pending and not human_pending
+                else RuntimeStatus.WAITING_HUMAN
+            )
 
     def _idempotent_decision(self, pending_id: str, pending: Dict[str, Any], action: str = ""):
         current = str(pending.get("pending_id") or "")
