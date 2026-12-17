@@ -643,6 +643,12 @@ class AgentRuntime:
             ) or {}
             self.state.context["plan_version"] = result.aggregation.plan_version
             self.state.context["replan_history"] = list(result.replan_history)
+        self.state.context["replan_count"] = int(
+            (self.state.context.get("orchestration_state") or {}).get("replan_count", 0)
+        )
+            self.state.context["replan_count"] = int(
+                (self.state.context.get("orchestration_state") or {}).get("replan_count", 0)
+            )
             for revision in result.replan_history:
                 await self._emit_run_event(
                     "plan_revised",
@@ -1312,6 +1318,10 @@ class AgentRuntime:
                 {"feedback": feedback, "data": data},
                 finalizer=lambda report: self._finalize_task_outputs(report),
                 plan_version=int(self.state.context.get("plan_version") or 1),
+                replan_count=int(
+                    self.state.context.get("replan_count")
+                    or (self.state.context.get("orchestration_state") or {}).get("replan_count", 0)
+                ),
             )
         )
         if result is None:
