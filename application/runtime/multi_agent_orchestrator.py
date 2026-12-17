@@ -345,6 +345,70 @@ class MultiAgentOrchestrator:
             self._set_phase(dag.run_id, OrchestrationPhase.FAILED, error_code="aggregation_incomplete")
         return OrchestrationResult(execution, aggregation, final_result, history)
 
+    async def _generate_replan(self, dag, aggregation, next_plan_version):
+        if self.planner is None:
+            raise RuntimeError("Planner is not configured for replanning")
+        context = self._context_provider()
+        completed_tasks = [task for task in dag.tasks if task.status == AgentTaskStatus.SUCCEEDED]
+        completed_results = {
+            task_id: {
+                "agent_name": output.agent_name,
+                "result_ref": output.result_ref,
+                "value": output.value,
+            }
+            for task_id, output in aggregation.outputs.items()
+        }
+        failed_tasks = [
+            {
+                "task_id": task.task_id,
+                "agent_name": task.agent_name,
+                "description": str(task.input.get("description") or "")[:512],
+                "required": task.required,
+                "error_code": aggregation.failures.get(task.task_id, "task_incomplete"),
+            }
+            for task in dag.tasks
+            if task.task_id in aggregation.failures and task.required
+        ]
+        context["plan_version"] = next_plan_version - 1
+        context["replan_request"] = {
+            "plan_version": next_plan_version,
+            "completed_task_ids": [task.task_id for task in completed_tasks],
+            "completed_task_results": completed_results,
+            "failed_tasks": failed_tasks,
+            "unfinished_required_task_ids": [task.task_id for task in dag.tasks if task.required and task.status != AgentTaskStatus.SUCCEEDED],
+        }
+        private_contexts = self._private_contexts_provider()
+        private_context = private_contexts.setdefault("planning", {})
+        try:
+            result = await self.planner.execute(
+                str(context.get("original_query") or ""),
+                context,
+                private_context,
+                None,
+            )
+        finally:
+            context.pop("replan_request", None)
+        if result.private_data:
+            private_context.update(result.private_data)
+        if result.status != AgentStatus.SUCCESS:
+            raise RuntimeError("Planner could not produce a valid replacement plan")
+        plan = context.get("current_plan")
+        if not isinstance(plan, dict) or int(plan.get("version", 0)) != next_plan_version:
+            raise ValueError("replacement plan version is invalid")
+        new_dag = self._restore_plan(dag.run_id, plan)
+        missing = sorted({task.agent_name for task in new_dag.tasks} - self._allowed_agent_names)
+        if missing:
+            raise ValueError(f"replacement plan selected unregistered Agents: {', '.join(missing)}")
+        new_dag.validate(self._allowed_agent_names, lambda agent_name, value, schema: True)
+        from clients.agents.plan_validator import AgentPlanValidator
+        for task in new_dag.tasks:
+            AgentPlanValidator._validate_json_schema(dict(task.input), task.input_schema)
+        completed_ids = {task.task_id for task in completed_tasks}
+        repeated = sorted({task.task_id for task in new_dag.tasks} & completed_ids)
+        if repeated:
+            raise ValueError(f"replacement plan repeated completed tasks: {', '.join(repeated)}")
+        return AgentTaskDAG(dag.run_id, tuple(completed_tasks) + tuple(new_dag.tasks))
+
     async def _execute_with_replanning(self, dag, plan_version, replan_count=0):
         current_dag = dag
         current_version = plan_version
@@ -368,7 +432,6 @@ class MultiAgentOrchestrator:
             if (
                 aggregation.status != AggregationStatus.INCOMPLETE
                 or not aggregation.can_replan
-                or not aggregation.retryable_task_ids
                 or current_replan_count >= self.aggregator.max_replans
             ):
                 return execution, aggregation, tuple(history), current_version
@@ -378,19 +441,43 @@ class MultiAgentOrchestrator:
                 plan_version=current_version,
                 replan_count=current_replan_count + 1,
             )
-            next_dag = self.scheduler.retry_validation_failures(
-                execution.dag,
-                aggregation.retryable_task_ids,
-                aggregation.failures,
-            )
+            next_version = current_version + 1
+            if aggregation.retryable_task_ids:
+                next_dag = self.scheduler.retry_validation_failures(
+                    execution.dag,
+                    aggregation.retryable_task_ids,
+                    aggregation.failures,
+                )
+                replan_mode = "bounded_retry"
+                task_ids = list(aggregation.retryable_task_ids)
+            else:
+                try:
+                    next_dag = await self._generate_replan(execution.dag, aggregation, next_version)
+                except Exception:
+                    self._set_phase(
+                        current_dag.run_id,
+                        OrchestrationPhase.FAILED,
+                        error_code="planner_replan_failed",
+                    )
+                    history.append({
+                        "from_plan_version": current_version,
+                        "to_plan_version": next_version,
+                        "task_ids": list(aggregation.failures),
+                        "reason": dict(aggregation.failures),
+                        "mode": "planner_replan_failed",
+                    })
+                    return execution, aggregation, tuple(history), current_version
+                replan_mode = "planner_replan"
+                task_ids = list(aggregation.failures)
             history.append({
                 "from_plan_version": current_version,
-                "to_plan_version": current_version + 1,
-                "task_ids": list(aggregation.retryable_task_ids),
+                "to_plan_version": next_version,
+                "task_ids": task_ids,
                 "reason": dict(aggregation.failures),
+                "mode": replan_mode,
             })
             current_dag = next_dag
-            current_version += 1
+            current_version = next_version
             current_replan_count += 1
 
     async def cancel(self, run_id: str, dag: AgentTaskDAG | None = None):
