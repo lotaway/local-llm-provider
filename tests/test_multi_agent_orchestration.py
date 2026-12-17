@@ -1089,6 +1089,7 @@ def test_agent_runtime_cancel_marks_waiting_dag_tasks_and_pending_records_cancel
     from application.runtime.task_dag_scheduler import TaskDAGScheduler
     from application.runtime.task_result_aggregator import TaskResultAggregator
     from clients.agents.agent_runtime import AgentRuntime
+    from clients.agents.runtime_state import RuntimeStatus
     from domain.runtime.task_dag import AgentTask, AgentTaskDAG, AgentTaskStatus
 
     runtime = AgentRuntime(None, max_iterations=10)
