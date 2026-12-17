@@ -151,16 +151,19 @@ class TaskDAGScheduler:
     async def _execute_loop(self, dag, states, handler, semaphore):
         while True:
             self._skip_blocked(states)
+            await self._persist_states(dag.run_id, states)
             await self._emit_dependency_wait(states)
             ready = await self._ready_batch(states)
             if not ready:
                 break
             active = self._mark_running(states, ready)
+            await self._persist_states(dag.run_id, states)
             try:
                 outcomes = await self._execute_batch(active, handler, semaphore)
             except asyncio.CancelledError:
                 raise
             states.update(outcomes)
+            await self._persist_states(dag.run_id, states)
         return TaskDAGExecution(AgentTaskDAG(dag.run_id, tuple(states.values())))
 
     async def _emit(self, event_type, task, **metadata):
@@ -341,6 +344,7 @@ class TaskDAGScheduler:
             )
             states = dict(dag.task_map)
             states[task.task_id] = updated
+            await self._persist_states(dag.run_id, states)
             return TaskDAGExecution(AgentTaskDAG(dag.run_id, tuple(states.values())))
         finally:
             active = self._resume_tasks.get(dag.run_id)
@@ -523,6 +527,13 @@ class TaskDAGScheduler:
                     AgentTaskStatus.CANCELLED,
                     side_effect_state=TaskDAGScheduler._uncertain_side_effect(task),
                 )
+
+    async def _persist_states(self, run_id, states):
+        if not callable(self._state_persister):
+            return
+        result = self._state_persister(AgentTaskDAG(run_id, tuple(states.values())))
+        if inspect.isawaitable(result):
+            await result
 
     async def _persist_cancelled(self, run_id, states):
         if not callable(self._state_persister):
