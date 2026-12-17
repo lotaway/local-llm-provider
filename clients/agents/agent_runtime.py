@@ -781,6 +781,13 @@ class AgentRuntime:
             )
         approval_required = decision in {"approve"}
         resumed = await self._execute_pending(payload, result, approval_required=approval_required)
+        next_pending = self.state.context.get("pending_human_tool")
+        if isinstance(next_pending, dict) and next_pending.get("pending_id") != payload.get("pending_id"):
+            return self.task_dispatcher._pending_outcome(
+                task,
+                AgentResult(AgentStatus.NEEDS_HUMAN, next_pending, "Additional approval is required"),
+                False,
+            )
         if isinstance(resumed, dict) and resumed.get("kind"):
             return self.task_dispatcher._pending_outcome(
                 task,
