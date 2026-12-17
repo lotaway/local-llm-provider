@@ -135,6 +135,8 @@ class AgentRuntime:
             if execution is not None:
                 self.state.context["task_dag"] = self._serialize_task_dag(execution.dag)
             self.state.context["task_pending_records"] = await self.task_pending_registry.snapshot_run(run_id)
+        self.state.context.pop("pending_human_tool", None)
+        self.state.context.pop("pending_client_execution", None)
         self.state.status = RuntimeStatus.CANCELLED
         self.state.error_message = ""
         self._save_current_state()
