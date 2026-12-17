@@ -1531,6 +1531,7 @@ class AgentRuntime:
                         pending_payload=None,
                         expires_at=None,
                         side_effect_state="uncertain" if interrupted else task.side_effect_state,
+                        started_at=task.started_at or task.created_at,
                         finished_at=now,
                     )
             else:
