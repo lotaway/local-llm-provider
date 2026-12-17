@@ -1057,6 +1057,8 @@ def test_final_synthesis_retries_once_when_verification_requests_changes():
 
         async def execute(self, input_data, context, private_context, stream_callback=None):
             self.calls += 1
+            if stream_callback is not None:
+                await stream_callback(f"chunk-{self.calls}")
             return AgentResult(AgentStatus.SUCCESS, f"answer-{self.calls}")
 
     class VerificationAgent:
@@ -1088,9 +1090,11 @@ def test_final_synthesis_retries_once_when_verification_requests_changes():
         optional_failures={"task-optional": "task_failed"},
     )
 
-    answer = asyncio.run(runtime._finalize_task_outputs(report))
+    chunks = []
+    answer = asyncio.run(runtime._finalize_task_outputs(report, chunks.append))
 
     assert answer == "answer-2"
+    assert chunks == ["chunk-2"]
     assert final_agent.calls == 2
     assert verification_agent.calls == 2
     assert runtime.state.context["task_verification"]["is_valid"] is True
