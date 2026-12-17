@@ -299,6 +299,7 @@ class RuntimeFactory:
             observability=runtime.task_observability,
             session_id=runtime.session_id or "",
         )
+        scheduler.set_state_persister(runtime._persist_task_dag)
         dispatcher = AgentTaskDispatcher(
             runtime.agents,
             lambda: runtime.state.context,
