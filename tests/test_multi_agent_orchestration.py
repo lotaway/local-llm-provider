@@ -184,6 +184,8 @@ def test_runtime_factory_assembles_run_scoped_orchestration_services():
         context_storage=None,
         tool_call_budget=RunToolCallBudget(max_calls=10),
         _resume_task_pending=lambda *args: None,
+        _persist_task_dag=lambda dag: None,
+        _cancel_event=asyncio.Event(),
         session_id="session-1",
     )
 
