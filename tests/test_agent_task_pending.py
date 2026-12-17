@@ -877,7 +877,7 @@ def test_restore_expires_claimed_write_actions_but_replays_same_key_idempotent_a
             "task_mcp",
             "pending-client-write",
             "client-1",
-            "submit_result",
+            "client_result",
             "decision-client-write",
         )
         await source.register(
