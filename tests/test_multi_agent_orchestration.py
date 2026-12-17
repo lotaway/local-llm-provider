@@ -1174,7 +1174,7 @@ def test_runtime_projects_every_concurrent_pending_task_without_arguments():
             "task_skill",
             "pending-human-b",
             "owner-many-pending",
-            "skill_approval",
+            "tool_approval",
             {"action": "publish", "description": "Publish a report"},
             time.time() + 60,
         )
