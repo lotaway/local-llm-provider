@@ -402,3 +402,113 @@ def test_agent_runtime_executes_planned_parallel_tasks_and_commits_one_answer():
     assert result.status.value == "completed"
     assert result.final_result == "alpha:beta"
     assert len([item for item in result.history if item["agent"] == "task_aggregator"]) == 1
+
+
+def test_orchestrator_resumes_one_human_task_and_dispatches_its_dependents():
+    registry = TaskPendingRegistry()
+    runtime_context_value = runtime_context()
+    private_contexts = {}
+    dispatcher = None
+
+    def resume(task_value, pending, decision, result):
+        return dispatcher._outcome(
+            task_value,
+            AgentResult(AgentStatus.SUCCESS, "approved result"),
+        )
+
+    dispatcher = AgentTaskDispatcher(
+        {
+            "agent_a": WaitingAgent(),
+            "agent_b": StaticAgent("agent_b", "dependent result"),
+        },
+        lambda: runtime_context_value,
+        lambda: private_contexts,
+        pending_executor=resume,
+    )
+    orchestrator = MultiAgentOrchestrator(
+        TaskDAGScheduler(pending_registry=registry),
+        dispatcher,
+        TaskResultAggregator(dispatcher.load_output),
+    )
+    dag = AgentTaskDAG("run-1", (
+        task("task-a", "agent_a"),
+        task("task-b", "agent_b", ("task-a",)),
+    ))
+
+    async def run():
+        waiting = await orchestrator.execute(dag)
+        pending = await registry.get(waiting.execution.dag.task_map["task-a"].pending_id)
+        resumed = await orchestrator.resume_pending(
+            waiting.execution.dag,
+            pending.pending_id,
+            pending.execution_subject,
+            "approve",
+            "decision-1",
+            {"approved": True},
+            finalizer=lambda report: f"{report.outputs['task-a']}:{report.outputs['task-b']}",
+        )
+        return waiting, resumed
+
+    waiting, resumed = asyncio.run(run())
+
+    assert waiting.execution.waiting_task_ids == ("task-a",)
+    assert resumed.execution.dag.task_map["task-a"].status == AgentTaskStatus.SUCCEEDED
+    assert resumed.execution.dag.task_map["task-b"].status == AgentTaskStatus.SUCCEEDED
+    assert resumed.final_result.final_answer == "approved result:dependent result"
+
+
+def test_orchestrator_resumes_client_execution_into_the_waiting_task():
+    registry = TaskPendingRegistry()
+    contexts = runtime_context()
+    private_contexts = {}
+
+    class ClientAgent:
+        async def execute(self, input_data, context, private_context, stream_callback=None):
+            result = context.get("last_client_execution")
+            if result is None:
+                return AgentResult(
+                    AgentStatus.NEEDS_CLIENT_EXECUTION,
+                    {
+                        "kind": "client_execution_required",
+                        "required_capability": "filesystem",
+                        "tool": "read_file",
+                        "description": "Read a local file",
+                        "arguments": {"path": "example.txt"},
+                    },
+                )
+            if result["success"]:
+                return AgentResult(AgentStatus.SUCCESS, result["data"])
+            return AgentResult(AgentStatus.FAILURE, None, result["error"])
+
+    dispatcher = AgentTaskDispatcher(
+        {"agent_a": ClientAgent()},
+        lambda: contexts,
+        lambda: private_contexts,
+    )
+    orchestrator = MultiAgentOrchestrator(
+        TaskDAGScheduler(pending_registry=registry),
+        dispatcher,
+        TaskResultAggregator(dispatcher.load_output),
+    )
+    dag = AgentTaskDAG("run-1", (task("task-a", "agent_a"),))
+
+    async def run():
+        waiting = await orchestrator.execute(dag)
+        pending_task = waiting.execution.dag.task_map["task-a"]
+        pending = await registry.get(pending_task.pending_id)
+        resumed = await orchestrator.resume_pending(
+            waiting.execution.dag,
+            pending.pending_id,
+            pending.execution_subject,
+            "client_result",
+            "client-result-1",
+            {"success": True, "data": "file contents", "error": ""},
+            finalizer=lambda report: report.outputs["task-a"],
+        )
+        return waiting, resumed
+
+    waiting, resumed = asyncio.run(run())
+
+    assert waiting.execution.waiting_task_ids == ("task-a",)
+    assert resumed.execution.dag.task_map["task-a"].status == AgentTaskStatus.SUCCEEDED
+    assert resumed.final_result.final_answer == "file contents"
