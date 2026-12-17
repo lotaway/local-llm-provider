@@ -752,10 +752,15 @@ class AgentRuntime:
             async def buffer_chunk(chunk):
                 buffered_chunks.append(chunk)
 
+            async def forward_chunk(chunk):
+                delivered = stream_callback(chunk)
+                if inspect.isawaitable(delivered):
+                    await delivered
+
             final_stream_callback = (
                 buffer_chunk
                 if verification_agent is not None and callable(stream_callback)
-                else stream_callback
+                else forward_chunk if callable(stream_callback) else None
             )
             result = await agent.execute(task_input, context, private_context, final_stream_callback)
             if result.private_data:
