@@ -247,7 +247,8 @@ class AgentTaskDispatcher:
             side_effect_state=self._success_side_effect(task),
         )
 
-    def _outcome(self, task, result):
+    def _outcome(self, task, result, input_data=None):
+        input_data = input_data if isinstance(input_data, Mapping) else task.input
         if result.status in {AgentStatus.SUCCESS, AgentStatus.CONTINUE, AgentStatus.COMPLETE}:
             result_ref = self.result_ref_for(task)
             quality = result.metadata.get("quality_score") if isinstance(result.metadata, dict) else None
@@ -268,16 +269,16 @@ class AgentTaskDispatcher:
             )
             self._outputs[result_ref] = output
             self._persist_output(output)
-            side_effect = "committed" if task.input.get("effect") in {"write", "idempotent_write", "non_idempotent_write"} else "none"
+            side_effect = "committed" if input_data.get("effect") in {"write", "idempotent_write", "non_idempotent_write"} else "none"
             return TaskExecutionOutcome(
                 AgentTaskStatus.SUCCEEDED,
                 result_ref=result_ref,
                 side_effect_state=side_effect,
             )
         if result.status == AgentStatus.NEEDS_HUMAN:
-            return self._pending_outcome(task, result, False)
+            return self._pending_outcome(task, result, False, input_data)
         if result.status == AgentStatus.NEEDS_CLIENT_EXECUTION:
-            return self._pending_outcome(task, result, True)
+            return self._pending_outcome(task, result, True, input_data)
         if result.status == AgentStatus.FAILURE:
             return TaskExecutionOutcome(
                 AgentTaskStatus.FAILED,
@@ -296,9 +297,10 @@ class AgentTaskDispatcher:
             side_effect_state=self._failure_side_effect(task),
         )
 
-    def _pending_outcome(self, task, result, client_execution):
+    def _pending_outcome(self, task, result, client_execution, input_data=None):
         context = self._context_provider()
         data = result.data if isinstance(result.data, dict) else {}
+        input_data = input_data if isinstance(input_data, Mapping) else task.input
         pending_id = str(data.get("pending_id") or uuid.uuid4())
         client_id = context.get("client_id")
         owner_id = context.get("owner_id")
@@ -337,9 +339,9 @@ class AgentTaskDispatcher:
             "session_id": context.get("session_id") or "",
             "owner_id": owner_id or "",
             "client_id": client_id or "",
-            "tool": data.get("tool") or data.get("tool_name") or task.input.get("tool_name") or "",
-            "task": data.get("task") or data.get("description") or task.input.get("description") or "",
-            "arguments": data.get("arguments") or task.input.get("arguments") or {},
+            "tool": data.get("tool") or data.get("tool_name") or input_data.get("tool_name") or "",
+            "task": data.get("task") or data.get("description") or input_data.get("description") or "",
+            "arguments": data.get("arguments") or input_data.get("arguments") or {},
             "original_query": context.get("original_query") or "",
             "kind": kind,
             "status": "pending",
@@ -368,10 +370,10 @@ class AgentTaskDispatcher:
         ):
             if data.get(key) not in (None, ""):
                 payload[key] = data[key]
-        if payload.get("effect") in (None, "") and task.input.get("effect"):
-            payload["effect"] = task.input["effect"]
-        if payload.get("idempotency_key") in (None, "") and task.input.get("idempotency_key"):
-            payload["idempotency_key"] = task.input["idempotency_key"]
+        if payload.get("effect") in (None, "") and input_data.get("effect"):
+            payload["effect"] = input_data["effect"]
+        if payload.get("idempotency_key") in (None, "") and input_data.get("idempotency_key"):
+            payload["idempotency_key"] = input_data["idempotency_key"]
         if client_execution:
             payload["execution_location"] = "client"
             payload["client_capabilities"] = list(context.get("client_capabilities") or [])
