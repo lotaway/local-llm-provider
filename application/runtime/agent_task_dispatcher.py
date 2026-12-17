@@ -27,12 +27,16 @@ class AgentTaskDispatcher:
         pending_executor=None,
         result_storage=None,
         tool_call_budget=None,
+        allowed_agent_names=None,
     ):
         if not isinstance(agents, Mapping):
             raise TypeError("agents must be a mapping")
         if not callable(context_provider) or not callable(private_contexts_provider):
             raise TypeError("runtime context providers must be callable")
         self._agents = agents
+        self._allowed_agent_names = frozenset(allowed_agent_names if allowed_agent_names is not None else agents)
+        if not self._allowed_agent_names.issubset(set(agents)):
+            raise ValueError("dispatcher allowlist contains an unregistered Agent")
         self._context_provider = context_provider
         self._private_contexts_provider = private_contexts_provider
         self._resource_lock_manager = resource_lock_manager
@@ -46,6 +50,7 @@ class AgentTaskDispatcher:
         self._stream_lock = asyncio.Lock()
 
     async def execute(self, task: AgentTask) -> TaskExecutionOutcome:
+        self._assert_agent_allowed(task)
         if not isinstance(task.input, Mapping):
             raise TypeError("task input must be a mapping")
         from clients.agents.plan_validator import AgentPlanValidator
@@ -89,6 +94,7 @@ class AgentTaskDispatcher:
                 return self._outcome(task, result, execution_input)
 
     async def resume(self, task, pending, decision, result):
+        self._assert_agent_allowed(task)
         existing = self._existing_result_outcome(task)
         if existing is not None:
             return existing
@@ -420,6 +426,16 @@ class AgentTaskDispatcher:
     def _success_side_effect(task):
         effect = task.input.get("effect")
         return "none" if effect in {None, "", "read", "none"} else "committed"
+
+    def set_allowed_agent_names(self, agent_names):
+        allowed = frozenset(agent_names)
+        if not allowed or not allowed.issubset(set(self._agents)):
+            raise ValueError("dispatcher allowlist must contain registered Agents")
+        self._allowed_agent_names = allowed
+
+    def _assert_agent_allowed(self, task):
+        if task.agent_name not in self._allowed_agent_names:
+            raise PermissionError("task Agent is outside the Run delegation allowlist")
 
     def set_stream_callback(self, callback):
         self._stream_callback = callback if callable(callback) else None
