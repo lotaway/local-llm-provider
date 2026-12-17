@@ -91,7 +91,7 @@ class MultiAgentOrchestrator:
         missing = sorted({task.agent_name for task in dag.tasks} - self._allowed_agent_names)
         if missing:
             raise ValueError(f"Planner selected Agents outside the delegation allowlist: {', '.join(missing)}")
-        dag.validate(self._allowed_agent_names)
+        dag.validate(self._allowed_agent_names, lambda agent_name, value, schema: True)
         from clients.agents.plan_validator import AgentPlanValidator
         for task in dag.tasks:
             AgentPlanValidator._validate_json_schema(dict(task.input), task.input_schema)
