@@ -604,7 +604,14 @@ class MultiAgentOrchestrator:
         current_replan_count = replan_count
         context = self._context_provider()
         attempt_usage = context.setdefault("orchestration_attempt_usage", {})
-        if not isinstance(attempt_usage, dict):
+        if not isinstance(attempt_usage, dict) or any(
+            not isinstance(task_id, str)
+            or not task_id
+            or isinstance(value, bool)
+            or not isinstance(value, int)
+            or value < 0
+            for task_id, value in attempt_usage.items()
+        ):
             raise ValueError("persisted orchestration attempt usage is invalid")
         previous_history = context.get("replan_history") or []
         if not isinstance(previous_history, list) or any(not isinstance(item, Mapping) for item in previous_history):
@@ -642,7 +649,7 @@ class MultiAgentOrchestrator:
                         int(attempt_usage.get(task.task_id, 0)),
                         attempts,
                     )
-            total_attempts_used = sum(int(value) for value in attempt_usage.values())
+            total_attempts_used = sum(attempt_usage.values())
             self._set_phase(current_dag.run_id, OrchestrationPhase.AGGREGATING)
             aggregation = await self.aggregator.aggregate(
                 execution.dag,
