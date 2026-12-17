@@ -196,7 +196,7 @@ class MultiAgentOrchestrator:
             self.dispatcher.resume,
             result,
         )
-        execution, aggregation, history, final_plan_version = await self._execute_with_replanning(
+        execution, aggregation, history, _final_plan_version = await self._execute_with_replanning(
             resumed.dag,
             plan_version,
         )
@@ -214,7 +214,7 @@ class MultiAgentOrchestrator:
     ) -> OrchestrationResult:
         if not isinstance(dag, AgentTaskDAG):
             raise TypeError("dag must be an AgentTaskDAG")
-        execution, aggregation, history, final_plan_version = await self._execute_with_replanning(
+        execution, aggregation, history, _final_plan_version = await self._execute_with_replanning(
             dag,
             plan_version,
             replan_count,
