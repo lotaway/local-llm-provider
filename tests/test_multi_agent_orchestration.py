@@ -278,3 +278,32 @@ def test_orchestrator_rejects_planner_agent_outside_runtime_registry():
         assert "unregistered Agents" in str(error)
     else:
         raise AssertionError("unregistered planned Agents must be rejected")
+
+
+def test_waiting_task_does_not_block_independent_ready_tasks():
+    dispatcher = AgentTaskDispatcher(
+        {
+            "agent_a": WaitingAgent(),
+            "agent_b": StaticAgent("agent_b", "independent result"),
+        },
+        runtime_context,
+        dict,
+    )
+    orchestrator = MultiAgentOrchestrator(
+        TaskDAGScheduler(max_concurrency=2),
+        dispatcher,
+        TaskResultAggregator(dispatcher.load_output),
+    )
+    dag = AgentTaskDAG("run-1", (
+        task("task-waiting", "agent_a"),
+        task("task-independent", "agent_b"),
+        task("task-dependent", "agent_b", ("task-waiting",)),
+    ))
+
+    result = asyncio.run(orchestrator.execute(dag))
+
+    states = result.execution.dag.task_map
+    assert states["task-waiting"].status == AgentTaskStatus.WAITING_HUMAN
+    assert states["task-independent"].status == AgentTaskStatus.SUCCEEDED
+    assert states["task-dependent"].status == AgentTaskStatus.PENDING
+    assert result.aggregation.status == AggregationStatus.WAITING
