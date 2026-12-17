@@ -366,7 +366,6 @@ class RuntimeFactory:
         })
         runtime.state.context["planning_policy"] = planning_policy
         allowed_agent_names = {AGENT_NAMES[agent_type] for agent_type in allowed_types}
-        dispatcher.set_allowed_agent_names(allowed_agent_names)
         planner = runtime.agents.get("planning")
         if planner is None:
             if RuntimeFactory._env_bool("AGENT_ORCHESTRATION_FALLBACK_ENABLED", True):
@@ -377,6 +376,7 @@ class RuntimeFactory:
             raise RuntimeError("Multi-Agent orchestration is enabled but Planner is not registered")
         if not allowed_agent_names:
             raise RuntimeError("Multi-Agent orchestration has no registered Agent in its delegation allowlist")
+        dispatcher.set_allowed_agent_names(allowed_agent_names)
         runtime.orchestrator = MultiAgentOrchestrator(
             scheduler,
             dispatcher,
