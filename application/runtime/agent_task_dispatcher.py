@@ -21,6 +21,7 @@ class AgentTaskDispatcher:
         private_contexts_provider: Callable[[], dict],
         resource_lock_manager=None,
         stream_callback=None,
+        pending_executor=None,
     ):
         if not isinstance(agents, Mapping):
             raise TypeError("agents must be a mapping")
@@ -31,6 +32,7 @@ class AgentTaskDispatcher:
         self._private_contexts_provider = private_contexts_provider
         self._resource_lock_manager = resource_lock_manager
         self._stream_callback = stream_callback
+        self._pending_executor = pending_executor
         self._agent_locks = {}
         self._outputs = {}
 
@@ -60,6 +62,46 @@ class AgentTaskDispatcher:
                     execution.private_context.update(result.private_data)
                 private_contexts[task.agent_name] = execution.private_context
                 return self._outcome(task, result)
+
+    async def resume(self, task, pending, decision, result):
+        if pending.kind == "client_execution_required":
+            if decision != "client_result":
+                raise ValueError("client task requires a client_result decision")
+            if not isinstance(result, Mapping) or not isinstance(result.get("success"), bool):
+                raise ValueError("client execution result is invalid")
+            agent = self._agents.get(task.agent_name)
+            if agent is None:
+                raise ValueError(f"agent is not registered: {task.agent_name}")
+            lock = self._agent_locks.setdefault(task.agent_name, asyncio.Lock())
+            async with lock:
+                context = self._context_provider()
+                private_contexts = self._private_contexts_provider()
+                execution = TaskContextFactory(task.run_id, context, private_contexts).create(task)
+                agent_context = execution.agent_context()
+                agent_context["last_client_execution"] = {
+                    "success": result["success"],
+                    "data": result.get("data"),
+                    "error": result.get("error", ""),
+                    "execution_id": pending.execution_id,
+                }
+                agent_result = await agent.execute(
+                    task.input,
+                    agent_context,
+                    execution.private_context,
+                    self._stream_callback,
+                )
+                if agent_result.private_data:
+                    execution.private_context.update(agent_result.private_data)
+                private_contexts[task.agent_name] = execution.private_context
+                return self._outcome(task, agent_result)
+
+        if not callable(self._pending_executor):
+            raise RuntimeError("human pending execution handler is not configured")
+        outcome = self._pending_executor(task, pending, decision, result)
+        outcome = await outcome if asyncio.iscoroutine(outcome) else outcome
+        if not isinstance(outcome, TaskExecutionOutcome):
+            raise TypeError("pending executor must return TaskExecutionOutcome")
+        return outcome
 
     def _outcome(self, task, result):
         if result.status in {AgentStatus.SUCCESS, AgentStatus.CONTINUE, AgentStatus.COMPLETE}:
@@ -110,7 +152,7 @@ class AgentTaskDispatcher:
     def _pending_outcome(self, task, result, client_execution):
         context = self._context_provider()
         data = result.data if isinstance(result.data, dict) else {}
-        pending_id = str(uuid.uuid4())
+        pending_id = str(data.get("pending_id") or uuid.uuid4())
         client_id = context.get("client_id")
         owner_id = context.get("owner_id")
         subject = str(client_id or owner_id or "").strip()
