@@ -1550,6 +1550,8 @@ def test_dispatcher_injects_only_verified_upstream_task_outputs():
                 "dependency_result_refs": context["dependency_result_refs"],
                 "task_output_schema": context["task_output_schema"],
                 "task_attempt": context["task_attempt"],
+                "resolved_argument": input_data["arguments"]["file_id"],
+                "input_bindings_removed": "input_bindings" not in input_data,
             })
             return AgentResult(
                 AgentStatus.SUCCESS,
@@ -1558,7 +1560,7 @@ def test_dispatcher_injects_only_verified_upstream_task_outputs():
 
     dispatcher = AgentTaskDispatcher(
         {
-            "agent_a": StaticAgent("agent_a", {"answer": "verified"}),
+            "agent_a": StaticAgent("agent_a", {"answer": "verified", "id": "file-123"}),
             "agent_b": Consumer(),
         },
         lambda: contexts,
@@ -1581,12 +1583,30 @@ def test_dispatcher_injects_only_verified_upstream_task_outputs():
         ],
     }
 
-    downstream = asyncio.run(dispatcher.execute(task("task-b", "agent_b", ("task-a",))))
+    from dataclasses import replace
+
+    downstream_task = task("task-b", "agent_b", ("task-a",))
+    downstream_task = replace(
+        downstream_task,
+        input={
+            **dict(downstream_task.input),
+            "arguments": {"file_id": None},
+            "input_bindings": [{
+                "target": "arguments.file_id",
+                "source_task_id": "task-a",
+                "source_path": "/id",
+            }],
+        },
+    )
+    asyncio.run(dispatcher.execute(task("task-a", "agent_a")))
+    downstream = asyncio.run(dispatcher.execute(downstream_task))
 
     assert dispatcher.load_output(downstream.result_ref).value == {"answer": "verified"}
     assert observed["dependency_result_refs"] == {"task-a": upstream.result_ref}
     assert observed["task_output_schema"] == {"type": "string"}
     assert observed["task_attempt"] == 1
+    assert observed["resolved_argument"] == "file-123"
+    assert observed["input_bindings_removed"] is True
 
 
 def test_runtime_defaults_to_planner_when_orchestration_is_available():
