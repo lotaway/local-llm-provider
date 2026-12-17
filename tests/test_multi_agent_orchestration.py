@@ -175,6 +175,7 @@ def test_runtime_factory_assembles_run_scoped_orchestration_services():
     runtime = SimpleNamespace(
         agents={
             "agent_a": StaticAgent("agent_a", "result"),
+            "planning": StaticAgent("planning", "result"),
             "task_llm": StaticAgent("task_llm", "result"),
         },
         state=SimpleNamespace(context=runtime_context(), private_contexts={}),
