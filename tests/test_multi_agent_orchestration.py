@@ -1577,3 +1577,32 @@ def test_dispatcher_injects_only_verified_upstream_task_outputs():
     downstream = asyncio.run(dispatcher.execute(task("task-b", "agent_b", ("task-a",))))
 
     assert dispatcher.load_output(downstream.result_ref).value == {"answer": "verified"}
+
+
+def test_runtime_defaults_to_planner_when_orchestration_is_available():
+    from clients.agents.agent_runtime import AgentRuntime
+
+    runtime = AgentRuntime(None, max_iterations=5)
+    runtime.orchestrator = object()
+
+    async def stop(current_input, stream_callback=None):
+        return runtime.state
+
+    runtime._run_loop = stop
+    result = asyncio.run(runtime.execute("decompose this request"))
+
+    assert result.current_agent == "planning"
+
+
+def test_runtime_keeps_qa_default_when_orchestration_is_unavailable():
+    from clients.agents.agent_runtime import AgentRuntime
+
+    runtime = AgentRuntime(None, max_iterations=5)
+
+    async def stop(current_input, stream_callback=None):
+        return runtime.state
+
+    runtime._run_loop = stop
+    result = asyncio.run(runtime.execute("answer directly"))
+
+    assert result.current_agent == "qa"
