@@ -1159,7 +1159,7 @@ class AgentRuntime:
                 "session_id": self.session_id or "",
                 "owner_id": self.state.context.get("owner_id", ""),
                 "client_id": self.state.context.get("client_id", ""),
-                "agent": agent_name,
+                "agent": getattr(agent, "name", agent_name),
                 "pending_id": pending["pending_id"],
                 "tool": tool,
                 "tool_identity_fingerprint": identity_fingerprint,
