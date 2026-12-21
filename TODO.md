@@ -400,28 +400,28 @@
 
 ### S9.1 编排领域服务与依赖装配
 
-- [ ] **AGORCH-001** 定义 Orchestrator 的领域接口与生命周期
+- [x] **AGORCH-001** 定义 Orchestrator 的领域接口与生命周期 (`tests/test_multi_agent_orchestrator.py`)
   - 新增独立 Orchestrator / MultiAgentOrchestrator 应用服务，明确输入、输出、状态和异常契约。
   - 输入至少包括 run_id、session_id、original_query、当前 ContextSnapshot、可用 Agent 描述、执行策略、LLM budget 和取消信号。
   - 输出至少包括最终 Task DAG、各 TaskResult、聚合结果、执行状态、重规划记录和可供 Run 提交的最终结果。
   - 定义 plan、validate、dispatch、wait、resume、aggregate、verify、replan、complete、fail、cancel 等阶段及合法转换。
   - Orchestrator 负责协调，不直接实现 Agent 的业务执行，不直接访问 HTTP Request/Response，也不绕过现有 Host Service。
   - 明确单 Agent 普通执行路径与多 Agent 编排路径的选择条件；简单任务不得为了使用 DAG 而强制拆分。
-- [ ] **AGORCH-002** 实现 Agent Task Dispatcher
+- [x] **AGORCH-002** 实现 Agent Task Dispatcher (`tests/test_agent_task_dispatcher.py`)
   - 根据 Task.agent_name 从当前 Run 的 Agent Registry / Runtime Agent 集合解析目标 Agent。
   - 校验目标 Agent 已注册、可用、允许被委派，并满足当前 Run 的授权策略。
   - 将 Task.input、只读 ContextSnapshot、任务级上下文和预算封装为明确的执行请求。
   - 将 Task 执行委派给现有 Agent 执行接口，统一转换为 TaskResult；不得让 Scheduler 直接依赖具体 Agent 实现类。
   - 明确 Agent 实例复用策略：并发 Task 不得共享非线程安全的可变 Agent 状态；需要隔离时由 Factory 创建 task-scoped execution instance，并在任务结束后清理。
   - Agent 不存在、创建失败、输入 schema 不匹配或 Agent 执行异常时，返回可归因的 Task 失败，不得静默切换到其他 Agent。
-- [ ] **AGORCH-003** 将 Planner 接入 Orchestrator
+- [x] **AGORCH-003** 将 Planner 接入 Orchestrator (`tests/test_orchestration_planning.py`)
   - 从当前 Run 的用户目标、ContextSnapshot 和可用 Agent 能力目录生成结构化计划。
   - Planner 输出必须复用现有 Agent Plan / Task DAG schema 和 validator，不得维护第二套计划格式。
   - 在执行前完成 Agent allowlist、工具权限、任务数量、依赖关系、预算和输出 schema 校验。
   - 对无效计划执行有限次数修复；超过上限后返回明确错误或回退到单 Agent 路径，不能执行未经验证的计划。
   - 记录原始计划、规范化计划、plan_version、计划生成模型和修复/拒绝原因。
   - 明确 Planner 无法可靠拆解、任务没有并行收益或任务预算不足时的单 Agent 降级策略。
-- [ ] **AGORCH-004** 将现有 TaskDAGScheduler 与 Dispatcher 组合
+- [x] **AGORCH-004** 将现有 TaskDAGScheduler 与 Dispatcher 组合 (`tests/test_orchestration_scheduler_integration.py`)
   - Orchestrator 将已验证 DAG 交给 TaskDAGScheduler，Scheduler 只负责依赖就绪判断、并发调度和任务生命周期，不承担 Agent 选择或计划生成。
   - 为 Scheduler 注入 Dispatcher 的统一 Task 执行回调及现有 Pending、Observability、ResourceLock 等依赖。
   - 确保每个 Task 仅被 dispatch 一次；重复调度、重试和恢复必须遵循 task_id / attempt_id 幂等语义。

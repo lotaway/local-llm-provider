@@ -1,0 +1,877 @@
+"""Task-scoped dispatch of DAG tasks to registered run agents.
+
+The dispatcher is the only orchestration component allowed to know the agent
+execution interface. ``TaskDAGScheduler`` keeps depending on the neutral
+``TaskExecutionOutcome`` contract, so no concrete agent class leaks into the
+scheduler.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import inspect
+import math
+import time
+import uuid
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass, field
+from datetime import datetime, timezone
+from types import MappingProxyType
+from typing import Any, Awaitable, Callable
+
+from application.conversation.context_snapshot import ContextSnapshot
+from application.runtime.task_context import TaskContextFactory, TaskExecutionContext
+from application.runtime.task_dag_scheduler import TaskExecutionOutcome
+from application.runtime.task_result_aggregator import ResolvedTaskOutput
+from clients.agents.agent_base import AgentResult, AgentStatus
+from clients.agents.execution_policy import client_capability_allowed
+from domain.runtime.task_dag import AgentTask, AgentTaskStatus
+from domain.runtime.task_result import TaskResult
+from domain.sensitive_data import redact_persisted_data, redact_persisted_text
+
+from .orchestrator import AgentDescriptor
+
+_PENDING_NAMESPACE = uuid.uuid5(uuid.NAMESPACE_URL, "local-llm-provider/orchestration/pending")
+_RESULT_NAMESPACE = uuid.uuid5(uuid.NAMESPACE_URL, "local-llm-provider/orchestration/result")
+_MAX_ERROR_LENGTH = 256
+
+_HUMAN_PENDING_KINDS = frozenset({
+    "operation_approval",
+    "tool_approval",
+    "mcp_auth_required",
+    "write_outcome_confirmation",
+})
+_SIDE_EFFECT_STATES = frozenset({"none", "not_started", "committed", "uncertain"})
+
+_AGENT_STATUS_TO_TASK_STATUS = {
+    AgentStatus.SUCCESS: AgentTaskStatus.SUCCEEDED,
+    AgentStatus.CONTINUE: AgentTaskStatus.SUCCEEDED,
+    AgentStatus.COMPLETE: AgentTaskStatus.SUCCEEDED,
+    AgentStatus.FAILURE: AgentTaskStatus.FAILED,
+    AgentStatus.NEEDS_RETRY: AgentTaskStatus.FAILED,
+    AgentStatus.NEEDS_HUMAN: AgentTaskStatus.WAITING_HUMAN,
+    AgentStatus.NEEDS_CLIENT_EXECUTION: AgentTaskStatus.WAITING_CLIENT,
+}
+
+
+class AgentTaskDispatchError(RuntimeError):
+    def __init__(self, code: str, message: str):
+        super().__init__(message)
+        self.code = code
+        self.message = message
+
+
+class TaskResultConflictError(RuntimeError):
+    pass
+
+
+def _require_text(value: Any, name: str) -> str:
+    if not isinstance(value, str) or not value.strip():
+        raise ValueError(f"{name} must be a non-empty string")
+    return value
+
+
+def _clone(value: Any) -> Any:
+    if isinstance(value, Mapping):
+        return {key: _clone(item) for key, item in value.items()}
+    if isinstance(value, list):
+        return [_clone(item) for item in value]
+    if isinstance(value, tuple):
+        return tuple(_clone(item) for item in value)
+    if isinstance(value, set):
+        return {_clone(item) for item in value}
+    return value
+
+
+def _freeze(value: Any) -> Any:
+    if isinstance(value, Mapping):
+        return MappingProxyType({key: _freeze(item) for key, item in value.items()})
+    if isinstance(value, list):
+        return tuple(_freeze(item) for item in value)
+    if isinstance(value, tuple):
+        return tuple(_freeze(item) for item in value)
+    if isinstance(value, set):
+        return frozenset(_freeze(item) for item in value)
+    return value
+
+
+def _safe_error_code(value: Any, fallback: str) -> str:
+    if not isinstance(value, str) or not value.strip():
+        return fallback
+    compact = "".join(char if char.isalnum() or char in "_.:-" else "_" for char in value.strip())
+    return compact[:64] or fallback
+
+
+def _safe_message(value: Any, fallback: str) -> str:
+    if not isinstance(value, str) or not value.strip():
+        return fallback
+    return redact_persisted_text(value)[:_MAX_ERROR_LENGTH]
+
+
+def _is_disabled(value: Any) -> bool:
+    return value is False or value == "false" or value == 0
+
+
+@dataclass(frozen=True, slots=True)
+class AgentBinding:
+    name: str
+    agent: Any | None = None
+    factory: Callable[[str], Any | Awaitable[Any]] | None = None
+    available: bool = True
+    delegable: bool = True
+    metadata: Mapping[str, Any] = field(default_factory=dict)
+
+    def __post_init__(self) -> None:
+        _require_text(self.name, "agent binding name")
+        if self.agent is None and self.factory is None:
+            raise ValueError("agent binding requires an agent or a factory")
+        for name in ("available", "delegable"):
+            if not isinstance(getattr(self, name), bool):
+                raise ValueError(f"{name} must be a boolean")
+        object.__setattr__(self, "metadata", MappingProxyType(dict(self.metadata)))
+
+
+@dataclass(frozen=True, slots=True)
+class AgentExecutionRequest:
+    """Explicit, task-scoped request passed through the agent execution boundary."""
+
+    task_id: str
+    run_id: str
+    session_id: str
+    agent_name: str
+    task_input: Mapping[str, Any]
+    context: Mapping[str, Any]
+    private_context: Mapping[str, Any]
+    context_snapshot: Mapping[str, Any] | None
+    llm_budget: Any = None
+    model_router: Any = None
+    metadata: Mapping[str, Any] = field(default_factory=dict)
+
+    def __post_init__(self) -> None:
+        for name in ("task_id", "run_id", "session_id", "agent_name"):
+            _require_text(getattr(self, name), name)
+        if not isinstance(self.task_input, Mapping):
+            raise ValueError("task_input must be a mapping")
+        object.__setattr__(self, "task_input", _freeze(self.task_input))
+        object.__setattr__(self, "context", _freeze(self.context))
+        object.__setattr__(self, "private_context", _freeze(self.private_context))
+        if self.context_snapshot is not None and not isinstance(self.context_snapshot, Mapping):
+            raise ValueError("context_snapshot must be a mapping or None")
+        if self.context_snapshot is not None:
+            object.__setattr__(self, "context_snapshot", _freeze(self.context_snapshot))
+        object.__setattr__(self, "metadata", _freeze(self.metadata))
+
+    def agent_call_arguments(self) -> tuple[dict[str, Any], dict[str, Any], dict[str, Any]]:
+        """Return fresh mutable copies for the existing BaseAgent.execute signature."""
+        return _clone(self.task_input), dict(self.context), _clone(self.private_context)
+
+
+@dataclass(frozen=True, slots=True)
+class TaskDispatchResult:
+    task: AgentTask
+    task_result: TaskResult
+    outcome: TaskExecutionOutcome
+    agent_name: str
+    agent_instance_id: str
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.task, AgentTask):
+            raise ValueError("task must be an AgentTask")
+        if not isinstance(self.task_result, TaskResult):
+            raise ValueError("task_result must be a TaskResult")
+        if not isinstance(self.outcome, TaskExecutionOutcome):
+            raise ValueError("outcome must be a TaskExecutionOutcome")
+        if self.task_result.task_id != self.task.task_id or self.task_result.run_id != self.task.run_id:
+            raise ValueError("task result belongs to another task")
+        if self.task_result.status != self.outcome.status:
+            raise ValueError("task result and outcome statuses disagree")
+
+
+class TaskResultStore:
+    """In-memory resultRef loader compatible with TaskResultAggregator."""
+
+    def __init__(self):
+        self._lock = asyncio.Lock()
+        self._outputs: dict[str, ResolvedTaskOutput] = {}
+        self._task_results: dict[tuple[str, str], TaskResult] = {}
+
+    async def save_output(self, output: ResolvedTaskOutput) -> ResolvedTaskOutput:
+        if not isinstance(output, ResolvedTaskOutput):
+            raise ValueError("output must be a ResolvedTaskOutput")
+        async with self._lock:
+            existing = self._outputs.get(output.result_ref)
+            if existing is not None:
+                if existing != output:
+                    raise TaskResultConflictError(f"result_ref {output.result_ref} is already bound")
+                return existing
+            self._outputs[output.result_ref] = output
+            return output
+
+    async def load(self, result_ref: str) -> ResolvedTaskOutput | None:
+        async with self._lock:
+            return self._outputs.get(result_ref)
+
+    async def save_task_result(self, result: TaskResult) -> TaskResult:
+        if not isinstance(result, TaskResult):
+            raise ValueError("result must be a TaskResult")
+        async with self._lock:
+            key = (result.run_id, result.task_id)
+            existing = self._task_results.get(key)
+            if existing is not None and existing != result:
+                if existing.status in {
+                    AgentTaskStatus.SUCCEEDED,
+                    AgentTaskStatus.CANCELLED,
+                    AgentTaskStatus.SKIPPED,
+                }:
+                    raise TaskResultConflictError(f"task {key[1]} already reached a terminal result")
+                if result.retry_count < existing.retry_count:
+                    raise TaskResultConflictError(f"task {key[1]} result retry_count went backwards")
+                if result.retry_count == existing.retry_count and existing.status not in {
+                    AgentTaskStatus.WAITING_HUMAN,
+                    AgentTaskStatus.WAITING_CLIENT,
+                    AgentTaskStatus.FAILED,
+                }:
+                    raise TaskResultConflictError(f"task {key[1]} result state regressed")
+            self._task_results[key] = result
+            return result
+
+    async def get_task_result(self, run_id: str, task_id: str) -> TaskResult | None:
+        async with self._lock:
+            return self._task_results.get((run_id, task_id))
+
+    async def snapshot(self) -> dict[tuple[str, str], TaskResult]:
+        async with self._lock:
+            return dict(self._task_results)
+
+
+class AgentTaskDispatcher:
+    def __init__(
+        self,
+        run_id: str,
+        agents: Mapping[str, Any],
+        *,
+        session_id: str = "",
+        runtime_context: Mapping[str, Any] | None = None,
+        context_snapshot: ContextSnapshot | None = None,
+        descriptors: Sequence[AgentDescriptor] | Mapping[str, AgentDescriptor] | None = None,
+        private_contexts: Mapping[str, Mapping[str, Any]] | None = None,
+        llm_budget: Any = None,
+        model_router: Any = None,
+        result_store: TaskResultStore | None = None,
+        authorization_checker: Callable[[AgentTask, Mapping[str, Any]], bool | Awaitable[bool]] | None = None,
+        stream_callback: Callable[[str], Any | Awaitable[Any]] | None = None,
+    ):
+        _require_text(run_id, "run_id")
+        self._run_id = run_id
+        self._session_id = session_id or (runtime_context or {}).get("session_id", "")
+        if not isinstance(self._session_id, str) or not self._session_id.strip():
+            raise ValueError("session_id must be a non-empty string")
+        if not isinstance(agents, Mapping):
+            raise TypeError("agents must be a mapping of names to agents or bindings")
+        self._agents: dict[str, AgentBinding] = {}
+        for name, value in agents.items():
+            _require_text(name, "agent name")
+            self._agents[name] = value if isinstance(value, AgentBinding) else AgentBinding(name, agent=value)
+
+        self._descriptors = self._normalize_descriptors(descriptors)
+        self._context_snapshot = context_snapshot
+        base_context = dict(runtime_context or {})
+        base_context.setdefault("run_id", run_id)
+        base_context.setdefault("session_id", self._session_id)
+        if context_snapshot is not None:
+            if context_snapshot.run_id != run_id or context_snapshot.session_id != self._session_id:
+                raise ValueError("context_snapshot belongs to another run or session")
+            base_context.update(context_snapshot.to_runtime_context())
+        self._base_context = _freeze(base_context)
+        self._context_factory = TaskContextFactory(
+            run_id,
+            base_context,
+            private_contexts or {},
+        )
+        self._llm_budget = llm_budget
+        self._model_router = model_router
+        self._results = result_store or TaskResultStore()
+        self._authorization_checker = authorization_checker
+        self._stream_callback = stream_callback
+        self._locks: dict[str, asyncio.Lock] = {}
+        self._cleanups: list[Any] = []
+
+    @staticmethod
+    def _normalize_descriptors(
+        descriptors: Sequence[AgentDescriptor] | Mapping[str, AgentDescriptor] | None,
+    ) -> Mapping[str, AgentDescriptor]:
+        if descriptors is None:
+            return MappingProxyType({})
+        if isinstance(descriptors, Mapping):
+            items = descriptors.values()
+        else:
+            items = descriptors
+        result = {}
+        for descriptor in items:
+            if not isinstance(descriptor, AgentDescriptor):
+                raise ValueError("descriptors must contain AgentDescriptor values")
+            result[descriptor.name] = descriptor
+        return MappingProxyType(result)
+
+    @property
+    def result_store(self) -> TaskResultStore:
+        return self._results
+
+    def result_loader(self) -> Callable[[str], Awaitable[ResolvedTaskOutput | None]]:
+        return self._results.load
+
+    async def dispatch(
+        self,
+        task: AgentTask,
+        *,
+        stream_callback: Callable[[str], Any | Awaitable[Any]] | None = None,
+    ) -> TaskExecutionOutcome:
+        """Scheduler handler returning the neutral task scheduler outcome."""
+        return (await self.execute(task, stream_callback=stream_callback)).outcome
+
+    async def execute(
+        self,
+        task: AgentTask,
+        *,
+        stream_callback: Callable[[str], Any | Awaitable[Any]] | None = None,
+    ) -> TaskDispatchResult:
+        self._assert_task(task)
+        started_at = task.started_at or datetime.now(timezone.utc)
+        binding = self._agents.get(task.agent_name)
+        if binding is None:
+            return await self._failure(
+                task,
+                started_at,
+                "agent_not_registered",
+                f"agent {task.agent_name} is not registered for this run",
+            )
+        if not binding.available:
+            return await self._failure(
+                task,
+                started_at,
+                "agent_unavailable",
+                f"agent {task.agent_name} is not available",
+            )
+        descriptor = self._descriptors.get(task.agent_name)
+        if not binding.delegable or (descriptor is not None and not descriptor.allowed):
+            return await self._failure(
+                task,
+                started_at,
+                "agent_not_delegable",
+                f"agent {task.agent_name} is not delegable for this run",
+            )
+
+        try:
+            await self._authorize(task, descriptor)
+        except AgentTaskDispatchError as error:
+            return await self._failure(task, started_at, error.code, error.message)
+        except Exception as error:
+            return await self._failure(
+                task,
+                started_at,
+                "authorization_failed",
+                f"authorization check failed: {type(error).__name__}",
+            )
+
+        try:
+            self._validate_input(task)
+        except AgentTaskDispatchError as error:
+            return await self._failure(task, started_at, error.code, error.message)
+
+        task_context = self._context_factory.create(task)
+        request = self._build_request(task, task_context)
+        callback = stream_callback if stream_callback is not None else self._stream_callback
+        agent = None
+        task_scoped = binding.factory is not None
+        acquired_lock = None
+        try:
+            if task_scoped:
+                try:
+                    created = binding.factory(task.agent_name)
+                    if inspect.isawaitable(created):
+                        created = await created
+                    agent = created
+                except asyncio.CancelledError:
+                    raise
+                except Exception as error:
+                    raise AgentTaskDispatchError(
+                        "agent_creation_failed",
+                        f"failed to create agent {task.agent_name}: {type(error).__name__}",
+                    ) from error
+            else:
+                agent = binding.agent
+                acquired_lock = self._agent_lock(task.agent_name)
+                await acquired_lock.acquire()
+
+            if agent is None or not callable(getattr(agent, "execute", None)):
+                raise AgentTaskDispatchError("agent_unavailable", f"agent {task.agent_name} has no execute method")
+            if _is_disabled(getattr(agent, "available", True)) or _is_disabled(getattr(agent, "enabled", True)):
+                raise AgentTaskDispatchError("agent_unavailable", f"agent {task.agent_name} is disabled")
+            if _is_disabled(getattr(agent, "delegable", True)) or _is_disabled(getattr(agent, "allow_delegation", True)):
+                raise AgentTaskDispatchError("agent_not_delegable", f"agent {task.agent_name} disallows delegation")
+
+            previous_budget = self._prepare_budget(agent)
+            try:
+                result = agent.execute(
+                    *request.agent_call_arguments(),
+                    callback,
+                )
+                if inspect.isawaitable(result):
+                    result = await result
+            finally:
+                self._restore_budget(agent, previous_budget, task_scoped)
+        except asyncio.CancelledError:
+            raise
+        except AgentTaskDispatchError as error:
+            return await self._failure(task, started_at, error.code, error.message)
+        except Exception as error:
+            return await self._failure(
+                task,
+                started_at,
+                "agent_execution_failed",
+                f"{type(error).__name__}: {error}",
+                side_effect_state=self._uncertain_side_effect(task),
+            )
+        finally:
+            if acquired_lock is not None:
+                acquired_lock.release()
+            if task_scoped and agent is not None:
+                await self._cleanup(agent)
+
+        return await self._normalize_result(task, started_at, agent, request, result)
+
+    def _assert_task(self, task: AgentTask) -> None:
+        if not isinstance(task, AgentTask):
+            raise TypeError("task must be an AgentTask")
+        if task.run_id != self._run_id:
+            raise ValueError("task belongs to another Run")
+
+    async def _authorize(
+        self,
+        task: AgentTask,
+        descriptor: AgentDescriptor | None,
+    ) -> None:
+        context = self._base_context
+        if descriptor is not None and not descriptor.allowed:
+            raise AgentTaskDispatchError("agent_unauthorized", f"agent {task.agent_name} is not in the allowlist")
+        if task.input.get("execution_location") == "client" and not client_capability_allowed(task.input, context):
+            raise AgentTaskDispatchError("client_capability_denied", "client capability is not authorized for this task")
+        required = []
+        for key in ("required_capability", "capability_id"):
+            value = task.input.get(key)
+            if isinstance(value, str) and value.strip():
+                required.append(value)
+        if required and "run_id" in context:
+            authorized = context.get("authorized_capabilities")
+            if not isinstance(authorized, list):
+                raise AgentTaskDispatchError("capability_denied", "run authorization capabilities are unavailable")
+            allowed = set(str(item) for item in authorized)
+            if "*" not in allowed and any(item not in allowed for item in required):
+                raise AgentTaskDispatchError("capability_denied", "task capability is not authorized for this run")
+        if self._authorization_checker is not None:
+            result = self._authorization_checker(task, context)
+            if inspect.isawaitable(result):
+                result = await result
+            if not bool(result):
+                raise AgentTaskDispatchError("authorization_denied", "run policy denied task delegation")
+
+    @staticmethod
+    def _validate_input(task: AgentTask) -> None:
+        schema = task.input_schema or {"type": "object"}
+        try:
+            AgentTaskDispatcher._validate_json_schema(task.input, schema)
+        except ValueError as error:
+            raise AgentTaskDispatchError("input_schema_mismatch", f"task input does not match schema: {error}") from error
+
+    @classmethod
+    def _validate_json_schema(cls, value: Any, schema: Mapping[str, Any]) -> None:
+        if not isinstance(schema, Mapping):
+            raise ValueError("schema is not an object")
+        expected = schema.get("type")
+        checks = {
+            "object": lambda item: isinstance(item, Mapping),
+            "array": lambda item: isinstance(item, (list, tuple)),
+            "string": lambda item: isinstance(item, str),
+            "integer": lambda item: isinstance(item, int) and not isinstance(item, bool),
+            "number": lambda item: isinstance(item, (int, float)) and not isinstance(item, bool),
+            "boolean": lambda item: isinstance(item, bool),
+            "null": lambda item: item is None,
+        }
+        if expected in checks and not checks[expected](value):
+            raise ValueError(f"expected {expected}")
+        if "enum" in schema and value not in schema["enum"]:
+            raise ValueError("value is outside enum")
+        if isinstance(value, Mapping):
+            properties = schema.get("properties") or {}
+            required = schema.get("required") or []
+            if not isinstance(properties, Mapping):
+                raise ValueError("properties must be an object")
+            if any(key not in value for key in required):
+                raise ValueError("required fields are missing")
+            if schema.get("additionalProperties") is False and set(value) - set(properties):
+                raise ValueError("unsupported fields are present")
+            for key, item in value.items():
+                if key in properties:
+                    cls._validate_json_schema(item, properties[key])
+        if isinstance(value, (list, tuple)) and schema.get("items"):
+            for item in value:
+                cls._validate_json_schema(item, schema["items"])
+
+    def _build_request(self, task: AgentTask, execution: TaskExecutionContext) -> AgentExecutionRequest:
+        context = execution.agent_context()
+        context["task_execution_request"] = {
+            "task_id": task.task_id,
+            "run_id": task.run_id,
+            "agent_name": task.agent_name,
+            "privacy": "task_scoped",
+        }
+        if task.model_id:
+            context["model_id"] = task.model_id
+        if self._llm_budget is not None:
+            context["llm_budget"] = self._llm_budget
+        if self._model_router is not None:
+            context["model_router"] = self._model_router
+        snapshot = (
+            self._context_snapshot.metadata()
+            if self._context_snapshot is not None
+            else context.get("context_snapshot")
+        )
+        return AgentExecutionRequest(
+            task_id=task.task_id,
+            run_id=task.run_id,
+            session_id=self._session_id,
+            agent_name=task.agent_name,
+            task_input=task.input,
+            context=context,
+            private_context=execution.private_context,
+            context_snapshot=snapshot,
+            llm_budget=self._llm_budget,
+            model_router=self._model_router,
+        )
+
+    def _prepare_budget(self, agent: Any) -> tuple[bool, Any, Any]:
+        if self._llm_budget is None:
+            return False, None, None
+        previous = (getattr(agent, "llm_budget", None), getattr(agent, "model_router", None))
+        try:
+            if callable(getattr(agent, "set_llm_budget", None)):
+                agent.set_llm_budget(self._llm_budget, self._model_router)
+            else:
+                agent.llm_budget = self._llm_budget
+                if self._model_router is not None:
+                    agent.model_router = self._model_router
+        except Exception:
+            return False, None, None
+        return True, previous[0], previous[1]
+
+    @staticmethod
+    def _restore_budget(agent: Any, previous: tuple[bool, Any, Any], task_scoped: bool) -> None:
+        applied, budget, router = previous
+        if not applied or task_scoped:
+            return
+        try:
+            if callable(getattr(agent, "set_llm_budget", None)):
+                agent.set_llm_budget(budget, router)
+            else:
+                agent.llm_budget = budget
+                agent.model_router = router
+        except Exception:
+            pass
+
+    @staticmethod
+    async def _cleanup(agent: Any) -> None:
+        for name in ("aclose", "close", "cleanup", "dispose", "release"):
+            method = getattr(agent, name, None)
+            if not callable(method):
+                continue
+            try:
+                result = method()
+                if inspect.isawaitable(result):
+                    await result
+            except Exception:
+                pass
+            return
+
+    def _agent_lock(self, agent_name: str) -> asyncio.Lock:
+        lock = self._locks.get(agent_name)
+        if lock is None:
+            lock = asyncio.Lock()
+            self._locks[agent_name] = lock
+        return lock
+
+    @staticmethod
+    def _uncertain_side_effect(task: AgentTask) -> str:
+        effect = task.input.get("effect")
+        if effect in {"non_idempotent_write", "idempotent_write"}:
+            return "uncertain"
+        return "none"
+
+    async def _failure(
+        self,
+        task: AgentTask,
+        started_at: datetime,
+        code: str,
+        message: str,
+        *,
+        side_effect_state: str | None = None,
+    ) -> TaskDispatchResult:
+        finished_at = datetime.now(timezone.utc)
+        error_code = _safe_error_code(code, "agent_failure")
+        metadata = {
+            "source": "agent_dispatcher",
+            "error_message": _safe_message(message, "agent task failed"),
+            "side_effect_state": side_effect_state or self._uncertain_side_effect(task),
+        }
+        task_result = TaskResult(
+            task_id=task.task_id,
+            run_id=task.run_id,
+            agent_name=task.agent_name,
+            status=AgentTaskStatus.FAILED,
+            result_ref=None,
+            error_code=error_code,
+            retry_count=task.retry_count,
+            started_at=started_at,
+            finished_at=finished_at,
+            metadata=metadata,
+        )
+        await self._results.save_task_result(task_result)
+        outcome = TaskExecutionOutcome(
+            status=AgentTaskStatus.FAILED,
+            error=error_code,
+            side_effect_state=metadata["side_effect_state"],
+        )
+        return TaskDispatchResult(
+            task=task,
+            task_result=task_result,
+            outcome=outcome,
+            agent_name=task.agent_name,
+            agent_instance_id="unavailable",
+        )
+
+    async def _normalize_result(
+        self,
+        task: AgentTask,
+        started_at: datetime,
+        agent: Any,
+        request: AgentExecutionRequest,
+        result: Any,
+    ) -> TaskDispatchResult:
+        if not isinstance(result, AgentResult):
+            return await self._failure(
+                task,
+                started_at,
+                "invalid_agent_result",
+                f"agent returned {type(result).__name__} instead of AgentResult",
+            )
+        target_status = _AGENT_STATUS_TO_TASK_STATUS.get(result.status)
+        if target_status is None:
+            return await self._failure(
+                task,
+                started_at,
+                "unsupported_agent_status",
+                f"unsupported agent status: {getattr(result.status, 'value', result.status)}",
+            )
+        metadata = redact_persisted_data(result.metadata or {}, additional_sensitive_keys=("thought_process", "tool_calls"))
+        side_effect = metadata.get("side_effect_state") or self._uncertain_side_effect(task)
+        if side_effect not in _SIDE_EFFECT_STATES:
+            side_effect = "none"
+        common = {
+            "source": "agent_dispatcher",
+            "agent_status": str(getattr(result.status, "value", result.status)),
+            "side_effect_state": side_effect,
+            "model_id": task.model_id or metadata.get("model_id"),
+            "error_message": _safe_message(result.message, "") if result.message else None,
+        }
+        common = {key: value for key, value in common.items() if value is not None}
+        finished_at = datetime.now(timezone.utc)
+
+        if target_status == AgentTaskStatus.SUCCEEDED:
+            value = result.data if result.data is not None else result.message
+            if not self._has_output(value):
+                return await self._failure(
+                    task,
+                    started_at,
+                    "agent_empty_result",
+                    "agent completed without a result",
+                    side_effect_state=side_effect,
+                )
+            result_ref = self._result_ref(task)
+            quality = metadata.get("quality_score", 1.0)
+            if isinstance(quality, bool) or not isinstance(quality, (int, float)) or not math.isfinite(quality) or not 0 <= quality <= 1:
+                quality = 1.0
+            output = ResolvedTaskOutput(task.run_id, task.task_id, result_ref, value, float(quality))
+            try:
+                await self._results.save_output(output)
+            except TaskResultConflictError:
+                return await self._failure(
+                    task,
+                    started_at,
+                    "result_reference_conflict",
+                    f"result_ref {result_ref} is already bound",
+                    side_effect_state=side_effect,
+                )
+            task_result = TaskResult(
+                task_id=task.task_id,
+                run_id=task.run_id,
+                agent_name=task.agent_name,
+                status=AgentTaskStatus.SUCCEEDED,
+                result_ref=result_ref,
+                error_code=None,
+                retry_count=task.retry_count,
+                started_at=started_at,
+                finished_at=finished_at,
+                metadata=common,
+            )
+            await self._results.save_task_result(task_result)
+            outcome = TaskExecutionOutcome(
+                status=AgentTaskStatus.SUCCEEDED,
+                result_ref=result_ref,
+                side_effect_state=side_effect,
+            )
+        elif target_status == AgentTaskStatus.FAILED:
+            error_code = _safe_error_code(
+                metadata.get("error_code") or getattr(result.status, "name", None),
+                "agent_failure",
+            )
+            task_result = TaskResult(
+                task_id=task.task_id,
+                run_id=task.run_id,
+                agent_name=task.agent_name,
+                status=AgentTaskStatus.FAILED,
+                result_ref=None,
+                error_code=error_code,
+                retry_count=task.retry_count,
+                started_at=started_at,
+                finished_at=finished_at,
+                metadata=common,
+            )
+            await self._results.save_task_result(task_result)
+            outcome = TaskExecutionOutcome(
+                status=AgentTaskStatus.FAILED,
+                error=error_code,
+                side_effect_state=side_effect,
+            )
+        else:
+            pending = self._pending_fields(task, target_status, result, metadata, request)
+            if pending is None:
+                return await self._failure(
+                    task,
+                    started_at,
+                    "invalid_pending",
+                    "agent returned an invalid pending payload",
+                    side_effect_state=side_effect,
+                )
+            common.update({
+                "pending_id": pending["pending_id"],
+                "pending_kind": pending["pending_kind"],
+            })
+            task_result = TaskResult(
+                task_id=task.task_id,
+                run_id=task.run_id,
+                agent_name=task.agent_name,
+                status=target_status,
+                result_ref=None,
+                error_code=None,
+                retry_count=task.retry_count,
+                started_at=started_at,
+                finished_at=None,
+                metadata=common,
+            )
+            await self._results.save_task_result(task_result)
+            outcome = TaskExecutionOutcome(
+                status=target_status,
+                pending_id=pending["pending_id"],
+                agent_name=task.agent_name,
+                execution_subject=pending["execution_subject"],
+                pending_kind=pending["pending_kind"],
+                pending_payload=pending["pending_payload"],
+                expires_at=pending["expires_at"],
+                side_effect_state=side_effect,
+            )
+
+        return TaskDispatchResult(
+            task=task,
+            task_result=task_result,
+            outcome=outcome,
+            agent_name=task.agent_name,
+            agent_instance_id=str(id(agent)),
+        )
+
+    @staticmethod
+    def _has_output(value: Any) -> bool:
+        if value is None:
+            return False
+        if isinstance(value, str):
+            return bool(value.strip())
+        if isinstance(value, (list, tuple, dict)):
+            return bool(value)
+        return True
+
+    def _result_ref(self, task: AgentTask) -> str:
+        token = uuid.uuid5(
+            _RESULT_NAMESPACE,
+            f"{task.run_id}:{task.task_id}:attempt-{task.retry_count}",
+        )
+        return f"result://{task.run_id}/{task.task_id}/{token}"
+
+    def _pending_fields(
+        self,
+        task: AgentTask,
+        status: AgentTaskStatus,
+        result: AgentResult,
+        metadata: Mapping[str, Any],
+        request: AgentExecutionRequest,
+    ) -> dict[str, Any] | None:
+        data = result.data if isinstance(result.data, Mapping) else {}
+        if status == AgentTaskStatus.WAITING_CLIENT:
+            pending_kind = "client_execution_required"
+        else:
+            candidate = str(data.get("kind") or data.get("action") or metadata.get("pending_kind") or "tool_approval")
+            if candidate not in _HUMAN_PENDING_KINDS:
+                return None
+            pending_kind = candidate
+
+        pending_id = str(uuid.uuid5(
+            _PENDING_NAMESPACE,
+            f"{task.run_id}:{task.task_id}:attempt-{task.retry_count}:{pending_kind}",
+        ))
+        subject = (
+            data.get("execution_subject")
+            or request.context.get("client_id")
+            or request.context.get("owner_id")
+            or task.run_id
+        )
+        if not isinstance(subject, str) or not subject.strip():
+            return None
+
+        payload = redact_persisted_data(
+            dict(data),
+            additional_sensitive_keys=("thought_process", "tool_calls", "private_data"),
+        )
+        payload.update({
+            "pending_id": pending_id,
+            "execution_id": pending_id,
+            "agent": task.agent_name,
+            "agent_name": task.agent_name,
+            "run_id": task.run_id,
+            "session_id": self._session_id,
+            "task_id": task.task_id,
+            "kind": pending_kind,
+            "status": "pending",
+            "retry_count": task.retry_count,
+        })
+        expires_value = data.get("expires_at") or metadata.get("expires_at")
+        if isinstance(expires_value, bool) or not isinstance(expires_value, (int, float)) or not math.isfinite(expires_value):
+            expires_at = time.time() + 600
+        else:
+            expires_at = float(expires_value)
+        if expires_at <= time.time():
+            expires_at = time.time() + 600
+
+        return {
+            "pending_id": pending_id,
+            "execution_subject": subject,
+            "pending_kind": pending_kind,
+            "pending_payload": dict(_freeze(payload)),
+            "expires_at": expires_at,
+        }

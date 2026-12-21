@@ -1,0 +1,314 @@
+import asyncio
+from datetime import datetime, timezone
+
+import pytest
+
+from application.conversation.context_snapshot import ContextSnapshot
+from application.orchestration.task_dispatcher import (
+    AgentBinding,
+    AgentTaskDispatcher,
+    TaskResultStore,
+)
+from application.runtime.task_dag_scheduler import TaskDAGScheduler
+from clients.agents.agent_base import AgentResult, AgentStatus
+from domain.runtime.task_dag import AgentTask, AgentTaskDAG, AgentTaskStatus
+
+
+def snapshot(run_id="run-1", session_id="sess-1"):
+    return ContextSnapshot(
+        session_id=session_id,
+        run_id=run_id,
+        conversation_version=1,
+        generated_at=datetime.now(timezone.utc),
+        policy_version="v1",
+        context_window_tokens=4096,
+        input_tokens=10,
+        history_tokens=0,
+        conversation_history=({"role": "user", "content": "hello"},),
+        source_message_ids=("msg-1",),
+    )
+
+
+def task(task_id="a", agent_name="task_llm", **overrides):
+    values = dict(
+        task_id=task_id,
+        run_id="run-1",
+        agent_name=agent_name,
+        input={"description": task_id},
+        input_schema={
+            "type": "object",
+            "required": ["description"],
+            "properties": {"description": {"type": "string"}},
+        },
+        output_schema={"type": "object", "required": ["answer"], "properties": {"answer": {"type": "string"}}},
+    )
+    values.update(overrides)
+    return AgentTask(**values)
+
+
+async def gather_async(*coroutines):
+    return await asyncio.gather(*coroutines)
+
+
+class FakeAgent:
+    def __init__(self, result=None, error=None, *, observe=None):
+        self.result = result or AgentResult(
+            AgentStatus.SUCCESS,
+            {"answer": "done"},
+            metadata={"quality_score": 0.9},
+        )
+        self.error = error
+        self.observe = observe
+        self.calls = []
+        self.closed = 0
+
+    async def execute(self, input_data, context, private_context, stream_callback=None):
+        self.calls.append((input_data, context, private_context, stream_callback))
+        if self.observe:
+            await self.observe()
+        if self.error:
+            raise self.error
+        return self.result
+
+    async def cleanup(self):
+        self.closed += 1
+
+
+def runtime_context(**overrides):
+    values = {
+        "run_id": "run-1",
+        "session_id": "sess-1",
+        "owner_id": "owner-1",
+        "client_id": "client-1",
+        "authorized_capabilities": [],
+        "original_query": "original goal",
+        "conversation_history": [{"role": "user", "content": "old"}],
+        "operation_approvals": {"secret": True},
+    }
+    values.update(overrides)
+    return values
+
+
+def dispatcher_for(agent, **kwargs):
+    return AgentTaskDispatcher(
+        "run-1",
+        {"task_llm": agent},
+        session_id="sess-1",
+        runtime_context=runtime_context(),
+        context_snapshot=snapshot(),
+        **kwargs,
+    )
+
+
+def test_dispatcher_resolves_registered_agent_and_normalizes_success():
+    agent = FakeAgent()
+    dispatcher = dispatcher_for(agent)
+
+    result = asyncio.run(dispatcher.execute(task()))
+
+    assert result.outcome.status == AgentTaskStatus.SUCCEEDED
+    assert result.outcome.result_ref
+    assert result.task_result.status == AgentTaskStatus.SUCCEEDED
+    assert result.task_result.result_ref == result.outcome.result_ref
+    assert result.task_result.metadata["source"] == "agent_dispatcher"
+
+    output = asyncio.run(dispatcher.result_store.load(result.outcome.result_ref))
+    assert output.run_id == "run-1"
+    assert output.task_id == "a"
+    assert output.value == {"answer": "done"}
+    assert output.quality_score == 0.9
+
+    input_data, context, private_context, _ = agent.calls[0]
+    assert input_data == {"description": "a"}
+    assert context["original_query"] == "original goal"
+    assert context["session_summary"] is None
+    assert "operation_approvals" not in context
+    assert context["shared_run_context"]["context_snapshot"]["conversation_version"] == 1
+    assert private_context == {}
+
+    with pytest.raises(TypeError):
+        context["shared_run_context"]["conversation_history"][0]["content"] = "changed"
+
+
+def test_dispatcher_does_not_fallback_to_another_agent_on_missing_target():
+    fallback = FakeAgent()
+    dispatcher = AgentTaskDispatcher(
+        "run-1",
+        {"task_rag": fallback},
+        session_id="sess-1",
+        runtime_context=runtime_context(),
+    )
+
+    result = asyncio.run(dispatcher.execute(task(agent_name="task_llm")))
+
+    assert result.outcome.status == AgentTaskStatus.FAILED
+    assert result.task_result.error_code == "agent_not_registered"
+    assert fallback.calls == []
+
+
+def test_dispatcher_rejects_unavailable_undelegable_and_unauthorized_agents():
+    unavailable = dispatcher_for(FakeAgent(), agents=None) if False else None
+    del unavailable
+
+    unavailable_agent = FakeAgent()
+    d1 = AgentTaskDispatcher(
+        "run-1",
+        {"task_llm": AgentBinding("task_llm", agent=unavailable_agent, available=False)},
+        session_id="sess-1",
+        runtime_context=runtime_context(),
+    )
+    assert asyncio.run(d1.execute(task())).task_result.error_code == "agent_unavailable"
+
+    d2 = AgentTaskDispatcher(
+        "run-1",
+        {"task_llm": AgentBinding("task_llm", agent=FakeAgent(), delegable=False)},
+        session_id="sess-1",
+        runtime_context=runtime_context(),
+    )
+    assert asyncio.run(d2.execute(task())).task_result.error_code == "agent_not_delegable"
+
+    denied = dispatcher_for(FakeAgent(), authorization_checker=lambda *_: False)
+    assert asyncio.run(denied.execute(task())).task_result.error_code == "authorization_denied"
+
+
+def test_dispatcher_rejects_schema_mismatch_before_execution():
+    agent = FakeAgent()
+    dispatcher = dispatcher_for(agent)
+    invalid = task(input={"description": 123})
+
+    result = asyncio.run(dispatcher.execute(invalid))
+
+    assert result.task_result.error_code == "input_schema_mismatch"
+    assert agent.calls == []
+
+
+def test_dispatcher_reports_execution_failure_with_uncertain_side_effect():
+    agent = FakeAgent(error=RuntimeError("boom"))
+    dispatcher = dispatcher_for(agent)
+    item = task(input={"description": "a", "effect": "non_idempotent_write"})
+
+    result = asyncio.run(dispatcher.execute(item))
+
+    assert result.outcome.status == AgentTaskStatus.FAILED
+    assert result.task_result.error_code == "agent_execution_failed"
+    assert result.outcome.side_effect_state == "uncertain"
+    assert "boom" in result.task_result.metadata["error_message"]
+
+
+def test_dispatcher_serializes_shared_agent_and_cleans_task_scoped_agents():
+    active = 0
+    max_active = 0
+
+    async def observe():
+        nonlocal active, max_active
+        active += 1
+        max_active = max(max_active, active)
+        await asyncio.sleep(0.01)
+        active -= 1
+
+    shared = FakeAgent(observe=observe)
+    shared_dispatcher = dispatcher_for(shared)
+    results = asyncio.run(gather_async(
+        shared_dispatcher.execute(task("a")),
+        shared_dispatcher.execute(task("b")),
+    ))
+    assert max_active == 1
+    assert len(results) == 2
+
+    created = []
+
+    def factory(name):
+        agent = FakeAgent()
+        created.append(agent)
+        return agent
+
+    scoped = AgentTaskDispatcher(
+        "run-1",
+        {"task_llm": AgentBinding("task_llm", factory=factory)},
+        session_id="sess-1",
+        runtime_context=runtime_context(),
+    )
+    scoped_results = asyncio.run(gather_async(
+        scoped.execute(task("c")),
+        scoped.execute(task("d")),
+    ))
+    assert len(created) == 2
+    assert len({result.agent_instance_id for result in scoped_results}) == 2
+    assert all(agent.closed == 1 for agent in created)
+
+
+def test_dispatcher_normalizes_human_and_client_pending_results():
+    human = FakeAgent(AgentResult(
+        AgentStatus.NEEDS_HUMAN,
+        {"kind": "tool_approval", "tool": "danger", "api_key": "secret"},
+    ))
+    human_result = asyncio.run(dispatcher_for(human).execute(task()))
+
+    assert human_result.outcome.status == AgentTaskStatus.WAITING_HUMAN
+    assert human_result.outcome.pending_kind == "tool_approval"
+    assert human_result.outcome.pending_id
+    assert human_result.outcome.execution_subject == "client-1"
+    assert human_result.outcome.pending_payload["api_key"] == "[REDACTED]"
+    assert human_result.task_result.finished_at is None
+
+    client = FakeAgent(AgentResult(
+        AgentStatus.NEEDS_CLIENT_EXECUTION,
+        {"tool": "shell", "description": "run command"},
+    ))
+    client_result = asyncio.run(dispatcher_for(client).execute(task()))
+
+    assert client_result.outcome.status == AgentTaskStatus.WAITING_CLIENT
+    assert client_result.outcome.pending_kind == "client_execution_required"
+
+
+def test_dispatcher_rejects_client_execution_without_capability():
+    agent = FakeAgent(AgentResult(AgentStatus.NEEDS_CLIENT_EXECUTION, {"tool": "shell"}))
+    dispatcher = dispatcher_for(agent)
+    item = task(input={"description": "a", "execution_location": "client", "tool_name": "shell"})
+
+    result = asyncio.run(dispatcher.execute(item))
+
+    assert result.task_result.error_code == "client_capability_denied"
+    assert agent.calls == []
+
+
+def test_dispatcher_result_store_rejects_terminal_result_replacement():
+    store = TaskResultStore()
+    dispatcher = AgentTaskDispatcher(
+        "run-1",
+        {"task_llm": FakeAgent()},
+        session_id="sess-1",
+        runtime_context=runtime_context(),
+        result_store=store,
+    )
+    first = asyncio.run(dispatcher.execute(task()))
+
+    with pytest.raises(Exception, match="terminal"):
+        asyncio.run(store.save_task_result(
+            first.task_result.__class__(
+                task_id="a",
+                run_id="run-1",
+                agent_name="task_llm",
+                status=AgentTaskStatus.SUCCEEDED,
+                result_ref="result://other",
+                error_code=None,
+                retry_count=0,
+                started_at=datetime.now(timezone.utc),
+                finished_at=datetime.now(timezone.utc),
+            )
+        ))
+
+
+def test_scheduler_accepts_dispatcher_handler_without_agent_coupling():
+    agent = FakeAgent()
+    dispatcher = dispatcher_for(agent)
+    first = task("a")
+    second = task("b", dependencies=("a",))
+    dag = AgentTaskDAG("run-1", (first, second))
+    scheduler = TaskDAGScheduler(max_concurrency=1)
+
+    execution = asyncio.run(scheduler.execute(dag, dispatcher.dispatch))
+
+    assert execution.completed is True
+    assert all(item.status == AgentTaskStatus.SUCCEEDED for item in execution.dag.tasks)
+    assert len(agent.calls) == 2

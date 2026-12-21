@@ -1,0 +1,184 @@
+import asyncio
+from datetime import datetime, timezone
+
+import pytest
+
+from application.conversation.context_snapshot import ContextSnapshot
+from application.orchestration.orchestrator import (
+    AgentDescriptor,
+    MultiAgentOrchestrator,
+    OrchestrationError,
+    OrchestrationInput,
+    OrchestrationPhase,
+    OrchestrationPolicy,
+    ReplanRecord,
+)
+
+
+def _snapshot(run_id="run-1", session_id="sess-1"):
+    return ContextSnapshot(
+        session_id=session_id,
+        run_id=run_id,
+        conversation_version=1,
+        generated_at=datetime.now(timezone.utc),
+        policy_version="v1",
+        context_window_tokens=4096,
+        input_tokens=10,
+        history_tokens=0,
+        conversation_history=(),
+        source_message_ids=(),
+    )
+
+
+def _input(**overrides):
+    data = dict(
+        run_id="run-1",
+        session_id="sess-1",
+        original_query="summarize and analyze",
+        context_snapshot=_snapshot(),
+        available_agents=(
+            AgentDescriptor(name="planner", description="plans", capabilities=("plan",)),
+            AgentDescriptor(name="researcher", description="research", capabilities=("search",)),
+        ),
+        policy=OrchestrationPolicy(),
+        llm_budget={"max_tokens": 1000},
+        cancel_signal=None,
+        metadata={"source": "test"},
+    )
+    data.update(overrides)
+    return OrchestrationInput(**data)
+
+
+def test_orchestration_input_validates_identity_and_snapshot_binding():
+    with pytest.raises(ValueError, match="run_id"):
+        _input(run_id="")
+
+    with pytest.raises(ValueError, match="same run and session"):
+        _input(context_snapshot=_snapshot(run_id="other-run"))
+
+    with pytest.raises(ValueError, match="unique"):
+        _input(available_agents=(AgentDescriptor(name="a"), AgentDescriptor(name="a")))
+
+
+def test_policy_rejects_invalid_limits():
+    with pytest.raises(ValueError, match="max_parallel_tasks"):
+        OrchestrationPolicy(max_tasks=2, max_parallel_tasks=3)
+
+    with pytest.raises(ValueError, match="min_tasks_for_orchestration"):
+        OrchestrationPolicy(min_tasks_for_orchestration=1)
+
+
+def test_phase_transitions_follow_lifecycle_contract():
+    orch = MultiAgentOrchestrator()
+    assert orch.phase == OrchestrationPhase.PLAN
+
+    assert orch.transition_to(OrchestrationPhase.VALIDATE) == OrchestrationPhase.VALIDATE
+    assert orch.transition_to(OrchestrationPhase.DISPATCH) == OrchestrationPhase.DISPATCH
+    assert orch.transition_to(OrchestrationPhase.WAIT) == OrchestrationPhase.WAIT
+    assert orch.transition_to(OrchestrationPhase.RESUME) == OrchestrationPhase.RESUME
+    assert orch.transition_to(OrchestrationPhase.AGGREGATE) == OrchestrationPhase.AGGREGATE
+    assert orch.transition_to(OrchestrationPhase.VERIFY) == OrchestrationPhase.VERIFY
+    assert orch.transition_to(OrchestrationPhase.COMPLETE) == OrchestrationPhase.COMPLETE
+
+    with pytest.raises(OrchestrationError, match="invalid orchestration phase transition"):
+        orch.transition_to(OrchestrationPhase.PLAN)
+
+
+def test_invalid_phase_transition_is_rejected():
+    orch = MultiAgentOrchestrator()
+    with pytest.raises(OrchestrationError) as err:
+        orch.transition_to(OrchestrationPhase.AGGREGATE)
+    assert err.value.code == "invalid_phase_transition"
+    assert err.value.phase == OrchestrationPhase.PLAN
+
+
+def test_simple_task_does_not_force_multi_agent_orchestration():
+    data = _input()
+    orch = MultiAgentOrchestrator()
+
+    assert orch.select_execution_mode(data, planned_task_count=1) == "single_agent"
+    assert orch.should_orchestrate(data, planned_task_count=1) is False
+    assert orch.should_orchestrate(data, planned_task_count=2) is True
+
+
+def test_selection_conditions_require_enabled_policy_and_multiple_allowed_agents():
+    orch = MultiAgentOrchestrator()
+    disabled = _input(policy=OrchestrationPolicy(enabled=False))
+    single = _input(available_agents=(AgentDescriptor(name="solo"),))
+
+    assert orch.select_execution_mode(disabled, planned_task_count=3) == "single_agent"
+    assert orch.select_execution_mode(single, planned_task_count=3) == "single_agent"
+
+
+def test_begin_replan_records_reason_and_transitions():
+    orch = MultiAgentOrchestrator()
+    orch.transition_to(OrchestrationPhase.VALIDATE)
+
+    record = orch.begin_replan("invalid dependency", failed_task_ids=("task-a",), metadata={"attempt": 1})
+
+    assert isinstance(record, ReplanRecord)
+    assert record.version == 1
+    assert record.reason == "invalid dependency"
+    assert record.previous_phase == OrchestrationPhase.VALIDATE
+    assert record.failed_task_ids == ("task-a",)
+    assert orch.phase == OrchestrationPhase.REPLAN
+    assert orch.replan_records == (record,)
+
+    orch.transition_to(OrchestrationPhase.PLAN)
+    orch.transition_to(OrchestrationPhase.VALIDATE)
+    record2 = orch.begin_replan("retry planning")
+    assert record2.version == 2
+    assert record2.previous_phase == OrchestrationPhase.VALIDATE
+
+
+def test_terminal_result_contracts():
+    data = _input()
+    orch = MultiAgentOrchestrator()
+    result = orch.complete(
+        data,
+        dag=None,
+        task_results=(),
+        aggregation=None,
+        final_answer="done",
+        used_orchestration=False,
+        fallback_reason="simple task",
+    )
+    assert result.phase == OrchestrationPhase.COMPLETE
+    assert result.final_answer == "done"
+    assert result.used_orchestration is False
+    assert result.fallback_reason == "simple task"
+    assert result.run_id == "run-1"
+
+
+def test_fail_and_cancel_require_error_code_and_become_terminal():
+    data = _input()
+
+    orch = MultiAgentOrchestrator()
+    failed = orch.fail(data, code="planner_failed", message="planner exploded")
+    assert failed.phase == OrchestrationPhase.FAIL
+    assert failed.error_code == "planner_failed"
+    with pytest.raises(OrchestrationError, match="invalid orchestration phase transition"):
+        orch.transition_to(OrchestrationPhase.PLAN)
+
+    orch2 = MultiAgentOrchestrator()
+    cancelled = orch2.cancel(data, message="user cancelled")
+    assert cancelled.phase == OrchestrationPhase.CANCEL
+    assert cancelled.error_code == "cancelled"
+
+    with pytest.raises(OrchestrationError, match="already terminal"):
+        orch2.fail(data, code="late", message="too late")
+
+
+def test_cancel_signal_supports_event_and_callable():
+    event = asyncio.Event()
+    data_event = _input(cancel_signal=event)
+    orch = MultiAgentOrchestrator()
+    assert orch.is_cancelled(data_event) is False
+    event.set()
+    assert orch.is_cancelled(data_event) is True
+
+    flag = {"value": False}
+    data_callable = _input(cancel_signal=lambda: flag["value"])
+    assert orch.is_cancelled(data_callable) is False
+    flag["value"] = True
+    assert orch.is_cancelled(data_callable) is True

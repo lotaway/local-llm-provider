@@ -8,6 +8,11 @@ class ResourceLockManager:
         self._locks = {}
         self._guard = Lock()
 
+    def available(self, resource_key: str) -> bool:
+        with self._guard:
+            entry = self._locks.get(resource_key)
+            return entry is None or not entry[0].locked()
+
     @asynccontextmanager
     async def acquire(self, resource_key: str):
         lock, entry = self._retain(resource_key)

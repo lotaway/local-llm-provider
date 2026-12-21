@@ -118,6 +118,11 @@ class TaskDAGScheduler:
         self._observability = observability
         self._session_id = session_id
 
+    def set_session_id(self, session_id: str) -> None:
+        if not isinstance(session_id, str) or not session_id.strip():
+            raise ValueError("session_id must be a non-empty string")
+        self._session_id = session_id
+
     async def execute(
         self,
         dag: AgentTaskDAG,
