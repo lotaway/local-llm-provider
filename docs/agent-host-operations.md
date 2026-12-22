@@ -74,3 +74,14 @@ Alert thresholds should be tuned against measured deployment baselines. Per-proc
 - MCP/Skill unavailable: fail only tasks that require the capability; unrelated tasks continue.
 - LLM provider unavailable: surface a typed dependent-task failure; do not fabricate a result.
 - Observability sink unavailable: task execution continues, in-process metrics remain bounded, and the sink failure is logged.
+
+
+## Multi-Agent Orchestration Operations
+
+Multi-Agent Orchestration is opt-in and defaults to disabled. Enable it only after the Agent Host API, Run Store, Task Pending Registry, model budget and task observability checks are healthy. Use the bounded task, per-Run concurrency, per-Agent concurrency, global concurrency, replan, deadline and tool-call settings in `.env.example`.
+
+For each enabled cohort, monitor task queue wait, execution duration, concurrency, failure/retry/replan rates, pending age, LLM request/token usage, tool-call budget exhaustion and orchestration deadline failures. Use the owner-scoped Run task and event endpoints to diagnose an individual Run; admin metrics expose aggregate counters only.
+
+A waiting Run checkpoint contains the validated DAG, plan version, Pending records, successful output references and the absolute deadline. Recovery reconstructs a new Run-scoped Runtime and execution resources. Do not manually replay a task with an uncertain write side effect or copy runtime objects into a snapshot. Resolve the existing Pending/operation outcome through the Run API or cancel the Run.
+
+To roll back new traffic, set `AGENT_MULTI_AGENT_ORCHESTRATION_ENABLED=false`. This affects new Runs; existing waiting Runs retain their persisted plan and must be resumed or cancelled through their original Run ID. See [Multi-Agent Orchestration](multi-agent-orchestration.md) for the execution state machine, recovery contract, API event fields and acceptance checklist.
