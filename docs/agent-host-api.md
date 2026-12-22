@@ -83,3 +83,16 @@ Capabilities are explicit, non-empty values. Heartbeat expiry makes a client off
 The admin-only metrics endpoint returns aggregate Run status counts, active Runs, online Client count, and bounded TaskObservability counters. It does not return prompts, tool arguments, owners, or raw results.
 
 Health endpoints are public and intentionally small: `GET /health/live` reports process liveness; `GET /health/ready` checks Conversation Store readiness without invoking an LLM.
+
+
+## Run lifecycle events
+
+`GET /v1/agents/runs/{run_id}/events` returns the ordered lifecycle event feed for an authorized Run.
+
+- `limit` accepts 1–500 events and defaults to 100.
+- `after_event_id` is an exclusive cursor; the response includes `next_event_id` and `has_more`.
+- If the cursor has expired from the bounded event history, `cursor_expired` is true and the response starts from the oldest retained event. Fetch the Run resource again to refresh its current state.
+- Event records include task/run IDs, event type, timestamp, status, duration, retry count, and allowlisted metadata.
+- Raw prompts, task inputs, result references, pending IDs, credentials, private contexts, and unfiltered error messages are not part of the public event schema.
+
+Lifecycle event types include `plan_created`, `plan_revised`, `task_queued`, `task_started`, `task_waiting`, `task_retry`, `task_completed`, `task_failed`, `task_cancelled`, `run_completed`, `run_failed`, and `run_cancelled`.

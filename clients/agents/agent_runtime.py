@@ -84,6 +84,7 @@ class AgentRuntime:
         self._persist_callback = None
         self._active_run_task = None
         self._stream_event_sink_bound = False
+        self._stream_event_sink = None
 
 
     def set_llm_budget(self, budget, model_router):
@@ -260,6 +261,7 @@ class AgentRuntime:
             self._active_run_task is not None and not self._active_run_task.done()
         ):
             raise RuntimeError("active Run must be cancelled asynchronously before reset")
+        self._clear_orchestration_stream_sink()
         context = self._preserved_context()
         self.state = RuntimeState(max_iterations=self.state.max_iterations)
         self.state.context.update(context)
@@ -275,6 +277,7 @@ class AgentRuntime:
             raise RuntimeError("Runtime is closed")
         if not self._initialized:
             self.initialize()
+        self._clear_orchestration_stream_sink()
         run_id = str(run_id or uuid.uuid4())
         context = self._validated_initial_context(initial_context)
         if self.llm_budget:
@@ -444,7 +447,14 @@ class AgentRuntime:
                 await result
 
         self.task_observability.add_event_sink(sink)
+        self._stream_event_sink = sink
         self._stream_event_sink_bound = True
+
+    def _clear_orchestration_stream_sink(self) -> None:
+        if self._stream_event_sink is not None:
+            self.task_observability.remove_event_sink(self._stream_event_sink)
+        self._stream_event_sink = None
+        self._stream_event_sink_bound = False
 
     def _refresh_orchestration_binding(self) -> None:
         binder = getattr(self, "_orchestration_binder", None)

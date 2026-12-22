@@ -69,6 +69,9 @@ class TaskObservability:
             raise ValueError("event_sink must be callable")
         self._event_sinks.append(event_sink)
 
+    def remove_event_sink(self, event_sink):
+        self._event_sinks = [sink for sink in self._event_sinks if sink is not event_sink]
+
     async def emit(self, event_type, task, session_id="", **metadata):
         event = self._task_event(event_type, task, session_id, metadata)
         self._record(event)
