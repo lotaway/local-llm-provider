@@ -586,3 +586,89 @@ def test_runtime_replans_failed_tasks_without_repeating_completed_tasks():
     assert len(runtime.orchestrator.replan_records) == 1
     assert "preserved" in state.final_result
     assert "recovered" in state.final_result
+
+
+def test_runtime_recovers_completed_dependency_output_before_resuming_pending_task():
+    class ClientAgent(FakeAgent):
+        async def execute(self, input_data, context, private_context, stream_callback=None):
+            client_result = context.get("last_client_execution")
+            if isinstance(client_result, dict):
+                self.calls.append((input_data, context, private_context, stream_callback))
+                return AgentResult(
+                    AgentStatus.SUCCESS,
+                    {"answer": "client-complete", "upstream": context["upstream_task_results"]["T1"]["value"]},
+                    metadata={"quality_score": 1.0},
+                )
+            return AgentResult(
+                AgentStatus.NEEDS_CLIENT_EXECUTION,
+                {"kind": "client_execution_required", "task": "client step"},
+                "client execution is required",
+            )
+
+    def configure_runtime(runtime, llm, client):
+        runtime.register_agent("qa", FakeAgent("qa", "qa"))
+        runtime.register_agent("task_llm", llm)
+        runtime.register_agent("task_rag", client)
+        runtime.initialize({
+            "enable_multi_agent_orchestration": True,
+            "orchestration_policy": {"enabled": True, "require_parallel_benefit": False},
+            "session_id": "sess-recovery",
+        })
+        runtime.initialize_run(
+            "run-recovery",
+            "complete dependent tasks",
+            start_agent="qa",
+            initial_context={
+                "session_id": "sess-recovery",
+                "owner_id": "owner-1",
+                "client_id": "client-1",
+            },
+        )
+        dispatcher = AgentTaskDispatcher(
+            "run-recovery",
+            {"task_llm": llm, "task_rag": client},
+            session_id="sess-recovery",
+            runtime_context=dict(runtime.state.context),
+            private_contexts=runtime.state.private_contexts,
+            pending_resumer=runtime._resume_orchestration_task,
+        )
+        runtime.orchestrator = MultiAgentOrchestrator(
+            OrchestrationPolicy(require_parallel_benefit=False),
+            planner=lambda req: PlanOutput({"completed": False, "plan": [
+                {"task_id": "T1", "description": "upstream", "agent_type": "llm", "dependencies": [], "timeout_seconds": 60, "output_schema": {"type": "object", "required": ["answer"], "properties": {"answer": {"type": "string"}}}},
+                {"task_id": "T2", "description": "client", "agent_type": "rag", "dependencies": ["T1"], "timeout_seconds": 60, "output_schema": {"type": "object", "required": ["answer", "upstream"], "properties": {"answer": {"type": "string"}, "upstream": {"type": "object"}}}},
+            ]}),
+            dispatcher=dispatcher,
+            pending_registry=runtime.task_pending_registry,
+            session_id="sess-recovery",
+        )
+        runtime.orchestration_dispatcher = dispatcher
+        runtime.orchestration_result_aggregator = TaskResultAggregator(dispatcher.result_loader())
+
+    first_runtime = AgentRuntime(None, max_iterations=3, session_id="sess-recovery")
+    first_client = ClientAgent("task_rag", "")
+    configure_runtime(first_runtime, FakeAgent("task_llm", {"answer": "upstream-value"}), first_client)
+    waiting = asyncio.run(first_runtime.execute("complete dependent tasks", start_agent="qa"))
+    assert waiting.status == RuntimeStatus.WAITING_CLIENT
+    pending = waiting.context["pending_client_execution"]
+    recovery_snapshot = waiting.context["orchestration_resume_snapshot"]
+
+    recovered_runtime = AgentRuntime(None, max_iterations=3, session_id="sess-recovery")
+    recovered_client = ClientAgent("task_rag", "")
+    configure_runtime(recovered_runtime, FakeAgent("task_llm", "should-not-run"), recovered_client)
+    recovered_runtime.state.context["orchestration_resume_snapshot"] = recovery_snapshot
+    recovered_runtime.state.context["pending_client_execution"] = pending
+    recovered_runtime.state.context["pending_tasks"] = waiting.context["pending_tasks"]
+    recovered_runtime.state.status = RuntimeStatus.WAITING_CLIENT
+
+    result = asyncio.run(recovered_runtime.handle_client_result(
+        {"value": "client-data"},
+        success=True,
+        execution_id=pending["execution_id"],
+        session_id="sess-recovery",
+    ))
+
+    assert result.status == RuntimeStatus.COMPLETED
+    assert recovered_client.calls[0][1]["upstream_task_results"]["T1"]["value"] == {"answer": "upstream-value"}
+    assert "upstream-value" in str(result.final_result)
+    assert recovered_runtime.agents["task_llm"].calls == []
