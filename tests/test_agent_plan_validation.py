@@ -224,3 +224,24 @@ def test_planner_accepts_only_server_allowlisted_model_ids():
             data,
             "run-1",
         )
+
+
+def test_planner_preserves_explicit_optional_task_semantics():
+    dag = AgentPlanValidator(context()["planning_policy"]).validate(
+        plan([
+            plan_task("required"),
+            plan_task("optional", required=False),
+        ]),
+        context(),
+        "run-1",
+    )
+
+    assert dag.task_map["required"].required is True
+    assert dag.task_map["optional"].required is False
+
+    with pytest.raises(PlanValidationError, match="required flag"):
+        AgentPlanValidator().validate(
+            plan([plan_task(required="false")]),
+            context(),
+            "run-1",
+        )
