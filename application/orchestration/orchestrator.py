@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import inspect
 import json
 from contextlib import AsyncExitStack
 from dataclasses import dataclass, field, replace
@@ -496,7 +497,7 @@ class MultiAgentOrchestrator:
         policy = self._policy_for(input_data)
         if not policy.enabled:
             return "single_agent"
-        if len(input_data.allowed_agent_names) < 2 and not is_replan:
+        if len(input_data.allowed_agent_names) < 2:
             return "single_agent"
         if planned_task_count < policy.min_tasks_for_orchestration:
             return "single_agent"
@@ -589,11 +590,14 @@ class MultiAgentOrchestrator:
         if not unfinished:
             raise OrchestrationError("no required unfinished tasks remain", phase=self._phase, code="no_unfinished_tasks")
 
-        base_context, base_planning_policy = build_plan_context(input_data, policy)
+        _, base_planning_policy = build_plan_context(input_data, policy)
         remaining_task_budget = int(base_planning_policy["max_tasks"]) - len(completed)
         started_at = min((task.created_at for task in dag.tasks), default=datetime.now(timezone.utc))
         elapsed = max(0.0, (datetime.now(timezone.utc) - started_at).total_seconds())
-        remaining_timeout = float(base_planning_policy["max_total_timeout_seconds"]) - elapsed
+        remaining_timeout = min(
+            float(base_planning_policy["max_total_timeout_seconds"]) - elapsed,
+            float(base_planning_policy["max_total_timeout_seconds"]) - sum(task.timeout_seconds for task in completed),
+        )
         configured_attempts = int(base_planning_policy.get("max_total_attempts", 24))
         attempts_used = sum(
             task.retry_count + (1 if task.status == AgentTaskStatus.SUCCEEDED else 0)
@@ -619,7 +623,7 @@ class MultiAgentOrchestrator:
                 if not task.result_ref:
                     raise OrchestrationError(f"completed task {task.task_id} has no result reference", phase=self._phase, code="replan_result_missing")
                 output = loader(task.result_ref)
-                output = await output if isinstance(output, Awaitable) else output
+                output = await output if inspect.isawaitable(output) else output
                 if (
                     output is None
                     or getattr(output, "run_id", None) != dag.run_id
@@ -735,7 +739,7 @@ class MultiAgentOrchestrator:
                 policy_version=policy_version,
             )
             return None
-        if len(input_data.allowed_agent_names) < 2:
+        if len(input_data.allowed_agent_names) < 2 and not is_replan:
             if not policy.allow_single_agent_fallback:
                 raise OrchestrationError(
                     "insufficient_allowed_agents",
