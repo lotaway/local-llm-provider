@@ -94,6 +94,7 @@ class TaskDAGScheduler:
         pending_registry=None,
         observability=None,
         session_id="",
+        per_agent_concurrency: int = 2,
     ):
         if max_concurrency is None:
             try:
@@ -103,7 +104,11 @@ class TaskDAGScheduler:
             max_concurrency = min(max(max_concurrency, 1), 64)
         if isinstance(max_concurrency, bool) or not isinstance(max_concurrency, int) or not 1 <= max_concurrency <= 64:
             raise ValueError("max_concurrency must be between 1 and 64")
+        if isinstance(per_agent_concurrency, bool) or not isinstance(per_agent_concurrency, int) or not 1 <= per_agent_concurrency <= 64:
+            raise ValueError("per_agent_concurrency must be between 1 and 64")
         self._max_concurrency = max_concurrency
+        self._per_agent_concurrency = per_agent_concurrency
+        self._agent_semaphores = {}
         self._global_semaphore = global_semaphore or GLOBAL_TASK_LIMITER
         self._resource_available = resource_available
         if pending_registry is None:
@@ -224,6 +229,14 @@ class TaskDAGScheduler:
 
     async def _execute_task(self, task, handler, semaphore):
         async with semaphore:
+            agent_semaphore = self._agent_semaphores.setdefault(
+                task.agent_name,
+                asyncio.Semaphore(self._per_agent_concurrency),
+            )
+            async with agent_semaphore:
+                return await self._execute_task_with_context(task, handler)
+
+    async def _execute_task_with_context(self, task, handler):
             current = task
             await self._emit("task_started", current)
             if current.input.get("tool_name"):
