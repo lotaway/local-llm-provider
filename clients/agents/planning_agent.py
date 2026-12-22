@@ -9,7 +9,8 @@ class PlanningAgent(BaseAgent):
     SYSTEM_PROMPT = """You are a Task Planning Assistant.
 Decompose the user's goal into a bounded list of independent or explicitly dependent tasks.
 Use only these agent_type values: llm, rag, mcp, rest, skill.
-Every task must include task_id, description, agent_type, dependencies, and output_schema.
+Every task must include task_id, description, agent_type, dependencies, output_schema, and required.
+Set required to false only when failure of that task must not block a valid final answer.
 For mcp, rest, and skill tasks, tool_name and arguments are required and must match an available capability. Skill tasks must also use the exact skill_name from that capability.
 Declare execution_location as client for all local machine actions.
 Use explicit dependency IDs. Never rely on natural-language ordering.
@@ -29,7 +30,8 @@ Return only JSON:
     "retry_policy": {"max_attempts": 1, "backoff_seconds": 0, "max_backoff_seconds": 60},
     "resource_tags": [],
     "model_id": "optional server-allowlisted model ID",
-    "output_schema": {"type": "string"}
+    "output_schema": {"type": "string"},
+    "required": true
   }],
   "reasoning": "Short rationale",
   "change_reason": "initial_plan",
