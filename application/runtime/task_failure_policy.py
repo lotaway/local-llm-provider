@@ -20,6 +20,7 @@ class TaskFailureDisposition(str, Enum):
     SKIP = "skip"
     BLOCK = "block"
     PARTIAL_SUCCESS = "partial_success"
+    REPLAN = "replan"
 
 
 @dataclass(frozen=True, slots=True)
@@ -59,10 +60,10 @@ class TaskFailurePolicy:
     })
 
     @classmethod
-    def assess(cls, task: AgentTask) -> TaskFailureAssessment:
+    def assess(cls, task: AgentTask, error: str | None = None) -> TaskFailureAssessment:
         if not isinstance(task, AgentTask):
             raise TypeError("task must be an AgentTask")
-        error_code = str(task.error or "").split(":", 1)[0].lower()
+        error_code = str(error if error is not None else task.error or "").split(":", 1)[0].lower()
         effect = task.input.get("effect")
         idempotent = effect == "idempotent_write" and bool(task.input.get("idempotency_key"))
         required = task.input.get("required", True) is not False
@@ -98,6 +99,8 @@ class TaskFailurePolicy:
             disposition = TaskFailureDisposition.RETRY
         elif category in {TaskFailureCategory.SIDE_EFFECT_UNKNOWN, TaskFailureCategory.SIDE_EFFECT_COMMITTED}:
             disposition = TaskFailureDisposition.BLOCK
+        elif required and category in {TaskFailureCategory.PROVIDER_FAULT, TaskFailureCategory.PERMANENT, TaskFailureCategory.RETRYABLE}:
+            disposition = TaskFailureDisposition.REPLAN
         elif required:
             disposition = TaskFailureDisposition.BLOCK
         elif category in {TaskFailureCategory.USER_REJECTED, TaskFailureCategory.CLIENT_OFFLINE}:

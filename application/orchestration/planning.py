@@ -296,6 +296,7 @@ def build_plan_context(
         ],
         "planning_policy": planning_policy,
         "planning_hints": _clone(metadata.get("planning_hints") or {}),
+        "replan_context": _clone(metadata.get("replan_context") or {}),
     }
     for key in ("allowed_model_ids", "default_model_id"):
         if key in metadata:
