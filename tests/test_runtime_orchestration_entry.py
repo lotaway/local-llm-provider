@@ -424,3 +424,48 @@ def test_runtime_cancel_propagates_to_orchestration_pending_tasks():
     assert cancelled.status == RuntimeStatus.CANCELLED
     assert cancelled.context["pending_tasks"] == []
     assert asyncio.run(runtime.task_pending_registry.list_pending("run-cancel")) == ()
+
+
+def test_runtime_streams_safe_task_lifecycle_events_through_existing_callback():
+    import json
+
+    runtime = AgentRuntime(None, max_iterations=3)
+    runtime.register_agent("qa", FakeAgent("qa", "qa"))
+    runtime.register_agent("task_llm", FakeAgent("task_llm", "llm-answer"))
+    runtime.register_agent("task_rag", FakeAgent("task_rag", "rag-answer"))
+    runtime.initialize({
+        "enable_multi_agent_orchestration": True,
+        "orchestration_policy": {"enabled": True},
+        "session_id": "sess-stream",
+    })
+    runtime.initialize_run("run-stream", "compare sources", start_agent="qa", initial_context={"session_id": "sess-stream"})
+    dispatcher = AgentTaskDispatcher(
+        "run-stream",
+        {"task_llm": runtime.agents["task_llm"], "task_rag": runtime.agents["task_rag"]},
+        session_id="sess-stream",
+        runtime_context=dict(runtime.state.context),
+    )
+    runtime.orchestrator = MultiAgentOrchestrator(
+        OrchestrationPolicy(),
+        planner=lambda req: PlanOutput({"completed": False, "plan": [
+            {"task_id": "T1", "description": "llm", "agent_type": "llm", "dependencies": [], "timeout_seconds": 60, "output_schema": {"type": "string"}},
+            {"task_id": "T2", "description": "rag", "agent_type": "rag", "dependencies": [], "timeout_seconds": 60, "output_schema": {"type": "string"}},
+        ]}),
+        dispatcher=dispatcher,
+        session_id="sess-stream",
+    )
+    runtime.orchestration_dispatcher = dispatcher
+    runtime.orchestration_result_aggregator = TaskResultAggregator(dispatcher.result_loader())
+    streamed = []
+
+    state = asyncio.run(runtime.execute(
+        "compare sources",
+        start_agent="qa",
+        stream_callback=lambda value: streamed.append(json.loads(value)),
+    ))
+
+    task_events = [item for item in streamed if item.get("type") == "agent_task_event"]
+    assert state.status == RuntimeStatus.COMPLETED
+    assert any(item["event_type"] == "task_started" for item in task_events)
+    assert any(item["event_type"] == "task_completed" for item in task_events)
+    assert all("thought_process" not in item and "prompt" not in item for item in task_events)
