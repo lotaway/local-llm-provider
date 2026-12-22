@@ -255,9 +255,14 @@ class TaskResultStore:
                 raise ValueError("task output is not safely serializable") from error
             if len(encoded.encode("utf-8")) > 262144:
                 raise ValueError("task output exceeds the recovery snapshot limit")
+            task_result = self._task_results.get((item.run_id, item.task_id))
+            if task_result is None or task_result.status != AgentTaskStatus.SUCCEEDED:
+                raise ValueError("successful task result metadata is missing from recovery snapshot")
             snapshot.append({
                 "run_id": item.run_id,
                 "task_id": item.task_id,
+                "agent_name": task_result.agent_name,
+                "retry_count": task_result.retry_count,
                 "result_ref": item.result_ref,
                 "value": value,
                 "quality_score": item.quality_score,
@@ -271,19 +276,35 @@ class TaskResultStore:
         for item in snapshot:
             if not isinstance(item, Mapping) or item.get("run_id") != run_id:
                 raise ValueError("task output recovery snapshot belongs to another Run")
-            restored.append(ResolvedTaskOutput(
-                run_id=run_id,
-                task_id=_require_text(item.get("task_id"), "task_id"),
-                result_ref=_require_text(item.get("result_ref"), "result_ref"),
-                value=_clone(item.get("value")),
-                quality_score=item.get("quality_score"),
+            restored.append((
+                ResolvedTaskOutput(
+                    run_id=run_id,
+                    task_id=_require_text(item.get("task_id"), "task_id"),
+                    result_ref=_require_text(item.get("result_ref"), "result_ref"),
+                    value=_clone(item.get("value")),
+                    quality_score=item.get("quality_score"),
+                ),
+                _require_text(item.get("agent_name"), "agent_name"),
+                item.get("retry_count", 0),
             ))
         async with self._lock:
-            for item in restored:
-                existing = self._outputs.get(item.result_ref)
-                if existing is not None and existing != item:
+            for output, agent_name, retry_count in restored:
+                existing = self._outputs.get(output.result_ref)
+                if existing is not None and existing != output:
                     raise TaskResultConflictError("restored task result reference conflicts")
-                self._outputs[item.result_ref] = item
+                self._outputs[output.result_ref] = output
+                self._task_results[(run_id, output.task_id)] = TaskResult(
+                    task_id=output.task_id,
+                    run_id=run_id,
+                    agent_name=agent_name,
+                    status=AgentTaskStatus.SUCCEEDED,
+                    result_ref=output.result_ref,
+                    error_code=None,
+                    retry_count=retry_count,
+                    started_at=datetime.now(timezone.utc),
+                    finished_at=datetime.now(timezone.utc),
+                    metadata={"source": "recovered_task_result"},
+                )
 
 
 class AgentTaskDispatcher:
