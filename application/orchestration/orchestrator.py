@@ -463,7 +463,8 @@ class MultiAgentOrchestrator:
                 async with asyncio.timeout(10):
                     await operation
             except asyncio.CancelledError:
-                pass
+                if current is not None and current.cancelling():
+                    raise
             except Exception as error:
                 self._cleanup_errors.append({
                     "run_id": input_data.run_id,

@@ -578,7 +578,8 @@ class TaskDAGScheduler:
                 async with asyncio.timeout(self._cleanup_timeout_seconds):
                     await task
             except asyncio.CancelledError:
-                pass
+                if current is not None and current.cancelling():
+                    raise
             except Exception as error:
                 self._cleanup_errors.append({
                     "run_id": run_id,

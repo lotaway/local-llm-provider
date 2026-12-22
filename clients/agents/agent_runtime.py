@@ -184,7 +184,9 @@ class AgentRuntime:
             async with asyncio.timeout(10):
                 await task
         except asyncio.CancelledError:
-            pass
+            current = asyncio.current_task()
+            if current is not None and current.cancelling():
+                raise
         except Exception as error:
             self.state.context.setdefault("runtime_cleanup_errors", []).append({
                 "resource": "active_run_task",
@@ -833,7 +835,12 @@ class AgentRuntime:
                     used_orchestration=True,
                 )
             self.state.status = RuntimeStatus.FAILED
-            self.state.error_message = "orchestration_cancelled" if orchestrator.phase.value == "cancel" else f"orchestration_finalize_error:{type(error).__name__}"
+            if orchestrator.phase.value == "cancel":
+                self.state.error_message = "orchestration_cancelled"
+            elif getattr(error, "code", None) == "deadline_exceeded":
+                self.state.error_message = "orchestration_deadline_exceeded"
+            else:
+                self.state.error_message = f"orchestration_finalize_error:{type(error).__name__}"
             self._orchestration_resume = None
             return self.state
 
@@ -865,7 +872,12 @@ class AgentRuntime:
                     used_orchestration=True,
                 )
             self.state.status = RuntimeStatus.FAILED
-            self.state.error_message = "orchestration_cancelled" if orchestrator.phase.value == "cancel" else f"orchestration_resume_error:{type(error).__name__}"
+            if orchestrator.phase.value == "cancel":
+                self.state.error_message = "orchestration_cancelled"
+            elif getattr(error, "code", None) == "deadline_exceeded":
+                self.state.error_message = "orchestration_deadline_exceeded"
+            else:
+                self.state.error_message = f"orchestration_resume_error:{type(error).__name__}"
             return self.state
 
     def _record_orchestration_decision(self, mode: str, reason: str, **extra: Any) -> None:
