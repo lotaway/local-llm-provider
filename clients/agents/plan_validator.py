@@ -101,7 +101,7 @@ class AgentPlanValidator:
     @staticmethod
     def _validate_task_fields(item):
         required = {"task_id", "description", "agent_type", "dependencies", "output_schema"}
-        optional = {"tool_name", "skill_name", "execution_location", "arguments", "priority", "timeout_seconds", "retry_policy", "resource_tags", "model_id", "required"}
+        optional = {"tool_name", "skill_name", "execution_location", "arguments", "priority", "timeout_seconds", "retry_policy", "resource_tags", "model_id", "required", "verify_output"}
         if not required.issubset(item):
             raise PlanValidationError("task is missing required fields")
         if set(item) - required - optional:
@@ -114,6 +114,8 @@ class AgentPlanValidator:
             raise PlanValidationError("task dependencies must be an array")
         if "required" in item and not isinstance(item["required"], bool):
             raise PlanValidationError("task required flag must be a boolean")
+        if "verify_output" in item and not isinstance(item["verify_output"], bool):
+            raise PlanValidationError("task verify_output flag must be a boolean")
 
     def _task_input(self, item, agent_type, capabilities, context):
         task = dict(item)
