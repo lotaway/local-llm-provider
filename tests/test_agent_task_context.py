@@ -108,3 +108,33 @@ def test_task_result_requires_scoped_identity_and_terminal_reference():
 
     with pytest.raises(ValueError, match="requires result_ref"):
         TaskResult("a", "run-1", "task_llm", AgentTaskStatus.SUCCEEDED, None, None, 0, now, now)
+
+
+def test_task_context_uses_safe_allowlist_for_non_shared_runtime_data():
+    context = runtime_context()
+    context.update({
+        "session_files": [{"file_id": "file-1"}],
+        "skill_catalog": [{"name": "safe-skill"}],
+        "tool_results": [{"result": "safe"}],
+        "skill_results": [{"result": "safe"}],
+        "current_round_input": "latest user request",
+        "mcp_registry": object(),
+        "permission_manager": object(),
+        "model_router": object(),
+        "provider_credentials": {"token": "secret"},
+        "private_contexts": {"other-agent": {"secret": "private"}},
+    })
+
+    execution = TaskContextFactory("run-1", context).create(task("a"))
+    agent_context = execution.agent_context()
+
+    assert agent_context["session_files"] == [{"file_id": "file-1"}]
+    assert agent_context["skill_catalog"] == [{"name": "safe-skill"}]
+    assert agent_context["tool_results"] == [{"result": "safe"}]
+    assert agent_context["skill_results"] == [{"result": "safe"}]
+    assert agent_context["current_round_input"] == "latest user request"
+    assert "mcp_registry" not in agent_context
+    assert "permission_manager" not in agent_context
+    assert "model_router" not in agent_context
+    assert "provider_credentials" not in agent_context
+    assert "private_contexts" not in agent_context
