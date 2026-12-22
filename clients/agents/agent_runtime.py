@@ -823,6 +823,54 @@ class AgentRuntime:
             self.state.error_message = f"orchestration_resume_error:{type(error).__name__}"
             return self.state
 
+    async def _verify_orchestration_answer(self, input_data, dag, report, answer: str) -> str:
+        if not any(bool(task.input.get("verify_output")) for task in dag.tasks):
+            return answer
+        verifier = self.agents.get("verification")
+        if verifier is None or not callable(getattr(verifier, "execute", None)):
+            raise RuntimeError("verification_agent_unavailable")
+        from clients.agents.agent_base import AgentStatus
+
+        context = {
+            "original_query": input_data.original_query,
+            "current_task": {
+                "task_id": "run-final-verification",
+                "description": "Verify the final answer against the original user goal and completed task results",
+            },
+            "completed_task_results": dict(report.outputs),
+            "context_snapshot": input_data.context_snapshot.metadata(),
+        }
+        await self._emit_orchestration_event(
+            "verification_started",
+            execution_mode="multi_agent",
+            task_count=len(dag.tasks),
+        )
+        result = verifier.execute(answer, context, {}, None)
+        result = await result if asyncio.isawaitable(result) else result
+        if not isinstance(result, AgentResult) or result.status != AgentStatus.SUCCESS:
+            await self._emit_orchestration_event(
+                "verification_failed",
+                execution_mode="multi_agent",
+                reason_code="verification_rejected",
+            )
+            raise RuntimeError("verification_rejected")
+        if str(result.message or "").startswith("VerifyError:"):
+            await self._emit_orchestration_event(
+                "verification_failed",
+                execution_mode="multi_agent",
+                reason_code="verification_unavailable",
+            )
+            raise RuntimeError("verification_unavailable")
+        verified = result.data if isinstance(result.data, str) else answer
+        if not verified.strip():
+            raise RuntimeError("verification_returned_empty_answer")
+        await self._emit_orchestration_event(
+            "verification_completed",
+            execution_mode="multi_agent",
+            task_count=len(dag.tasks),
+        )
+        return verified
+
     def _mark_orchestration_failed(self, input_data, code: str, message: str, dag=None, report=None) -> None:
         orchestrator = self.orchestrator
         if orchestrator is not None:
@@ -1052,7 +1100,9 @@ class AgentRuntime:
                     parts.append(value if isinstance(value, str) else str(value))
                 return "\n\n".join(parts)
 
-            final = await aggregator.finalize(report, _pick_final)
+            candidate = _pick_final(report)
+            candidate = await self._verify_orchestration_answer(input_data, execution.dag, report, candidate)
+            final = await aggregator.finalize(report, lambda _: candidate)
             orchestrator.complete(
                 input_data,
                 dag=execution.dag,
@@ -1267,7 +1317,9 @@ class AgentRuntime:
                     parts.append(value if isinstance(value, str) else str(value))
                 return "\n\n".join(parts)
 
-            final = await aggregator.finalize(report, _pick_final)
+            candidate = _pick_final(report)
+            candidate = await self._verify_orchestration_answer(input_data, execution.dag, report, candidate)
+            final = await aggregator.finalize(report, lambda _: candidate)
             orchestrator.complete(
                 input_data,
                 dag=execution.dag,
