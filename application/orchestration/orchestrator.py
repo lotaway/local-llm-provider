@@ -688,13 +688,22 @@ class MultiAgentOrchestrator:
                 return None
 
             if preserved_tasks:
-                from .planning import _reconstruct_plan, serialize_dag
+                from .planning import _reconstruct_plan
 
-                preserved_snapshot = serialize_dag(
-                    AgentTaskDAG(input_data.run_id, tuple(preserved_tasks)),
-                    version,
-                )
-                preserved_plan = _reconstruct_plan({"tasks": preserved_snapshot["tasks"]})["plan"]
+                preserved_snapshot = {
+                    "tasks": [
+                        {
+                            "task_id": task.task_id,
+                            "agent_name": task.agent_name,
+                            "input": dict(task.input),
+                            "dependencies": list(task.dependencies),
+                            "output_schema": dict(task.output_schema),
+                            "model_id": task.model_id,
+                        }
+                        for task in preserved_tasks
+                    ]
+                }
+                preserved_plan = _reconstruct_plan(preserved_snapshot)["plan"]
                 generated = raw_plan.get("plan")
                 if not isinstance(generated, list):
                     generated = []
