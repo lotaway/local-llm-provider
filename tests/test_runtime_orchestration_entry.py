@@ -254,3 +254,68 @@ def test_runtime_does_not_fallback_after_dispatch_side_effects():
     assert state.status == RuntimeStatus.FAILED
     assert state.final_result is None
     assert any(d["mode"] == "multi_agent_failed" for d in state.context.get("orchestration_decisions", []))
+
+
+def test_runtime_resumes_multiple_independent_human_pending_tasks_one_at_a_time():
+    class HumanThenSuccess:
+        def __init__(self, name):
+            self.name = name
+            self.calls = 0
+
+        async def execute(self, input_data, context, private_context, stream_callback=None):
+            self.calls += 1
+            if context.get("human_decision", {}).get("approved"):
+                return AgentResult(AgentStatus.SUCCESS, f"{self.name}-approved", metadata={"quality_score": 1.0})
+            return AgentResult(
+                AgentStatus.NEEDS_HUMAN,
+                {"kind": "tool_approval", "tool": f"{self.name}.search", "task": f"search {self.name}", "arguments": {"q": self.name}},
+                metadata={"quality_score": 0.0},
+            )
+
+    runtime = AgentRuntime(None, max_iterations=3)
+    runtime.register_agent("qa", FakeAgent("qa", "qa"))
+    llm = HumanThenSuccess("llm")
+    rag = HumanThenSuccess("rag")
+    runtime.register_agent("task_llm", llm)
+    runtime.register_agent("task_rag", rag)
+    runtime.initialize({
+        "enable_multi_agent_orchestration": True,
+        "orchestration_policy": {"enabled": True, "require_parallel_benefit": False},
+        "session_id": "sess-1",
+    })
+    runtime.initialize_run("run-multi-pending", "goal", start_agent="qa", initial_context={"session_id": "sess-1"})
+    dispatcher = AgentTaskDispatcher(
+        "run-multi-pending",
+        {"task_llm": llm, "task_rag": rag},
+        session_id="sess-1",
+        runtime_context=dict(runtime.state.context),
+    )
+    runtime.orchestrator = MultiAgentOrchestrator(
+        OrchestrationPolicy(require_parallel_benefit=False),
+        planner=lambda req: PlanOutput({"completed": False, "plan": [
+            {"task_id": "T1", "description": "llm", "agent_type": "llm", "dependencies": [], "timeout_seconds": 60, "output_schema": {"type": "string"}},
+            {"task_id": "T2", "description": "rag", "agent_type": "rag", "dependencies": [], "timeout_seconds": 60, "output_schema": {"type": "string"}},
+        ]}),
+        dispatcher=dispatcher,
+        pending_registry=runtime.task_pending_registry,
+        session_id="sess-1",
+    )
+    runtime.orchestration_dispatcher = dispatcher
+    runtime.orchestration_result_aggregator = TaskResultAggregator(dispatcher.result_loader())
+
+    state = asyncio.run(runtime.execute("goal", start_agent="qa"))
+    assert state.status == RuntimeStatus.WAITING_HUMAN
+    first = state.context["pending_human_tool"]
+    waiting_ids = state.context["orchestration_waiting_task_ids"]
+    assert len(waiting_ids) == 2
+
+    state = asyncio.run(runtime.handle_decision(True, "approved", pending_id=first["pending_id"]))
+    assert state.status == RuntimeStatus.WAITING_HUMAN
+    second = state.context["pending_human_tool"]
+    assert second["pending_id"] != first["pending_id"]
+    assert second["orchestration_task_id"] != first["orchestration_task_id"]
+
+    state = asyncio.run(runtime.handle_decision(True, "approved", pending_id=second["pending_id"]))
+    assert state.status == RuntimeStatus.COMPLETED
+    assert "llm-approved" in state.final_result
+    assert "rag-approved" in state.final_result

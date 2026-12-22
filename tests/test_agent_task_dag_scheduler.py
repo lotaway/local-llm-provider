@@ -274,3 +274,57 @@ def test_scheduler_uses_process_wide_limiter_by_default():
     scheduler = TaskDAGScheduler()
 
     assert scheduler._global_semaphore is GLOBAL_TASK_LIMITER
+
+
+def test_scheduler_does_not_retry_uncertain_non_idempotent_side_effects():
+    calls = []
+
+    async def handler(item):
+        calls.append(item.task_id)
+        return TaskExecutionOutcome(
+            AgentTaskStatus.FAILED,
+            error="provider_connection_lost",
+            side_effect_state="uncertain",
+        )
+
+    item = AgentTask(
+        task_id="write",
+        run_id="run-1",
+        agent_name="task_mcp",
+        input={"description": "write", "effect": "non_idempotent_write"},
+        timeout_seconds=1,
+        retry_policy=TaskRetryPolicy(max_attempts=3),
+        input_schema={"type": "object"},
+    )
+    result = asyncio.run(TaskDAGScheduler().execute(
+        dag(item, task("dependent", ("write",)), task("independent")),
+        handler,
+    ))
+
+    assert calls == ["write", "independent"]
+    assert result.dag.task_map["write"].status == AgentTaskStatus.FAILED
+    assert result.dag.task_map["write"].side_effect_state == "uncertain"
+    assert result.dag.task_map["dependent"].status == AgentTaskStatus.SKIPPED
+    assert result.dag.task_map["independent"].status == AgentTaskStatus.FAILED
+
+
+@pytest.mark.parametrize("error_code", [
+    "authorization_denied",
+    "capability_denied",
+    "input_schema_mismatch",
+    "client_offline",
+    "pending_rejected",
+])
+def test_scheduler_does_not_retry_permanent_or_user_decision_failures(error_code):
+    calls = 0
+
+    async def handler(item):
+        nonlocal calls
+        calls += 1
+        return TaskExecutionOutcome(AgentTaskStatus.FAILED, error=error_code)
+
+    item = task("a", retry_policy=TaskRetryPolicy(max_attempts=3))
+    result = asyncio.run(TaskDAGScheduler().execute(dag(item), handler))
+
+    assert calls == 1
+    assert result.dag.task_map["a"].status == AgentTaskStatus.FAILED

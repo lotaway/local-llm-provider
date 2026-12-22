@@ -414,8 +414,7 @@ class AgentRuntime:
 
     async def _enter_orchestration_wait(self, input_data, dag, run_state) -> bool:
         waiting = [t for t in run_state.tasks if str(getattr(t.status, "value", t.status)) in {"waiting_human", "waiting_client"}]
-        if len(waiting) != 1:
-            # AGORCH-020 full parallel waiting not implemented yet.
+        if not waiting:
             return False
         task_view = waiting[0]
         pending_id = task_view.pending_id
@@ -456,7 +455,7 @@ class AgentRuntime:
             "waiting_kind": str(getattr(pending, "kind", "")),
             "agent_name": task_view.agent_name,
         }
-        self.state.context["orchestration_waiting_task_ids"] = [task_view.task_id]
+        self.state.context["orchestration_waiting_task_ids"] = [item.task_id for item in waiting]
         if str(getattr(task_view.status, "value", task_view.status)) == "waiting_client":
             payload["kind"] = "client_execution_required"
             payload.setdefault("execution_id", pending_id)
@@ -468,7 +467,7 @@ class AgentRuntime:
             self.state.context["orchestration_status"] = "running_with_waiting" if not all(
                 str(getattr(t.status, "value", t.status)) in {"waiting_human", "waiting_client"} for t in run_state.tasks
             ) else "all_waiting"
-            self._record_orchestration_decision("multi_agent_waiting_client", "waiting_client_task", waiting_task_ids=[task_view.task_id], task_id=task_view.task_id)
+            self._record_orchestration_decision("multi_agent_waiting_client", "waiting_client_task", waiting_task_ids=[item.task_id for item in waiting], task_id=task_view.task_id)
             return True
         # human waiting: expose as orchestration-scoped pending, preserving original kind.
         payload["original_pending_kind"] = str(getattr(pending, "kind", "") or payload.get("kind", ""))
@@ -483,7 +482,7 @@ class AgentRuntime:
         self.state.context["orchestration_status"] = "running_with_waiting" if not all(
             str(getattr(t.status, "value", t.status)) in {"waiting_human", "waiting_client"} for t in run_state.tasks
         ) else "all_waiting"
-        self._record_orchestration_decision("multi_agent_waiting_human", "waiting_human_task", waiting_task_ids=[task_view.task_id], task_id=task_view.task_id)
+        self._record_orchestration_decision("multi_agent_waiting_human", "waiting_human_task", waiting_task_ids=[item.task_id for item in waiting], task_id=task_view.task_id)
         return True
 
     async def _resume_orchestration_after_human(self, pending: Dict[str, Any], action: str, feedback: str, data: Any) -> RuntimeState:
