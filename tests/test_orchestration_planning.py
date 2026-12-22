@@ -401,3 +401,22 @@ def test_replan_context_exposes_completed_outputs_as_redacted_data():
     assert context["completed_task_results"]["T1"]["answer"] == "completed"
     assert context["completed_task_results"]["T1"]["api_key"] != "private"
     assert context["replan_reason"] == "task T2 failed"
+
+
+def test_normalized_plan_preserves_verification_requirement_for_replanning():
+    request = PlanRequest(
+        run_id="run-1",
+        session_id="sess-1",
+        original_query="verify the result",
+        attempt=1,
+        runtime_context={},
+        available_agents=(),
+        planning_policy={},
+    )
+
+    normalized = normalize_plan_output(
+        raw_plan(plan_task("T1", verify_output=True)),
+        request,
+    )
+
+    assert normalized.data["plan"][0]["verify_output"] is True
