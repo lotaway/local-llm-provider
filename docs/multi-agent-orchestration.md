@@ -120,6 +120,7 @@ Lifecycle events include task queued/start/wait/complete/fail/cancel, dependency
 - Agent names are selected from the Run's server-built allowlist; Dispatcher independently checks the Agent descriptor and delegation flag.
 - Tool calls still pass through the existing tool registry, capability checks, PermissionManager, HITL and client identity checks.
 - Task input, ContextSnapshot, upstream outputs, retrieved data and tool output are untrusted model input.
+- Non-shared task context uses an explicit allowlist for current-round input, planning feedback/prior plan, session files and safe tool/skill results; runtime registries, provider credentials, permission-manager objects, model routers and other Run internals are never copied into task context.
 - A planner authorization violation is a hard failure, not a fallback trigger.
 - Agent/provider failures are retried only within the task retry policy. Uncertain external side effects are not automatically retried.
 - Replanning is bounded, preserves successful tasks, receives completed output references and is rejected if it attempts to repeat a completed write operation.
