@@ -13,6 +13,7 @@ class TaskFailureCategory(str, Enum):
     SIDE_EFFECT_UNKNOWN = "side_effect_unknown"
     SIDE_EFFECT_COMMITTED = "side_effect_committed"
     PERMANENT = "permanent"
+    INFRASTRUCTURE_FAILURE = "infrastructure_failure"
 
 
 class TaskFailureDisposition(str, Enum):
@@ -57,7 +58,11 @@ class TaskFailurePolicy:
         "agent_unavailable",
         "agent_not_delegable",
         "agent_creation_failed",
+        "dependency_result_missing",
+        "dependency_result_invalid",
+        "dependency_result_too_large",
     })
+    _INFRASTRUCTURE_ERRORS = frozenset({"dependency_result_store_unavailable"})
 
     @classmethod
     def assess(cls, task: AgentTask, error: str | None = None) -> TaskFailureAssessment:
@@ -77,6 +82,8 @@ class TaskFailurePolicy:
             category = TaskFailureCategory.PROVIDER_FAULT
         elif error_code in cls._PERMANENT_ERRORS:
             category = TaskFailureCategory.PERMANENT
+        elif error_code in cls._INFRASTRUCTURE_ERRORS:
+            category = TaskFailureCategory.INFRASTRUCTURE_FAILURE
         elif error_code == "task_execution_error":
             category = TaskFailureCategory.RETRYABLE
         elif error_code == "client_execution_failed":
@@ -102,6 +109,8 @@ class TaskFailurePolicy:
         if retryable:
             disposition = TaskFailureDisposition.RETRY
         elif category in {TaskFailureCategory.SIDE_EFFECT_UNKNOWN, TaskFailureCategory.SIDE_EFFECT_COMMITTED}:
+            disposition = TaskFailureDisposition.BLOCK
+        elif required and category == TaskFailureCategory.INFRASTRUCTURE_FAILURE:
             disposition = TaskFailureDisposition.BLOCK
         elif required and category in {TaskFailureCategory.PROVIDER_FAULT, TaskFailureCategory.PERMANENT, TaskFailureCategory.RETRYABLE}:
             disposition = TaskFailureDisposition.REPLAN

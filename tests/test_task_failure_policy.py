@@ -118,3 +118,17 @@ def test_client_offline_is_not_replanned():
     assessment = TaskFailurePolicy.assess(task("client_offline", attempts=1, retry_count=1))
     assert assessment.category == TaskFailureCategory.CLIENT_OFFLINE
     assert assessment.disposition == TaskFailureDisposition.BLOCK
+
+
+def test_dependency_result_store_failure_blocks_replanning():
+    assessment = TaskFailurePolicy.assess(task("dependency_result_store_unavailable", attempts=1, retry_count=1))
+    assert assessment.category == TaskFailureCategory.INFRASTRUCTURE_FAILURE
+    assert assessment.disposition == TaskFailureDisposition.BLOCK
+    assert assessment.retryable is False
+
+
+def test_missing_dependency_result_can_trigger_replanning():
+    assessment = TaskFailurePolicy.assess(task("dependency_result_missing", attempts=1, retry_count=1))
+    assert assessment.category == TaskFailureCategory.PERMANENT
+    assert assessment.disposition == TaskFailureDisposition.REPLAN
+    assert assessment.retryable is False
