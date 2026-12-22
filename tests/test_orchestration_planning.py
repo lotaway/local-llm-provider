@@ -335,3 +335,19 @@ def test_dag_snapshot_round_trip_preserves_task_lifecycle_and_pending_identity()
     assert task.execution_subject == "client-1"
     assert task.side_effect_state == "uncertain"
     assert task.started_at == now
+
+
+def test_plan_context_preserves_original_goal_and_current_round_input():
+    from application.orchestration.planning import build_plan_context
+
+    data = input_data(metadata={
+        "planning_policy": {"max_tasks": 4},
+        "capabilities": [],
+        "authorized_capabilities": [],
+        "client_capabilities": [],
+        "current_round_input": "current follow-up request",
+    })
+    context, _ = build_plan_context(data)
+
+    assert context["original_query"] == data.original_query
+    assert context["current_round_input"] == "current follow-up request"
