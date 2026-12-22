@@ -699,7 +699,7 @@ class AgentRuntime:
 
                 report = await orchestrator._await_run_deadline(
                     input_data,
-                    aggregator.aggregate(execution.dag),
+                    aggregator.aggregate(execution.dag, replan_count=replan_count),
                     execution.dag,
                 )
                 if report.status == "ready":

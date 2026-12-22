@@ -654,7 +654,11 @@ class MultiAgentOrchestrator:
             raise OrchestrationError("replan requires known failed task IDs", phase=self._phase, code="replan_targets_missing")
         for task_id in requested_failures:
             task = task_map[task_id]
-            assessment = TaskFailurePolicy.assess(task)
+            if task.status not in {AgentTaskStatus.FAILED, AgentTaskStatus.SKIPPED, AgentTaskStatus.CANCELLED} and not (
+                task.status == AgentTaskStatus.SUCCEEDED and task_id in failure_reasons
+            ):
+                raise OrchestrationError(f"task {task_id} is not in a failed state", phase=self._phase, code="invalid_replan_target")
+            assessment = TaskFailurePolicy.assess(task, error=task.error or failure_reasons.get(task_id))
             if assessment.disposition != TaskFailureDisposition.REPLAN:
                 raise OrchestrationError(
                     f"task {task_id} is not eligible for replanning: {assessment.disposition.value}",

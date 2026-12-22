@@ -150,7 +150,7 @@ class TaskDAGScheduler:
             self._cancel_states(states)
             cancelled_dag = AgentTaskDAG(run_id, tuple(states.values()))
             self._cancelled_dags[run_id] = cancelled_dag
-            await self._pending_registry.cancel_run(run_id)
+            await self._cancel_pending_registry(run_id)
             for task in states.values():
                 if task.status == AgentTaskStatus.CANCELLED:
                     await self._emit("task_cancelled", task, error_code="run_cancelled", side_effect_state=task.side_effect_state)
