@@ -46,6 +46,7 @@ FORBIDDEN_TASK_CONTEXT_KEYS = frozenset({
     "last_tool_result",
     "last_client_execution",
     "task_results",
+    "dependency_results",
     "completed_tasks",
     "current_task",
     "task_id",
@@ -80,7 +81,7 @@ class TaskContextFactory:
         self._task_seed = self._build_task_seed(runtime_context)
         self._private_contexts = _clone(private_contexts or {})
 
-    def create(self, task: AgentTask) -> TaskExecutionContext:
+    def create(self, task: AgentTask, dependency_results: Mapping[str, Any] | None = None) -> TaskExecutionContext:
         if task.run_id != self._run_id:
             raise ValueError("task belongs to another Run")
         task_context = _clone(self._task_seed)
