@@ -1509,6 +1509,10 @@ class AgentRuntime:
         exec_id = str(execution_id or "")
         if not exec_id:
             raise ValueError("execution_id is required")
+        if str(pending.get("execution_id") or pending.get("pending_id") or "") != exec_id:
+            orchestration_pending = await self._orchestration_pending_payload(exec_id, client=True)
+            if orchestration_pending is not None:
+                pending = orchestration_pending
         self._assert_client_session(session_id)
         if self._is_duplicate_client_result(exec_id, pending, success, result_data, error):
             return self.state
