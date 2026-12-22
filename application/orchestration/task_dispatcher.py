@@ -717,10 +717,15 @@ class AgentTaskDispatcher:
     ) -> TaskDispatchResult:
         finished_at = datetime.now(timezone.utc)
         error_code = _safe_error_code(code, "agent_failure")
+        resolved_side_effect = side_effect_state
+        if resolved_side_effect is None:
+            resolved_side_effect = task.side_effect_state
+            if resolved_side_effect == "none" and task.input.get("effect") in {"idempotent_write", "non_idempotent_write"}:
+                resolved_side_effect = "not_started"
         metadata = {
             "source": "agent_dispatcher",
             "error_message": _safe_message(message, "agent task failed"),
-            "side_effect_state": side_effect_state or self._uncertain_side_effect(task),
+            "side_effect_state": resolved_side_effect,
         }
         task_result = TaskResult(
             task_id=task.task_id,
@@ -762,6 +767,7 @@ class AgentTaskDispatcher:
                 started_at,
                 "invalid_agent_result",
                 f"agent returned {type(result).__name__} instead of AgentResult",
+                side_effect_state=self._uncertain_side_effect(task),
             )
         target_status = _AGENT_STATUS_TO_TASK_STATUS.get(result.status)
         if target_status is None:
@@ -770,6 +776,7 @@ class AgentTaskDispatcher:
                 started_at,
                 "unsupported_agent_status",
                 f"unsupported agent status: {getattr(result.status, 'value', result.status)}",
+                side_effect_state=self._uncertain_side_effect(task),
             )
         metadata = redact_persisted_data(result.metadata or {}, additional_sensitive_keys=("thought_process", "tool_calls"))
         side_effect = metadata.get("side_effect_state") or self._uncertain_side_effect(task)

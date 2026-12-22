@@ -8,6 +8,7 @@ from dataclasses import dataclass, replace
 from typing import Awaitable, Callable
 
 from application.runtime.llm_budget import AsyncGlobalLimiter
+from application.runtime.task_failure_policy import TaskFailurePolicy
 from domain.runtime.task_dag import AgentTask, AgentTaskDAG, AgentTaskStatus
 
 
@@ -490,27 +491,7 @@ class TaskDAGScheduler:
 
     @staticmethod
     def _can_retry(task):
-        permanent_errors = {
-            "agent_not_registered",
-            "agent_unavailable",
-            "agent_not_delegable",
-            "agent_unauthorized",
-            "authorization_denied",
-            "authorization_failed",
-            "capability_denied",
-            "client_capability_denied",
-            "input_schema_mismatch",
-            "invalid_pending",
-            "pending_rejected",
-            "client_offline",
-            "client_execution_failed",
-        }
-        error_code = str(task.error or "").split(":", 1)[0].lower()
-        if error_code in permanent_errors:
-            return False
-        if task.side_effect_state in {"committed", "uncertain"} and task.input.get("effect") in {"idempotent_write", "non_idempotent_write"}:
-            return task.input.get("effect") == "idempotent_write" and bool(task.input.get("idempotency_key")) and task.retry_count < task.retry_policy.max_attempts
-        return task.retry_count < task.retry_policy.max_attempts
+        return TaskFailurePolicy.assess(task).retryable
 
     @staticmethod
     async def _retry_delay(task):

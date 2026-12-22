@@ -31,6 +31,8 @@ class AgentPlanValidator:
             })
             tasks = self._validate_plan_shape(plan_data, policy)
             normalized = self._normalize_tasks(tasks, context, run_id, policy)
+            if not any(task.input.get("required", True) is not False for task in normalized):
+                raise PlanValidationError("plan must contain at least one required task")
             dag = AgentTaskDAG(run_id, tuple(normalized))
             allowed = set(policy.get("allowed_agent_types") or AGENT_NAMES)
             dag.validate({AGENT_NAMES[item] for item in allowed if item in AGENT_NAMES}, self._validate_task_input)
@@ -100,7 +102,7 @@ class AgentPlanValidator:
     @staticmethod
     def _validate_task_fields(item):
         required = {"task_id", "description", "agent_type", "dependencies", "output_schema"}
-        optional = {"tool_name", "skill_name", "execution_location", "arguments", "priority", "timeout_seconds", "retry_policy", "resource_tags", "model_id"}
+        optional = {"tool_name", "skill_name", "execution_location", "arguments", "priority", "timeout_seconds", "retry_policy", "resource_tags", "model_id", "required"}
         if not required.issubset(item):
             raise PlanValidationError("task is missing required fields")
         if set(item) - required - optional:
@@ -111,9 +113,12 @@ class AgentPlanValidator:
             raise PlanValidationError("task description is required")
         if not isinstance(item["dependencies"], list):
             raise PlanValidationError("task dependencies must be an array")
+        if "required" in item and not isinstance(item["required"], bool):
+            raise PlanValidationError("task required must be a boolean")
 
     def _task_input(self, item, agent_type, capabilities, context):
         task = dict(item)
+        task.setdefault("required", True)
         task["agent_type"] = agent_type
         task["execution_location"] = str(item.get("execution_location") or "server").lower()
         if task["execution_location"] not in {"server", "client"}:
