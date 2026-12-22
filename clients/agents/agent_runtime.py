@@ -424,6 +424,15 @@ class AgentRuntime:
             metadata=metadata,
         )
 
+    def _orchestration_pending_registry(self):
+        orchestrator = self.orchestrator
+        registry = getattr(orchestrator, "_pending_registry", None)
+        if registry is not None:
+            return registry
+        run_id = str(self.state.context.get("run_id") or "")
+        scheduler = (getattr(orchestrator, "_run_schedulers", {}) or {}).get(run_id)
+        return getattr(scheduler, "_pending_registry", None) or self.task_pending_registry
+
     async def _enter_orchestration_wait(self, input_data, dag, run_state) -> bool:
         waiting = [
             task for task in run_state.tasks
@@ -432,7 +441,7 @@ class AgentRuntime:
         if not waiting:
             return False
         run_id = str(self.state.context.get("run_id") or "")
-        registry = getattr(self.orchestrator, "_pending_registry", None) or self.task_pending_registry
+        registry = self._orchestration_pending_registry()
         records = await registry.list_pending(run_id)
         records_by_id = {record.pending_id: record for record in records}
         human_pending = None
