@@ -17,7 +17,7 @@ from typing import TYPE_CHECKING, Any
 
 from clients.agents.agent_base import AgentResult, AgentStatus
 from clients.agents.plan_validator import AGENT_NAMES, AgentPlanValidator
-from domain.runtime.task_dag import AgentTaskDAG
+from domain.runtime.task_dag import AgentTask, AgentTaskDAG, AgentTaskStatus, TaskRetryPolicy
 from domain.sensitive_data import redact_persisted_data
 
 if TYPE_CHECKING:
@@ -389,6 +389,7 @@ def serialize_dag(
 ) -> dict[str, Any]:
     plan_id = str(uuid.uuid5(_PLAN_ID_NAMESPACE, f"{dag.run_id}:{version}"))
     return {
+        "schema_version": 1,
         "plan_id": plan_id,
         "run_id": dag.run_id,
         "version": version,
@@ -418,11 +419,64 @@ def serialize_dag(
                 "input_schema": _clone(task.input_schema),
                 "output_schema": _clone(task.output_schema),
                 "model_id": task.model_id,
+                "pending_id": task.pending_id,
+                "execution_subject": task.execution_subject,
+                "side_effect_state": task.side_effect_state,
                 "created_at": task.created_at.isoformat(),
+                "started_at": task.started_at.isoformat() if task.started_at else None,
+                "finished_at": task.finished_at.isoformat() if task.finished_at else None,
             }
             for task in dag.tasks
         ],
     }
+
+
+def deserialize_dag(snapshot: Mapping[str, Any]) -> AgentTaskDAG:
+    if not isinstance(snapshot, Mapping) or snapshot.get("schema_version", 1) != 1:
+        raise PlanGenerationError("unsupported_dag_snapshot", "DAG snapshot schema is unsupported")
+    run_id = snapshot.get("run_id")
+    tasks = snapshot.get("tasks")
+    if not isinstance(run_id, str) or not run_id.strip() or not isinstance(tasks, list):
+        raise PlanGenerationError("invalid_dag_snapshot", "DAG snapshot identity or tasks are invalid")
+    restored = []
+    try:
+        for item in tasks:
+            if not isinstance(item, Mapping):
+                raise ValueError("task snapshot must be an object")
+            retry = item.get("retry_policy") or {}
+            if not isinstance(retry, Mapping):
+                raise ValueError("task retry policy must be an object")
+            restored.append(AgentTask(
+                task_id=str(item["task_id"]),
+                run_id=str(item.get("run_id") or run_id),
+                agent_name=str(item["agent_name"]),
+                input=dict(item.get("input") or {}),
+                dependencies=tuple(item.get("dependencies") or ()),
+                status=AgentTaskStatus(item.get("status") or "pending"),
+                result_ref=item.get("result_ref"),
+                error=item.get("error"),
+                retry_count=int(item.get("retry_count") or 0),
+                priority=int(item.get("priority") or 0),
+                timeout_seconds=float(item.get("timeout_seconds") or 300),
+                retry_policy=TaskRetryPolicy(
+                    max_attempts=int(retry.get("max_attempts") or 1),
+                    backoff_seconds=float(retry.get("backoff_seconds") or 0),
+                    max_backoff_seconds=float(retry.get("max_backoff_seconds") or 60),
+                ),
+                resource_tags=tuple(item.get("resource_tags") or ()),
+                input_schema=dict(item.get("input_schema") or {"type": "object"}),
+                output_schema=dict(item.get("output_schema") or {}),
+                model_id=item.get("model_id"),
+                pending_id=item.get("pending_id"),
+                execution_subject=item.get("execution_subject"),
+                side_effect_state=item.get("side_effect_state") or "none",
+                created_at=datetime.fromisoformat(item["created_at"]) if item.get("created_at") else datetime.now(timezone.utc),
+                started_at=datetime.fromisoformat(item["started_at"]) if item.get("started_at") else None,
+                finished_at=datetime.fromisoformat(item["finished_at"]) if item.get("finished_at") else None,
+            ))
+        return AgentTaskDAG(run_id, tuple(restored))
+    except (KeyError, TypeError, ValueError) as error:
+        raise PlanGenerationError("invalid_dag_snapshot", "DAG snapshot failed validation") from error
 
 
 def _extract_final_answer(value: Any) -> str | None:
@@ -484,5 +538,6 @@ __all__ = [
     "invoke_plan_generator",
     "normalize_plan_output",
     "serialize_dag",
+    "deserialize_dag",
     "validate_plan",
 ]
