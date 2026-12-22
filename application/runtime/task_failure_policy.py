@@ -41,7 +41,7 @@ class TaskFailurePolicy:
         "invalid_pending",
     })
     _USER_REJECTION_ERRORS = frozenset({"pending_rejected", "user_rejected"})
-    _CLIENT_ERRORS = frozenset({"client_offline", "client_execution_failed"})
+    _CLIENT_ERRORS = frozenset({"client_offline"})
     _PROVIDER_ERRORS = frozenset({
         "provider_disconnected",
         "provider_connection_lost",
@@ -76,10 +76,10 @@ class TaskFailurePolicy:
             category = TaskFailureCategory.PROVIDER_FAULT
         elif error_code in cls._PERMANENT_ERRORS:
             category = TaskFailureCategory.PERMANENT
-        elif error_code == "task_execution_error" and task.error and any(
-            token in task.error.lower() for token in ("connection", "timeout", "temporarily", "rate limit")
-        ):
-            category = TaskFailureCategory.PROVIDER_FAULT
+        elif error_code == "task_execution_error":
+            category = TaskFailureCategory.RETRYABLE
+        elif error_code == "client_execution_failed":
+            category = TaskFailureCategory.PERMANENT
         else:
             category = TaskFailureCategory.PERMANENT
         write_effect = effect in {"idempotent_write", "non_idempotent_write"}
