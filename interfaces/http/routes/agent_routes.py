@@ -12,7 +12,7 @@ from fastapi import APIRouter, Header, HTTPException, Query, Request
 from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, model_validator
 
 from clients.agents.agent_runtime import AgentRuntime, RUNTIME_ENVIRONMENT_CONTEXT_KEYS
-from domain.sensitive_data import redact_persisted_data, redact_persisted_text
+from domain.sensitive_data import redact_persisted_data, redact_persisted_text, redact_public_data
 from clients.agents.context_storage import ContextStorage, MemoryContextStorage
 from clients.agents.runtime_factory import RuntimeFactory
 from clients.agents.runtime_state import RuntimeStatus
@@ -319,6 +319,59 @@ class AgentRunManager(AgentRunAcceptanceMixin, AgentRunStoreMixin, AgentRunConve
     def _bind_runtime_persistence(self, runtime: AgentRuntime) -> None:
         if self.store_enabled:
             runtime._persist_callback = self._save_store
+        observability = getattr(runtime, "task_observability", None)
+        add_event_sink = getattr(observability, "add_event_sink", None)
+        if callable(add_event_sink):
+            async def sink(event):
+                record = self.runs.get(str(event.run_id))
+                if record is None:
+                    return
+                serialized = self._serialize_task_event(event)
+                with self._store_lock:
+                    events = record.setdefault("events", [])
+                    events.append(serialized)
+                    if len(events) > 2000:
+                        del events[:len(events) - 2000]
+                    should_save = self.store_enabled and len(events) % 25 == 0
+                if should_save:
+                    await asyncio.to_thread(self._save_store)
+
+            add_event_sink(sink)
+
+    @staticmethod
+    def _serialize_task_event(event) -> Dict[str, Any]:
+        allowed_types = {
+            "task_queued", "task_started", "task_completed", "task_failed",
+            "task_cancelled", "task_retry", "task_pending", "task_waiting",
+            "dependency_wait", "resource_wait", "tool_call_started",
+            "tool_call_completed", "tool_call_failed", "plan_created",
+            "plan_revised", "run_completed", "run_failed", "run_cancelled",
+            "llm_call",
+        }
+        def safe_code(value):
+            code = str(value or "").split(":", 1)[0].strip()
+            if not code or len(code) > 80 or not all(char.isalnum() or char in "._-" for char in code):
+                return "task_failed" if value else None
+            return code
+
+        metadata = dict(getattr(event, "metadata", {}) or {})
+        if "error_code" in metadata:
+            metadata["error_code"] = safe_code(metadata["error_code"])
+        return redact_public_data({
+            "event_id": str(event.event_id),
+            "run_id": str(event.run_id),
+            "session_id": str(event.session_id),
+            "task_id": str(event.task_id) if event.task_id is not None else None,
+            "agent_name": str(event.agent_name) if event.agent_name is not None else None,
+            "event_type": event.event_type if event.event_type in allowed_types else "unknown",
+            "timestamp": float(event.timestamp),
+            "status": event.status,
+            "duration_ms": event.duration_ms,
+            "queue_wait_ms": event.queue_wait_ms,
+            "error_code": safe_code(event.error_code),
+            "retry_count": event.retry_count,
+            "metadata": metadata,
+        })
 
     def _context_storage(self):
         if self._shared_context_storage is None:
@@ -480,6 +533,7 @@ class AgentRunManager(AgentRunAcceptanceMixin, AgentRunStoreMixin, AgentRunConve
             "owner_id": owner_id or client_id,
             "decisions": [],
             "client_results": [],
+            "events": [],
         }
 
     def _record_status(self, record: Dict[str, Any]) -> str:
@@ -1075,6 +1129,23 @@ async def get_run_context(run_id: str, request: Request):
     identity = _client_identity(request)
     return get_manager().get_context_metadata(
         run_id, client_id=_client_id(request), client_identity=identity
+    )
+
+
+@router.get("/runs/{run_id}/events")
+def get_run_events(
+    run_id: str,
+    request: Request,
+    after_event_id: Optional[str] = None,
+    limit: int = Query(100, ge=1, le=500),
+):
+    identity = _client_identity(request)
+    return get_manager().get_run_events(
+        run_id,
+        client_id=_client_id(request),
+        client_identity=identity,
+        after_event_id=after_event_id,
+        limit=limit,
     )
 
 
