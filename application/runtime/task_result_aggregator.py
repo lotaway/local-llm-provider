@@ -115,7 +115,7 @@ class TaskResultAggregator:
         required_failures = {
             task_id: reason
             for task_id, reason in failures.items()
-            if dag.task_map[task_id].required
+            if dag.task_map[task_id].required or reason == "side_effect_uncertain"
         }
         retryable = self._retryable_tasks(dag, required_failures)
         status = AggregationStatus.READY if not required_failures else AggregationStatus.INCOMPLETE
