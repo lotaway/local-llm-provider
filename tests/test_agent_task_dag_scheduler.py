@@ -353,3 +353,52 @@ def test_scheduler_continues_independent_tasks_while_another_task_is_pending():
     assert started == ["a", "b"]
     assert result.dag.task_map["a"].status == AgentTaskStatus.WAITING_HUMAN
     assert result.dag.task_map["b"].status == AgentTaskStatus.SUCCEEDED
+
+
+def test_task_timeout_does_not_cancel_independent_tasks():
+    calls = []
+
+    async def handler(item):
+        calls.append(item.task_id)
+        if item.task_id == "slow":
+            await asyncio.sleep(0.04)
+        return success(item.task_id)
+
+    result = asyncio.run(TaskDAGScheduler(max_concurrency=2).execute(
+        dag(task("slow", timeout_seconds=0.01), task("independent", timeout_seconds=1)),
+        handler,
+    ))
+
+    assert calls.count("slow") == 3
+    assert result.dag.task_map["slow"].status == AgentTaskStatus.FAILED
+    assert result.dag.task_map["independent"].status == AgentTaskStatus.SUCCEEDED
+
+
+def test_cancel_run_waits_for_children_and_preserves_uncertain_side_effects():
+    async def run():
+        started = asyncio.Event()
+
+        async def handler(item):
+            started.set()
+            await asyncio.Event().wait()
+
+        write = AgentTask(
+            task_id="write",
+            run_id="run-1",
+            agent_name="task_llm",
+            input={"description": "write", "effect": "non_idempotent_write"},
+            timeout_seconds=30,
+            input_schema={"type": "object"},
+        )
+        scheduler = TaskDAGScheduler()
+        run_task = asyncio.create_task(scheduler.execute(dag(write), handler))
+        await started.wait()
+        cancelled = await scheduler.cancel_run("run-1", dag(write))
+        with pytest.raises(asyncio.CancelledError):
+            await run_task
+        return cancelled
+
+    execution = asyncio.run(run())
+    task_state = execution.dag.task_map["write"]
+    assert task_state.status == AgentTaskStatus.CANCELLED
+    assert task_state.side_effect_state == "uncertain"

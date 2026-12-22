@@ -328,3 +328,44 @@ def test_replan_preserves_completed_outputs_and_replans_only_unfinished_required
     assert orchestrator.replan_records[0].metadata["before_plan_version"] == 1
     assert orchestrator.replan_records[0].metadata["after_plan_version"] == 2
     assert orchestrator.phase == OrchestrationPhase.DISPATCH
+
+
+def test_orchestrator_cancel_execution_drains_scheduler_and_preserves_uncertain_write():
+    from application.runtime.task_dag_scheduler import TaskExecutionOutcome
+    from domain.runtime.task_dag import AgentTask, AgentTaskDAG, AgentTaskStatus
+
+    async def run():
+        started = asyncio.Event()
+
+        async def dispatch(item):
+            started.set()
+            await asyncio.Event().wait()
+            return TaskExecutionOutcome(AgentTaskStatus.SUCCEEDED, result_ref="result://write")
+
+        orchestrator = MultiAgentOrchestrator(
+            dispatcher=type("Dispatcher", (), {"dispatch": staticmethod(dispatch)})()
+        )
+        orchestrator.transition_to(OrchestrationPhase.VALIDATE)
+        orchestrator.transition_to(OrchestrationPhase.DISPATCH)
+        data = _input()
+        dag = AgentTaskDAG("run-1", (
+            AgentTask(
+                task_id="write",
+                run_id="run-1",
+                agent_name="task_llm",
+                input={"description": "write", "effect": "non_idempotent_write"},
+                timeout_seconds=30,
+                input_schema={"type": "object"},
+            ),
+        ))
+        dispatch_task = asyncio.create_task(orchestrator.dispatch(data, dag))
+        await started.wait()
+        result = await orchestrator.cancel_execution(data, dag)
+        with pytest.raises(asyncio.CancelledError):
+            await dispatch_task
+        return result
+
+    result = asyncio.run(run())
+    assert result.phase == OrchestrationPhase.CANCEL
+    assert result.dag.task_map["write"].status == AgentTaskStatus.CANCELLED
+    assert result.dag.task_map["write"].side_effect_state == "uncertain"

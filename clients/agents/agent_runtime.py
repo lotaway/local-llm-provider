@@ -111,9 +111,41 @@ class AgentRuntime:
         self._initialized = True
         self._run_prepared = False
 
+    def _has_pending_orchestration(self) -> bool:
+        if isinstance(self._orchestration_resume, dict):
+            return True
+        orchestrator = self.orchestrator
+        if orchestrator is None:
+            return False
+        phase = getattr(getattr(orchestrator, "phase", None), "value", "")
+        return phase not in {"", "complete", "fail", "cancel"} and getattr(orchestrator, "_dag", None) is not None
+
+    async def _cancel_active_orchestration(self, reason: str) -> None:
+        if not self._has_pending_orchestration():
+            return
+        orchestrator = self.orchestrator
+        resume = self._orchestration_resume if isinstance(self._orchestration_resume, dict) else {}
+        input_data = resume.get("input_data")
+        dag = resume.get("dag") or getattr(orchestrator, "_dag", None)
+        if input_data is None:
+            current_input = self.state.context.get("current_input")
+            if current_input is None:
+                raise RuntimeError("cannot cancel orchestration without its Run input")
+            input_data = self._build_orchestration_input(current_input)
+        await orchestrator.cancel_execution(input_data, dag, message=reason)
+        self.state.status = RuntimeStatus.FAILED
+        self.state.error_message = "orchestration_cancelled"
+        self.state.context["orchestration_status"] = "cancelled"
+        self.state.context.pop("pending_human_tool", None)
+        self.state.context.pop("pending_client_execution", None)
+        self._orchestration_resume = None
+        self._record_orchestration_decision("multi_agent_cancelled", reason)
+
     def close(self) -> None:
         if self._closed:
             return
+        if self._has_pending_orchestration():
+            raise RuntimeError("use await aclose() to cancel and drain an active orchestration Run")
         registry = self.state.context.get("mcp_registry")
         try:
             if registry is not None:
@@ -134,12 +166,16 @@ class AgentRuntime:
             self._closed = True
 
     async def aclose(self):
+        if self._closed:
+            return
+        await self._cancel_active_orchestration("runtime_cleanup")
         registry = self.state.context.get("mcp_registry")
         try:
             if registry is not None:
                 aclose = getattr(registry, "aclose", None)
                 if callable(aclose):
-                    await aclose()
+                    async with asyncio.timeout(10):
+                        await aclose()
                 else:
                     close = getattr(registry, "close", None) or getattr(registry, "clear", None)
                     if callable(close):
@@ -151,7 +187,8 @@ class AgentRuntime:
             self.logger.error("Failed to close MCP runtime resources")
         try:
             if self.skill_registry is not None:
-                await self.skill_registry.aclose()
+                async with asyncio.timeout(10):
+                    await self.skill_registry.aclose()
         except Exception:
             self.logger.error("Failed to close Skill runtime resources")
         finally:
@@ -176,6 +213,8 @@ class AgentRuntime:
         return self.state
 
     def reset(self):
+        if self._has_pending_orchestration():
+            raise RuntimeError("active orchestration must be cancelled asynchronously before reset")
         context = self._preserved_context()
         self.state = RuntimeState(max_iterations=self.state.max_iterations)
         self.state.context.update(context)
