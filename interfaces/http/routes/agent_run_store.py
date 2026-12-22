@@ -181,6 +181,8 @@ class AgentRunStoreMixin:
             "idempotency_fingerprint": record.get("idempotency_fingerprint"),
             "final_message_id": record.get("final_message_id"),
             "runtime_state": self._snapshot_runtime_state(record),
+            "orchestration": self._orchestration_projection(record)["orchestration"],
+            "tasks": self._orchestration_projection(record)["tasks"],
             "response": self._json_safe(record.get("stored_response") or {}),
             "decisions": self._json_safe(list(record.get("decisions") or [])),
             "client_results": self._json_safe(list(record.get("client_results") or [])),
@@ -304,6 +306,8 @@ class AgentRunStoreMixin:
             "state": None,
             "stored_response": response,
             "runtime_state": runtime_state,
+            "orchestration": self._json_safe(item.get("orchestration") or {}),
+            "tasks": self._json_safe(item.get("tasks") or []),
             "decisions": list(item.get("decisions") or []),
             "client_results": list(item.get("client_results") or []),
         }
@@ -417,7 +421,90 @@ class AgentRunStoreMixin:
                 response = self._runtime_state_response(record, runtime_state)
             else:
                 response = self._stored_response(record)
+        projection = self._orchestration_projection(record)
+        if projection["orchestration"] is not None:
+            response["orchestration"] = projection["orchestration"]
+        response["tasks"] = projection["tasks"]
         return redact_public_data(response)
+
+    def _orchestration_projection(self, record: Dict[str, Any]) -> Dict[str, Any]:
+        runtime = record.get("runtime")
+        orchestrator = getattr(runtime, "orchestrator", None) if runtime is not None else None
+        run_state = getattr(orchestrator, "run_state", None)
+        if run_state is None:
+            return {
+                "orchestration": record.get("orchestration"),
+                "tasks": list(record.get("tasks") or []),
+            }
+
+        statuses = [str(getattr(task.status, "value", task.status)) for task in run_state.tasks]
+        completed = sum(status == "succeeded" for status in statuses)
+        failed = sum(status == "failed" for status in statuses)
+        skipped = sum(status == "skipped" for status in statuses)
+        waiting_human = sum(status == "waiting_human" for status in statuses)
+        waiting_client = sum(status == "waiting_client" for status in statuses)
+        phase = str(getattr(run_state.phase, "value", run_state.phase))
+        if phase == "complete":
+            run_status = "partial_success" if failed or skipped else "completed"
+        elif phase == "fail":
+            run_status = "failed"
+        elif phase == "cancel":
+            run_status = "cancelled"
+        elif waiting_human:
+            run_status = "waiting_human"
+        elif waiting_client:
+            run_status = "waiting_client"
+        elif phase == "replan":
+            run_status = "replanning"
+        else:
+            run_status = "running"
+
+        progress_by_status = {
+            "pending": 0,
+            "ready": 0,
+            "running": 50,
+            "waiting_human": 50,
+            "waiting_client": 50,
+            "succeeded": 100,
+            "failed": 100,
+            "cancelled": 100,
+            "skipped": 100,
+        }
+        allowed_statuses = set(progress_by_status)
+        tasks = []
+        for task in run_state.tasks:
+            status = str(getattr(task.status, "value", task.status))
+            if status not in allowed_statuses:
+                status = "unknown"
+            error = str(getattr(task, "error_code", "") or "").split(":", 1)[0].strip()
+            if not error or len(error) > 80 or not all(char.isalnum() or char in "._-" for char in error):
+                error = "task_failed" if getattr(task, "error_code", None) else ""
+            started_at = getattr(task, "started_at", None)
+            finished_at = getattr(task, "finished_at", None)
+            tasks.append({
+                "task_id": str(task.task_id)[:128],
+                "agent_name": str(task.agent_name)[:128],
+                "status": status,
+                "progress": progress_by_status.get(status, 0),
+                "started_at": started_at.isoformat() if hasattr(started_at, "isoformat") else None,
+                "finished_at": finished_at.isoformat() if hasattr(finished_at, "isoformat") else None,
+                "error_summary": error,
+            })
+
+        return {
+            "orchestration": {
+                "status": run_status,
+                "phase": phase,
+                "task_count": len(tasks),
+                "completed_count": completed,
+                "failed_count": failed,
+                "skipped_count": skipped,
+                "waiting_human_count": waiting_human,
+                "waiting_client_count": waiting_client,
+                "replan_count": len(getattr(orchestrator, "replan_records", ())),
+            },
+            "tasks": tasks,
+        }
 
     def _runtime_state_response(
         self, record: Dict[str, Any], state: Dict[str, Any]
