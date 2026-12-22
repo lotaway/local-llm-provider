@@ -9,6 +9,7 @@ import uuid
 from typing import Any, Dict, Literal, Optional
 
 from fastapi import APIRouter, Header, HTTPException, Query, Request
+from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, model_validator
 
 from clients.agents.agent_runtime import AgentRuntime, RUNTIME_ENVIRONMENT_CONTEXT_KEYS
@@ -981,6 +982,111 @@ class AgentRunManager(AgentRunAcceptanceMixin, AgentRunStoreMixin, AgentRunConve
             state["error_message"] = "Run cancelled"
         record["stored_response"] = stored
 
+    def _task_dag_for_record(self, record):
+        runtime = record.get("runtime")
+        if runtime is not None:
+            orchestrator = getattr(runtime, "orchestrator", None)
+            dag = getattr(orchestrator, "dag", None)
+            if dag is not None:
+                return dag
+            context = runtime.get_state().context
+        else:
+            state = record.get("runtime_state")
+            if hasattr(state, "context"):
+                context = state.context
+            elif isinstance(state, dict):
+                context = state.get("context") or {}
+            else:
+                context = (record.get("stored_response") or {}).get("state", {}).get("context") or {}
+        snapshot = context.get("orchestration_dag_snapshot")
+        if not isinstance(snapshot, dict):
+            resume = context.get("orchestration_resume_snapshot")
+            snapshot = resume.get("dag") if isinstance(resume, dict) else None
+        if not isinstance(snapshot, dict):
+            return None
+        try:
+            from application.orchestration.planning import deserialize_dag
+            return deserialize_dag(snapshot)
+        except Exception:
+            return None
+
+    def get_task_status(
+        self,
+        run_id: str,
+        client_id: str = "",
+        client_identity: Optional[Dict[str, Any]] = None,
+    ) -> Dict[str, Any]:
+        record = self.runs.get(run_id)
+        if not record:
+            raise HTTPException(status_code=404, detail="Run not found")
+        self._assert_owner(record, client_id, client_identity)
+        dag = self._task_dag_for_record(record)
+        runtime = record.get("runtime")
+        context = runtime.get_state().context if runtime is not None else (
+            record.get("runtime_state").get("context", {})
+            if isinstance(record.get("runtime_state"), dict)
+            else {}
+        )
+        if dag is None:
+            return {
+                "run_id": run_id,
+                "session_id": record.get("session_id", ""),
+                "run_status": self._record_status(record),
+                "plan_version": context.get("orchestration_plan_version"),
+                "tasks": [],
+                "waiting_task_ids": list(context.get("orchestration_waiting_task_ids") or []),
+                "orchestration_status": context.get("orchestration_status"),
+            }
+        from application.runtime.task_observability import TaskObservability
+        observability = getattr(runtime, "task_observability", None) or TaskObservability()
+        snapshot = observability.snapshot(dag, str(record.get("session_id") or ""))
+        return {
+            **snapshot,
+            "run_status": self._record_status(record),
+            "plan_version": context.get("orchestration_plan_version"),
+            "orchestration_status": context.get("orchestration_status"),
+            "waiting_task_ids": list(context.get("orchestration_waiting_task_ids") or []),
+        }
+
+    def get_task_events(
+        self,
+        run_id: str,
+        client_id: str = "",
+        client_identity: Optional[Dict[str, Any]] = None,
+        since: float = 0.0,
+        limit: int = 100,
+        after_event_id: str = "",
+    ) -> Dict[str, Any]:
+        record = self.runs.get(run_id)
+        if not record:
+            raise HTTPException(status_code=404, detail="Run not found")
+        self._assert_owner(record, client_id, client_identity)
+        runtime = record.get("runtime")
+        observability = getattr(runtime, "task_observability", None)
+        if observability is None:
+            return {
+                "run_id": run_id,
+                "events": [],
+                "next_cursor": after_event_id,
+                "next_since": since,
+                "cursor_reset": False,
+            }
+        return observability.event_snapshot(run_id, since, limit, after_event_id)
+
+    def get_task_metrics(
+        self,
+        run_id: str,
+        client_id: str = "",
+        client_identity: Optional[Dict[str, Any]] = None,
+    ) -> Dict[str, Any]:
+        record = self.runs.get(run_id)
+        if not record:
+            raise HTTPException(status_code=404, detail="Run not found")
+        self._assert_owner(record, client_id, client_identity)
+        runtime = record.get("runtime")
+        observability = getattr(runtime, "task_observability", None)
+        return observability.metrics(run_id) if observability is not None else {}
+
     def metrics_snapshot(self) -> Dict[str, Any]:
         statuses: Dict[str, int] = {}
         task_metrics = {
@@ -1073,6 +1179,99 @@ async def create_run(
     if identity:
         return await create_run_with_conversation(req, identity, idempotency_key, manager)
     return await manager.start_run(req, client_identity=identity)
+
+
+@router.get("/runs/{run_id}/tasks")
+async def get_run_tasks(run_id: str, request: Request):
+    identity = _client_identity(request)
+    return get_manager().get_task_status(
+        run_id,
+        client_id=_client_id(request),
+        client_identity=identity,
+    )
+
+
+@router.get("/runs/{run_id}/events")
+async def get_run_events(
+    run_id: str,
+    request: Request,
+    since: float = Query(default=0.0, ge=0),
+    limit: int = Query(default=100, ge=1, le=500),
+    after: str = Query(default=""),
+):
+    identity = _client_identity(request)
+    return get_manager().get_task_events(
+        run_id,
+        client_id=_client_id(request),
+        client_identity=identity,
+        since=since,
+        limit=limit,
+        after_event_id=after,
+    )
+
+
+@router.get("/runs/{run_id}/events/stream")
+async def stream_run_events(
+    run_id: str,
+    request: Request,
+    since: float = Query(default=0.0, ge=0),
+    limit: int = Query(default=100, ge=1, le=500),
+    after: str = Query(default=""),
+):
+    identity = _client_identity(request)
+    client_id = _client_id(request)
+    manager = get_manager()
+    manager.get_task_events(
+        run_id,
+        client_id=client_id,
+        client_identity=identity,
+        since=since,
+        limit=limit,
+        after_event_id=after,
+    )
+
+    async def generate():
+        cursor = since
+        event_cursor = after
+        while not await request.is_disconnected():
+            snapshot = manager.get_task_events(
+                run_id,
+                client_id=client_id,
+                client_identity=identity,
+                since=cursor,
+                limit=limit,
+                after_event_id=event_cursor,
+            )
+            events = snapshot.get("events") or []
+            for event in events:
+                event_cursor = str(event.get("event_id") or event_cursor)
+                cursor = max(cursor, float(event.get("timestamp") or cursor))
+                payload = json.dumps(event, ensure_ascii=False, separators=(",", ":"))
+                yield f"id: {event_cursor}\nevent: {event.get('event_type', 'message')}\ndata: {payload}\n\n"
+            if events:
+                continue
+            record = manager.runs.get(run_id)
+            status = manager._record_status(record) if record is not None else "failed"
+            if status in {"completed", "failed", "cancelled", "waiting_human", "waiting_client"}:
+                break
+            yield ": keep-alive\n\n"
+            await asyncio.sleep(0.5)
+
+    return StreamingResponse(
+        generate(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
+
+
+@router.get("/runs/{run_id}/task-metrics")
+async def get_run_task_metrics(run_id: str, request: Request):
+    identity = _client_identity(request)
+    return get_manager().get_task_metrics(
+        run_id,
+        client_id=_client_id(request),
+        client_identity=identity,
+    )
 
 
 @router.get("/runs/{run_id}/context")
