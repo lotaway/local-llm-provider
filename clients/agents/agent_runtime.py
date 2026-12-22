@@ -81,6 +81,7 @@ class AgentRuntime:
         self.trace_collector = None
         self.human_callback = None
         self._persist_callback = None
+        self._active_run_task = None
 
 
     def set_llm_budget(self, budget, model_router):
@@ -150,8 +151,10 @@ class AgentRuntime:
     def close(self) -> None:
         if self._closed:
             return
-        if self._has_pending_orchestration():
-            raise RuntimeError("use await aclose() to cancel and drain an active orchestration Run")
+        if self._has_pending_orchestration() or (
+            self._active_run_task is not None and not self._active_run_task.done()
+        ):
+            raise RuntimeError("use await aclose() to cancel and drain an active Run")
         registry = self.state.context.get("mcp_registry")
         try:
             if registry is not None:
@@ -171,10 +174,30 @@ class AgentRuntime:
         finally:
             self._closed = True
 
+    async def _drain_active_run_task(self) -> None:
+        task = self._active_run_task
+        current = asyncio.current_task()
+        if task is None or task is current or task.done():
+            return
+        task.cancel()
+        try:
+            async with asyncio.timeout(10):
+                await task
+        except asyncio.CancelledError:
+            pass
+        except Exception as error:
+            self.state.context.setdefault("runtime_cleanup_errors", []).append({
+                "resource": "active_run_task",
+                "error": f"{type(error).__name__}: {error}",
+            })
+            if isinstance(error, TimeoutError):
+                raise RuntimeError("active Run task did not stop before the cleanup timeout") from error
+
     async def aclose(self):
         if self._closed:
             return
         await self._cancel_active_orchestration("runtime_cleanup")
+        await self._drain_active_run_task()
         registry = self.state.context.get("mcp_registry")
         try:
             if registry is not None:
@@ -227,8 +250,10 @@ class AgentRuntime:
         return self.state
 
     def reset(self):
-        if self._has_pending_orchestration():
-            raise RuntimeError("active orchestration must be cancelled asynchronously before reset")
+        if self._has_pending_orchestration() or (
+            self._active_run_task is not None and not self._active_run_task.done()
+        ):
+            raise RuntimeError("active Run must be cancelled asynchronously before reset")
         context = self._preserved_context()
         self.state = RuntimeState(max_iterations=self.state.max_iterations)
         self.state.context.update(context)
@@ -340,25 +365,31 @@ class AgentRuntime:
             raise TypeError("context_snapshot must be a dictionary")
 
     async def _run_loop(self, current_input: Any, stream_callback=None) -> RuntimeState:
-        orchestrated = await self._maybe_run_orchestration(current_input, stream_callback)
-        if orchestrated is not None:
-            return orchestrated
-        while self.state.status == RuntimeStatus.RUNNING:
-            if self.state.iteration_count >= self.state.max_iterations:
-                self._handle_iteration_limit()
-                break
+        current_task = asyncio.current_task()
+        self._active_run_task = current_task
+        try:
+            orchestrated = await self._maybe_run_orchestration(current_input, stream_callback)
+            if orchestrated is not None:
+                return orchestrated
+            while self.state.status == RuntimeStatus.RUNNING:
+                if self.state.iteration_count >= self.state.max_iterations:
+                    self._handle_iteration_limit()
+                    break
 
-            self.state.iteration_count += 1
-            agent = self.agents.get(self.state.current_agent)
-            
-            if not agent:
-                self._handle_missing_agent(self.state.current_agent)
-                break
+                self.state.iteration_count += 1
+                agent = self.agents.get(self.state.current_agent)
 
-            result = await self._step_agent(agent, current_input, stream_callback)
-            current_input = await self._process_result(result)
-            
-        return self.state
+                if not agent:
+                    self._handle_missing_agent(self.state.current_agent)
+                    break
+
+                result = await self._step_agent(agent, current_input, stream_callback)
+                current_input = await self._process_result(result)
+
+            return self.state
+        finally:
+            if self._active_run_task is current_task:
+                self._active_run_task = None
 
     async def _step_agent(self, agent, current_input, stream_callback) -> AgentResult:
         private = self.state.private_contexts.get(agent.name, {})
