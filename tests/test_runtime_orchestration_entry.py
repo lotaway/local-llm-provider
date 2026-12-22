@@ -672,3 +672,50 @@ def test_runtime_recovers_completed_dependency_output_before_resuming_pending_ta
     assert recovered_client.calls[0][1]["upstream_task_results"]["T1"]["value"] == {"answer": "upstream-value"}
     assert "upstream-value" in str(result.final_result)
     assert recovered_runtime.agents["task_llm"].calls == []
+
+
+def test_runtime_does_not_fallback_after_planner_agent_allowlist_violation():
+    class QA:
+        name = "qa"
+
+        def __init__(self):
+            self.calls = 0
+
+        async def execute(self, input_data, context, private_context, stream_callback=None):
+            self.calls += 1
+            return AgentResult(AgentStatus.COMPLETE, "unsafe fallback")
+
+    qa = QA()
+    runtime = AgentRuntime(None, max_iterations=3)
+    runtime.register_agent("qa", qa)
+    runtime.register_agent("task_llm", FakeAgent("task_llm", "llm"))
+    runtime.register_agent("task_rag", FakeAgent("task_rag", "rag"))
+    runtime.initialize({
+        "enable_multi_agent_orchestration": True,
+        "orchestration_policy": {"enabled": True, "allow_single_agent_fallback": True},
+        "session_id": "sess-denied",
+    })
+    runtime.initialize_run("run-denied", "goal", start_agent="qa", initial_context={"session_id": "sess-denied"})
+    dispatcher = AgentTaskDispatcher(
+        "run-denied",
+        {"task_llm": runtime.agents["task_llm"], "task_rag": runtime.agents["task_rag"]},
+        session_id="sess-denied",
+        runtime_context=dict(runtime.state.context),
+    )
+    runtime.orchestrator = MultiAgentOrchestrator(
+        OrchestrationPolicy(),
+        planner=lambda req: PlanOutput({"completed": False, "plan": [
+            {"task_id": "T1", "description": "allowed", "agent_type": "llm", "dependencies": [], "timeout_seconds": 60, "output_schema": {"type": "string"}},
+            {"task_id": "T2", "description": "not allowed", "agent_type": "figma", "dependencies": [], "timeout_seconds": 60, "output_schema": {"type": "string"}},
+        ]}),
+        dispatcher=dispatcher,
+        session_id="sess-denied",
+    )
+    runtime.orchestration_dispatcher = dispatcher
+    runtime.orchestration_result_aggregator = TaskResultAggregator(dispatcher.result_loader())
+
+    state = asyncio.run(runtime.execute("goal", start_agent="qa"))
+
+    assert state.status == RuntimeStatus.FAILED
+    assert state.error_message == "orchestration_plan_authorization_failed"
+    assert qa.calls == 0
