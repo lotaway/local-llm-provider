@@ -16,8 +16,11 @@ from application.orchestration.planning import (
     PlanOutput,
     PlanRequest,
     normalize_plan_output,
+    serialize_dag,
+    deserialize_dag,
 )
 from clients.agents.agent_base import AgentResult, AgentStatus
+from domain.runtime.task_dag import AgentTask, AgentTaskDAG, AgentTaskStatus
 
 
 def snapshot():
@@ -302,3 +305,33 @@ def test_normalize_plan_output_accepts_planning_agent_current_plan_result():
     assert [item["task_id"] for item in output.data["plan"]] == ["T1", "T2"]
     assert output.data["plan"][1]["agent_type"] == "rag"
     assert output.data["plan"][1]["dependencies"] == ["T1"]
+
+
+def test_dag_snapshot_round_trip_preserves_task_lifecycle_and_pending_identity():
+    now = datetime.now(timezone.utc)
+    source = AgentTaskDAG("run-1", (
+        AgentTask(
+            task_id="task-a",
+            run_id="run-1",
+            agent_name="task_mcp",
+            input={"description": "write"},
+            status=AgentTaskStatus.WAITING_HUMAN,
+            pending_id="pending-a",
+            execution_subject="client-1",
+            input_schema={"type": "object"},
+            output_schema={"type": "string"},
+            created_at=now,
+            started_at=now,
+            side_effect_state="uncertain",
+        ),
+    ))
+
+    restored = deserialize_dag(serialize_dag(source, 3))
+
+    task = restored.task_map["task-a"]
+    assert restored.run_id == "run-1"
+    assert task.status == AgentTaskStatus.WAITING_HUMAN
+    assert task.pending_id == "pending-a"
+    assert task.execution_subject == "client-1"
+    assert task.side_effect_state == "uncertain"
+    assert task.started_at == now
