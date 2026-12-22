@@ -237,46 +237,46 @@ class TaskDAGScheduler:
                 return await self._execute_task_with_context(task, handler)
 
     async def _execute_task_with_context(self, task, handler):
-            current = task
-            await self._emit("task_started", current)
-            if current.input.get("tool_name"):
-                await self._emit("tool_call_started", current, tool_name=current.input.get("tool_name"))
-            from application.runtime.task_observability import TASK_TRACE_CONTEXT
-            token = TASK_TRACE_CONTEXT.set({
-                "run_id": task.run_id,
-                "task_id": task.task_id,
-                "session_id": self._session_id,
-                "agent_name": task.agent_name,
-            })
-            try:
-                return await self._execute_attempts(current, handler)
-            finally:
-                TASK_TRACE_CONTEXT.reset(token)
+        current = task
+        await self._emit("task_started", current)
+        if current.input.get("tool_name"):
+            await self._emit("tool_call_started", current, tool_name=current.input.get("tool_name"))
+        from application.runtime.task_observability import TASK_TRACE_CONTEXT
+        token = TASK_TRACE_CONTEXT.set({
+            "run_id": task.run_id,
+            "task_id": task.task_id,
+            "session_id": self._session_id,
+            "agent_name": task.agent_name,
+        })
+        try:
+            return await self._execute_attempts(current, handler)
+        finally:
+            TASK_TRACE_CONTEXT.reset(token)
 
     async def _execute_attempts(self, current, handler):
-            while True:
-                try:
-                    outcome = await self._invoke_handler(current, handler)
-                    current = await self._apply_outcome(current, outcome)
-                except asyncio.CancelledError:
-                    raise
-                except TimeoutError:
-                    current = current.transition(
-                        AgentTaskStatus.FAILED, error="task_timeout",
-                        side_effect_state=self._uncertain_side_effect(current),
-                    )
-                    await self._emit("task_failed", current, error_code=current.error)
-                except Exception as error:
-                    current = current.transition(
-                        AgentTaskStatus.FAILED, error=self._failure_code(error),
-                        side_effect_state=self._uncertain_side_effect(current),
-                    )
-                    await self._emit("task_failed", current, error_code=current.error)
-                if current.status != AgentTaskStatus.FAILED or not self._can_retry(current):
-                    return current
-                await self._emit("task_retry", current, error_code=current.error, attempt=current.retry_count)
-                await self._retry_delay(current)
-                current = current.transition(AgentTaskStatus.READY).transition(AgentTaskStatus.RUNNING)
+        while True:
+            try:
+                outcome = await self._invoke_handler(current, handler)
+                current = await self._apply_outcome(current, outcome)
+            except asyncio.CancelledError:
+                raise
+            except TimeoutError:
+                current = current.transition(
+                    AgentTaskStatus.FAILED, error="task_timeout",
+                    side_effect_state=self._uncertain_side_effect(current),
+                )
+                await self._emit("task_failed", current, error_code=current.error)
+            except Exception as error:
+                current = current.transition(
+                    AgentTaskStatus.FAILED, error=self._failure_code(error),
+                    side_effect_state=self._uncertain_side_effect(current),
+                )
+                await self._emit("task_failed", current, error_code=current.error)
+            if current.status != AgentTaskStatus.FAILED or not self._can_retry(current):
+                return current
+            await self._emit("task_retry", current, error_code=current.error, attempt=current.retry_count)
+            await self._retry_delay(current)
+            current = current.transition(AgentTaskStatus.READY).transition(AgentTaskStatus.RUNNING)
 
     async def _invoke_handler(self, task, handler):
         async with asyncio.timeout(task.timeout_seconds):
