@@ -112,9 +112,18 @@ class TaskResultAggregator:
         if not self._all_terminal(dag):
             return self._report(dag, AggregationStatus.WAITING, results, {}, {}, (), False, plan_version)
         outputs, failures = await self._collect_outputs(dag)
-        retryable = self._retryable_tasks(dag, failures)
-        status = AggregationStatus.READY if not failures and len(outputs) == len(dag.tasks) else AggregationStatus.INCOMPLETE
-        can_replan = bool(failures and replan_count < self._max_replans and "side_effect_uncertain" not in failures.values())
+        required_failures = {
+            task_id: reason
+            for task_id, reason in failures.items()
+            if dag.task_map[task_id].required
+        }
+        retryable = self._retryable_tasks(dag, required_failures)
+        status = AggregationStatus.READY if not required_failures else AggregationStatus.INCOMPLETE
+        can_replan = bool(
+            required_failures
+            and replan_count < self._max_replans
+            and "side_effect_uncertain" not in required_failures.values()
+        )
         return self._report(dag, status, results, outputs, failures, retryable, can_replan, plan_version)
 
     async def finalize(self, report: AggregationReport, finalizer):
@@ -218,6 +227,7 @@ class TaskResultAggregator:
         return tuple(
             task_id for task_id, reason in failures.items()
             if task_id in tasks
+            and tasks[task_id].required
             and (
                 tasks[task_id].retry_count < tasks[task_id].retry_policy.max_attempts
                 if tasks[task_id].status == AgentTaskStatus.FAILED
