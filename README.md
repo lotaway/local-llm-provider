@@ -168,6 +168,14 @@ Each Agent Run receives its own MCP connection registry and transport instances.
 
 MCP connection, transport, and child-process objects are runtime resources only. They are not stored in Conversation, Session Summary, or Run snapshots. Run completion, failure, cancellation, initialization rollback, and host shutdown close the resources; asynchronous transports are awaited during asynchronous cleanup. Tool calls with potentially side-effecting behavior are not automatically retried after transport failures because the remote outcome may be unknown.
 
+## Multi-Agent Orchestration
+
+Run-scoped multi-Agent orchestration is available behind `AGENT_MULTI_AGENT_ORCHESTRATION_ENABLED` and is disabled by default. When enabled, the Planner can decompose a request into a validated task DAG; registered Task Agents execute independent tasks concurrently, dependent tasks consume structured upstream results, and the Orchestrator aggregates one final Run answer. Pending approvals and client execution resume only their matching task.
+
+The feature uses the existing Agent Registry, LLM budget, tool authorization, PermissionManager, HITL, MCP lifecycle, Conversation Service and Run persistence. It does not create child Sessions or independent top-level Runs. Configure task, concurrency, replan, deadline and tool-call limits in `.env.example`.
+
+See [Multi-Agent Orchestration](docs/multi-agent-orchestration.md) for lifecycle, state mapping, recovery, event APIs, security boundaries, configuration and rollout procedures. Task status and events are available at `GET /v1/agents/runs/{run_id}/tasks`, `GET /v1/agents/runs/{run_id}/events` and `GET /v1/agents/runs/{run_id}/events/stream`.
+
 ## Agent / Client Integration
 
 `local-llm-provider` exposes an Agent Host Adapter for desktop/web clients (for example `meta-note`). The server runs the agent; the client owns HITL UI, browser-open confirmation, and decision submission.
