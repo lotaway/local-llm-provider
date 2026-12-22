@@ -289,7 +289,6 @@ def test_runtime_resumes_multiple_independent_human_pending_tasks_one_at_a_time(
         {"task_llm": llm, "task_rag": rag},
         session_id="sess-1",
         runtime_context=dict(runtime.state.context),
-        pending_registry=runtime.task_pending_registry,
     )
     runtime.orchestrator = MultiAgentOrchestrator(
         OrchestrationPolicy(require_parallel_benefit=False),
