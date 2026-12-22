@@ -90,6 +90,7 @@ class TaskContextFactory:
             "current_task": _clone(task.input),
             "task_input": _clone(task.input),
         })
+        task_context["dependency_results"] = _clone(dependency_results or {})
         private_context = _clone(self._private_contexts.get(task.agent_name) or {})
         return TaskExecutionContext(
             task_id=task.task_id,
