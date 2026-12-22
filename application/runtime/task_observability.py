@@ -79,10 +79,26 @@ class TaskObservability:
         self._send(event)
 
     def snapshot(self, dag, session_id):
+        task_map = dag.task_map
+        tasks = []
+        for task in dag.tasks:
+            snapshot = self._task_snapshot(task)
+            completed_dependencies = sum(
+                task_map[dependency].status.value == "succeeded"
+                for dependency in task.dependencies
+            )
+            snapshot["progress"] = {
+                "completed_dependencies": completed_dependencies,
+                "dependency_count": len(task.dependencies),
+                "execution_terminal": task.status.value in {
+                    "succeeded", "failed", "cancelled", "skipped"
+                },
+            }
+            tasks.append(snapshot)
         return {
             "run_id": dag.run_id,
             "session_id": session_id,
-            "tasks": [self._task_snapshot(task) for task in dag.tasks],
+            "tasks": tasks,
         }
 
     async def emit_run_event(self, run_id, session_id, event_type, **metadata):
