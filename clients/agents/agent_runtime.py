@@ -581,7 +581,7 @@ class AgentRuntime:
             self.state.error_message = "orchestration_resume_missing"
             return self.state
         dag = resume.get("dag")
-        task_id = str(resume.get("waiting_task_id") or "")
+        task_id = str(pending.get("orchestration_task_id") or resume.get("waiting_task_id") or "")
         if dag is None or not task_id:
             self.state.status = RuntimeStatus.FAILED
             self.state.error_message = "orchestration_resume_invalid"
@@ -651,7 +651,7 @@ class AgentRuntime:
             self.state.error_message = "orchestration_resume_missing"
             return self.state
         dag = resume.get("dag")
-        task_id = str(resume.get("waiting_task_id") or "")
+        task_id = str(pending.get("orchestration_task_id") or resume.get("waiting_task_id") or "")
         if dag is None or not task_id:
             self.state.status = RuntimeStatus.FAILED
             self.state.error_message = "orchestration_resume_invalid"
@@ -1096,6 +1096,10 @@ class AgentRuntime:
         decision: str = "", pending_id: str = "",
     ) -> RuntimeState:
         pending = self.state.context.get("pending_human_tool", {})
+        if pending_id and str(pending.get("pending_id") or "") != pending_id:
+            orchestration_pending = await self._orchestration_pending_payload(pending_id)
+            if orchestration_pending is not None:
+                pending = orchestration_pending
         action = self._normalize_decision(decision, approved)
         if action not in self.ALLOWED_DECISIONS:
             raise ValueError(f"invalid decision: {action}")
