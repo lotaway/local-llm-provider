@@ -280,7 +280,8 @@ class RuntimeFactory:
         runtime.tool_call_budget = ToolCallBudget(
             RuntimeFactory._bounded_env_int("MAX_TOOL_CALLS_PER_RUN", 100, 10000)
         )
-        runtime.state.context["tool_call_budget"] = runtime.tool_call_budget
+        for agent in runtime.agents.values():
+            setattr(agent, "tool_call_budget", runtime.tool_call_budget)
         runtime.state.context["llm_budget_policy"] = {
             "max_requests": 40,
             "max_total_tokens": 32768,
@@ -346,6 +347,7 @@ class RuntimeFactory:
                 llm_budget=runtime.llm_budget,
                 model_router=runtime.model_router,
                 private_contexts=runtime.state.private_contexts,
+                tool_call_budget=runtime.tool_call_budget,
                 pending_resumer=runtime._resume_orchestration_task,
                 authorization_checker=lambda task, ctx: RuntimeFactory._task_authorized(task, ctx, permission_manager),
             )
