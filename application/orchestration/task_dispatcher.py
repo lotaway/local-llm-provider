@@ -260,6 +260,7 @@ class AgentTaskDispatcher:
         result_store: TaskResultStore | None = None,
         authorization_checker: Callable[[AgentTask, Mapping[str, Any]], bool | Awaitable[bool]] | None = None,
         stream_callback: Callable[[str], Any | Awaitable[Any]] | None = None,
+        pending_resumer: Callable[..., Any | Awaitable[Any]] | None = None,
     ):
         _require_text(run_id, "run_id")
         self._run_id = run_id
@@ -283,16 +284,18 @@ class AgentTaskDispatcher:
                 raise ValueError("context_snapshot belongs to another run or session")
             base_context.update(context_snapshot.to_runtime_context())
         self._base_context = _freeze(base_context)
+        self._private_contexts = private_contexts if isinstance(private_contexts, dict) else dict(private_contexts or {})
         self._context_factory = TaskContextFactory(
             run_id,
             base_context,
-            private_contexts or {},
+            self._private_contexts,
         )
         self._llm_budget = llm_budget
         self._model_router = model_router
         self._results = result_store or TaskResultStore()
         self._authorization_checker = authorization_checker
         self._stream_callback = stream_callback
+        self._pending_resumer = pending_resumer
         self._locks: dict[str, asyncio.Lock] = {}
         self._cleanups: list[Any] = []
 
@@ -438,7 +441,97 @@ class AgentTaskDispatcher:
             if task_scoped and agent is not None:
                 await self._cleanup(agent)
 
+        if result.private_data:
+            execution.private_context.update(result.private_data)
+            self._context_factory.commit_private_context(task.agent_name, execution.private_context)
+            self._private_contexts[task.agent_name] = _clone(execution.private_context)
         return await self._normalize_result(task, started_at, agent, request, result)
+
+    async def resume(
+        self,
+        task: AgentTask,
+        pending: Any,
+        decision: str,
+        result: Any = None,
+        *,
+        stream_callback: Callable[[str], Any | Awaitable[Any]] | None = None,
+    ) -> TaskExecutionOutcome:
+        self._assert_task(task)
+        binding = self._agents.get(task.agent_name)
+        if binding is None or not binding.available or not binding.delegable:
+            raise AgentTaskDispatchError("agent_unavailable", "pending task Agent is unavailable")
+        agent = None
+        acquired_lock = None
+        started_at = task.started_at or datetime.now(timezone.utc)
+        try:
+            if binding.factory is not None:
+                created = binding.factory(task.agent_name)
+                agent = await created if inspect.isawaitable(created) else created
+            else:
+                agent = binding.agent
+                acquired_lock = self._agent_lock(task.agent_name)
+                await acquired_lock.acquire()
+            if agent is None or not callable(getattr(agent, "execute", None)):
+                raise AgentTaskDispatchError("agent_unavailable", "pending task Agent has no execute method")
+            execution = self._context_factory.create(task)
+            request = self._build_request(task, execution)
+            context = dict(request.context)
+            pending_payload = _clone(getattr(pending, "payload", {}) or {})
+            context["pending_task"] = pending_payload
+            if pending.kind == "client_execution_required":
+                if decision != "client_result" or not isinstance(result, Mapping):
+                    raise AgentTaskDispatchError("invalid_client_result", "client task result is invalid")
+                context["last_client_execution"] = {
+                    "success": result.get("success"),
+                    "data": result.get("data"),
+                    "error": result.get("error", ""),
+                    "execution_id": pending.execution_id,
+                }
+            else:
+                context["human_decision"] = {
+                    "approved": decision in {"approve", "authorization_completed"},
+                    "decision": decision,
+                    "feedback": result.get("feedback", "") if isinstance(result, Mapping) else "",
+                    "data": result.get("data") if isinstance(result, Mapping) else result,
+                }
+                context["approved_pending_id"] = pending.pending_id
+            request = replace(request, context=context)
+            callback = stream_callback if stream_callback is not None else self._stream_callback
+            if pending.kind != "client_execution_required" and callable(self._pending_resumer):
+                resumed = self._pending_resumer(task, pending, decision, result, agent, request)
+                resumed = await resumed if inspect.isawaitable(resumed) else resumed
+            else:
+                previous_budget = self._prepare_budget(agent)
+                try:
+                    resumed = agent.execute(*request.agent_call_arguments(), callback)
+                    resumed = await resumed if inspect.isawaitable(resumed) else resumed
+                finally:
+                    self._restore_budget(agent, previous_budget, binding.factory is not None)
+            if not isinstance(resumed, AgentResult):
+                resumed = AgentResult(AgentStatus.SUCCESS, resumed, "Pending task resumed")
+            if resumed.private_data:
+                execution.private_context.update(resumed.private_data)
+                self._context_factory.commit_private_context(task.agent_name, execution.private_context)
+                self._private_contexts[task.agent_name] = _clone(execution.private_context)
+            normalized = await self._normalize_result(task, started_at, agent, request, resumed)
+            return normalized.outcome
+        except asyncio.CancelledError:
+            raise
+        except AgentTaskDispatchError:
+            raise
+        except Exception as error:
+            return (await self._failure(
+                task,
+                started_at,
+                "pending_resume_failed",
+                f"pending task resume failed: {type(error).__name__}",
+                side_effect_state=self._uncertain_side_effect(task),
+            )).outcome
+        finally:
+            if acquired_lock is not None:
+                acquired_lock.release()
+            if binding.factory is not None and agent is not None:
+                await self._cleanup(agent)
 
     def _assert_task(self, task: AgentTask) -> None:
         if not isinstance(task, AgentTask):
