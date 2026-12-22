@@ -351,3 +351,33 @@ def test_plan_context_preserves_original_goal_and_current_round_input():
 
     assert context["original_query"] == data.original_query
     assert context["current_round_input"] == "current follow-up request"
+
+
+def test_recovery_marks_interrupted_unknown_tool_effect_as_uncertain():
+    now = datetime.now(timezone.utc)
+    interrupted = AgentTask(
+        task_id="T1",
+        run_id="run-1",
+        agent_name="task_llm",
+        input={"description": "unknown operation", "tool_name": "external.call", "effect": "unknown"},
+        status=AgentTaskStatus.RUNNING,
+        created_at=now,
+        started_at=now,
+        input_schema={"type": "object"},
+        output_schema={"type": "string"},
+    )
+    orchestrator = MultiAgentOrchestrator(
+        OrchestrationPolicy(),
+        planner=lambda request: PlanOutput({"completed": True, "final_answer": "done"}),
+        dispatcher=lambda task: None,
+    )
+
+    restored = orchestrator.restore_state(
+        input_data(),
+        AgentTaskDAG("run-1", (interrupted,)),
+        OrchestrationPhase.WAIT,
+    )
+
+    assert restored.tasks[0].status == AgentTaskStatus.FAILED
+    assert restored.tasks[0].side_effect_state == "uncertain"
+    assert restored.tasks[0].error == "interrupted_execution_recovery"
