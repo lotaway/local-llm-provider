@@ -319,8 +319,8 @@ class AgentRuntime:
                 self.state.error_message = "orchestration_timeout"
                 await self._emit_orchestration_event("run_failed", reason_code="orchestration_timeout")
                 orchestrated = self.state
-            await self.task_observability.flush()
         finally:
+            await self.task_observability.flush()
             self.task_observability._event_sink = previous_sink
         if orchestrated is not None:
             return orchestrated
