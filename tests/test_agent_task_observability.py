@@ -63,6 +63,8 @@ def test_observability_snapshot_exposes_status_not_task_payloads():
     snapshot = observability.snapshot(result.dag, "session-1")
 
     assert snapshot["tasks"][0]["status"] == "succeeded"
+    assert snapshot["tasks"][0]["progress"]["execution_terminal"] is True
+    assert snapshot["tasks"][0]["progress"]["dependency_count"] == 0
     assert "input" not in snapshot["tasks"][0]
     assert "private prompt" not in str(snapshot)
     assert "tool_name" not in str(snapshot)
