@@ -248,3 +248,38 @@ def test_llm_failure_metrics_include_latency_without_provider_error_payload():
     assert metrics["llm_average_duration_ms"] >= 0
     assert "private provider response" not in str(event)
     assert "private prompt" not in str(event)
+
+
+def test_run_event_snapshot_uses_event_id_cursor_and_filters_unsafe_metadata():
+    async def scenario():
+        observability = TaskObservability()
+        first = await observability.emit_run_event(
+            "run-1",
+            "session-1",
+            "plan_created",
+            plan_version=2,
+            task_count=3,
+            private_prompt="do not expose",
+        )
+        second = await observability.emit_run_event(
+            "run-1",
+            "session-1",
+            "run_waiting",
+            pending_count=2,
+            waiting_task_ids=["task-a", "task-b"],
+        )
+
+        snapshot = observability.event_snapshot("run-1", limit=10)
+        resumed = observability.event_snapshot(
+            "run-1",
+            since=first.timestamp,
+            limit=10,
+            after_event_id=first.event_id,
+        )
+
+        assert [event["event_id"] for event in snapshot["events"]] == [first.event_id, second.event_id]
+        assert snapshot["events"][0]["metadata"] == {"plan_version": 2, "task_count": 3}
+        assert resumed["events"][0]["event_id"] == second.event_id
+        assert resumed["next_cursor"] == second.event_id
+
+    asyncio.run(scenario())
