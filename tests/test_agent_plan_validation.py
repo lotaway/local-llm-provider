@@ -245,3 +245,20 @@ def test_planner_preserves_explicit_optional_task_semantics():
             context(),
             "run-1",
         )
+
+
+def test_planner_preserves_verification_requirement_and_rejects_non_boolean():
+    dag = AgentPlanValidator(context()["planning_policy"]).validate(
+        plan([plan_task("verify", verify_output=True)]),
+        context(),
+        "run-1",
+    )
+
+    assert dag.tasks[0].input["verify_output"] is True
+
+    with pytest.raises(PlanValidationError, match="verify_output flag"):
+        AgentPlanValidator().validate(
+            plan([plan_task(verify_output="true")]),
+            context(),
+            "run-1",
+        )
