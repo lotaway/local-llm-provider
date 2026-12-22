@@ -719,3 +719,86 @@ def test_runtime_does_not_fallback_after_planner_agent_allowlist_violation():
     assert state.status == RuntimeStatus.FAILED
     assert state.error_message == "orchestration_plan_authorization_failed"
     assert qa.calls == 0
+
+
+def test_runtime_handles_human_and_client_pending_tasks_in_one_run():
+    class HumanAgent(FakeAgent):
+        async def execute(self, input_data, context, private_context, stream_callback=None):
+            if context.get("human_decision", {}).get("approved"):
+                return AgentResult(AgentStatus.SUCCESS, "human-approved")
+            return AgentResult(
+                AgentStatus.NEEDS_HUMAN,
+                {"kind": "tool_approval", "task": "human approval"},
+                "approval required",
+            )
+
+    class ClientAgent(FakeAgent):
+        async def execute(self, input_data, context, private_context, stream_callback=None):
+            if context.get("last_client_execution"):
+                return AgentResult(AgentStatus.SUCCESS, "client-completed")
+            return AgentResult(
+                AgentStatus.NEEDS_CLIENT_EXECUTION,
+                {"kind": "client_execution_required", "task": "client action"},
+                "client execution required",
+            )
+
+    runtime = AgentRuntime(None, max_iterations=3, session_id="sess-mixed-pending")
+    runtime.register_agent("qa", FakeAgent("qa", "qa"))
+    runtime.register_agent("task_llm", HumanAgent("task_llm", ""))
+    runtime.register_agent("task_rag", ClientAgent("task_rag", ""))
+    runtime.initialize({
+        "enable_multi_agent_orchestration": True,
+        "orchestration_policy": {"enabled": True, "require_parallel_benefit": True},
+        "session_id": "sess-mixed-pending",
+    })
+    runtime.initialize_run(
+        "run-mixed-pending",
+        "perform two independent tasks",
+        start_agent="qa",
+        initial_context={
+            "session_id": "sess-mixed-pending",
+            "owner_id": "owner-1",
+            "client_id": "client-1",
+        },
+    )
+    dispatcher = AgentTaskDispatcher(
+        "run-mixed-pending",
+        {"task_llm": runtime.agents["task_llm"], "task_rag": runtime.agents["task_rag"]},
+        session_id="sess-mixed-pending",
+        runtime_context=dict(runtime.state.context),
+        private_contexts=runtime.state.private_contexts,
+    )
+    runtime.orchestrator = MultiAgentOrchestrator(
+        OrchestrationPolicy(),
+        planner=lambda req: PlanOutput({"completed": False, "plan": [
+            {"task_id": "T1", "description": "human", "agent_type": "llm", "dependencies": [], "timeout_seconds": 60, "output_schema": {"type": "string"}},
+            {"task_id": "T2", "description": "client", "agent_type": "rag", "dependencies": [], "timeout_seconds": 60, "output_schema": {"type": "string"}},
+        ]}),
+        dispatcher=dispatcher,
+        pending_registry=runtime.task_pending_registry,
+        session_id="sess-mixed-pending",
+    )
+    runtime.orchestration_dispatcher = dispatcher
+    runtime.orchestration_result_aggregator = TaskResultAggregator(dispatcher.result_loader())
+
+    waiting = asyncio.run(runtime.execute("perform two independent tasks", start_agent="qa"))
+    assert waiting.status == RuntimeStatus.WAITING_HUMAN
+    assert len(waiting.context["pending_tasks"]) == 2
+    human = waiting.context["pending_human_tool"]
+    client = waiting.context["pending_client_execution"]
+
+    after_human = asyncio.run(runtime.handle_decision(True, "approved", pending_id=human["pending_id"]))
+    assert after_human.status == RuntimeStatus.WAITING_CLIENT
+    assert len(after_human.context["pending_tasks"]) == 1
+    assert after_human.context["pending_tasks"][0]["pending_id"] == client["pending_id"]
+
+    completed = asyncio.run(runtime.handle_client_result(
+        {"result": "done"},
+        success=True,
+        execution_id=client["execution_id"],
+        session_id="sess-mixed-pending",
+    ))
+
+    assert completed.status == RuntimeStatus.COMPLETED
+    assert "human-approved" in completed.final_result
+    assert "client-completed" in completed.final_result
