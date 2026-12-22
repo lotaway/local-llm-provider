@@ -99,6 +99,11 @@ class TaskContextFactory:
             private_context=private_context,
         )
 
+    def commit_private_context(self, agent_name: str, private_context: Mapping[str, Any]) -> None:
+        if not isinstance(agent_name, str) or not agent_name.strip() or not isinstance(private_context, Mapping):
+            raise ValueError("private context commit is invalid")
+        self._private_contexts[agent_name] = _clone(private_context)
+
     @staticmethod
     def _build_shared_context(runtime_context):
         shared = {
