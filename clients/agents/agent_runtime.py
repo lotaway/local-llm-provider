@@ -1113,7 +1113,7 @@ class AgentRuntime:
         if expires_at is not None and float(expires_at) <= time.time():
             raise ValueError("pending has expired")
         self._validate_pending_decision(pending, action)
-        if pending.get("kind") == "orchestration_task_waiting":
+        if pending.get("orchestration") is True:
             self._validate_pending_identity(pending)
             self._record_decision(pending, action, feedback, data)
             self.state.context.pop("pending_human_tool", None)
