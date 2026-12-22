@@ -779,6 +779,7 @@ class AgentRuntime:
                     if str(getattr(task.status, "value", task.status)) == "cancelled"
                 )
                 if cancelled or orchestrator.phase.value == "cancel":
+                    await self.task_observability.flush()
                     self.state.status = RuntimeStatus.FAILED
                     self.state.error_message = "orchestration_cancelled"
                     self._record_orchestration_decision("multi_agent_cancelled", "cancelled", cancelled_task_ids=list(cancelled))
@@ -928,8 +929,8 @@ class AgentRuntime:
                     dag=dag,
                     used_orchestration=True,
                 )
-                await asyncio.sleep(0)
-                await self.task_observability.flush()
+            await asyncio.sleep(0)
+            await self.task_observability.flush()
             self.state.status = RuntimeStatus.FAILED
             if orchestrator.phase.value == "cancel":
                 self.state.error_message = "orchestration_cancelled"
@@ -981,6 +982,8 @@ class AgentRuntime:
             dag = await orchestrator.plan(input_data)
         except Exception as error:
             if getattr(error, "code", None) in {"cancelled", "deadline_exceeded"}:
+                await asyncio.sleep(0)
+                await self.task_observability.flush()
                 self.state.status = RuntimeStatus.FAILED
                 self.state.error_message = "orchestration_cancelled" if error.code == "cancelled" else "orchestration_deadline_exceeded"
                 self._record_orchestration_decision("multi_agent_cancelled" if error.code == "cancelled" else "multi_agent_timed_out", error.code)
@@ -989,6 +992,7 @@ class AgentRuntime:
             if self._orchestration_fallback_allowed():
                 if orchestrator.phase.value not in {"complete", "fail", "cancel"}:
                     await orchestrator.cancel_execution(input_data, message="single_agent_fallback")
+                    await self.task_observability.flush()
                 return None
             raise
         if dag is None:
@@ -1002,6 +1006,7 @@ class AgentRuntime:
             if self._orchestration_fallback_allowed():
                 if orchestrator.phase.value not in {"complete", "fail", "cancel"}:
                     await orchestrator.cancel_execution(input_data, dag, message="single_agent_fallback")
+                    await self.task_observability.flush()
                 return None
             raise
         try:
