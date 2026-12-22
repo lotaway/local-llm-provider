@@ -667,7 +667,7 @@ class MultiAgentOrchestrator:
                     attempt_number,
                     "fallback",
                     output.model_id,
-                    raw_plan,
+                    redact_persisted_data(raw_plan),
                     output.fallback_reason,
                 ))
                 if not policy.allow_single_agent_fallback:
@@ -752,7 +752,7 @@ class MultiAgentOrchestrator:
                     attempt_number,
                     "rejected",
                     output.model_id,
-                    raw_plan,
+                    redact_persisted_data(raw_plan),
                     reason,
                 ))
                 if not policy.allow_single_agent_fallback:
