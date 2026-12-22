@@ -489,22 +489,23 @@ class MultiAgentOrchestrator:
         self._run_deadlines.pop(input_data.run_id, None)
         if self._dag is not None:
             self._sync_run_state(input_data, self._dag)
-        if target_phase == OrchestrationPhase.CANCEL:
-            await self._observability.emit_run(
+        emit_run = getattr(self._observability, "emit_run", None)
+        if callable(emit_run) and target_phase == OrchestrationPhase.CANCEL:
+            await emit_run(
                 "run_cancelled",
                 input_data.run_id,
                 input_data.session_id,
                 phase=target_phase.value,
                 error_code="cancelled",
-            ) if callable(getattr(self._observability, "emit_run", None)) else None
-        elif target_phase == OrchestrationPhase.FAIL:
-            await self._observability.emit_run(
+            )
+        elif callable(emit_run) and target_phase == OrchestrationPhase.FAIL:
+            await emit_run(
                 "run_failed",
                 input_data.run_id,
                 input_data.session_id,
                 phase=target_phase.value,
                 error_code="deadline_exceeded",
-            ) if callable(getattr(self._observability, "emit_run", None)) else None
+            )
         return execution
 
     async def _await_run_deadline(
