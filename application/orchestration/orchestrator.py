@@ -621,6 +621,7 @@ class MultiAgentOrchestrator:
         reason: str,
         *,
         failed_task_ids: Sequence[str] | None = None,
+        failure_reasons: Mapping[str, str] | None = None,
     ) -> AgentTaskDAG:
         self._ensure_not_terminal()
         if self._phase not in {OrchestrationPhase.AGGREGATE, OrchestrationPhase.VALIDATE}:
@@ -643,6 +644,7 @@ class MultiAgentOrchestrator:
 
         policy = self._policy_for(input_data)
         task_map = dag.task_map
+        failure_reasons = dict(failure_reasons or {})
         requested_failures = tuple(failed_task_ids or (
             task.task_id for task in dag.tasks
             if task.status in {AgentTaskStatus.FAILED, AgentTaskStatus.SKIPPED, AgentTaskStatus.CANCELLED}
@@ -660,10 +662,14 @@ class MultiAgentOrchestrator:
                     code="failure_not_replanable",
                 )
 
-        completed = tuple(task for task in dag.tasks if task.status == AgentTaskStatus.SUCCEEDED)
+        completed = tuple(
+            task for task in dag.tasks
+            if task.status == AgentTaskStatus.SUCCEEDED and task.task_id not in requested_failures
+        )
         unfinished = tuple(
             task for task in dag.tasks
-            if task.status != AgentTaskStatus.SUCCEEDED and task.input.get("required", True) is not False
+            if (task.status != AgentTaskStatus.SUCCEEDED or task.task_id in requested_failures)
+            and task.input.get("required", True) is not False
         )
         if not unfinished:
             raise OrchestrationError("no required unfinished tasks remain", phase=self._phase, code="no_unfinished_tasks")
@@ -726,7 +732,7 @@ class MultiAgentOrchestrator:
                 "agent_name": task.agent_name,
                 "description": str(task.input.get("description") or ""),
                 "status": task.status.value,
-                "error": task.error,
+                "error": task.error or failure_reasons.get(task.task_id),
                 "required": True,
             }
             for task in unfinished
