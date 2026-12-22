@@ -899,6 +899,9 @@ class AgentRuntime:
         if replanned is None:
             return None
         validated = await orchestrator.validate(replan_input, replanned)
+        dispatcher = self.orchestration_dispatcher
+        if dispatcher is not None:
+            dispatcher.set_completed_task_results(completed_outputs)
         completed_operations = {
             self._orchestration_operation_fingerprint(task)
             for task in preserved
