@@ -319,3 +319,30 @@ def test_runtime_resumes_multiple_independent_human_pending_tasks_one_at_a_time(
     assert state.status == RuntimeStatus.COMPLETED
     assert "llm-approved" in state.final_result
     assert "rag-approved" in state.final_result
+
+
+def test_runtime_bridges_structured_orchestration_events_to_stream_objects():
+    runtime = AgentRuntime(None, max_iterations=2)
+    received = []
+
+    class Stream:
+        def emit_event(self, event):
+            received.append(event)
+
+    runtime._bind_orchestration_stream(Stream())
+
+    async def run():
+        await runtime.task_observability.emit_run(
+            "plan_created",
+            "run-1",
+            "session-1",
+            plan_version=1,
+            task_count=2,
+        )
+        await runtime.task_observability.flush()
+
+    asyncio.run(run())
+
+    assert received[0]["type"] == "plan_created"
+    assert received[0]["run_id"] == "run-1"
+    assert received[0]["metadata"]["task_count"] == 2

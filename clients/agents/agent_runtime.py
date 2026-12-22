@@ -960,7 +960,6 @@ class AgentRuntime:
         if self.state.status != RuntimeStatus.RUNNING:
             return None
         self._refresh_orchestration_binding()
-        self._bind_orchestration_stream(stream_callback)
         orchestrator = self.orchestrator
         if orchestrator is None:
             return None
@@ -969,6 +968,7 @@ class AgentRuntime:
         if mode != "multi_agent":
             self._record_orchestration_decision("single_agent", "policy_or_availability")
             return None
+        self._bind_orchestration_stream(stream_callback)
         self._record_orchestration_decision("multi_agent_candidate", "policy_allows", allowed_agents=list(input_data.allowed_agent_names))
         try:
             dag = await orchestrator.plan(input_data)

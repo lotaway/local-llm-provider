@@ -830,3 +830,34 @@ def test_run_events_endpoint_rejects_cross_client_access(monkeypatch):
     response = client.get("/v1/agents/runs/run-events/events")
 
     assert response.status_code == 403
+
+
+def test_runtime_event_sink_persists_safe_task_events(monkeypatch):
+    client, manager = _client(
+        monkeypatch,
+        lambda session_id: _runtime(CompleteAgent()),
+    )
+    runtime = _runtime(CompleteAgent())
+    manager.runs["run-events"] = {
+        "run_id": "run-events",
+        "session_id": "session-events",
+        "client_id": "client-1",
+        "events": [],
+    }
+    manager._bind_runtime_persistence(runtime)
+
+    async def run():
+        await runtime.task_observability.emit_run(
+            "run_failed",
+            "run-events",
+            "session-events",
+            error_code="provider_timeout:private message",
+        )
+        await runtime.task_observability.flush()
+
+    asyncio.run(run())
+
+    event = manager.runs["run-events"]["events"][0]
+    assert event["event_type"] == "run_failed"
+    assert event["error_code"] == "provider_timeout"
+    assert "private message" not in str(event)
