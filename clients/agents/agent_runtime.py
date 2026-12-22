@@ -232,9 +232,13 @@ class AgentRuntime:
         if self.trace_collector:
             self.trace_collector.start_workflow(self.session_id or "default", str(initial_input))
 
-        result = await self._run_loop(initial_input, stream_callback)
-        self._save_current_state()
-        return result
+        try:
+            result = await self._run_loop(initial_input, stream_callback)
+            self._save_current_state()
+            return result
+        except asyncio.CancelledError:
+            await self.cancel()
+            raise
 
     def _assemble_session_context(self, current_input: Any, initial_context: Dict[str, Any] = None) -> Dict[str, Any]:
         if self.session_context_service is None:
@@ -912,6 +916,42 @@ class AgentRuntime:
             self.state.status = RuntimeStatus.FAILED
             self.state.error_message = f"orchestration_error:{type(e).__name__}"
             return self.state
+
+    async def cancel(self) -> RuntimeState:
+        run_id = str(self.state.context.get("run_id") or "")
+        if self.orchestrator is not None and run_id:
+            try:
+                input_data = self._build_orchestration_input(
+                    self.state.context.get("original_query") or self.state.context.get("initial_input") or ""
+                )
+                await self.orchestrator.cancel_run(
+                    input_data,
+                    getattr(self.orchestrator, "dag", None),
+                    "Run cancelled",
+                )
+            except Exception as error:
+                self.logger.warning(
+                    "Failed to cancel orchestration tasks",
+                    extra={"error_type": type(error).__name__},
+                )
+        if run_id:
+            try:
+                await self.task_pending_registry.cancel_run(run_id)
+            except Exception as error:
+                self.logger.warning(
+                    "Failed to cancel Run pending records",
+                    extra={"error_type": type(error).__name__},
+                )
+        self.state.context.pop("pending_human_tool", None)
+        self.state.context.pop("pending_client_execution", None)
+        self.state.context["pending_tasks"] = []
+        self.state.context["orchestration_waiting_task_ids"] = []
+        self.state.context["orchestration_status"] = "cancelled"
+        self._orchestration_resume = None
+        self.state.status = RuntimeStatus.CANCELLED
+        self.state.error_message = "Run cancelled"
+        self._save_current_state()
+        return self.state
 
     def _preserved_context(self) -> Dict[str, Any]:
         return {
