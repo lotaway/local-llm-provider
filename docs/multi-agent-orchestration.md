@@ -51,6 +51,7 @@ flowchart TD
 ## Task execution contract
 
 A plan task identifies a registered Agent, structured input, input/output schemas, dependencies, priority, timeout, retry policy, resource tags and a `required` flag. Required tasks default to true; an optional task failure is recorded but does not block a valid final answer. Any uncertain external side effect blocks finalization regardless of that flag. The Planner cannot register an Agent, create a new tool, modify permissions or widen the Run's capability set.
+A task may set `verify_output: true` to request one independent final-result check by the registered Verification Agent. Verification runs before the idempotent final-result commit; a missing or rejecting verifier fails the Run closed. Tasks without this flag do not incur an additional verification LLM call.
 
 Each Task Agent receives:
 - Its own task input and mutable task context.
