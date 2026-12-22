@@ -298,7 +298,7 @@ class RuntimeFactory:
             "min_tasks_for_orchestration": 2,
             "max_tasks": max_tasks,
             "max_parallel_tasks": max_parallel,
-            "max_replans": RuntimeFactory._bounded_env_int("AGENT_ORCHESTRATION_MAX_REPLANS", 1, 10) - 1,
+            "max_replans": RuntimeFactory._bounded_env_int("AGENT_ORCHESTRATION_MAX_REPLANS", 1, 10),
             "max_validation_repairs": 1,
             "total_timeout_seconds": RuntimeFactory._bounded_env_float(
                 "AGENT_ORCHESTRATION_TOTAL_TIMEOUT_SECONDS", 300.0, 3600.0
