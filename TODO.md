@@ -427,7 +427,7 @@
   - 确保每个 Task 仅被 dispatch 一次；重复调度、重试和恢复必须遵循 task_id / attempt_id 幂等语义。
   - 将 ready、running、waiting、succeeded、failed、skipped、cancelled 状态变化同步回 DAG 和 Run 级状态视图。
   - 验证 DAG 中互不依赖的任务确实并发运行，依赖任务仅在上游成功后启动。
-- [ ] **AGORCH-005** 在 RuntimeFactory 中装配编排依赖
+- [x] **AGORCH-005** 在 RuntimeFactory 中装配编排依赖 (`tests/test_runtime_factory_orchestration.py`)
   - RuntimeFactory 创建 Run Runtime 时装配 Orchestrator、Planner、Dispatcher、TaskDAGScheduler、TaskResultAggregator 和必要策略服务。
   - 复用现有 Registry、LLM Provider、PermissionManager、Pending Registry、ResourceLock、Observability 和预算服务，不创建重复容器或平行权限体系。
   - 明确依赖生命周期：Run-scoped 对象随 Run 创建和释放；进程级共享服务不得持有某个 Run 的可变上下文。

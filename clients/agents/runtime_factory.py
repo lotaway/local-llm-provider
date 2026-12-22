@@ -46,6 +46,7 @@ class RuntimeFactory:
             RuntimeFactory._register_agents(runtime, llm_model, rag, perm)
             RuntimeFactory._setup_llm_runtime(runtime, llm_model, rag, model_registry, model_costs, max_cost_usd, trace_collector)
             RuntimeFactory._setup_context(runtime, perm)
+            RuntimeFactory._setup_orchestration(runtime, llm_model, perm)
             runtime.initialize()
             return runtime
         except Exception:
@@ -284,6 +285,76 @@ class RuntimeFactory:
             "max_cost_usd": None,
         }
         runtime.state.context["runtime_environment_version"] = "1"
+
+    @staticmethod
+    def _setup_orchestration(runtime, llm_model, permission_manager):
+        from application.orchestration import AgentTaskDispatcher, MultiAgentOrchestrator
+        from application.runtime.resource_lock import get_global_resource_lock_manager
+        from application.runtime.task_result_aggregator import TaskResultAggregator
+        from clients.agents.planning_agent import PlanningAgent
+
+        planning_agent = runtime.agents.get("planning") or PlanningAgent(llm_model)
+
+        async def planner(request):
+            context = dict(request.runtime_context)
+            return await planning_agent.execute(
+                request.original_query,
+                context,
+                {},
+            )
+
+        def bind():
+            run_id = str(runtime.state.context.get("run_id") or "").strip()
+            session_id = str(runtime.state.context.get("session_id") or runtime.session_id or "").strip() or run_id
+            if not run_id:
+                runtime.orchestrator = None
+                runtime.orchestration_dispatcher = None
+                runtime.orchestration_result_aggregator = None
+                return None
+            snapshot = runtime.state.context.get("context_snapshot_obj")
+            dispatcher = AgentTaskDispatcher(
+                run_id=run_id,
+                agents=dict(runtime.agents),
+                session_id=session_id,
+                runtime_context=dict(runtime.state.context),
+                context_snapshot=snapshot,
+                llm_budget=runtime.llm_budget,
+                model_router=runtime.model_router,
+                authorization_checker=lambda task, ctx: RuntimeFactory._task_authorized(task, ctx, permission_manager),
+            )
+            orchestrator = MultiAgentOrchestrator(
+                planner=planner,
+                dispatcher=dispatcher,
+                pending_registry=runtime.task_pending_registry,
+                observability=runtime.task_observability,
+                resource_locks=get_global_resource_lock_manager(),
+                session_id=session_id,
+            )
+            runtime.orchestrator = orchestrator
+            runtime.orchestration_dispatcher = dispatcher
+            runtime.orchestration_result_aggregator = TaskResultAggregator(dispatcher.result_loader())
+            return orchestrator
+
+        runtime._orchestration_binder = bind
+        bind()
+
+    @staticmethod
+    def _task_authorized(task, runtime_context, permission_manager):
+        if permission_manager is None:
+            return True
+        permission = task.input.get("permission")
+        if not isinstance(permission, str) or not permission.strip():
+            return True
+        authorized = runtime_context.get("authorized_capabilities")
+        if authorized is None:
+            check = permission_manager.check_permission(permission)
+            return bool(check.get("allowed", False))
+        if not isinstance(authorized, (list, tuple, set)):
+            return False
+        authorized_set = set(authorized)
+        if "*" in authorized_set:
+            return True
+        return permission in authorized_set
 
     @staticmethod
     def _build_capabilities(skills, mcp_agent, perm, rest_agent=None, authorized_capabilities=None) -> List[Dict]:

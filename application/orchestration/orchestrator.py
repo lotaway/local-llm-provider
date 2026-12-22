@@ -940,6 +940,45 @@ class MultiAgentOrchestrator:
         self._sync_run_state(input_data, execution.dag)
         return execution
 
+    async def continue_dispatch(
+        self,
+        input_data: OrchestrationInput,
+        dag: AgentTaskDAG,
+    ) -> TaskDAGExecution:
+        """Continue dispatching a partially completed DAG after pending resume."""
+        if self._phase == OrchestrationPhase.WAIT:
+            self.transition_to(OrchestrationPhase.RESUME)
+            self.transition_to(OrchestrationPhase.DISPATCH)
+        elif self._phase == OrchestrationPhase.RESUME:
+            self.transition_to(OrchestrationPhase.DISPATCH)
+        elif self._phase != OrchestrationPhase.DISPATCH:
+            raise OrchestrationError(
+                f"cannot continue dispatch from phase: {self._phase.value}",
+                phase=self._phase,
+                code="invalid_dispatch_phase",
+            )
+        if self.is_cancelled(input_data):
+            raise OrchestrationError("orchestration cancelled", phase=self._phase, code="cancelled")
+        if not isinstance(dag, AgentTaskDAG) or dag.run_id != input_data.run_id:
+            raise ValueError("dag must belong to the same run")
+        if self._dispatcher is None or not callable(getattr(self._dispatcher, "dispatch", None)):
+            raise OrchestrationError("task dispatcher is not configured", phase=self._phase, code="dispatcher_not_configured")
+        policy = self._policy_for(input_data)
+        scheduler = self._scheduler_for(input_data, policy)
+        handler: Callable[[AgentTask], Awaitable[TaskExecutionOutcome]] = IdempotentTaskHandler(self._dispatcher)
+        self._last_handler = handler
+        if self._resource_locks is not None:
+            handler = ResourceBoundTaskHandler(handler, self._resource_locks)
+        execution = await scheduler.execute(dag, handler)
+        self._dag = execution.dag
+        self._execution = execution
+        if execution.waiting_task_ids or not execution.completed:
+            self.transition_to(OrchestrationPhase.WAIT)
+        else:
+            self.transition_to(OrchestrationPhase.AGGREGATE)
+        self._sync_run_state(input_data, execution.dag)
+        return execution
+
     async def wait(
         self,
         input_data: OrchestrationInput,
