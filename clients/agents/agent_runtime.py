@@ -1114,6 +1114,8 @@ class AgentRuntime:
             raise ValueError("pending has expired")
         self._validate_pending_decision(pending, action)
         if pending.get("orchestration") is True:
+            if self._orchestration_resume is None:
+                await self._restore_orchestration_resume()
             self._validate_pending_identity(pending)
             self._record_decision(pending, action, feedback, data)
             self.state.context.pop("pending_human_tool", None)
@@ -1523,6 +1525,8 @@ class AgentRuntime:
         self._validate_client_result(pending, success, result_data, error)
         self._store_client_result(exec_id, result_data, success, error)
         if pending.get("orchestration") is True:
+            if self._orchestration_resume is None:
+                await self._restore_orchestration_resume()
             self.state.status = RuntimeStatus.RUNNING
             result = await self._resume_orchestration_after_client(pending, success, result_data, error)
             self._save_current_state()
