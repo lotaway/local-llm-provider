@@ -482,7 +482,7 @@ class AgentRuntime:
         self.state.context["orchestration_status"] = "running_with_waiting" if not all(
             str(getattr(t.status, "value", t.status)) in {"waiting_human", "waiting_client"} for t in run_state.tasks
         ) else "all_waiting"
-        self._record_orchestration_decision("multi_agent_waiting_human", "waiting_human_task", waiting_task_ids=[task_view.task_id], task_id=task_view.task_id)
+        self._record_orchestration_decision("multi_agent_waiting_human", "waiting_human_task", waiting_task_ids=[item.task_id for item in waiting], task_id=task_view.task_id)
         return True
 
     async def _resume_orchestration_after_human(self, pending: Dict[str, Any], action: str, feedback: str, data: Any) -> RuntimeState:
