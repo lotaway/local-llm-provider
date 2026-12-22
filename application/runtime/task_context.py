@@ -31,6 +31,16 @@ SHARED_CONTEXT_KEYS = frozenset({
     "planning_policy",
     "runtime_environment_version",
 })
+TASK_CONTEXT_KEYS = frozenset({
+    "current_round_input",
+    "planning_feedback",
+    "previous_plan",
+    "replan_reason",
+    "session_files",
+    "skill_catalog",
+    "tool_results",
+    "skill_results",
+})
 FORBIDDEN_TASK_CONTEXT_KEYS = frozenset({
     "operation_approvals",
     "_active_operation_approval",
@@ -117,9 +127,9 @@ class TaskContextFactory:
     @staticmethod
     def _build_task_seed(runtime_context):
         return _clone({
-            key: value
-            for key, value in runtime_context.items()
-            if key not in SHARED_CONTEXT_KEYS | FORBIDDEN_TASK_CONTEXT_KEYS
+            key: runtime_context[key]
+            for key in TASK_CONTEXT_KEYS
+            if key in runtime_context and key not in FORBIDDEN_TASK_CONTEXT_KEYS
         })
 
 
