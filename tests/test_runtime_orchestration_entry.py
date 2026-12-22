@@ -254,3 +254,33 @@ def test_runtime_does_not_fallback_after_dispatch_side_effects():
     assert state.status == RuntimeStatus.FAILED
     assert state.final_result is None
     assert any(d["mode"] == "multi_agent_failed" for d in state.context.get("orchestration_decisions", []))
+
+
+def test_orchestration_agent_allowlist_is_independent_from_tool_capabilities():
+    class NonDelegableAgent(FakeAgent):
+        delegable = False
+
+    class UnavailableAgent(FakeAgent):
+        available = False
+
+    runtime = AgentRuntime(None, max_iterations=3)
+    runtime.register_agent("qa", FakeAgent("qa", "qa"))
+    runtime.register_agent("task_llm", FakeAgent("task_llm", "llm"))
+    runtime.register_agent("task_rag", FakeAgent("task_rag", "rag"))
+    runtime.register_agent("task_mcp", NonDelegableAgent("task_mcp", "mcp"))
+    runtime.register_agent("task_skill", UnavailableAgent("task_skill", "skill"))
+    runtime.initialize({
+        "authorized_capabilities": ["shell"],
+        "orchestration_policy": {"enabled": True},
+        "session_id": "sess-allowlist",
+    })
+    runtime.initialize_run(
+        "run-allowlist",
+        "goal",
+        start_agent="qa",
+        initial_context={"authorized_capabilities": ["shell"], "session_id": "sess-allowlist"},
+    )
+
+    orchestration_input = runtime._build_orchestration_input("goal")
+
+    assert orchestration_input.allowed_agent_names == ("task_llm", "task_rag")
