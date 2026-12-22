@@ -41,6 +41,7 @@ _PLAN_TASK_FIELDS = frozenset({
     "resource_tags",
     "model_id",
     "output_schema",
+    "required",
 })
 
 
@@ -422,6 +423,7 @@ def serialize_dag(
                 "input_schema": _clone(task.input_schema),
                 "output_schema": _clone(task.output_schema),
                 "model_id": task.model_id,
+                "required": task.required,
                 "pending_id": task.pending_id,
                 "execution_subject": task.execution_subject,
                 "side_effect_state": task.side_effect_state,
@@ -470,6 +472,7 @@ def deserialize_dag(snapshot: Mapping[str, Any]) -> AgentTaskDAG:
                 input_schema=dict(item.get("input_schema") or {"type": "object"}),
                 output_schema=dict(item.get("output_schema") or {}),
                 model_id=item.get("model_id"),
+                required=item.get("required", True),
                 pending_id=item.get("pending_id"),
                 execution_subject=item.get("execution_subject"),
                 side_effect_state=item.get("side_effect_state") or "none",
