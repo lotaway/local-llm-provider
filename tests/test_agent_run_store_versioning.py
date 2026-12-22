@@ -314,3 +314,104 @@ def test_pending_run_without_execution_identity_fails_closed():
     assert restored["status"] == "failed"
     assert restored["error_message"] == "Pending recovery payload is invalid"
     assert "pending_client_execution" not in restored["context"]
+
+
+def test_run_response_projects_only_safe_orchestration_task_summaries():
+    from datetime import datetime, timezone
+    from types import SimpleNamespace
+
+    from application.orchestration.orchestrator import (
+        OrchestrationPhase,
+        OrchestrationRunState,
+        TaskStateView,
+    )
+    from domain.runtime.task_dag import AgentTaskStatus
+    from clients.agents.runtime_state import RuntimeStatus
+
+    started = datetime.now(timezone.utc)
+    run_state = OrchestrationRunState(
+        run_id="run-1",
+        session_id="session-1",
+        phase=OrchestrationPhase.WAIT,
+        tasks=(
+            TaskStateView(
+                task_id="task-1",
+                agent_name="task_llm",
+                status=AgentTaskStatus.WAITING_HUMAN,
+                dependencies=(),
+                result_ref="private://result",
+                error_code="authorization_denied:secret-token",
+                retry_count=0,
+                pending_id="pending-secret",
+                side_effect_state="none",
+                started_at=started,
+                finished_at=None,
+            ),
+        ),
+    )
+    state = SimpleNamespace(
+        status=RuntimeStatus.WAITING_HUMAN,
+        current_agent="orchestrator",
+        final_result=None,
+        context={"private_contexts": {"task-1": {"secret": "value"}}},
+    )
+    runtime = SimpleNamespace(
+        orchestrator=SimpleNamespace(run_state=run_state, replan_records=()),
+        get_state=lambda: state,
+    )
+    store = Store("unused")
+    response = store._response({
+        "run_id": "run-1",
+        "session_id": "session-1",
+        "runtime": runtime,
+        "final_message_id": None,
+    })
+
+    assert response["orchestration"]["status"] == "waiting_human"
+    assert response["orchestration"]["task_count"] == 1
+    assert response["tasks"][0]["task_id"] == "task-1"
+    assert response["tasks"][0]["agent_name"] == "task_llm"
+    assert response["tasks"][0]["progress"] == 50
+    assert response["tasks"][0]["error_summary"] == "authorization_denied"
+    assert "result_ref" not in response["tasks"][0]
+    assert "pending_id" not in response["tasks"][0]
+    assert "private_contexts" not in response
+
+
+def test_run_store_roundtrip_preserves_safe_task_projection(tmp_path):
+    store = Store(tmp_path / "runs.json")
+    store.runs["run-1"] = {
+        "run_id": "run-1",
+        "session_id": "session-1",
+        "client_id": "client-1",
+        "runtime": None,
+        "runtime_state": {"status": "completed", "context": {}},
+        "orchestration": {
+            "status": "partial_success",
+            "phase": "complete",
+            "task_count": 2,
+            "completed_count": 1,
+            "failed_count": 1,
+            "skipped_count": 0,
+            "waiting_human_count": 0,
+            "waiting_client_count": 0,
+            "replan_count": 1,
+        },
+        "tasks": [{
+            "task_id": "task-1",
+            "agent_name": "task_llm",
+            "status": "succeeded",
+            "progress": 100,
+            "started_at": None,
+            "finished_at": None,
+            "error_summary": "",
+        }],
+        "stored_response": {"status": "completed"},
+    }
+
+    payload = store._build_store_payload()
+    restored = store._restore_run_record(payload["runs"][0])
+
+    assert restored["orchestration"]["status"] == "partial_success"
+    assert restored["tasks"][0]["task_id"] == "task-1"
+    assert restored["tasks"][0]["progress"] == 100
