@@ -811,6 +811,15 @@ class AgentRuntime:
                 return "\n\n".join(parts)
 
             final = await aggregator.finalize(report, _pick_final)
+            orchestrator.complete(
+                input_data,
+                dag=execution.dag,
+                task_results=report.task_results,
+                aggregation=report,
+                final_answer=final.final_answer,
+                used_orchestration=True,
+                plan_records=orchestrator.plan_records,
+            )
             self.state.status = RuntimeStatus.COMPLETED
             self.state.final_result = final.final_answer
             self.state.final_meta = {"orchestrated": True, "task_count": len(execution.dag.tasks), "run_id": str(self.state.context.get("run_id") or "")}
@@ -968,6 +977,15 @@ class AgentRuntime:
                 return "\n\n".join(parts)
 
             final = await aggregator.finalize(report, _pick_final)
+            orchestrator.complete(
+                input_data,
+                dag=execution.dag,
+                task_results=report.task_results,
+                aggregation=report,
+                final_answer=final.final_answer,
+                used_orchestration=True,
+                plan_records=orchestrator.plan_records,
+            )
             self.state.status = RuntimeStatus.COMPLETED
             self.state.final_result = final.final_answer
             self.state.final_meta = {
