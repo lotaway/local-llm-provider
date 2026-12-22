@@ -294,7 +294,12 @@ class AgentRuntime:
             raise TypeError("context_snapshot must be a dictionary")
 
     async def _run_loop(self, current_input: Any, stream_callback=None) -> RuntimeState:
-        orchestrated = await self._maybe_run_orchestration(current_input, stream_callback)
+        previous_sink = self._install_task_event_stream(stream_callback)
+        try:
+            orchestrated = await self._maybe_run_orchestration(current_input, stream_callback)
+            await self.task_observability.flush()
+        finally:
+            self.task_observability._event_sink = previous_sink
         if orchestrated is not None:
             return orchestrated
         while self.state.status == RuntimeStatus.RUNNING:
@@ -330,6 +335,46 @@ class AgentRuntime:
         self.state.add_to_history(agent.name, result)
         self._notify_trace_collector(agent.name, current_input, result)
         return result
+
+    def _install_task_event_stream(self, stream_callback):
+        if not callable(stream_callback):
+            return self.task_observability._event_sink
+        loop = asyncio.get_running_loop()
+        previous = self.task_observability._event_sink
+
+        def sink(event):
+            previous_result = previous(event) if callable(previous) else None
+            payload = {
+                "type": "agent_task_event",
+                "event_id": event.event_id,
+                "run_id": event.run_id,
+                "session_id": event.session_id,
+                "task_id": event.task_id,
+                "agent_name": event.agent_name,
+                "event_type": event.event_type,
+                "timestamp": event.timestamp,
+                "status": event.status,
+                "error_code": event.error_code,
+                "retry_count": event.retry_count,
+                "metadata": dict(event.metadata),
+            }
+            future = asyncio.run_coroutine_threadsafe(
+                self._deliver_task_event(stream_callback, payload),
+                loop,
+            )
+            future.result(timeout=5)
+            return previous_result
+
+        self.task_observability._event_sink = sink
+        return previous
+
+    @staticmethod
+    async def _deliver_task_event(stream_callback, payload):
+        import json
+
+        result = stream_callback(json.dumps(payload, ensure_ascii=False, default=str))
+        if asyncio.iscoroutine(result):
+            await result
 
     def _refresh_orchestration_binding(self) -> None:
         binder = getattr(self, "_orchestration_binder", None)
