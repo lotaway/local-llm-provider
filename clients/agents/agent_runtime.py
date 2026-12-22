@@ -1082,8 +1082,12 @@ class AgentRuntime:
             self.state.error_message = "orchestration_cancelled"
             raise
         except Exception as e:
-            self.state.status = RuntimeStatus.FAILED
-            self.state.error_message = f"orchestration_resume_error:{type(e).__name__}"
+            self._mark_orchestration_failed(
+                input_data,
+                f"orchestration_resume_error:{type(e).__name__}",
+                "orchestration resume failed",
+                getattr(orchestrator, "dag", None),
+            )
             return self.state
 
     def _clear_orchestration_pending_projection(self):
@@ -1297,10 +1301,13 @@ class AgentRuntime:
             self._record_orchestration_decision("multi_agent_cancelled", "cancelled")
             raise
         except Exception as e:
-            # No fallback after dispatch/side effects may have started.
             self._record_orchestration_decision("multi_agent_failed", "orchestration_error", error_type=type(e).__name__)
-            self.state.status = RuntimeStatus.FAILED
-            self.state.error_message = f"orchestration_error:{type(e).__name__}"
+            self._mark_orchestration_failed(
+                input_data,
+                f"orchestration_error:{type(e).__name__}",
+                "orchestration execution failed",
+                getattr(orchestrator, "dag", None),
+            )
             return self.state
 
     async def cancel(self) -> RuntimeState:
