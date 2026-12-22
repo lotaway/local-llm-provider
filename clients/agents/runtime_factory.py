@@ -284,6 +284,26 @@ class RuntimeFactory:
             "timeout_seconds": 120,
             "max_cost_usd": None,
         }
+        enabled = os.getenv("AGENT_MULTI_AGENT_ORCHESTRATION_ENABLED", "false").strip().lower() in {"1", "true", "yes", "on"}
+        max_tasks = RuntimeFactory._bounded_env_int("AGENT_ORCHESTRATION_MAX_TASKS", 12, 128)
+        max_parallel = min(
+            RuntimeFactory._bounded_env_int("AGENT_ORCHESTRATION_MAX_PARALLEL_TASKS", 4, 64),
+            max_tasks,
+        )
+        runtime.state.context["enable_multi_agent_orchestration"] = enabled
+        runtime.state.context["orchestration_policy"] = {
+            "enabled": enabled,
+            "allow_single_agent_fallback": True,
+            "require_parallel_benefit": True,
+            "min_tasks_for_orchestration": 2,
+            "max_tasks": max_tasks,
+            "max_parallel_tasks": max_parallel,
+            "max_replans": RuntimeFactory._bounded_env_int("AGENT_ORCHESTRATION_MAX_REPLANS", 1, 10) - 1,
+            "max_validation_repairs": 1,
+            "total_timeout_seconds": RuntimeFactory._bounded_env_float(
+                "AGENT_ORCHESTRATION_TOTAL_TIMEOUT_SECONDS", 300.0, 3600.0
+            ),
+        }
         runtime.state.context["runtime_environment_version"] = "1"
 
     @staticmethod
