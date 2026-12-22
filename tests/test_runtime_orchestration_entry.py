@@ -452,6 +452,7 @@ def test_runtime_streams_safe_task_lifecycle_events_through_existing_callback():
             {"task_id": "T2", "description": "rag", "agent_type": "rag", "dependencies": [], "timeout_seconds": 60, "output_schema": {"type": "string"}},
         ]}),
         dispatcher=dispatcher,
+        observability=runtime.task_observability,
         session_id="sess-stream",
     )
     runtime.orchestration_dispatcher = dispatcher
