@@ -114,7 +114,7 @@ All task endpoints require the same Run owner/client authorization as the Run en
 - `GET /v1/agents/runs/{run_id}/events/stream`: Server-Sent Events stream.
 - `GET /v1/agents/runs/{run_id}/task-metrics`: Run task metrics.
 
-Lifecycle events include task queued/start/wait/complete/fail/cancel, dependency/resource wait, retry, plan created/revised and Run completed/failed/cancelled. Event metadata is allowlisted. Events do not contain hidden prompts, model reasoning, private context, raw tool arguments or credentials. Clients should ignore unknown event types for forward compatibility and use `event_id` as the reconnect cursor.
+Lifecycle events include task queued/start/wait/complete/fail/cancel, dependency/resource wait, retry, plan created/revised, optional verification started/completed/failed and Run completed/failed/cancelled. Event metadata is allowlisted. Events do not contain hidden prompts, model reasoning, private context, raw tool arguments or credentials. Clients should ignore unknown event types for forward compatibility and use `event_id` as the reconnect cursor.
 
 ## Security and failure policy
 
