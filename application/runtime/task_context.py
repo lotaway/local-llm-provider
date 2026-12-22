@@ -29,6 +29,7 @@ SHARED_CONTEXT_KEYS = frozenset({
     "planning_hints",
     "planning_policy",
     "runtime_environment_version",
+    "tool_call_budget",
 })
 FORBIDDEN_TASK_CONTEXT_KEYS = frozenset({
     "operation_approvals",
