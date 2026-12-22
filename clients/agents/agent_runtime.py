@@ -541,6 +541,12 @@ class AgentRuntime:
             waiting_task_ids=waiting_task_ids,
             pending_count=len(waiting_task_ids),
         )
+        await self._emit_orchestration_event(
+            "run_waiting",
+            status=self.state.status.value,
+            pending_count=len(waiting_task_ids),
+            waiting_task_ids=waiting_task_ids,
+        )
         self._save_current_state()
         return True
 
@@ -751,6 +757,7 @@ class AgentRuntime:
             # Re-dispatch remaining runnable tasks (scheduler skips terminal tasks).
             continue_dispatch = getattr(orchestrator, "continue_dispatch", None)
             execution = await (continue_dispatch(input_data, dag) if callable(continue_dispatch) else orchestrator.dispatch(input_data, dag))
+            self._store_orchestration_dag(execution.dag)
             run_state = orchestrator.run_state
             if run_state and run_state.waiting_task_ids:
                 resumed = await self._enter_orchestration_wait(input_data, execution.dag, run_state)
@@ -799,6 +806,12 @@ class AgentRuntime:
             if self.trace_collector:
                 self.trace_collector.persist_workflow(str(final.final_answer))
             self._record_orchestration_decision("multi_agent_completed", "completed_after_resume", task_count=len(execution.dag.tasks))
+            await self._emit_orchestration_event(
+                "run_completed",
+                execution_mode="multi_agent",
+                plan_version=int(self.state.context.get("orchestration_plan_version") or 1),
+                task_count=len(execution.dag.tasks),
+            )
             self._orchestration_resume = None
             return self.state
         except asyncio.CancelledError:
@@ -1003,6 +1016,11 @@ class AgentRuntime:
         self.state.context["pending_tasks"] = []
         self.state.context["orchestration_waiting_task_ids"] = []
         self.state.context["orchestration_status"] = "cancelled"
+        await self._emit_orchestration_event(
+            "run_cancelled",
+            execution_mode="multi_agent" if self.orchestrator is not None else "single_agent",
+            reason_code="run_cancelled",
+        )
         self._orchestration_resume = None
         self.state.status = RuntimeStatus.CANCELLED
         self.state.error_message = "Run cancelled"
