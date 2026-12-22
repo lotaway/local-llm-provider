@@ -1057,7 +1057,7 @@ class MultiAgentOrchestrator:
         )
         self._dag = resumed.dag
         self._execution = resumed
-        return await self.continue_dispatch(input_data, resumed.dag)
+        return resumed
 
 
     async def aggregate(self, input_data: OrchestrationInput, dag: AgentTaskDAG, task_results: Sequence[TaskResult]) -> AggregationReport:
