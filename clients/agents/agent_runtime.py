@@ -751,6 +751,8 @@ class AgentRuntime:
                     dag=execution.dag,
                     used_orchestration=True,
                 )
+                await asyncio.sleep(0)
+                await self.task_observability.flush()
             return self.state
         replan_count = len(orchestrator.replan_records)
         try:
@@ -766,6 +768,7 @@ class AgentRuntime:
                         execution.dag,
                         message="orchestration_waiting_not_supported",
                     )
+                    await self.task_observability.flush()
                     self.state.status = RuntimeStatus.FAILED
                     self.state.error_message = "orchestration_waiting_not_supported"
                     return self.state
@@ -886,6 +889,8 @@ class AgentRuntime:
                     dag=execution.dag,
                     used_orchestration=True,
                 )
+            await asyncio.sleep(0)
+            await self.task_observability.flush()
             self.state.status = RuntimeStatus.FAILED
             if orchestrator.phase.value == "cancel":
                 self.state.error_message = "orchestration_cancelled"
@@ -923,6 +928,8 @@ class AgentRuntime:
                     dag=dag,
                     used_orchestration=True,
                 )
+                await asyncio.sleep(0)
+                await self.task_observability.flush()
             self.state.status = RuntimeStatus.FAILED
             if orchestrator.phase.value == "cancel":
                 self.state.error_message = "orchestration_cancelled"
@@ -1014,6 +1021,11 @@ class AgentRuntime:
                     dag=dag,
                     used_orchestration=True,
                 )
+                await asyncio.sleep(0)
+                await self.task_observability.flush()
+            elif getattr(error, "code", None) in {"cancelled", "deadline_exceeded"}:
+                await asyncio.sleep(0)
+                await self.task_observability.flush()
             if getattr(error, "code", None) == "deadline_exceeded":
                 self._record_orchestration_decision("multi_agent_timed_out", "deadline_exceeded")
                 self.state.error_message = "orchestration_deadline_exceeded"
