@@ -212,7 +212,7 @@ class TaskObservability:
         return TaskTraceEvent(
             str(uuid.uuid4()), task.run_id, session_id, task.task_id, task.agent_name,
             event_type, time.time(), task.status.value, self._duration(task),
-            self._queue_wait(task), task.error, task.retry_count, safe,
+            self._queue_wait(task), self._safe_error_code(task.error), task.retry_count, safe,
         )
 
     @staticmethod
@@ -223,6 +223,15 @@ class TaskObservability:
             time.time(), metric.status, metric.duration_ms, None, metric.error_type,
             None, metadata,
         )
+
+    @staticmethod
+    def _safe_error_code(value):
+        if not isinstance(value, str) or not value:
+            return None
+        return "".join(
+            char if char.isalnum() or char in "_.:-" else "_"
+            for char in value
+        )[:64]
 
     @staticmethod
     def _duration(task):
@@ -255,7 +264,7 @@ class TaskObservability:
             "finished_at": task.finished_at.isoformat() if isinstance(task.finished_at, datetime) else task.finished_at,
             "duration_ms": TaskObservability._duration(task),
             "queue_wait_ms": TaskObservability._queue_wait(task),
-            "error_code": task.error,
+            "error_code": TaskObservability._safe_error_code(task.error),
             "side_effect_state": task.side_effect_state,
         }
 
