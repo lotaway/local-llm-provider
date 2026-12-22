@@ -365,7 +365,7 @@ def test_task_timeout_does_not_cancel_independent_tasks():
         return success(item.task_id)
 
     result = asyncio.run(TaskDAGScheduler(max_concurrency=2).execute(
-        dag(task("slow", timeout_seconds=0.01), task("independent", timeout_seconds=1)),
+        dag(task("slow", timeout_seconds=0.01, retry_policy=TaskRetryPolicy(max_attempts=3)), task("independent", timeout_seconds=1)),
         handler,
     ))
 

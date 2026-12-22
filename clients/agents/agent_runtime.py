@@ -112,13 +112,13 @@ class AgentRuntime:
         self._run_prepared = False
 
     def _has_pending_orchestration(self) -> bool:
-        if isinstance(self._orchestration_resume, dict):
-            return True
         orchestrator = self.orchestrator
         if orchestrator is None:
             return False
         phase = getattr(getattr(orchestrator, "phase", None), "value", "")
-        return phase not in {"", "complete", "fail", "cancel"} and getattr(orchestrator, "_dag", None) is not None
+        if phase in {"complete", "fail", "cancel"}:
+            return False
+        return isinstance(self._orchestration_resume, dict) or getattr(orchestrator, "_dag", None) is not None
 
     async def _cancel_active_orchestration(self, reason: str) -> None:
         if not self._has_pending_orchestration():
@@ -183,13 +183,21 @@ class AgentRuntime:
                     else:
                         from utils.mcp_loader import stop_all
                         await asyncio.to_thread(stop_all, registry)
-        except Exception:
+        except Exception as error:
+            self.state.context.setdefault("runtime_cleanup_errors", []).append({
+                "resource": "mcp_registry",
+                "error": f"{type(error).__name__}: {error}",
+            })
             self.logger.error("Failed to close MCP runtime resources")
         try:
             if self.skill_registry is not None:
                 async with asyncio.timeout(10):
                     await self.skill_registry.aclose()
-        except Exception:
+        except Exception as error:
+            self.state.context.setdefault("runtime_cleanup_errors", []).append({
+                "resource": "skill_registry",
+                "error": f"{type(error).__name__}: {error}",
+            })
             self.logger.error("Failed to close Skill runtime resources")
         finally:
             self._closed = True

@@ -116,6 +116,8 @@ class TaskDAGScheduler:
         self._resume_states = {}
         self._cancelled_runs = set()
         self._cancelled_dags = {}
+        self._cleanup_errors = []
+        self._cleanup_timeout_seconds = 10
         self._state_persister = None
         self._observability = observability
         self._session_id = session_id
@@ -535,9 +537,36 @@ class TaskDAGScheduler:
     async def _persist_cancelled(self, run_id, states):
         if not callable(self._state_persister):
             return
-        result = self._state_persister(AgentTaskDAG(run_id, tuple(states.values())))
-        if inspect.isawaitable(result):
-            await result
+        try:
+            async with asyncio.timeout(self._cleanup_timeout_seconds):
+                result = self._state_persister(AgentTaskDAG(run_id, tuple(states.values())))
+                if inspect.isawaitable(result):
+                    await result
+        except asyncio.CancelledError:
+            raise
+        except Exception as error:
+            self._cleanup_errors.append({
+                "run_id": run_id,
+                "operation": "persist_cancelled_state",
+                "error": f"{type(error).__name__}: {error}",
+            })
+
+    async def _cancel_pending_registry(self, run_id):
+        try:
+            async with asyncio.timeout(self._cleanup_timeout_seconds):
+                await self._pending_registry.cancel_run(run_id)
+        except asyncio.CancelledError:
+            raise
+        except Exception as error:
+            self._cleanup_errors.append({
+                "run_id": run_id,
+                "operation": "cancel_pending_registry",
+                "error": f"{type(error).__name__}: {error}",
+            })
+
+    @property
+    def cleanup_errors(self):
+        return tuple(self._cleanup_errors)
 
     async def cancel_run(self, run_id, dag=None):
         self._cancelled_runs.add(run_id)
@@ -546,26 +575,44 @@ class TaskDAGScheduler:
         if task and task is not current:
             task.cancel()
             try:
-                await task
+                async with asyncio.timeout(self._cleanup_timeout_seconds):
+                    await task
             except asyncio.CancelledError:
                 pass
+            except Exception as error:
+                if isinstance(error, TimeoutError):
+                    self._cleanup_errors.append({
+                        "run_id": run_id,
+                        "operation": "wait_for_run_task",
+                        "error": f"{type(error).__name__}: {error}",
+                    })
+                    raise RuntimeError("Run child task did not stop before the cleanup timeout") from error
         resume_tasks = tuple(self._resume_tasks.get(run_id, ()))
         for resume_task in resume_tasks:
             if resume_task is not current:
                 resume_task.cancel()
         if resume_tasks:
-            await asyncio.gather(
-                *(resume_task for resume_task in resume_tasks if resume_task is not current),
-                return_exceptions=True,
-            )
+            try:
+                async with asyncio.timeout(self._cleanup_timeout_seconds):
+                    await asyncio.gather(
+                        *(resume_task for resume_task in resume_tasks if resume_task is not current),
+                        return_exceptions=True,
+                    )
+            except TimeoutError as error:
+                self._cleanup_errors.append({
+                    "run_id": run_id,
+                    "operation": "wait_for_resume_tasks",
+                    "error": f"{type(error).__name__}: {error}",
+                })
+                raise RuntimeError("Pending resume task did not stop before the cleanup timeout") from error
         cancelled = self._cancelled_dags.get(run_id)
         if cancelled is not None:
-            await self._pending_registry.cancel_run(run_id)
+            await self._cancel_pending_registry(run_id)
             self._resume_states.pop(run_id, None)
             return TaskDAGExecution(cancelled)
         if dag is not None:
             return await self.cancel_dag(dag)
-        await self._pending_registry.cancel_run(run_id)
+        await self._cancel_pending_registry(run_id)
         self._resume_states.pop(run_id, None)
         return None
 
@@ -574,7 +621,7 @@ class TaskDAGScheduler:
         states = dict(dag.task_map)
         states.update(self._resume_states.get(dag.run_id, {}))
         self._cancel_states(states)
-        await self._pending_registry.cancel_run(dag.run_id)
+        await self._cancel_pending_registry(dag.run_id)
         await self._persist_cancelled(dag.run_id, states)
         self._resume_states.pop(dag.run_id, None)
         cancelled = AgentTaskDAG(dag.run_id, tuple(states.values()))

@@ -369,3 +369,44 @@ def test_orchestrator_cancel_execution_drains_scheduler_and_preserves_uncertain_
     assert result.phase == OrchestrationPhase.CANCEL
     assert result.dag.task_map["write"].status == AgentTaskStatus.CANCELLED
     assert result.dag.task_map["write"].side_effect_state == "uncertain"
+
+
+def test_orchestrator_cancel_signal_cancels_active_scheduler_run():
+    from application.runtime.task_dag_scheduler import TaskExecutionOutcome
+    from domain.runtime.task_dag import AgentTask, AgentTaskDAG, AgentTaskStatus
+
+    async def run():
+        started = asyncio.Event()
+        cancel_signal = asyncio.Event()
+
+        async def dispatch(item):
+            started.set()
+            await asyncio.Event().wait()
+            return TaskExecutionOutcome(AgentTaskStatus.SUCCEEDED, result_ref="result://T1")
+
+        orchestrator = MultiAgentOrchestrator(
+            dispatcher=type("Dispatcher", (), {"dispatch": staticmethod(dispatch)})()
+        )
+        orchestrator.transition_to(OrchestrationPhase.VALIDATE)
+        orchestrator.transition_to(OrchestrationPhase.DISPATCH)
+        data = _input(cancel_signal=cancel_signal)
+        dag = AgentTaskDAG("run-1", (
+            AgentTask(
+                task_id="T1",
+                run_id="run-1",
+                agent_name="task_llm",
+                input={"description": "wait"},
+                timeout_seconds=30,
+                input_schema={"type": "object"},
+            ),
+        ))
+        dispatch_task = asyncio.create_task(orchestrator.dispatch(data, dag))
+        await started.wait()
+        cancel_signal.set()
+        with pytest.raises(OrchestrationError, match="cancelled"):
+            await dispatch_task
+        return orchestrator
+
+    orchestrator = asyncio.run(run())
+    assert orchestrator.phase == OrchestrationPhase.CANCEL
+    assert orchestrator.run_state.tasks[0].status.value == "cancelled"

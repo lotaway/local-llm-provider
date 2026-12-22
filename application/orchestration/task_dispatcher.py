@@ -295,6 +295,8 @@ class AgentTaskDispatcher:
         self._stream_callback = stream_callback
         self._locks: dict[str, asyncio.Lock] = {}
         self._cleanups: list[Any] = []
+        self._cleanup_errors: list[dict[str, str]] = []
+        self._cleanup_timeout_seconds = 10
 
     @staticmethod
     def _normalize_descriptors(
@@ -678,18 +680,28 @@ class AgentTaskDispatcher:
         except Exception:
             pass
 
-    @staticmethod
-    async def _cleanup(agent: Any) -> None:
+    @property
+    def cleanup_errors(self) -> tuple[Mapping[str, str], ...]:
+        return tuple(dict(item) for item in self._cleanup_errors)
+
+    async def _cleanup(self, agent: Any) -> None:
         for name in ("aclose", "close", "cleanup", "dispose", "release"):
             method = getattr(agent, name, None)
             if not callable(method):
                 continue
             try:
-                result = method()
-                if inspect.isawaitable(result):
-                    await result
-            except Exception:
-                pass
+                async with asyncio.timeout(self._cleanup_timeout_seconds):
+                    result = method()
+                    if inspect.isawaitable(result):
+                        await result
+            except asyncio.CancelledError:
+                raise
+            except Exception as error:
+                self._cleanup_errors.append({
+                    "agent": str(getattr(agent, "name", type(agent).__name__)),
+                    "operation": name,
+                    "error": f"{type(error).__name__}: {error}",
+                })
             return
 
     def _agent_lock(self, agent_name: str) -> asyncio.Lock:
