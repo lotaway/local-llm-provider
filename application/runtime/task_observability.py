@@ -16,7 +16,9 @@ logger = logging.getLogger("agent.task_observability")
 SAFE_METADATA_KEYS = frozenset({
     "model_id", "tool_name", "error_code", "attempt", "dependency_count",
     "prompt_tokens", "completion_tokens", "total_tokens", "estimated_cost",
-    "effect", "side_effect_state", "retry_count",
+    "effect", "side_effect_state", "retry_count", "execution_mode",
+    "reason_code", "plan_version", "task_count", "pending_count",
+    "waiting_task_ids", "fallback_reason", "replan_count",
 })
 
 
@@ -81,6 +83,72 @@ class TaskObservability:
             "run_id": dag.run_id,
             "session_id": session_id,
             "tasks": [self._task_snapshot(task) for task in dag.tasks],
+        }
+
+    async def emit_run_event(self, run_id, session_id, event_type, **metadata):
+        safe = {key: value for key, value in metadata.items() if key in SAFE_METADATA_KEYS}
+        event = TaskTraceEvent(
+            str(uuid.uuid4()),
+            run_id,
+            session_id,
+            None,
+            None,
+            event_type,
+            time.time(),
+            metadata.get("status"),
+            None,
+            None,
+            metadata.get("error_code"),
+            None,
+            safe,
+        )
+        self._record(event)
+        self._send(event)
+        return event
+
+    def event_snapshot(self, run_id, since=0.0, limit=100, after_event_id=""):
+        if not isinstance(run_id, str) or not run_id.strip():
+            raise ValueError("run_id is required")
+        if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 500:
+            raise ValueError("event limit must be between 1 and 500")
+        if isinstance(since, bool) or not isinstance(since, (int, float)) or since < 0:
+            raise ValueError("event cursor timestamp is invalid")
+        available = [event for event in self._events if event.run_id == run_id]
+        cursor_reset = False
+        if after_event_id:
+            positions = [index for index, event in enumerate(available) if event.event_id == after_event_id]
+            if positions:
+                available = available[positions[-1] + 1:]
+            else:
+                available = [event for event in available if event.timestamp > since]
+                cursor_reset = True
+        else:
+            available = [event for event in available if event.timestamp > since]
+        selected = available[:limit]
+        events = [
+            {
+                "event_id": event.event_id,
+                "run_id": event.run_id,
+                "session_id": event.session_id,
+                "task_id": event.task_id,
+                "agent_name": event.agent_name,
+                "event_type": event.event_type,
+                "timestamp": event.timestamp,
+                "status": event.status,
+                "duration_ms": event.duration_ms,
+                "queue_wait_ms": event.queue_wait_ms,
+                "error_code": event.error_code,
+                "retry_count": event.retry_count,
+                "metadata": dict(event.metadata),
+            }
+            for event in selected
+        ]
+        return {
+            "run_id": run_id,
+            "events": events,
+            "next_cursor": selected[-1].event_id if selected else after_event_id,
+            "next_since": selected[-1].timestamp if selected else since,
+            "cursor_reset": cursor_reset,
         }
 
     def metrics(self, run_id):
@@ -182,6 +250,9 @@ class TaskObservability:
             "dependencies": list(task.dependencies),
             "priority": task.priority,
             "retry_count": task.retry_count,
+            "created_at": task.created_at.isoformat() if isinstance(task.created_at, datetime) else task.created_at,
+            "started_at": task.started_at.isoformat() if isinstance(task.started_at, datetime) else task.started_at,
+            "finished_at": task.finished_at.isoformat() if isinstance(task.finished_at, datetime) else task.finished_at,
             "duration_ms": TaskObservability._duration(task),
             "queue_wait_ms": TaskObservability._queue_wait(task),
             "error_code": task.error,
