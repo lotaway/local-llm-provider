@@ -42,6 +42,7 @@ _PLAN_TASK_FIELDS = frozenset({
     "model_id",
     "output_schema",
     "required",
+    "verify_output",
 })
 
 
