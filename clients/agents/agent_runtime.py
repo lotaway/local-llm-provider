@@ -877,6 +877,7 @@ class AgentRuntime:
         )
         self.state.context["orchestration_status"] = "replanning"
         orchestrator.begin_replan(
+            reason,
             failed_task_ids=failed_ids,
             metadata={
                 "previous_plan_version": len(orchestrator.plan_records),
@@ -915,6 +916,7 @@ class AgentRuntime:
         self._store_orchestration_dag(execution.dag, len(orchestrator.plan_records))
         self.state.context["orchestration_status"] = "running"
         await self._emit_orchestration_event(
+            "plan_revised",
             execution_mode="multi_agent",
             plan_version=len(orchestrator.plan_records),
             replan_count=len(orchestrator.replan_records),
