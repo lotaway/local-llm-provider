@@ -460,6 +460,8 @@ class AgentTaskDispatcher:
         binding = self._agents.get(task.agent_name)
         if binding is None or not binding.available or not binding.delegable:
             raise AgentTaskDispatchError("agent_unavailable", "pending task Agent is unavailable")
+        await self._authorize(task, self._descriptors.get(task.agent_name))
+        self._validate_input(task)
         agent = None
         acquired_lock = None
         started_at = task.started_at or datetime.now(timezone.utc)
