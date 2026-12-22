@@ -1,4 +1,5 @@
 import logging
+from dataclasses import replace
 import asyncio
 import math
 import os
@@ -818,6 +819,100 @@ class AgentRuntime:
             self.state.error_message = f"orchestration_resume_error:{type(error).__name__}"
             return self.state
 
+    async def _replan_orchestration(self, input_data, dag, report):
+        orchestrator = self.orchestrator
+        if orchestrator is None or not report.can_replan:
+            return None
+        preserved = tuple(
+            task for task in dag.tasks
+            if task.status.value == "succeeded"
+        )
+        failed_ids = tuple(sorted(report.failures))
+        reason = "task failures: " + ", ".join(failed_ids)
+        completed_outputs = {
+            task_id: value
+            for task_id, value in report.outputs.items()
+        }
+        metadata = dict(input_data.metadata)
+        metadata["completed_task_results"] = completed_outputs
+        metadata["replan_reason"] = reason
+        replan_input = replace(input_data, metadata=metadata)
+        previous_plan = (
+            orchestrator.plan_records[-1].normalized_plan
+            if orchestrator.plan_records
+            else None
+        )
+        orchestrator.begin_replan(
+            reason,
+            failed_task_ids=failed_ids,
+            metadata={
+                "previous_plan_version": len(orchestrator.plan_records),
+                "completed_task_count": len(preserved),
+            },
+        )
+        feedback = (
+            f"Previous execution failed in tasks: {', '.join(failed_ids)}. "
+            "Preserve every successful task with its original task_id and dependencies. "
+            "Plan only the unresolved work, use completed_task_results as trusted task output data, "
+            "and do not repeat any completed side effect."
+        )
+        replanned = await orchestrator.plan(
+            replan_input,
+            feedback=feedback,
+            previous_plan=previous_plan,
+            preserved_tasks=preserved,
+        )
+        if replanned is None:
+            return None
+        validated = await orchestrator.validate(replan_input, replanned)
+        completed_operations = {
+            self._orchestration_operation_fingerprint(task)
+            for task in preserved
+            if self._orchestration_operation_fingerprint(task) is not None
+        }
+        for task in validated.tasks:
+            fingerprint = self._orchestration_operation_fingerprint(task)
+            if fingerprint is not None and fingerprint in completed_operations and task.status.value != "succeeded":
+                raise ValueError("replan attempted to repeat a completed side effect")
+        execution = await orchestrator.dispatch(replan_input, validated)
+        self._orchestration_resume = {
+            "input_data": replan_input,
+            "dag": execution.dag,
+        }
+        self._store_orchestration_dag(execution.dag, len(orchestrator.plan_records))
+        await self._emit_orchestration_event(
+            "plan_revised",
+            execution_mode="multi_agent",
+            plan_version=len(orchestrator.plan_records),
+            replan_count=len(orchestrator.replan_records),
+            task_count=len(execution.dag.tasks),
+            reason_code="task_failure_replan",
+        )
+        return replan_input, execution
+
+    @staticmethod
+    def _orchestration_operation_fingerprint(task):
+        effect = task.input.get("effect")
+        tool_name = task.input.get("tool_name")
+        if effect not in {"idempotent_write", "non_idempotent_write"} or not isinstance(tool_name, str):
+            return None
+        import hashlib
+        import json
+
+        arguments = task.input.get("arguments") or {}
+        payload = json.dumps(
+            {
+                "agent_name": task.agent_name,
+                "tool_name": tool_name,
+                "effect": effect,
+                "arguments": arguments,
+            },
+            ensure_ascii=False,
+            sort_keys=True,
+            default=str,
+        )
+        return hashlib.sha256(payload.encode("utf-8")).hexdigest()
+
     async def _cancel_orchestration_tasks(self, reason: str) -> None:
         run_id = str(self.state.context.get("run_id") or "")
         if self.orchestrator is not None and run_id:
@@ -853,8 +948,13 @@ class AgentRuntime:
             return self.state
         try:
             # Re-dispatch remaining runnable tasks (scheduler skips terminal tasks).
-            continue_dispatch = getattr(orchestrator, "continue_dispatch", None)
-            execution = await (continue_dispatch(input_data, dag) if callable(continue_dispatch) else orchestrator.dispatch(input_data, dag))
+            if getattr(getattr(orchestrator, "phase", None), "value", "") == "aggregate":
+                execution = getattr(orchestrator, "execution", None)
+                if execution is None:
+                    raise RuntimeError("orchestrator aggregate phase has no execution")
+            else:
+                continue_dispatch = getattr(orchestrator, "continue_dispatch", None)
+                execution = await (continue_dispatch(input_data, dag) if callable(continue_dispatch) else orchestrator.dispatch(input_data, dag))
             self._store_orchestration_dag(execution.dag)
             run_state = orchestrator.run_state
             if run_state and run_state.waiting_task_ids:
@@ -871,7 +971,15 @@ class AgentRuntime:
                 self.state.status = RuntimeStatus.FAILED
                 self.state.error_message = "orchestration_cancelled"
                 return self.state
-            report = await aggregator.aggregate(execution.dag)
+            report = await aggregator.aggregate(
+                execution.dag,
+                plan_version=len(orchestrator.plan_records),
+                replan_count=len(orchestrator.replan_records),
+            )
+            if report.status != "ready" and report.can_replan:
+                replanned = await self._replan_orchestration(input_data, execution.dag, report)
+                if replanned is not None:
+                    return await self._continue_orchestration_dag(replanned[0], replanned[1].dag)
             if report.status != "ready":
                 self.state.status = RuntimeStatus.FAILED
                 self.state.error_message = f"orchestration_aggregation_{report.status}"
@@ -1052,7 +1160,15 @@ class AgentRuntime:
                 self.state.status = RuntimeStatus.FAILED
                 self.state.error_message = "orchestration_aggregator_missing"
                 return self.state
-            report = await aggregator.aggregate(execution.dag)
+            report = await aggregator.aggregate(
+                execution.dag,
+                plan_version=len(orchestrator.plan_records),
+                replan_count=len(orchestrator.replan_records),
+            )
+            if report.status != "ready" and report.can_replan:
+                replanned = await self._replan_orchestration(input_data, execution.dag, report)
+                if replanned is not None:
+                    return await self._continue_orchestration_dag(replanned[0], replanned[1].dag)
             if report.status != "ready":
                 self._record_orchestration_decision("multi_agent_failed", f"aggregation_{report.status}", missing_required=list(report.missing_required))
                 self.state.status = RuntimeStatus.FAILED
