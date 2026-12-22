@@ -920,6 +920,11 @@ class AgentRuntime:
         try:
             dag = await orchestrator.plan(input_data)
         except Exception as error:
+            if getattr(error, "code", None) in {"cancelled", "deadline_exceeded"}:
+                self.state.status = RuntimeStatus.FAILED
+                self.state.error_message = "orchestration_cancelled" if error.code == "cancelled" else "orchestration_deadline_exceeded"
+                self._record_orchestration_decision("multi_agent_cancelled" if error.code == "cancelled" else "multi_agent_timed_out", error.code)
+                return self.state
             self._record_orchestration_decision("single_agent", "planner_error", error_type=type(error).__name__)
             if self._orchestration_fallback_allowed():
                 if orchestrator.phase.value not in {"complete", "fail", "cancel"}:
@@ -956,9 +961,16 @@ class AgentRuntime:
                     dag=dag,
                     used_orchestration=True,
                 )
-            self._record_orchestration_decision("multi_agent_failed", "orchestration_error", error_type=type(error).__name__)
+            if getattr(error, "code", None) == "deadline_exceeded":
+                self._record_orchestration_decision("multi_agent_timed_out", "deadline_exceeded")
+                self.state.error_message = "orchestration_deadline_exceeded"
+            elif getattr(error, "code", None) == "cancelled" or orchestrator.phase.value == "cancel":
+                self._record_orchestration_decision("multi_agent_cancelled", "cancelled")
+                self.state.error_message = "orchestration_cancelled"
+            else:
+                self._record_orchestration_decision("multi_agent_failed", "orchestration_error", error_type=type(error).__name__)
+                self.state.error_message = f"orchestration_error:{type(error).__name__}"
             self.state.status = RuntimeStatus.FAILED
-            self.state.error_message = f"orchestration_error:{type(error).__name__}"
             return self.state
 
     def _preserved_context(self) -> Dict[str, Any]:
