@@ -297,13 +297,6 @@ class AgentRuntime:
     async def _run_loop(self, current_input: Any, stream_callback=None) -> RuntimeState:
         previous_sink = self._install_task_event_stream(stream_callback)
         try:
-            policy = self.state.context.get("orchestration_policy") or {}
-            timeout_seconds = 300.0
-            if isinstance(policy, dict):
-                try:
-                    timeout_seconds = min(3600.0, max(0.1, float(policy.get("total_timeout_seconds", 300.0))))
-                except (TypeError, ValueError):
-                    timeout_seconds = 300.0
             try:
                 if self._orchestration_enabled():
                     async with asyncio.timeout(self._orchestration_remaining_timeout()):
