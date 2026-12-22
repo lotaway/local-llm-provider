@@ -49,6 +49,7 @@ class TaskFailurePolicy:
         "rate_limited",
         "service_unavailable",
         "task_timeout",
+        "agent_execution_failed",
     })
     _PERMANENT_ERRORS = frozenset({
         "agent_not_registered",
@@ -64,8 +65,7 @@ class TaskFailurePolicy:
         error_code = str(task.error or "").split(":", 1)[0].lower()
         effect = task.input.get("effect")
         idempotent = effect == "idempotent_write" and bool(task.input.get("idempotency_key"))
-        required_value = task.input.get("required", True)
-        required = required_value is not False
+        required = task.input.get("required", True) is not False
         if error_code in cls._PERMISSION_ERRORS:
             category = TaskFailureCategory.PERMISSION_DENIED
         elif error_code in cls._USER_REJECTION_ERRORS:
@@ -82,13 +82,11 @@ class TaskFailurePolicy:
             category = TaskFailureCategory.PROVIDER_FAULT
         else:
             category = TaskFailureCategory.PERMANENT
-
         write_effect = effect in {"idempotent_write", "non_idempotent_write"}
         if write_effect and task.side_effect_state == "uncertain" and not idempotent:
             category = TaskFailureCategory.SIDE_EFFECT_UNKNOWN
         elif write_effect and task.side_effect_state == "committed" and not idempotent:
             category = TaskFailureCategory.SIDE_EFFECT_COMMITTED
-
         attempts_remain = task.retry_count < task.retry_policy.max_attempts
         side_effect_safe = task.side_effect_state in {"none", "not_started"} or idempotent
         retryable = (

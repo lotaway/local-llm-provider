@@ -41,6 +41,7 @@ _PLAN_TASK_FIELDS = frozenset({
     "resource_tags",
     "model_id",
     "output_schema",
+    "required",
 })
 
 

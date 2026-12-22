@@ -113,7 +113,9 @@ class TaskResultAggregator:
             return self._report(dag, AggregationStatus.WAITING, results, {}, {}, (), False, plan_version)
         outputs, failures = await self._collect_outputs(dag)
         retryable = self._retryable_tasks(dag, failures)
-        status = AggregationStatus.READY if not failures and len(outputs) == len(dag.tasks) else AggregationStatus.INCOMPLETE
+        required_count = sum(1 for task in dag.tasks if task.input.get("required", True) is not False)
+        completed_required = sum(1 for task in dag.tasks if task.input.get("required", True) is not False and task.task_id in outputs)
+        status = AggregationStatus.READY if not failures and completed_required == required_count else AggregationStatus.INCOMPLETE
         can_replan = bool(failures and replan_count < self._max_replans and "side_effect_uncertain" not in failures.values())
         return self._report(dag, status, results, outputs, failures, retryable, can_replan, plan_version)
 
@@ -127,14 +129,20 @@ class TaskResultAggregator:
         failures = {}
         refs = self._duplicate_refs(dag)
         for task in dag.tasks:
+            required = task.input.get("required", True) is not False
             if task.side_effect_state == "uncertain":
                 failures[task.task_id] = "side_effect_uncertain"
             elif task.status != AgentTaskStatus.SUCCEEDED:
-                failures[task.task_id] = f"task_{task.status.value}"
+                if required:
+                    failures[task.task_id] = f"task_{task.status.value}"
             elif task.result_ref in refs:
-                failures[task.task_id] = "duplicate_result_reference"
+                if required:
+                    failures[task.task_id] = "duplicate_result_reference"
             else:
+                before = set(failures)
                 await self._collect_task_output(task, outputs, failures, dag.run_id)
+                if not required and task.task_id not in before:
+                    failures.pop(task.task_id, None)
         return outputs, failures
 
     async def _collect_task_output(self, task, outputs, failures, run_id):

@@ -224,3 +224,28 @@ def test_planner_accepts_only_server_allowlisted_model_ids():
             data,
             "run-1",
         )
+
+
+def test_planner_preserves_optional_task_requiredness_and_rejects_invalid_values():
+    dag = AgentPlanValidator().validate(
+        plan([plan_task("T1", required=False), plan_task("T2")]),
+        context(),
+        "run-1",
+    )
+
+    assert dag.task_map["T1"].input["required"] is False
+    assert dag.task_map["T2"].input["required"] is True
+
+    with pytest.raises(PlanValidationError, match="required must be a boolean"):
+        AgentPlanValidator().validate(
+            plan([plan_task("T1", required="optional")]),
+            context(),
+            "run-1",
+        )
+
+    with pytest.raises(PlanValidationError, match="at least one required task"):
+        AgentPlanValidator().validate(
+            plan([plan_task("T1", required=False)]),
+            context(),
+            "run-1",
+        )

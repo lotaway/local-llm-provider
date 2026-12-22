@@ -230,3 +230,27 @@ def test_uncertain_side_effect_requires_reconciliation_before_replanning():
     report = asyncio.run(TaskResultAggregator(lambda ref: None).aggregate(AgentTaskDAG("run-1", (item,))))
 
     assert report.can_replan is False
+
+
+def test_optional_task_failure_allows_partial_success_finalization():
+    required = task("required")
+    optional = AgentTask(
+        task_id="optional",
+        run_id="run-1",
+        agent_name="task_llm",
+        input={"description": "optional", "required": False},
+        status=AgentTaskStatus.FAILED,
+        error="provider_timeout",
+        retry_count=1,
+        created_at=required.created_at,
+        started_at=required.started_at,
+        finished_at=required.finished_at,
+        input_schema={"type": "object"},
+        output_schema=required.output_schema,
+    )
+    aggregator = TaskResultAggregator(lambda ref: output("required", {"answer": "usable"}))
+    report = asyncio.run(aggregator.aggregate(AgentTaskDAG("run-1", (required, optional))))
+
+    assert report.status == AggregationStatus.READY
+    assert report.failures == {}
+    assert report.outputs["required"]["answer"] == "usable"
