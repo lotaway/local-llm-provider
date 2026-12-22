@@ -572,7 +572,9 @@ class AgentRuntime:
         input_data = self._build_orchestration_input(
             self.state.context.get("original_query") or self.state.context.get("initial_input")
         )
-        self._orchestration_resume = {"input_data": input_data, "dag": dag}
+        restored_dag = self.orchestrator.restore_state(input_data, dag)
+        self._orchestration_resume = {"input_data": input_data, "dag": restored_dag}
+        self._store_orchestration_dag(restored_dag)
         return self._orchestration_resume
 
     async def _orchestration_pending_payload(self, pending_id, client=False):
