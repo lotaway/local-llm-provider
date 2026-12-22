@@ -388,6 +388,18 @@ class AgentTaskDispatcher:
     def result_loader(self) -> Callable[[str], Awaitable[ResolvedTaskOutput | None]]:
         return self._results.load
 
+    def set_completed_task_results(self, outputs: Mapping[str, Any]) -> None:
+        if not isinstance(outputs, Mapping):
+            raise TypeError("completed task results must be a mapping")
+        context = dict(self._base_context)
+        context["completed_task_results"] = _clone(outputs)
+        self._base_context = _freeze(context)
+        self._context_factory = TaskContextFactory(
+            self._run_id,
+            context,
+            self._private_contexts,
+        )
+
     async def result_snapshot(self) -> list[dict[str, Any]]:
         return await self._results.output_snapshot(self._run_id)
 
