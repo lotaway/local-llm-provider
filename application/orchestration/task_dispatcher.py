@@ -14,7 +14,7 @@ import math
 import time
 import uuid
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
 from types import MappingProxyType
 from typing import Any, Awaitable, Callable
@@ -926,7 +926,7 @@ class AgentTaskDispatcher:
 
         pending_id = str(uuid.uuid5(
             _PENDING_NAMESPACE,
-            f"{task.run_id}:{task.task_id}:attempt-{task.retry_count}:{pending_kind}",
+            f"{task.run_id}:{task.task_id}:attempt-{task.retry_count}:resume-{(request.context.get('pending_task') or {}).get('pending_id', '')}:{pending_kind}",
         ))
         subject = (
             data.get("execution_subject")
