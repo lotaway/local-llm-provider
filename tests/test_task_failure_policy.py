@@ -77,3 +77,13 @@ def test_optional_failures_become_skip_or_partial_success():
     permanent = TaskFailurePolicy.assess(task("invalid_output", required=False))
     assert rejected.disposition == TaskFailureDisposition.SKIP
     assert permanent.disposition == TaskFailureDisposition.PARTIAL_SUCCESS
+
+
+def test_required_provider_failure_is_replanable_after_retry_budget_is_exhausted():
+    assessment = TaskFailurePolicy.assess(task("provider_timeout", attempts=1, retry_count=1))
+    assert assessment.disposition == TaskFailureDisposition.REPLAN
+
+
+def test_permission_denial_is_blocked_instead_of_replanned():
+    assessment = TaskFailurePolicy.assess(task("authorization_denied"))
+    assert assessment.disposition == TaskFailureDisposition.BLOCK

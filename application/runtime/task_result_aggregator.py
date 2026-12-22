@@ -7,6 +7,7 @@ from typing import Any, Callable, Mapping
 
 from domain.runtime.task_dag import AgentTask, AgentTaskDAG, AgentTaskStatus
 from domain.runtime.task_result import TaskResult
+from application.runtime.task_failure_policy import TaskFailureDisposition, TaskFailurePolicy
 
 
 class AggregationStatus:
@@ -116,7 +117,11 @@ class TaskResultAggregator:
         required_count = sum(1 for task in dag.tasks if task.input.get("required", True) is not False)
         completed_required = sum(1 for task in dag.tasks if task.input.get("required", True) is not False and task.task_id in outputs)
         status = AggregationStatus.READY if not failures and completed_required == required_count else AggregationStatus.INCOMPLETE
-        can_replan = bool(failures and replan_count < self._max_replans and "side_effect_uncertain" not in failures.values())
+        replanable = any(
+            TaskFailurePolicy.assess(dag.task_map[task_id], error=dag.task_map[task_id].error or reason).disposition == TaskFailureDisposition.REPLAN
+            for task_id, reason in failures.items()
+        )
+        can_replan = bool(replanable and replan_count < self._max_replans)
         return self._report(dag, status, results, outputs, failures, retryable, can_replan, plan_version)
 
     async def finalize(self, report: AggregationReport, finalizer):

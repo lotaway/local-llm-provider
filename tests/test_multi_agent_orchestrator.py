@@ -229,3 +229,102 @@ def test_orchestrator_resume_uses_scheduler_pending_claim_and_restores_task():
 
     assert resumed.dag.task_map["T1"].status == AgentTaskStatus.SUCCEEDED
     assert orch.phase == OrchestrationPhase.RESUME
+
+
+def test_replan_preserves_completed_outputs_and_replans_only_unfinished_required_work():
+    from application.orchestration.planning import PlanOutput
+    from application.runtime.task_dag_scheduler import TaskExecutionOutcome
+    from application.runtime.task_result_aggregator import ResolvedTaskOutput
+    from domain.runtime.task_dag import AgentTaskStatus
+
+    calls = []
+    captured = []
+
+    async def planner(request):
+        calls.append(request)
+        if len(calls) == 1:
+            plan_data = {
+                "completed": False,
+                "reasoning": "initial decomposition",
+                "plan": [
+                    {
+                        "task_id": "T1",
+                        "description": "completed work",
+                        "agent_type": "llm",
+                        "dependencies": [],
+                        "retry_policy": {"max_attempts": 1, "backoff_seconds": 0, "max_backoff_seconds": 0},
+                        "timeout_seconds": 300,
+                        "output_schema": {"type": "string"},
+                    },
+                    {
+                        "task_id": "T2",
+                        "description": "failed work",
+                        "agent_type": "rag",
+                        "dependencies": [],
+                        "retry_policy": {"max_attempts": 1, "backoff_seconds": 0, "max_backoff_seconds": 0},
+                        "timeout_seconds": 200,
+                        "output_schema": {"type": "string"},
+                    },
+                ],
+            }
+        else:
+            captured.append(request.runtime_context["replan_context"])
+            plan_data = {
+                "completed": False,
+                "reasoning": "replace only unfinished work",
+                "plan": [
+                    {
+                        "task_id": "T3",
+                        "description": "replacement work",
+                        "agent_type": "llm",
+                        "dependencies": [],
+                        "timeout_seconds": 100,
+                        "output_schema": {"type": "string"},
+                    }
+                ],
+            }
+        return PlanOutput(data=plan_data)
+
+    class Dispatcher:
+        async def dispatch(self, item):
+            if item.task_id == "T1":
+                return TaskExecutionOutcome(AgentTaskStatus.SUCCEEDED, result_ref="result://T1")
+            return TaskExecutionOutcome(AgentTaskStatus.FAILED, error="provider_timeout")
+
+        def result_loader(self):
+            async def load(result_ref):
+                return ResolvedTaskOutput("run-1", "T1", result_ref, "completed output")
+            return load
+
+    policy = OrchestrationPolicy(
+        max_tasks=4,
+        total_timeout_seconds=600,
+        require_parallel_benefit=False,
+    )
+    data = _input(
+        available_agents=(
+            AgentDescriptor(name="task_llm"),
+            AgentDescriptor(name="task_rag"),
+        ),
+        policy=policy,
+    )
+    orchestrator = MultiAgentOrchestrator(planner=planner, dispatcher=Dispatcher())
+    planned = asyncio.run(orchestrator.plan(data))
+    validated = asyncio.run(orchestrator.validate(data, planned))
+    execution = asyncio.run(orchestrator.dispatch(data, validated))
+
+    assert execution.dag.task_map["T1"].status == AgentTaskStatus.SUCCEEDED
+    assert execution.dag.task_map["T2"].status == AgentTaskStatus.FAILED
+
+    replanned = asyncio.run(orchestrator.replan(data, execution.dag, "provider timeout"))
+
+    assert tuple(task.task_id for task in replanned.tasks) == ("T1", "T3")
+    assert replanned.task_map["T1"].result_ref == "result://T1"
+    assert replanned.task_map["T1"].status == AgentTaskStatus.SUCCEEDED
+    assert replanned.task_map["T3"].status == AgentTaskStatus.PENDING
+    assert captured[0]["completed_results"][0]["output"] == "completed output"
+    assert captured[0]["unfinished_tasks"][0]["task_id"] == "T2"
+    assert captured[0]["remaining_budget"]["max_tasks"] == 3
+    assert orchestrator.replan_records[0].metadata["before_plan_version"] == 1
+    assert orchestrator.replan_records[0].metadata["after_plan_version"] == 2
+    assert orchestrator.phase == OrchestrationPhase.DISPATCH

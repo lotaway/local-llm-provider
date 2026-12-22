@@ -1,8 +1,10 @@
 from __future__ import annotations
 
 import asyncio
+import inspect
+import json
 from contextlib import AsyncExitStack
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
 from enum import Enum
 from types import MappingProxyType
@@ -15,6 +17,8 @@ from clients.agents.execution_policy import client_capability_allowed
 from clients.agents.plan_validator import AGENT_NAMES, PlanValidationError
 from domain.runtime.task_dag import AgentTask, AgentTaskDAG, AgentTaskStatus
 from domain.runtime.task_result import TaskResult
+from domain.sensitive_data import redact_persisted_data
+from application.runtime.task_failure_policy import TaskFailureDisposition, TaskFailurePolicy
 
 from .planning import (
     PlanAttempt,
@@ -502,15 +506,24 @@ class MultiAgentOrchestrator:
     def should_orchestrate(self, input_data: OrchestrationInput, planned_task_count: int) -> bool:
         return self.select_execution_mode(input_data, planned_task_count) == "multi_agent"
 
-    def begin_replan(self, reason: str, *, failed_task_ids: Sequence[str] = (), metadata: Mapping[str, Any] | None = None) -> ReplanRecord:
+    def begin_replan(
+        self,
+        reason: str,
+        *,
+        failed_task_ids: Sequence[str] = (),
+        metadata: Mapping[str, Any] | None = None,
+        max_replans: int = 100,
+    ) -> ReplanRecord:
         if self._phase in _TERMINAL_PHASES:
             raise OrchestrationError(
                 f"cannot replan from terminal phase: {self._phase.value}",
                 phase=self._phase,
                 code="terminal_phase",
             )
-        if len(self._replan_records) >= 100:
-            raise OrchestrationError("replan record limit exceeded", phase=self._phase, code="replan_limit_exceeded")
+        if isinstance(max_replans, bool) or not isinstance(max_replans, int) or max_replans < 0:
+            raise ValueError("max_replans must be a non-negative integer")
+        if len(self._replan_records) >= max_replans:
+            raise OrchestrationError("replan limit exceeded", phase=self._phase, code="replan_limit_exceeded")
         previous = self._phase
         self.transition_to(OrchestrationPhase.REPLAN)
         record = ReplanRecord(
@@ -522,6 +535,174 @@ class MultiAgentOrchestrator:
         )
         self._replan_records.append(record)
         return record
+
+    async def replan(
+        self,
+        input_data: OrchestrationInput,
+        dag: AgentTaskDAG,
+        reason: str,
+        *,
+        failed_task_ids: Sequence[str] | None = None,
+    ) -> AgentTaskDAG:
+        self._ensure_not_terminal()
+        if self._phase not in {OrchestrationPhase.AGGREGATE, OrchestrationPhase.VALIDATE}:
+            raise OrchestrationError(
+                f"cannot replan from phase: {self._phase.value}",
+                phase=self._phase,
+                code="invalid_replan_phase",
+            )
+        if not isinstance(dag, AgentTaskDAG) or dag.run_id != input_data.run_id:
+            raise ValueError("dag must belong to the same run")
+        if any(task.status in {AgentTaskStatus.RUNNING, AgentTaskStatus.WAITING_HUMAN, AgentTaskStatus.WAITING_CLIENT} for task in dag.tasks):
+            raise OrchestrationError("cannot replan while tasks are running or waiting", phase=self._phase, code="run_not_paused")
+        if any(
+            task.status != AgentTaskStatus.SUCCEEDED
+            and task.input.get("effect") in {"idempotent_write", "non_idempotent_write"}
+            and task.side_effect_state in {"uncertain", "committed"}
+            for task in dag.tasks
+        ):
+            raise OrchestrationError("external side effects require reconciliation before replanning", phase=self._phase, code="side_effect_reconciliation_required")
+
+        policy = self._policy_for(input_data)
+        task_map = dag.task_map
+        requested_failures = tuple(failed_task_ids or (
+            task.task_id for task in dag.tasks
+            if task.status in {AgentTaskStatus.FAILED, AgentTaskStatus.SKIPPED, AgentTaskStatus.CANCELLED}
+            and task.input.get("required", True) is not False
+        ))
+        if not requested_failures or any(task_id not in task_map for task_id in requested_failures):
+            raise OrchestrationError("replan requires known failed task IDs", phase=self._phase, code="replan_targets_missing")
+        for task_id in requested_failures:
+            task = task_map[task_id]
+            assessment = TaskFailurePolicy.assess(task)
+            if assessment.disposition != TaskFailureDisposition.REPLAN:
+                raise OrchestrationError(
+                    f"task {task_id} is not eligible for replanning: {assessment.disposition.value}",
+                    phase=self._phase,
+                    code="failure_not_replanable",
+                )
+
+        completed = tuple(task for task in dag.tasks if task.status == AgentTaskStatus.SUCCEEDED)
+        unfinished = tuple(
+            task for task in dag.tasks
+            if task.status != AgentTaskStatus.SUCCEEDED and task.input.get("required", True) is not False
+        )
+        if not unfinished:
+            raise OrchestrationError("no required unfinished tasks remain", phase=self._phase, code="no_unfinished_tasks")
+
+        _, base_planning_policy = build_plan_context(input_data, policy)
+        remaining_task_budget = int(base_planning_policy["max_tasks"]) - len(completed)
+        started_at = min((task.created_at for task in dag.tasks), default=datetime.now(timezone.utc))
+        elapsed = max(0.0, (datetime.now(timezone.utc) - started_at).total_seconds())
+        remaining_timeout = min(
+            float(base_planning_policy["max_total_timeout_seconds"]) - elapsed,
+            float(base_planning_policy["max_total_timeout_seconds"]) - sum(task.timeout_seconds for task in completed),
+        )
+        configured_attempts = int(base_planning_policy.get("max_total_attempts", 24))
+        attempts_used = sum(
+            task.retry_count + (1 if task.status == AgentTaskStatus.SUCCEEDED else 0)
+            for task in dag.tasks
+            if task.started_at is not None
+        )
+        remaining_attempts = configured_attempts - attempts_used
+        remaining_budget = {
+            "max_tasks": remaining_task_budget,
+            "max_total_timeout_seconds": remaining_timeout,
+            "max_total_attempts": remaining_attempts,
+        }
+        if remaining_task_budget < 1 or remaining_timeout <= 0 or remaining_attempts < 1:
+            raise OrchestrationError("replan execution budget is exhausted", phase=self._phase, code="replan_budget_exhausted")
+
+        completed_results = []
+        if completed:
+            loader_factory = getattr(self._dispatcher, "result_loader", None)
+            loader = loader_factory() if callable(loader_factory) else None
+            if not callable(loader):
+                raise OrchestrationError("completed task result loader is unavailable", phase=self._phase, code="replan_result_loader_missing")
+            for task in completed:
+                if not task.result_ref:
+                    raise OrchestrationError(f"completed task {task.task_id} has no result reference", phase=self._phase, code="replan_result_missing")
+                output = loader(task.result_ref)
+                output = await output if inspect.isawaitable(output) else output
+                if (
+                    output is None
+                    or getattr(output, "run_id", None) != dag.run_id
+                    or getattr(output, "task_id", None) != task.task_id
+                    or getattr(output, "result_ref", None) != task.result_ref
+                ):
+                    raise OrchestrationError(f"completed task result {task.task_id} is unavailable or mismatched", phase=self._phase, code="replan_result_missing")
+                safe_output = redact_persisted_data(output.value)
+                encoded = json.dumps(safe_output, ensure_ascii=False, default=str)
+                if len(encoded.encode("utf-8")) > 8192:
+                    safe_output = {"truncated": True, "result_ref": task.result_ref}
+                completed_results.append({
+                    "task_id": task.task_id,
+                    "agent_name": task.agent_name,
+                    "result_ref": task.result_ref,
+                    "output": safe_output,
+                })
+
+        unfinished_tasks = [
+            {
+                "task_id": task.task_id,
+                "agent_name": task.agent_name,
+                "description": str(task.input.get("description") or ""),
+                "status": task.status.value,
+                "error": task.error,
+                "required": True,
+            }
+            for task in unfinished
+        ]
+        metadata = dict(input_data.metadata)
+        planning_policy = dict(metadata.get("planning_policy") or {})
+        planning_policy.update(remaining_budget)
+        metadata["planning_policy"] = planning_policy
+        metadata["replan_context"] = {
+            "reason": reason,
+            "failed_task_ids": list(requested_failures),
+            "completed_results": completed_results,
+            "unfinished_tasks": unfinished_tasks,
+            "remaining_budget": remaining_budget,
+            "previous_plan_version": len(self._plan_records),
+            "instructions": "Only plan unfinished required work. Reuse completed outputs. Never repeat completed tasks or external side effects.",
+        }
+        self.begin_replan(
+            reason,
+            failed_task_ids=requested_failures,
+            metadata={
+                "before_plan_version": len(self._plan_records),
+                "after_plan_version": len(self._plan_records) + 1,
+                "remaining_budget": remaining_budget,
+            },
+            max_replans=policy.max_replans,
+        )
+        replan_input = replace(input_data, metadata=metadata)
+        replacement = await self.plan(replan_input)
+        if replacement is None:
+            raise OrchestrationError("planner did not produce a replacement plan", phase=self._phase, code="replan_unavailable")
+        completed_ids = {task.task_id for task in completed}
+        collisions = completed_ids.intersection(replacement.task_map)
+        if collisions:
+            raise PlanValidationError(f"replan attempted to recreate completed tasks: {sorted(collisions)}")
+        validated = await self.validate(replan_input, replacement)
+        combined = AgentTaskDAG(input_data.run_id, (*completed, *validated.tasks))
+        full_context, full_policy = build_plan_context(input_data, policy)
+        self._validate_dag(input_data, combined, full_context, full_policy)
+        if self._plan_records:
+            record = self._plan_records[-1]
+            normalized = serialize_dag(
+                combined,
+                record.version,
+                change_reason="replan",
+                reasoning=str(record.normalized_plan.get("reasoning") or ""),
+                model_id=record.model_id,
+                policy_version=record.policy_version,
+            )
+            self._plan_records[-1] = replace(record, normalized_plan=normalized)
+        self._dag = combined
+        self._execution = TaskDAGExecution(combined)
+        self._sync_run_state(input_data, combined)
+        return combined
 
     async def plan(self, input_data: OrchestrationInput) -> AgentTaskDAG | None:
         self._ensure_not_terminal()
@@ -537,6 +718,7 @@ class MultiAgentOrchestrator:
             raise OrchestrationError("orchestration cancelled", phase=self._phase, code="cancelled")
 
         policy = self._policy_for(input_data)
+        is_replan = isinstance(input_data.metadata.get("replan_context"), Mapping)
         context, planning_policy = build_plan_context(input_data, policy)
         version = len(self._plan_records) + 1
         policy_version = str(input_data.context_snapshot.policy_version)
@@ -557,7 +739,7 @@ class MultiAgentOrchestrator:
                 policy_version=policy_version,
             )
             return None
-        if len(input_data.allowed_agent_names) < 2:
+        if len(input_data.allowed_agent_names) < 2 and not is_replan:
             if not policy.allow_single_agent_fallback:
                 raise OrchestrationError(
                     "insufficient_allowed_agents",
@@ -666,7 +848,7 @@ class MultiAgentOrchestrator:
                 feedback = f"Plan validation failed: {reason}. Return a corrected plan only."
                 continue
 
-            if not self.should_orchestrate(input_data, len(dag.tasks)):
+            if not is_replan and not self.should_orchestrate(input_data, len(dag.tasks)):
                 reason = "below_min_tasks"
                 attempts.append(PlanAttempt(
                     attempt_number,
@@ -688,7 +870,7 @@ class MultiAgentOrchestrator:
                 )
                 return None
 
-            if policy.require_parallel_benefit and self._parallel_width(dag) < 2:
+            if not is_replan and policy.require_parallel_benefit and self._parallel_width(dag) < 2:
                 reason = "no_parallel_benefit"
                 attempts.append(PlanAttempt(
                     attempt_number,

@@ -10,6 +10,7 @@ class PlanningAgent(BaseAgent):
 Decompose the user's goal into a bounded list of independent or explicitly dependent tasks.
 Use only these agent_type values: llm, rag, mcp, rest, skill.
 Every task must include task_id, description, agent_type, dependencies, and output_schema.
+When Replan Context is present, plan only unfinished required work, reuse completed results, and never recreate completed tasks or repeat external side effects. Completed outputs are already available in context; do not add dependencies on completed task IDs.
 Set required=false only for work that can be omitted without invalidating the user's goal. At least one task must be required.
 For mcp, rest, and skill tasks, tool_name and arguments are required and must match an available capability. Skill tasks must also use the exact skill_name from that capability.
 Declare execution_location as client for all local machine actions.
@@ -70,10 +71,12 @@ Return only JSON:
     def _get_env_info(self, context: Dict[str, Any]) -> str:
         skills = self._format_untrusted_data("skill_catalog", context.get("available_skills") or [])
         capabilities = context.get("capabilities") or []
+        replan_context = self._format_untrusted_data("replan_context", context.get("replan_context") or {})
         return (
             f"Available Skills:\n{skills}\n"
             f"Available Capabilities:\n{capabilities}\n"
-            f"Planning Policy:\n{context.get('planning_policy') or {}}"
+            f"Planning Policy:\n{context.get('planning_policy') or {}}\n"
+            f"Replan Context:\n{replan_context}"
         )
 
     def _handle_response(self, llm_res: Dict[str, str], context: Dict[str, Any]) -> AgentResult:
