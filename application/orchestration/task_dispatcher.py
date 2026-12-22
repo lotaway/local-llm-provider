@@ -243,6 +243,48 @@ class TaskResultStore:
         async with self._lock:
             return dict(self._task_results)
 
+    async def output_snapshot(self, run_id: str) -> list[dict[str, Any]]:
+        async with self._lock:
+            outputs = [item for item in self._outputs.values() if item.run_id == run_id]
+        snapshot = []
+        for item in outputs:
+            value = redact_persisted_data(_clone(item.value))
+            try:
+                encoded = __import__("json").dumps(value, ensure_ascii=False, allow_nan=False)
+            except (TypeError, ValueError) as error:
+                raise ValueError("task output is not safely serializable") from error
+            if len(encoded.encode("utf-8")) > 262144:
+                raise ValueError("task output exceeds the recovery snapshot limit")
+            snapshot.append({
+                "run_id": item.run_id,
+                "task_id": item.task_id,
+                "result_ref": item.result_ref,
+                "value": value,
+                "quality_score": item.quality_score,
+            })
+        return snapshot
+
+    async def restore_outputs(self, run_id: str, snapshot: Sequence[Mapping[str, Any]]) -> None:
+        if not isinstance(snapshot, (list, tuple)) or len(snapshot) > 128:
+            raise ValueError("task output recovery snapshot is invalid")
+        restored = []
+        for item in snapshot:
+            if not isinstance(item, Mapping) or item.get("run_id") != run_id:
+                raise ValueError("task output recovery snapshot belongs to another Run")
+            restored.append(ResolvedTaskOutput(
+                run_id=run_id,
+                task_id=_require_text(item.get("task_id"), "task_id"),
+                result_ref=_require_text(item.get("result_ref"), "result_ref"),
+                value=_clone(item.get("value")),
+                quality_score=item.get("quality_score"),
+            ))
+        async with self._lock:
+            for item in restored:
+                existing = self._outputs.get(item.result_ref)
+                if existing is not None and existing != item:
+                    raise TaskResultConflictError("restored task result reference conflicts")
+                self._outputs[item.result_ref] = item
+
 
 class AgentTaskDispatcher:
     def __init__(
@@ -325,6 +367,12 @@ class AgentTaskDispatcher:
     def result_loader(self) -> Callable[[str], Awaitable[ResolvedTaskOutput | None]]:
         return self._results.load
 
+    async def result_snapshot(self) -> list[dict[str, Any]]:
+        return await self._results.output_snapshot(self._run_id)
+
+    async def restore_result_snapshot(self, snapshot: Sequence[Mapping[str, Any]]) -> None:
+        await self._results.restore_outputs(self._run_id, snapshot)
+
     async def dispatch(
         self,
         task: AgentTask,
@@ -384,6 +432,7 @@ class AgentTaskDispatcher:
             return await self._failure(task, started_at, error.code, error.message)
 
         task_context = self._context_factory.create(task)
+        task_context.task_context["upstream_task_results"] = await self._dependency_outputs(task)
         request = self._build_request(task, task_context)
         callback = stream_callback if stream_callback is not None else self._stream_callback
         agent = None
@@ -482,6 +531,7 @@ class AgentTaskDispatcher:
             if self._tool_call_budget is not None:
                 setattr(agent, "tool_call_budget", self._tool_call_budget)
             execution = self._context_factory.create(task)
+            execution.task_context["upstream_task_results"] = await self._dependency_outputs(task)
             request = self._build_request(task, execution)
             context = dict(request.context)
             pending_payload = _clone(getattr(pending, "payload", {}) or {})
@@ -617,6 +667,28 @@ class AgentTaskDispatcher:
         if isinstance(value, (list, tuple)) and schema.get("items"):
             for item in value:
                 cls._validate_json_schema(item, schema["items"])
+
+    async def _dependency_outputs(self, task: AgentTask) -> dict[str, Any]:
+        outputs = {}
+        for dependency_id in task.dependencies:
+            result = await self._results.get_task_result(task.run_id, dependency_id)
+            if result is None or result.status != AgentTaskStatus.SUCCEEDED or not result.result_ref:
+                raise AgentTaskDispatchError(
+                    "dependency_result_unavailable",
+                    f"dependency {dependency_id} has no successful result",
+                )
+            output = await self._results.load(result.result_ref)
+            if output is None or output.run_id != task.run_id or output.task_id != dependency_id:
+                raise AgentTaskDispatchError(
+                    "dependency_result_unavailable",
+                    f"dependency {dependency_id} result reference is unavailable",
+                )
+            outputs[dependency_id] = {
+                "result_ref": output.result_ref,
+                "value": _clone(output.value),
+                "quality_score": output.quality_score,
+            }
+        return outputs
 
     def _build_request(self, task: AgentTask, execution: TaskExecutionContext) -> AgentExecutionRequest:
         context = execution.agent_context()
