@@ -109,6 +109,7 @@ class TaskDAGScheduler:
         self._max_concurrency = max_concurrency
         self._per_agent_concurrency = per_agent_concurrency
         self._agent_semaphores = {}
+        self._agent_semaphore_loop = None
         self._global_semaphore = global_semaphore or GLOBAL_TASK_LIMITER
         self._resource_available = resource_available
         if pending_registry is None:
@@ -227,12 +228,19 @@ class TaskDAGScheduler:
                 )
         return {task_id: task.result() for task_id, task in running.items()}
 
+    def _agent_semaphore(self, agent_name: str) -> asyncio.Semaphore:
+        loop = asyncio.get_running_loop()
+        if self._agent_semaphore_loop is not loop:
+            self._agent_semaphores = {}
+            self._agent_semaphore_loop = loop
+        return self._agent_semaphores.setdefault(
+            agent_name,
+            asyncio.Semaphore(self._per_agent_concurrency),
+        )
+
     async def _execute_task(self, task, handler, semaphore):
         async with semaphore:
-            agent_semaphore = self._agent_semaphores.setdefault(
-                task.agent_name,
-                asyncio.Semaphore(self._per_agent_concurrency),
-            )
+            agent_semaphore = self._agent_semaphore(task.agent_name)
             async with agent_semaphore:
                 return await self._execute_task_with_context(task, handler)
 
@@ -355,10 +363,7 @@ class TaskDAGScheduler:
             if replay:
                 updated = self._restore_task_outcome(task, pending.task_outcome)
             else:
-                agent_semaphore = self._agent_semaphores.setdefault(
-                    task.agent_name,
-                    asyncio.Semaphore(self._per_agent_concurrency),
-                )
+                agent_semaphore = self._agent_semaphore(task.agent_name)
                 async with agent_semaphore:
                     updated = await self._resume_task(task, pending, decision, decision_id, handler, result)
             states = dict(dag.task_map)
