@@ -27,6 +27,7 @@ class UntrustedContextFormatter:
         "session_files",
         "current_task",
         "task_results",
+        "dependency_results",
         "tool_results",
         "last_tool_result",
         "last_client_execution",

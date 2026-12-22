@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import asyncio
 import inspect
+import json
 import math
 import time
 import uuid
@@ -357,7 +358,11 @@ class AgentTaskDispatcher:
             self._validate_input(task)
         except AgentTaskDispatchError as error:
             return (await self._failure(task, started_at, error.code, error.message)).outcome
-        execution = self._context_factory.create(task)
+        try:
+            dependency_results = await self._load_dependency_results(task)
+        except AgentTaskDispatchError as error:
+            return (await self._failure(task, started_at, error.code, error.message)).outcome
+        execution = self._context_factory.create(task, dependency_results=dependency_results)
         request = self._build_request(task, execution)
         context = dict(request.context)
         context["human_decision"] = {
@@ -480,7 +485,11 @@ class AgentTaskDispatcher:
         except AgentTaskDispatchError as error:
             return await self._failure(task, started_at, error.code, error.message)
 
-        task_context = self._context_factory.create(task)
+        try:
+            dependency_results = await self._load_dependency_results(task)
+        except AgentTaskDispatchError as error:
+            return await self._failure(task, started_at, error.code, error.message)
+        task_context = self._context_factory.create(task, dependency_results=dependency_results)
         request = self._build_request(task, task_context)
         callback = stream_callback if stream_callback is not None else self._stream_callback
         agent = None
@@ -618,6 +627,59 @@ class AgentTaskDispatcher:
         if isinstance(value, (list, tuple)) and schema.get("items"):
             for item in value:
                 cls._validate_json_schema(item, schema["items"])
+
+    async def _load_dependency_results(self, task: AgentTask) -> Mapping[str, Any]:
+        if not task.dependencies:
+            return MappingProxyType({})
+        get_task_result = getattr(self._results, "get_task_result", None)
+        load_output = getattr(self._results, "load", None)
+        if not callable(get_task_result) or not callable(load_output):
+            raise AgentTaskDispatchError("dependency_result_store_unavailable", "dependency results are unavailable")
+        outputs = {}
+        total_size = 0
+        for dependency_id in task.dependencies:
+            task_result = await get_task_result(task.run_id, dependency_id)
+            if (
+                task_result is None
+                or task_result.run_id != task.run_id
+                or task_result.task_id != dependency_id
+                or task_result.status != AgentTaskStatus.SUCCEEDED
+                or not task_result.result_ref
+            ):
+                raise AgentTaskDispatchError(
+                    "dependency_result_missing",
+                    f"successful result for dependency {dependency_id} is unavailable",
+                )
+            output = await load_output(task_result.result_ref)
+            if (
+                output is None
+                or output.run_id != task.run_id
+                or output.task_id != dependency_id
+            ):
+                raise AgentTaskDispatchError(
+                    "dependency_result_invalid",
+                    f"result for dependency {dependency_id} failed identity validation",
+                )
+            try:
+                output_size = len(json.dumps(output.value, ensure_ascii=False, default=str).encode("utf-8"))
+            except Exception as error:
+                raise AgentTaskDispatchError(
+                    "dependency_result_invalid",
+                    f"result for dependency {dependency_id} is not serializable",
+                ) from error
+            if output_size > 65536:
+                raise AgentTaskDispatchError(
+                    "dependency_result_too_large",
+                    f"result for dependency {dependency_id} exceeds the context limit",
+                )
+            total_size += output_size
+            if total_size > 262144:
+                raise AgentTaskDispatchError(
+                    "dependency_result_too_large",
+                    "combined dependency results exceed the context limit",
+                )
+            outputs[dependency_id] = output.value
+        return MappingProxyType(outputs)
 
     def _build_request(self, task: AgentTask, execution: TaskExecutionContext) -> AgentExecutionRequest:
         context = execution.agent_context()
