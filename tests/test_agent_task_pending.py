@@ -756,3 +756,60 @@ def test_uncertain_non_idempotent_resume_creates_write_outcome_pending():
         assert updated.side_effect_state == "uncertain"
 
     asyncio.run(run())
+
+
+def test_pending_registry_snapshot_restores_multiple_pending_tasks():
+    async def scenario():
+        registry = TaskPendingRegistry()
+        scheduler = TaskDAGScheduler(max_concurrency=2, pending_registry=registry)
+        dag = AgentTaskDAG("run-1", (task("task-a"), task("task-b")))
+
+        async def handler(current):
+            return waiting(current.task_id)
+
+        execution = await scheduler.execute(dag, handler)
+        assert len(execution.waiting_task_ids) == 2
+
+        snapshot = await registry.snapshot_run("run-1")
+        restored_registry = TaskPendingRegistry()
+        restored = await restored_registry.restore_run("run-1", snapshot)
+
+        assert {record.task_id for record in restored} == {"task-a", "task-b"}
+        assert {record.pending_id for record in restored} == {"pending-task-a", "pending-task-b"}
+        assert len(await restored_registry.list_pending("run-1")) == 2
+
+    asyncio.run(scenario())
+
+
+def test_pending_registry_restore_expires_interrupted_claims():
+    async def scenario():
+        registry = TaskPendingRegistry()
+        await registry.register(
+            "run-1",
+            "task-a",
+            "task_mcp",
+            "pending-a",
+            "client-1",
+            "operation_approval",
+            {"tool": "write", "effect": "non_idempotent_write"},
+        )
+        await registry.claim_decision(
+            "run-1",
+            "task-a",
+            "task_mcp",
+            "pending-a",
+            "client-1",
+            "approve",
+            "decision-1",
+            {"approved": True},
+        )
+
+        snapshot = await registry.snapshot_run("run-1")
+        restored_registry = TaskPendingRegistry()
+        restored = await restored_registry.restore_run("run-1", snapshot)
+
+        assert restored[0].status == "expired"
+        assert restored[0].task_outcome["error_code"] == "claimed_action_interrupted"
+        assert restored[0].task_outcome["side_effect_state"] == "uncertain"
+
+    asyncio.run(scenario())
