@@ -804,3 +804,91 @@ def test_runtime_handles_human_and_client_pending_tasks_in_one_run():
     assert completed.status == RuntimeStatus.COMPLETED
     assert "human-approved" in completed.final_result
     assert "client-completed" in completed.final_result
+
+
+def test_runtime_verifies_only_task_outputs_marked_for_verification():
+    class Verifier:
+        name = "verification"
+
+        def __init__(self):
+            self.calls = []
+
+        async def execute(self, input_data, context, private_context, stream_callback=None):
+            self.calls.append((input_data, context))
+            assert context["completed_task_results"] == {
+                "T1": "llm-answer",
+                "T2": "rag-answer",
+            }
+            return AgentResult(AgentStatus.SUCCESS, f"{input_data} [verified]")
+
+    runtime = AgentRuntime(None, max_iterations=3)
+    runtime.register_agent("qa", FakeAgent("qa", "qa"))
+    runtime.register_agent("task_llm", FakeAgent("task_llm", "llm-answer"))
+    runtime.register_agent("task_rag", FakeAgent("task_rag", "rag-answer"))
+    verifier = Verifier()
+    runtime.register_agent("verification", verifier)
+    runtime.initialize({
+        "enable_multi_agent_orchestration": True,
+        "orchestration_policy": {"enabled": True, "require_parallel_benefit": True},
+        "session_id": "sess-verify",
+    })
+    runtime.initialize_run("run-verify", "compare two sources", start_agent="qa", initial_context={"session_id": "sess-verify"})
+    dispatcher = AgentTaskDispatcher(
+        "run-verify",
+        {"task_llm": runtime.agents["task_llm"], "task_rag": runtime.agents["task_rag"]},
+        session_id="sess-verify",
+        runtime_context=dict(runtime.state.context),
+    )
+    runtime.orchestrator = MultiAgentOrchestrator(
+        OrchestrationPolicy(),
+        planner=lambda req: PlanOutput({"completed": False, "plan": [
+            {"task_id": "T1", "description": "llm", "agent_type": "llm", "dependencies": [], "timeout_seconds": 60, "output_schema": {"type": "string"}, "verify_output": True},
+            {"task_id": "T2", "description": "rag", "agent_type": "rag", "dependencies": [], "timeout_seconds": 60, "output_schema": {"type": "string"}},
+        ]}),
+        dispatcher=dispatcher,
+        session_id="sess-verify",
+    )
+    runtime.orchestration_dispatcher = dispatcher
+    runtime.orchestration_result_aggregator = TaskResultAggregator(dispatcher.result_loader())
+
+    state = asyncio.run(runtime.execute("compare two sources", start_agent="qa"))
+
+    assert state.status == RuntimeStatus.COMPLETED
+    assert len(verifier.calls) == 1
+    assert state.final_result.endswith("[verified]")
+
+
+def test_runtime_fails_closed_when_required_verification_is_unavailable():
+    runtime = AgentRuntime(None, max_iterations=3)
+    runtime.register_agent("qa", FakeAgent("qa", "qa"))
+    runtime.register_agent("task_llm", FakeAgent("task_llm", "llm-answer"))
+    runtime.register_agent("task_rag", FakeAgent("task_rag", "rag-answer"))
+    runtime.initialize({
+        "enable_multi_agent_orchestration": True,
+        "orchestration_policy": {"enabled": True, "require_parallel_benefit": True},
+        "session_id": "sess-verify-missing",
+    })
+    runtime.initialize_run("run-verify-missing", "compare two sources", start_agent="qa", initial_context={"session_id": "sess-verify-missing"})
+    dispatcher = AgentTaskDispatcher(
+        "run-verify-missing",
+        {"task_llm": runtime.agents["task_llm"], "task_rag": runtime.agents["task_rag"]},
+        session_id="sess-verify-missing",
+        runtime_context=dict(runtime.state.context),
+    )
+    runtime.orchestrator = MultiAgentOrchestrator(
+        OrchestrationPolicy(),
+        planner=lambda req: PlanOutput({"completed": False, "plan": [
+            {"task_id": "T1", "description": "llm", "agent_type": "llm", "dependencies": [], "timeout_seconds": 60, "output_schema": {"type": "string"}, "verify_output": True},
+            {"task_id": "T2", "description": "rag", "agent_type": "rag", "dependencies": [], "timeout_seconds": 60, "output_schema": {"type": "string"}},
+        ]}),
+        dispatcher=dispatcher,
+        session_id="sess-verify-missing",
+    )
+    runtime.orchestration_dispatcher = dispatcher
+    runtime.orchestration_result_aggregator = TaskResultAggregator(dispatcher.result_loader())
+
+    state = asyncio.run(runtime.execute("compare two sources", start_agent="qa"))
+
+    assert state.status == RuntimeStatus.FAILED
+    assert state.error_message == "orchestration_error:RuntimeError"
+    assert runtime.orchestrator.phase.value == "fail"
