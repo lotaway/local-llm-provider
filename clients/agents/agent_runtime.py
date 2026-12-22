@@ -506,6 +506,7 @@ class AgentRuntime:
                 int(self.state.context.get("orchestration_plan_version") or 1),
             ),
             "task_pending_records": await registry.snapshot_run(run_id),
+            "task_result_records": await self.orchestration_dispatcher.result_snapshot(),
         }
         self.state.context["task_pending_records"] = await registry.snapshot_run(run_id)
         self.state.context["pending_tasks"] = pending_tasks
@@ -569,6 +570,10 @@ class AgentRuntime:
         registry = self._orchestration_pending_registry()
         records = snapshot.get("task_pending_records") or []
         await registry.restore_run(run_id, records)
+        dispatcher = self.orchestration_dispatcher
+        if dispatcher is None:
+            raise ValueError("orchestration dispatcher is unavailable during recovery")
+        await dispatcher.restore_result_snapshot(snapshot.get("task_result_records") or [])
         input_data = self._build_orchestration_input(
             self.state.context.get("original_query") or self.state.context.get("initial_input")
         )
@@ -739,6 +744,7 @@ class AgentRuntime:
                     int(self.state.context.get("orchestration_plan_version") or 1),
                 ),
                 "task_pending_records": await registry.snapshot_run(str(self.state.context.get("run_id") or "")),
+                "task_result_records": await self.orchestration_dispatcher.result_snapshot(),
             }
             self.state.context["task_pending_records"] = self.state.context["orchestration_resume_snapshot"]["task_pending_records"]
             return await self._continue_orchestration_dag(resume["input_data"], execution.dag)
