@@ -1114,6 +1114,11 @@ class AgentRuntime:
             dag = await orchestrator.plan(input_data)
         except Exception as e:
             self._record_orchestration_decision("single_agent", "planner_error", error_type=type(e).__name__)
+            if getattr(e, "code", "") == "plan_authorization_failed":
+                self.state.status = RuntimeStatus.FAILED
+                self.state.context["orchestration_status"] = "failed"
+                self.state.error_message = "orchestration_plan_authorization_failed"
+                return self.state
             if self._orchestration_fallback_allowed():
                 return None
             raise
@@ -1132,6 +1137,11 @@ class AgentRuntime:
             )
         except Exception as e:
             self._record_orchestration_decision("single_agent", "validation_error", error_type=type(e).__name__)
+            if getattr(e, "code", "") == "plan_authorization_failed":
+                self.state.status = RuntimeStatus.FAILED
+                self.state.context["orchestration_status"] = "failed"
+                self.state.error_message = "orchestration_plan_authorization_failed"
+                return self.state
             if self._orchestration_fallback_allowed():
                 return None
             raise
