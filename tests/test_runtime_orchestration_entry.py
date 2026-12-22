@@ -515,3 +515,74 @@ def test_runtime_enforces_orchestration_deadline_and_cancels_running_tasks():
     assert state.error_message == "orchestration_timeout"
     assert state.context["orchestration_status"] == "timed_out"
     assert runtime.orchestrator.phase.value == "cancelled"
+
+
+def test_runtime_replans_failed_tasks_without_repeating_completed_tasks():
+    class FailOnceAgent(FakeAgent):
+        def __init__(self):
+            super().__init__("recovered")
+            self.calls = 0
+
+        async def execute(self, input_data, context, private_context, stream_callback=None):
+            self.calls += 1
+            if self.calls == 1:
+                return AgentResult(AgentStatus.FAILURE, "temporary failure", error_code="temporary_failure")
+            return AgentResult(AgentStatus.SUCCESS, "recovered", metadata={"quality_score": 1.0})
+
+    llm = FailOnceAgent()
+    rag = FakeAgent("task_rag", "preserved")
+    runtime = AgentRuntime(None, max_iterations=3)
+    runtime.register_agent("qa", FakeAgent("qa", "qa"))
+    runtime.register_agent("task_llm", llm)
+    runtime.register_agent("task_rag", rag)
+    runtime.initialize({
+        "enable_multi_agent_orchestration": True,
+        "orchestration_policy": {
+            "enabled": True,
+            "max_replans": 1,
+            "require_parallel_benefit": True,
+        },
+        "session_id": "sess-replan",
+    })
+    runtime.initialize_run("run-replan", "recover failed work", start_agent="qa", initial_context={"session_id": "sess-replan"})
+    dispatcher = AgentTaskDispatcher(
+        "run-replan",
+        {"task_llm": llm, "task_rag": rag},
+        session_id="sess-replan",
+        runtime_context=dict(runtime.state.context),
+    )
+    calls = {"count": 0}
+
+    def planner(request):
+        calls["count"] += 1
+        if calls["count"] == 1:
+            return PlanOutput({"completed": False, "plan": [
+                {"task_id": "T1", "description": "fragile", "agent_type": "llm", "dependencies": [], "timeout_seconds": 60, "output_schema": {"type": "string"}},
+                {"task_id": "T2", "description": "stable", "agent_type": "rag", "dependencies": [], "timeout_seconds": 60, "output_schema": {"type": "string"}},
+            ]})
+        assert request.feedback
+        assert request.previous_plan
+        assert request.runtime_context["completed_task_results"]["T2"] == "preserved"
+        return PlanOutput({"completed": False, "plan": [
+            {"task_id": "T3", "description": "replacement", "agent_type": "llm", "dependencies": [], "timeout_seconds": 60, "output_schema": {"type": "string"}},
+        ]})
+
+    runtime.orchestrator = MultiAgentOrchestrator(
+        OrchestrationPolicy(max_replans=1),
+        planner=planner,
+        dispatcher=dispatcher,
+        session_id="sess-replan",
+    )
+    runtime.orchestration_dispatcher = dispatcher
+    runtime.orchestration_result_aggregator = TaskResultAggregator(dispatcher.result_loader(), max_replans=1)
+
+    state = asyncio.run(runtime.execute("recover failed work", start_agent="qa"))
+
+    assert state.status == RuntimeStatus.COMPLETED
+    assert calls["count"] == 2
+    assert llm.calls == 2
+    assert len(rag.calls) == 1
+    assert runtime.orchestrator.phase.value == "complete"
+    assert len(runtime.orchestrator.replan_records) == 1
+    assert "preserved" in state.final_result
+    assert "recovered" in state.final_result
