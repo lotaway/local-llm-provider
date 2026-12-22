@@ -99,6 +99,8 @@ jobs:
             tests/test_agent_task_cancellation.py \
             tests/test_agent_task_observability.py \
             tests/test_agent_task_dispatcher.py \
+            tests/test_agent_task_routes.py \
+            tests/test_tool_call_budget.py \
             tests/test_multi_agent_orchestrator.py \
             tests/test_orchestration_planning.py \
             tests/test_orchestration_scheduler_integration.py \
