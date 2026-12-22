@@ -1094,9 +1094,11 @@ class MultiAgentOrchestrator:
             if task.status == AgentTaskStatus.RUNNING:
                 task_input = task.input if isinstance(task.input, Mapping) else {}
                 effect = str(task_input.get("effect") or "")
+                has_external_operation = bool(task_input.get("tool_name"))
                 side_effect_state = (
                     "uncertain"
                     if effect in {"idempotent_write", "non_idempotent_write"}
+                    or (has_external_operation and effect != "read")
                     or task.side_effect_state in {"committed", "uncertain"}
                     else "none"
                 )
