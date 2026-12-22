@@ -1170,7 +1170,7 @@ class AgentRuntime:
                 if replanned is not None:
                     return await self._continue_orchestration_dag(replanned[0], replanned[1].dag)
             if report.status != "ready":
-                self._record_orchestration_decision("multi_agent_failed", f"aggregation_{report.status}", missing_required=list(report.missing_required))
+                self._record_orchestration_decision("multi_agent_failed", f"aggregation_{report.status}", failed_tasks=sorted(report.failures))
                 self.state.status = RuntimeStatus.FAILED
                 self.state.error_message = f"orchestration_aggregation_{report.status}"
                 return self.state
