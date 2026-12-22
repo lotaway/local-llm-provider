@@ -609,7 +609,7 @@ class AgentRuntime:
             self._validate_auth_resume_effect(payload)
             self._validate_registered_pending(payload)
         if decision in {"approve", "authorization_completed"}:
-            if payload.get("tool") and payload.get("agent"):
+            if payload.get("tool") and payload.get("agent") and payload.get("tool_identity_fingerprint"):
                 value = await self._execute_pending(payload, data, approval_required=True)
                 if self.state.status == RuntimeStatus.FAILED:
                     return AgentResult(
@@ -1165,7 +1165,11 @@ class AgentRuntime:
                 self._assert_authorized(pending)
                 self._validate_auth_resume_effect(pending)
                 self._validate_registered_pending(pending)
-            if action in {"approve", "confirm_retry"} and pending.get("kind") in {"operation_approval", "tool_approval"}:
+            if (
+                action in {"approve", "confirm_retry"}
+                and pending.get("kind") in {"operation_approval", "tool_approval"}
+                and pending.get("tool_identity_fingerprint")
+            ):
                 self._validate_operation_pending(pending)
                 self._validate_registered_pending(pending)
             if action == "mark_completed":
