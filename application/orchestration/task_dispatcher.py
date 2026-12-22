@@ -261,6 +261,7 @@ class AgentTaskDispatcher:
         authorization_checker: Callable[[AgentTask, Mapping[str, Any]], bool | Awaitable[bool]] | None = None,
         stream_callback: Callable[[str], Any | Awaitable[Any]] | None = None,
         pending_resumer: Callable[..., Any | Awaitable[Any]] | None = None,
+        tool_call_budget: Any = None,
     ):
         _require_text(run_id, "run_id")
         self._run_id = run_id
@@ -296,6 +297,7 @@ class AgentTaskDispatcher:
         self._authorization_checker = authorization_checker
         self._stream_callback = stream_callback
         self._pending_resumer = pending_resumer
+        self._tool_call_budget = tool_call_budget
         self._locks: dict[str, asyncio.Lock] = {}
         self._cleanups: list[Any] = []
 
@@ -408,6 +410,8 @@ class AgentTaskDispatcher:
 
             if agent is None or not callable(getattr(agent, "execute", None)):
                 raise AgentTaskDispatchError("agent_unavailable", f"agent {task.agent_name} has no execute method")
+            if self._tool_call_budget is not None:
+                setattr(agent, "tool_call_budget", self._tool_call_budget)
             if _is_disabled(getattr(agent, "available", True)) or _is_disabled(getattr(agent, "enabled", True)):
                 raise AgentTaskDispatchError("agent_unavailable", f"agent {task.agent_name} is disabled")
             if _is_disabled(getattr(agent, "delegable", True)) or _is_disabled(getattr(agent, "allow_delegation", True)):
@@ -475,6 +479,8 @@ class AgentTaskDispatcher:
                 await acquired_lock.acquire()
             if agent is None or not callable(getattr(agent, "execute", None)):
                 raise AgentTaskDispatchError("agent_unavailable", "pending task Agent has no execute method")
+            if self._tool_call_budget is not None:
+                setattr(agent, "tool_call_budget", self._tool_call_budget)
             execution = self._context_factory.create(task)
             request = self._build_request(task, execution)
             context = dict(request.context)
