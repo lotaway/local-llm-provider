@@ -77,6 +77,8 @@ class TaskObservability:
 
     async def emit_run(self, event_type, run_id, session_id="", **metadata):
         safe = {key: value for key, value in metadata.items() if key in SAFE_METADATA_KEYS}
+        if "error_code" in safe:
+            safe["error_code"] = self._safe_error_code(safe["error_code"])
         event = TaskTraceEvent(
             str(uuid.uuid4()),
             str(run_id),
@@ -179,6 +181,8 @@ class TaskObservability:
 
     def _task_event(self, event_type, task, session_id, metadata):
         safe = {key: value for key, value in metadata.items() if key in SAFE_METADATA_KEYS}
+        if "error_code" in safe:
+            safe["error_code"] = self._safe_error_code(safe["error_code"])
         return TaskTraceEvent(
             str(uuid.uuid4()), task.run_id, session_id, task.task_id, task.agent_name,
             event_type, time.time(), task.status.value, self._duration(task),

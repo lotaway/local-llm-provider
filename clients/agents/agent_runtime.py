@@ -1,5 +1,6 @@
 import logging
 import asyncio
+import inspect
 import math
 import os
 import time
@@ -82,6 +83,7 @@ class AgentRuntime:
         self.human_callback = None
         self._persist_callback = None
         self._active_run_task = None
+        self._stream_event_sink_bound = False
 
 
     def set_llm_budget(self, budget, model_router):
@@ -409,6 +411,38 @@ class AgentRuntime:
         self.state.add_to_history(agent.name, result)
         self._notify_trace_collector(agent.name, current_input, result)
         return result
+
+    def _bind_orchestration_stream(self, stream_callback) -> None:
+        if self._stream_event_sink_bound or stream_callback is None:
+            return
+        emitter = getattr(stream_callback, "emit_event", None)
+        if not callable(emitter):
+            emitter = getattr(stream_callback, "on_event", None)
+        if not callable(emitter):
+            return
+
+        async def sink(event):
+            payload = {
+                "type": event.event_type,
+                "event_id": event.event_id,
+                "run_id": event.run_id,
+                "session_id": event.session_id,
+                "task_id": event.task_id,
+                "agent_name": event.agent_name,
+                "timestamp": event.timestamp,
+                "status": event.status,
+                "duration_ms": event.duration_ms,
+                "queue_wait_ms": event.queue_wait_ms,
+                "error_code": event.error_code,
+                "retry_count": event.retry_count,
+                "metadata": dict(event.metadata),
+            }
+            result = emitter(payload)
+            if inspect.isawaitable(result):
+                await result
+
+        self.task_observability.add_event_sink(sink)
+        self._stream_event_sink_bound = True
 
     def _refresh_orchestration_binding(self) -> None:
         binder = getattr(self, "_orchestration_binder", None)
@@ -908,6 +942,7 @@ class AgentRuntime:
         if self.state.status != RuntimeStatus.RUNNING:
             return None
         self._refresh_orchestration_binding()
+        self._bind_orchestration_stream(stream_callback)
         orchestrator = self.orchestrator
         if orchestrator is None:
             return None
