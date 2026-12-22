@@ -60,6 +60,10 @@ _ALLOWED_PHASE_TRANSITIONS: dict[OrchestrationPhase, set[OrchestrationPhase]] = 
 _TERMINAL_PHASES = {OrchestrationPhase.COMPLETE, OrchestrationPhase.FAIL, OrchestrationPhase.CANCEL}
 
 
+class PlanAuthorizationError(PlanValidationError):
+    code = "plan_authorization_failed"
+
+
 class OrchestrationError(RuntimeError):
     def __init__(self, message: str, *, phase: OrchestrationPhase | None = None, code: str = "orchestration_error"):
         super().__init__(message)
@@ -719,6 +723,15 @@ class MultiAgentOrchestrator:
                     raw_plan,
                     reason,
                 ))
+                if any(
+                    marker in reason.lower()
+                    for marker in ("not allowed", "not authorized", "capability", "permission", "allowlist")
+                ):
+                    raise OrchestrationError(
+                        "planner attempted to use an unauthorized Agent or capability",
+                        phase=self._phase,
+                        code="plan_authorization_failed",
+                    ) from error
                 previous_plan = raw_plan
                 feedback = f"Plan validation failed: {reason}. Return a corrected plan only."
                 continue
@@ -926,20 +939,20 @@ class MultiAgentOrchestrator:
 
         for task in dag.tasks:
             if task.agent_name not in allowed and reverse.get(task.agent_name) not in allowed:
-                raise PlanValidationError("task agent is not in the run allowlist")
+                raise PlanAuthorizationError("task agent is not in the run allowlist")
             if task.timeout_seconds > max_task_timeout:
                 raise PlanValidationError("task timeout exceeds the per-task limit")
             if not isinstance(task.output_schema, Mapping) or not task.output_schema.get("type"):
                 raise PlanValidationError("task output schema is invalid")
             if task.input.get("execution_location") == "client" and not client_capability_allowed(task.input, context):
-                raise PlanValidationError("client capability is not authorized for this task")
+                raise PlanAuthorizationError("client capability is not authorized for this task")
             capability_id = task.input.get("capability_id")
             if capability_id:
                 bound = next((item for item in capabilities if item.get("id") == capability_id), None)
                 if bound is None:
-                    raise PlanValidationError("task capability is not registered")
+                    raise PlanAuthorizationError("task capability is not registered")
                 if task.input.get("permission") != bound.get("permission"):
-                    raise PlanValidationError("task permission does not match the registered capability")
+                    raise PlanAuthorizationError("task permission does not match the registered capability")
         return dag
 
     @staticmethod
