@@ -9,6 +9,7 @@ from types import MappingProxyType
 from typing import Any, Awaitable, Callable, Mapping, Sequence
 
 from application.conversation.context_snapshot import ContextSnapshot
+from domain.sensitive_data import redact_persisted_data
 from application.runtime.task_dag_scheduler import TaskDAGExecution, TaskDAGScheduler, TaskExecutionOutcome
 from application.runtime.task_result_aggregator import AggregationReport
 from clients.agents.execution_policy import client_capability_allowed
@@ -729,7 +730,7 @@ class MultiAgentOrchestrator:
                     attempt_number,
                     "rejected",
                     output.model_id,
-                    raw_plan,
+                    redact_persisted_data(raw_plan),
                     reason,
                 ))
                 if any(
@@ -789,7 +790,7 @@ class MultiAgentOrchestrator:
                 )
                 return None
 
-            attempts.append(PlanAttempt(attempt_number, "accepted", output.model_id, raw_plan))
+            attempts.append(PlanAttempt(attempt_number, "accepted", output.model_id, redact_persisted_data(raw_plan)))
             change_reason = str(raw_plan.get("change_reason") or (
                 "initial_plan" if version == 1 else "replan"
             ))
@@ -805,7 +806,7 @@ class MultiAgentOrchestrator:
                 run_id=input_data.run_id,
                 session_id=input_data.session_id,
                 version=version,
-                raw_plan=raw_plan,
+                raw_plan=redact_persisted_data(raw_plan),
                 normalized_plan=normalized,
                 model_id=output.model_id,
                 attempts=tuple(attempts),
@@ -898,7 +899,7 @@ class MultiAgentOrchestrator:
             run_id=input_data.run_id,
             session_id=input_data.session_id,
             version=version,
-            raw_plan=raw_plan,
+            raw_plan=redact_persisted_data(raw_plan),
             normalized_plan={},
             model_id=model_id,
             attempts=attempts,
