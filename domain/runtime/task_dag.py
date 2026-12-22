@@ -51,6 +51,7 @@ class AgentTask:
     input_schema: Mapping[str, Any] = field(default_factory=dict)
     output_schema: Mapping[str, Any] = field(default_factory=dict)
     model_id: str | None = None
+    required: bool = True
     pending_id: str | None = None
     execution_subject: str | None = None
     side_effect_state: str = "none"
@@ -100,6 +101,8 @@ class AgentTask:
             raise ValueError("side_effect_state is invalid")
         if self.model_id is not None and (not isinstance(self.model_id, str) or not self.model_id.strip()):
             raise ValueError("model_id must be non-empty when provided")
+        if not isinstance(self.required, bool):
+            raise ValueError("task required flag must be a boolean")
         if not self.input_schema:
             raise ValueError("input_schema is required")
 
