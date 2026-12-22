@@ -574,6 +574,64 @@ class AgentRuntime:
         })
         return payload
 
+    async def _resume_orchestration_task(self, task, pending, decision, result, agent, request):
+        payload = dict(getattr(pending, "payload", {}) or {})
+        decision_data = result if isinstance(result, Mapping) else {"data": result}
+        feedback = str(decision_data.get("feedback") or "")
+        data = decision_data.get("data")
+        if decision == "confirm_retry":
+            approval = self._create_operation_approval(payload)
+            return AgentResult(
+                AgentStatus.NEEDS_HUMAN,
+                approval,
+                "A new operation approval is required before retrying.",
+                metadata={"pending_kind": "operation_approval"},
+            )
+        if decision == "mark_completed":
+            self.state.context.setdefault("write_outcome_results", {})[pending.pending_id] = {
+                "status": "confirmed_success",
+                "at": time.time(),
+            }
+            return AgentResult(AgentStatus.SUCCESS, feedback or "The write operation was marked completed by the user.")
+        if decision == "authorization_completed":
+            self._assert_authorized(payload)
+            self._validate_auth_resume_effect(payload)
+            self._validate_registered_pending(payload)
+        if decision in {"approve", "authorization_completed"}:
+            if payload.get("tool") and payload.get("agent"):
+                value = await self._execute_pending(payload, data, approval_required=True)
+                if self.state.status == RuntimeStatus.FAILED:
+                    return AgentResult(
+                        AgentStatus.FAILURE,
+                        value,
+                        self.state.error_message or "pending operation replay failed",
+                        error_code="pending_replay_failed",
+                    )
+                resumed_pending = self.state.context.get("pending_human_tool")
+                if self.state.status == RuntimeStatus.WAITING_HUMAN and isinstance(resumed_pending, dict):
+                    return AgentResult(
+                        AgentStatus.NEEDS_HUMAN,
+                        resumed_pending,
+                        "The resumed task requires another approval.",
+                        metadata={"pending_kind": resumed_pending.get("kind")},
+                    )
+                return AgentResult(AgentStatus.SUCCESS, value, "Pending operation resumed.")
+        context = dict(request.context)
+        context["human_decision"] = {
+            "approved": decision in {"approve", "authorization_completed"},
+            "decision": decision,
+            "feedback": feedback,
+            "data": data,
+        }
+        context["approved_pending_id"] = pending.pending_id
+        resumed = agent.execute(
+            payload.get("arguments") or dict(task.input),
+            context,
+            dict(request.private_context),
+            None,
+        )
+        return await resumed if asyncio.iscoroutine(resumed) else resumed
+
     async def _resume_orchestration_after_human(self, pending: Dict[str, Any], action: str, feedback: str, data: Any) -> RuntimeState:
         resume = self._orchestration_resume
         if not isinstance(resume, dict):
@@ -1117,6 +1175,16 @@ class AgentRuntime:
             if self._orchestration_resume is None:
                 await self._restore_orchestration_resume()
             self._validate_pending_identity(pending)
+            if action == "authorization_completed":
+                self._assert_authorized(pending)
+                self._validate_auth_resume_effect(pending)
+                self._validate_registered_pending(pending)
+            if action in {"approve", "confirm_retry"} and pending.get("kind") in {"operation_approval", "tool_approval"}:
+                self._validate_operation_pending(pending)
+                self._validate_registered_pending(pending)
+            if action == "mark_completed":
+                self._validate_operation_pending(pending)
+                self._validate_registered_pending(pending)
             self._record_decision(pending, action, feedback, data)
             self.state.context.pop("pending_human_tool", None)
             self.state.status = RuntimeStatus.RUNNING
