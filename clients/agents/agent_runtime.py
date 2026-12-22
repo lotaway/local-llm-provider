@@ -489,6 +489,7 @@ class AgentRuntime:
                 human_pending = payload
 
         from application.orchestration.planning import serialize_dag
+        from domain.runtime.task_dag import AgentTaskStatus
         self._orchestration_resume = {
             "input_data": input_data,
             "dag": dag,
@@ -519,8 +520,20 @@ class AgentRuntime:
             else RuntimeStatus.WAITING_CLIENT
         )
         self.state.current_agent = "orchestrator"
+        task_map = run_state.task_map
+        active_task_exists = any(
+            task.status in {AgentTaskStatus.READY, AgentTaskStatus.RUNNING}
+            or (
+                task.status == AgentTaskStatus.PENDING
+                and all(
+                    task_map[dependency].status == AgentTaskStatus.SUCCEEDED
+                    for dependency in task.dependencies
+                )
+            )
+            for task in run_state.tasks
+        )
         self.state.context["orchestration_status"] = (
-            "all_waiting" if len(waiting) == len(run_state.tasks) else "running_with_waiting"
+            "running_with_waiting" if active_task_exists else "all_waiting"
         )
         self._record_orchestration_decision(
             "multi_agent_waiting",
