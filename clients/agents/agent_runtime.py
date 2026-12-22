@@ -304,8 +304,13 @@ class AgentRuntime:
                     timeout_seconds = min(3600.0, max(0.1, float(policy.get("total_timeout_seconds", 300.0))))
                 except (TypeError, ValueError):
                     timeout_seconds = 300.0
+            deadline = self.state.context.get("orchestration_deadline_at")
+            if isinstance(deadline, bool) or not isinstance(deadline, (int, float)) or not math.isfinite(deadline):
+                deadline = time.time() + timeout_seconds
+                self.state.context["orchestration_deadline_at"] = deadline
+            remaining = max(0.0, float(deadline) - time.time())
             try:
-                async with asyncio.timeout(timeout_seconds):
+                async with asyncio.timeout(remaining):
                     orchestrated = await self._maybe_run_orchestration(current_input, stream_callback)
             except TimeoutError:
                 await self._cancel_orchestration_tasks("orchestration_timeout")
@@ -788,33 +793,40 @@ class AgentRuntime:
         ).hexdigest()
         decision_id = f"{pending_id}:{fingerprint[:24]}"
         try:
-            execution = await self.orchestrator.resume(
-                resume["input_data"],
-                dag,
-                pending_id=pending_id,
-                subject=subject,
-                decision=decision,
-                decision_id=decision_id,
-                result=result_payload,
-            )
-            resume["dag"] = execution.dag
-            from application.orchestration.planning import serialize_dag
-            registry = self._orchestration_pending_registry()
-            self.state.context["orchestration_resume_snapshot"] = {
-                "schema_version": 1,
-                "dag": serialize_dag(
-                    execution.dag,
-                    int(self.state.context.get("orchestration_plan_version") or 1),
-                ),
-                "task_pending_records": await registry.snapshot_run(str(self.state.context.get("run_id") or "")),
-                "task_result_records": await self.orchestration_dispatcher.result_snapshot(),
-            }
-            self.state.context["task_pending_records"] = self.state.context["orchestration_resume_snapshot"]["task_pending_records"]
-            return await self._continue_orchestration_dag(resume["input_data"], execution.dag)
+            async with asyncio.timeout(self._orchestration_remaining_timeout()):
+                execution = await self.orchestrator.resume(
+                    resume["input_data"],
+                    dag,
+                    pending_id=pending_id,
+                    subject=subject,
+                    decision=decision,
+                    decision_id=decision_id,
+                    result=result_payload,
+                )
+                resume["dag"] = execution.dag
+                from application.orchestration.planning import serialize_dag
+                registry = self._orchestration_pending_registry()
+                self.state.context["orchestration_resume_snapshot"] = {
+                    "schema_version": 1,
+                    "dag": serialize_dag(
+                        execution.dag,
+                        int(self.state.context.get("orchestration_plan_version") or 1),
+                    ),
+                    "task_pending_records": await registry.snapshot_run(str(self.state.context.get("run_id") or "")),
+                    "task_result_records": await self.orchestration_dispatcher.result_snapshot(),
+                }
+                self.state.context["task_pending_records"] = self.state.context["orchestration_resume_snapshot"]["task_pending_records"]
+                return await self._continue_orchestration_dag(resume["input_data"], execution.dag)
         except asyncio.CancelledError:
             self.state.status = RuntimeStatus.CANCELLED
             self.state.error_message = "orchestration_cancelled"
             raise
+        except TimeoutError:
+            await self._cancel_orchestration_tasks("orchestration_timeout")
+            self.state.status = RuntimeStatus.FAILED
+            self.state.context["orchestration_status"] = "timed_out"
+            self.state.error_message = "orchestration_timeout"
+            return self.state
         except Exception as error:
             self.state.status = RuntimeStatus.FAILED
             self.state.error_message = f"orchestration_resume_error:{type(error).__name__}"
@@ -913,6 +925,16 @@ class AgentRuntime:
             default=str,
         )
         return hashlib.sha256(payload.encode("utf-8")).hexdigest()
+
+    def _orchestration_remaining_timeout(self) -> float:
+        deadline = self.state.context.get("orchestration_deadline_at")
+        if isinstance(deadline, (int, float)) and not isinstance(deadline, bool) and math.isfinite(deadline):
+            return max(0.0, float(deadline) - time.time())
+        policy = self.state.context.get("orchestration_policy") or {}
+        try:
+            return min(3600.0, max(0.1, float(policy.get("total_timeout_seconds", 300.0))))
+        except (AttributeError, TypeError, ValueError):
+            return 300.0
 
     async def _cancel_orchestration_tasks(self, reason: str) -> None:
         run_id = str(self.state.context.get("run_id") or "")
