@@ -11,6 +11,7 @@ from interfaces.http.routes.agent_routes import AgentRunManager
 
 def test_run_task_status_and_events_are_owner_scoped_and_redacted():
     runtime = AgentRuntime(None, max_iterations=2, session_id="session-1")
+    runtime.register_agent("qa", SimpleNamespace(name="qa"))
     runtime.initialize_run(
         "run-1",
         "inspect task execution",
