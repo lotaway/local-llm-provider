@@ -87,3 +87,34 @@ def test_required_provider_failure_is_replanable_after_retry_budget_is_exhausted
 def test_permission_denial_is_blocked_instead_of_replanned():
     assessment = TaskFailurePolicy.assess(task("authorization_denied"))
     assert assessment.disposition == TaskFailureDisposition.BLOCK
+
+
+def test_idempotent_uncertain_write_becomes_blocked_after_retry_budget_is_exhausted():
+    assessment = TaskFailurePolicy.assess(task(
+        "provider_timeout",
+        effect="idempotent_write",
+        side_effect_state="uncertain",
+        idempotency_key="key-1",
+        attempts=1,
+        retry_count=1,
+    ))
+    assert assessment.category == TaskFailureCategory.SIDE_EFFECT_UNKNOWN
+    assert assessment.disposition == TaskFailureDisposition.BLOCK
+    assert assessment.retryable is False
+
+
+def test_committed_idempotent_write_is_not_replanned():
+    assessment = TaskFailurePolicy.assess(task(
+        "output_quality_below_threshold",
+        effect="idempotent_write",
+        side_effect_state="committed",
+        idempotency_key="key-1",
+    ))
+    assert assessment.category == TaskFailureCategory.SIDE_EFFECT_COMMITTED
+    assert assessment.disposition == TaskFailureDisposition.BLOCK
+
+
+def test_client_offline_is_not_replanned():
+    assessment = TaskFailurePolicy.assess(task("client_offline", attempts=1, retry_count=1))
+    assert assessment.category == TaskFailureCategory.CLIENT_OFFLINE
+    assert assessment.disposition == TaskFailureDisposition.BLOCK
