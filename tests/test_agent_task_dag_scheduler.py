@@ -306,3 +306,25 @@ def test_scheduler_does_not_retry_uncertain_non_idempotent_side_effects():
     assert result.dag.task_map["write"].side_effect_state == "uncertain"
     assert result.dag.task_map["dependent"].status == AgentTaskStatus.SKIPPED
     assert result.dag.task_map["independent"].status == AgentTaskStatus.FAILED
+
+
+@pytest.mark.parametrize("error_code", [
+    "authorization_denied",
+    "capability_denied",
+    "input_schema_mismatch",
+    "client_offline",
+    "pending_rejected",
+])
+def test_scheduler_does_not_retry_permanent_or_user_decision_failures(error_code):
+    calls = 0
+
+    async def handler(item):
+        nonlocal calls
+        calls += 1
+        return TaskExecutionOutcome(AgentTaskStatus.FAILED, error=error_code)
+
+    item = task("a", retry_policy=TaskRetryPolicy(max_attempts=3))
+    result = asyncio.run(TaskDAGScheduler().execute(dag(item), handler))
+
+    assert calls == 1
+    assert result.dag.task_map["a"].status == AgentTaskStatus.FAILED
