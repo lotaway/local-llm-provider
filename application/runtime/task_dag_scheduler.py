@@ -115,6 +115,7 @@ class TaskDAGScheduler:
         self._resume_tasks = {}
         self._resume_states = {}
         self._cancelled_runs = set()
+        self._cancelled_dags = {}
         self._state_persister = None
         self._observability = observability
         self._session_id = session_id
@@ -145,6 +146,8 @@ class TaskDAGScheduler:
         except asyncio.CancelledError:
             self._cancelled_runs.add(run_id)
             self._cancel_states(states)
+            cancelled_dag = AgentTaskDAG(run_id, tuple(states.values()))
+            self._cancelled_dags[run_id] = cancelled_dag
             await self._pending_registry.cancel_run(run_id)
             for task in states.values():
                 if task.status == AgentTaskStatus.CANCELLED:
@@ -555,10 +558,16 @@ class TaskDAGScheduler:
                 *(resume_task for resume_task in resume_tasks if resume_task is not current),
                 return_exceptions=True,
             )
+        cancelled = self._cancelled_dags.get(run_id)
+        if cancelled is not None:
+            await self._pending_registry.cancel_run(run_id)
+            self._resume_states.pop(run_id, None)
+            return TaskDAGExecution(cancelled)
         if dag is not None:
             return await self.cancel_dag(dag)
         await self._pending_registry.cancel_run(run_id)
         self._resume_states.pop(run_id, None)
+        return None
 
     async def cancel_dag(self, dag):
         self._cancelled_runs.add(dag.run_id)
@@ -568,7 +577,9 @@ class TaskDAGScheduler:
         await self._pending_registry.cancel_run(dag.run_id)
         await self._persist_cancelled(dag.run_id, states)
         self._resume_states.pop(dag.run_id, None)
-        return TaskDAGExecution(AgentTaskDAG(dag.run_id, tuple(states.values())))
+        cancelled = AgentTaskDAG(dag.run_id, tuple(states.values()))
+        self._cancelled_dags[dag.run_id] = cancelled
+        return TaskDAGExecution(cancelled)
 
     def set_state_persister(self, persister):
         self._state_persister = persister
