@@ -448,13 +448,13 @@
   - 禁止仅因存在多个可用 Agent 就无条件启动多个子 Agent。
   - 允许用户请求、服务端策略或 Agent 配置限制可用 Agent、最大子任务数和最大并行度。
   - 将委派决策原因写入可审计的结构化事件，不向普通用户暴露内部 Prompt 或敏感策略。
-- [x] **AGORCH-012** 建立子 Agent 输入与结果回传协议 (`tests/test_agent_task_dispatcher.py`)
+- [x] **AGORCH-012** 建立子 Agent 输入与结果回传协议 (`tests/test_agent_task_dispatcher.py`, `tests/test_agent_task_context.py`)
   - 每个子 Agent 仅接收完成任务所需的输入、只读共享快照和最小必要的任务背景。
   - 将 task_context、private_context、上游 TaskResult 引用和输出 schema 作为明确的类型化数据传递。
   - 禁止多个子 Agent 并发修改 RuntimeState.context、Conversation 或同一个可变 private_context。
   - Dispatcher 将 Agent 原始结果规范化为 TaskResult，记录 task_id、agent_name、status、output、引用、错误和执行元数据。
   - Orchestrator 决定哪些结果进入后续任务上下文或最终聚合；不允许子 Agent 自行提交最终 assistant message。
-- [x] **AGORCH-013** 实现多 Agent 结果聚合与最终提交闭环 (`tests/test_agent_result_aggregator.py`)
+- [x] **AGORCH-013** 实现多 Agent 结果聚合与最终提交闭环 (`tests/test_agent_result_aggregator.py`, `tests/test_runtime_orchestration_entry.py`, `tests/test_agent_plan_validation.py`, `tests/test_orchestration_planning.py`)
   - 所有必需 Task 进入终态后，由现有 TaskResultAggregator 按计划和输出 schema 聚合。
   - 明确部分成功、可选任务失败、必需任务失败、结果冲突和缺失输出的处理策略。
   - 对需要验证的结果调用配置的 Verification Agent 或验证器，并限制验证轮数和预算。
