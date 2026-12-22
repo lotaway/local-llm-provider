@@ -139,6 +139,7 @@ class AgentRuntime:
                 raise RuntimeError("cannot cancel orchestration without its Run input")
             input_data = self._build_orchestration_input(current_input)
         result = await orchestrator.cancel_execution(input_data, dag, message=reason)
+        await self.task_observability.flush()
         cleanup_errors = result.metadata.get("cleanup_errors", ()) if result is not None else ()
         if cleanup_errors:
             self.state.context.setdefault("runtime_cleanup_errors", []).extend(cleanup_errors)
@@ -202,6 +203,7 @@ class AgentRuntime:
             return
         await self._cancel_active_orchestration("runtime_cleanup")
         await self._drain_active_run_task()
+        await self.task_observability.flush()
         registry = self.state.context.get("mcp_registry")
         try:
             if registry is not None:
@@ -589,6 +591,7 @@ class AgentRuntime:
                 str(getattr(t.status, "value", t.status)) in {"waiting_human", "waiting_client"} for t in run_state.tasks
             ) else "all_waiting"
             self._record_orchestration_decision("multi_agent_waiting_client", "waiting_client_task", waiting_task_ids=[item.task_id for item in waiting], task_id=task_view.task_id)
+            await self.task_observability.flush()
             return True
         # human waiting: expose as orchestration-scoped pending, preserving original kind.
         payload["original_pending_kind"] = str(getattr(pending, "kind", "") or payload.get("kind", ""))
@@ -604,6 +607,7 @@ class AgentRuntime:
             str(getattr(t.status, "value", t.status)) in {"waiting_human", "waiting_client"} for t in run_state.tasks
         ) else "all_waiting"
         self._record_orchestration_decision("multi_agent_waiting_human", "waiting_human_task", waiting_task_ids=[item.task_id for item in waiting], task_id=task_view.task_id)
+        await self.task_observability.flush()
         return True
 
     async def _resume_orchestration_after_human(self, pending: Dict[str, Any], action: str, feedback: str, data: Any) -> RuntimeState:
@@ -799,6 +803,8 @@ class AgentRuntime:
                         final_answer=final.final_answer,
                         used_orchestration=True,
                     )
+                    await asyncio.sleep(0)
+                    await self.task_observability.flush()
                     self.state.status = RuntimeStatus.COMPLETED
                     self.state.final_result = final.final_answer
                     self.state.final_meta = {
@@ -845,6 +851,8 @@ class AgentRuntime:
                     aggregation=report,
                     used_orchestration=True,
                 )
+                await asyncio.sleep(0)
+                await self.task_observability.flush()
                 self.state.status = RuntimeStatus.FAILED
                 self.state.error_message = f"orchestration_aggregation_{report.status}"
                 self._record_orchestration_decision(

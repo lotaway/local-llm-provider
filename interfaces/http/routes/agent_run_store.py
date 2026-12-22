@@ -429,6 +429,18 @@ class AgentRunStoreMixin:
         if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 500:
             raise HTTPException(status_code=422, detail="event_limit_out_of_range")
         events = list(record.get("events") or [])
+        runtime = record.get("runtime")
+        observability = getattr(runtime, "task_observability", None) if runtime is not None else None
+        if observability is not None:
+            existing_ids = {event.get("event_id") for event in events}
+            serialize = getattr(self, "_serialize_task_event", None)
+            if callable(serialize):
+                for event in observability.events(run_id):
+                    serialized = serialize(event)
+                    if serialized.get("event_id") not in existing_ids:
+                        events.append(serialized)
+                        existing_ids.add(serialized.get("event_id"))
+                events.sort(key=lambda event: (event.get("timestamp") or 0, event.get("event_id") or ""))
         cursor_expired = False
         if after_event_id:
             cursor = next((index for index, event in enumerate(events) if event.get("event_id") == after_event_id), None)
