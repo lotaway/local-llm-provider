@@ -685,9 +685,6 @@ class AgentRuntime:
             ) or {}
             self.state.context["plan_version"] = result.aggregation.plan_version
             self.state.context["replan_history"] = list(result.replan_history)
-        self.state.context["replan_count"] = int(
-            (self.state.context.get("orchestration_state") or {}).get("replan_count", 0)
-        )
             self.state.context["replan_count"] = int(
                 (self.state.context.get("orchestration_state") or {}).get("replan_count", 0)
             )
