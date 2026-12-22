@@ -813,3 +813,35 @@ def test_pending_registry_restore_expires_interrupted_claims():
         assert restored[0].task_outcome["side_effect_state"] == "uncertain"
 
     asyncio.run(scenario())
+
+
+def test_scheduler_continues_independent_tasks_while_one_task_waits():
+    async def scenario():
+        registry = TaskPendingRegistry()
+        scheduler = TaskDAGScheduler(max_concurrency=2, pending_registry=registry)
+        dag = AgentTaskDAG("run-1", (
+            task("a"),
+            task("b"),
+            task("c"),
+            task("d"),
+            task("blocked", dependencies=("a",)),
+        ))
+
+        async def handler(current):
+            if current.task_id == "a":
+                return waiting("a")
+            return TaskExecutionOutcome(
+                AgentTaskStatus.SUCCEEDED,
+                result_ref=f"result://{current.task_id}",
+            )
+
+        execution = await scheduler.execute(dag, handler)
+
+        assert execution.waiting_task_ids == ("a",)
+        assert execution.dag.task_map["a"].status == AgentTaskStatus.WAITING_HUMAN
+        assert execution.dag.task_map["b"].status == AgentTaskStatus.SUCCEEDED
+        assert execution.dag.task_map["c"].status == AgentTaskStatus.SUCCEEDED
+        assert execution.dag.task_map["d"].status == AgentTaskStatus.SUCCEEDED
+        assert execution.dag.task_map["blocked"].status == AgentTaskStatus.PENDING
+
+    asyncio.run(scenario())
