@@ -832,6 +832,26 @@ class AgentRuntime:
             self.state.error_message = f"orchestration_resume_error:{type(error).__name__}"
             return self.state
 
+    def _mark_orchestration_failed(self, input_data, code: str, message: str, dag=None, report=None) -> None:
+        orchestrator = self.orchestrator
+        if orchestrator is not None:
+            try:
+                orchestrator.fail(
+                    input_data,
+                    code=code,
+                    message=message,
+                    dag=dag,
+                    task_results=report.task_results if report is not None else (),
+                    aggregation=report,
+                    used_orchestration=dag is not None,
+                    plan_records=orchestrator.plan_records,
+                )
+            except Exception:
+                pass
+        self.state.status = RuntimeStatus.FAILED
+        self.state.context["orchestration_status"] = "failed"
+        self.state.error_message = code
+
     async def _replan_orchestration(self, input_data, dag, report):
         orchestrator = self.orchestrator
         if orchestrator is None or not report.can_replan:
@@ -855,8 +875,8 @@ class AgentRuntime:
             if orchestrator.plan_records
             else None
         )
+        self.state.context["orchestration_status"] = "replanning"
         orchestrator.begin_replan(
-            reason,
             failed_task_ids=failed_ids,
             metadata={
                 "previous_plan_version": len(orchestrator.plan_records),
@@ -893,8 +913,8 @@ class AgentRuntime:
             "dag": execution.dag,
         }
         self._store_orchestration_dag(execution.dag, len(orchestrator.plan_records))
+        self.state.context["orchestration_status"] = "running"
         await self._emit_orchestration_event(
-            "plan_revised",
             execution_mode="multi_agent",
             plan_version=len(orchestrator.plan_records),
             replan_count=len(orchestrator.replan_records),
@@ -979,6 +999,7 @@ class AgentRuntime:
                 continue_dispatch = getattr(orchestrator, "continue_dispatch", None)
                 execution = await (continue_dispatch(input_data, dag) if callable(continue_dispatch) else orchestrator.dispatch(input_data, dag))
             self._store_orchestration_dag(execution.dag)
+            self.state.context["orchestration_status"] = "running"
             run_state = orchestrator.run_state
             if run_state and run_state.waiting_task_ids:
                 resumed = await self._enter_orchestration_wait(input_data, execution.dag, run_state)
@@ -1004,8 +1025,13 @@ class AgentRuntime:
                 if replanned is not None:
                     return await self._continue_orchestration_dag(replanned[0], replanned[1].dag)
             if report.status != "ready":
-                self.state.status = RuntimeStatus.FAILED
-                self.state.error_message = f"orchestration_aggregation_{report.status}"
+                self._mark_orchestration_failed(
+                    input_data,
+                    f"orchestration_aggregation_{report.status}",
+                    f"aggregation failed: {report.status}",
+                    execution.dag,
+                    report,
+                )
                 await self._emit_orchestration_event(
                     "run_failed",
                     execution_mode="multi_agent",
@@ -1131,6 +1157,7 @@ class AgentRuntime:
         if mode != "multi_agent":
             self._record_orchestration_decision("single_agent", "policy_or_availability")
             return None
+        self.state.context["orchestration_status"] = "planning"
         self._record_orchestration_decision("multi_agent_candidate", "policy_allows", allowed_agents=list(input_data.allowed_agent_names))
         try:
             dag = await orchestrator.plan(input_data)
@@ -1170,6 +1197,7 @@ class AgentRuntime:
         try:
             execution = await orchestrator.dispatch(input_data, validated)
             self._store_orchestration_dag(execution.dag, len(orchestrator.plan_records))
+            self.state.context["orchestration_status"] = "running"
             run_state = orchestrator.run_state
             if run_state and run_state.waiting_task_ids:
                 resumed = await self._enter_orchestration_wait(input_data, execution.dag, run_state)
@@ -1204,8 +1232,13 @@ class AgentRuntime:
                     return await self._continue_orchestration_dag(replanned[0], replanned[1].dag)
             if report.status != "ready":
                 self._record_orchestration_decision("multi_agent_failed", f"aggregation_{report.status}", failed_tasks=sorted(report.failures))
-                self.state.status = RuntimeStatus.FAILED
-                self.state.error_message = f"orchestration_aggregation_{report.status}"
+                self._mark_orchestration_failed(
+                    input_data,
+                    f"orchestration_aggregation_{report.status}",
+                    f"aggregation failed: {report.status}",
+                    execution.dag,
+                    report,
+                )
                 return self.state
 
             def _pick_final(r):
