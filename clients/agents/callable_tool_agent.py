@@ -114,9 +114,8 @@ class CallableToolAgent(BaseAgent):
             return AgentResult(AgentStatus.FAILURE, None, "tool_call_budget_exhausted")
         return await self._invoke_tool(name, desc, context)
 
-    @staticmethod
-    def _reserve_tool_call(context):
-        budget = context.get("tool_call_budget")
+    def _reserve_tool_call(self, context):
+        budget = getattr(self, "tool_call_budget", None) or context.get("tool_call_budget")
         reserve = getattr(budget, "reserve", None)
         if callable(reserve):
             return bool(reserve())
