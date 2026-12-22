@@ -29,7 +29,10 @@ class RAGTaskAgent(BaseAgent):
         task = input_data if isinstance(input_data, dict) else {}
         desc = task.get("description", "")
         origin = context.get("original_query", "")
-        return f"{origin}\nTask: {desc}" if desc else origin
+        query = f"{origin}\nTask: {desc}" if desc else origin
+        from clients.agents.untrusted_context import UntrustedContextFormatter
+        untrusted = UntrustedContextFormatter().format_context(context)
+        return f"{query}\n\n{untrusted}" if untrusted else query
 
     def _ensure_rag(self):
         if self.rag:
