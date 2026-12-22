@@ -758,7 +758,7 @@ class MultiAgentOrchestrator:
                 )
                 return None
 
-            if policy.require_parallel_benefit and self._parallel_width(dag) < 2:
+            if policy.require_parallel_benefit and not self._replan_records and self._parallel_width(dag) < 2:
                 reason = "no_parallel_benefit"
                 attempts.append(PlanAttempt(
                     attempt_number,
