@@ -377,3 +377,6 @@ def test_dispatcher_result_snapshot_restores_outputs_and_redacts_sensitive_field
     assert output.value["answer"] == "done"
     assert output.value["api_key"] != "secret-value"
     assert output.quality_score == 0.9
+    restored_result = asyncio.run(restored.result_store.get_task_result("run-1", "a"))
+    assert restored_result.status == AgentTaskStatus.SUCCEEDED
+    assert restored_result.result_ref == result.outcome.result_ref
