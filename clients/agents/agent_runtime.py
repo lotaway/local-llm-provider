@@ -296,7 +296,23 @@ class AgentRuntime:
     async def _run_loop(self, current_input: Any, stream_callback=None) -> RuntimeState:
         previous_sink = self._install_task_event_stream(stream_callback)
         try:
-            orchestrated = await self._maybe_run_orchestration(current_input, stream_callback)
+            policy = self.state.context.get("orchestration_policy") or {}
+            timeout_seconds = 300.0
+            if isinstance(policy, dict):
+                try:
+                    timeout_seconds = min(3600.0, max(0.1, float(policy.get("total_timeout_seconds", 300.0))))
+                except (TypeError, ValueError):
+                    timeout_seconds = 300.0
+            try:
+                async with asyncio.timeout(timeout_seconds):
+                    orchestrated = await self._maybe_run_orchestration(current_input, stream_callback)
+            except TimeoutError:
+                await self._cancel_orchestration_tasks("orchestration_timeout")
+                self.state.status = RuntimeStatus.FAILED
+                self.state.context["orchestration_status"] = "timed_out"
+                self.state.error_message = "orchestration_timeout"
+                await self._emit_orchestration_event("run_failed", reason_code="orchestration_timeout")
+                orchestrated = self.state
             await self.task_observability.flush()
         finally:
             self.task_observability._event_sink = previous_sink
@@ -801,6 +817,32 @@ class AgentRuntime:
             self.state.status = RuntimeStatus.FAILED
             self.state.error_message = f"orchestration_resume_error:{type(error).__name__}"
             return self.state
+
+    async def _cancel_orchestration_tasks(self, reason: str) -> None:
+        run_id = str(self.state.context.get("run_id") or "")
+        if self.orchestrator is not None and run_id:
+            try:
+                input_data = self._build_orchestration_input(
+                    self.state.context.get("original_query") or self.state.context.get("initial_input") or ""
+                )
+                await self.orchestrator.cancel_run(
+                    input_data,
+                    getattr(self.orchestrator, "dag", None),
+                    reason,
+                )
+            except Exception as error:
+                self.logger.warning(
+                    "Failed to stop orchestration after deadline",
+                    extra={"error_type": type(error).__name__},
+                )
+        if run_id:
+            try:
+                await self.task_pending_registry.cancel_run(run_id)
+            except Exception as error:
+                self.logger.warning(
+                    "Failed to cancel pending tasks after deadline",
+                    extra={"error_type": type(error).__name__},
+                )
 
     async def _continue_orchestration_dag(self, input_data, dag) -> RuntimeState:
         orchestrator = self.orchestrator
