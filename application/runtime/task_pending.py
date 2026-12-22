@@ -260,7 +260,7 @@ class TaskPendingRegistry:
                     status = "expired"
                     outcome = {
                         "status": "failed",
-                        "error_code": "claimed_action_interrupted",
+                        "error": "claimed_action_interrupted",
                         "side_effect_state": "uncertain" if (payload or {}).get("effect") in {"write", "idempotent_write", "non_idempotent_write"} else "none",
                     }
                 if float(expires_at) <= now and status == "pending":
@@ -300,6 +300,16 @@ class TaskPendingRegistry:
         async with self._lock:
             self._expire_due_locked()
             return self._require_record(pending_id)
+
+    async def get_by_execution_id(self, run_id: str, execution_id: str) -> TaskPending:
+        if not isinstance(run_id, str) or not run_id.strip() or not isinstance(execution_id, str) or not execution_id.strip():
+            raise TaskPendingError("Run and execution identities are required")
+        async with self._lock:
+            self._expire_due_locked()
+            for record in self._records.values():
+                if record.run_id == run_id and record.execution_id == execution_id and record.status == "pending":
+                    return record
+        raise TaskPendingNotFoundError("client execution pending was not found")
 
     async def list_pending(self, run_id: str) -> tuple[TaskPending, ...]:
         async with self._lock:
