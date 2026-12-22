@@ -304,13 +304,11 @@ class AgentRuntime:
                     timeout_seconds = min(3600.0, max(0.1, float(policy.get("total_timeout_seconds", 300.0))))
                 except (TypeError, ValueError):
                     timeout_seconds = 300.0
-            deadline = self.state.context.get("orchestration_deadline_at")
-            if isinstance(deadline, bool) or not isinstance(deadline, (int, float)) or not math.isfinite(deadline):
-                deadline = time.time() + timeout_seconds
-                self.state.context["orchestration_deadline_at"] = deadline
-            remaining = max(0.0, float(deadline) - time.time())
             try:
-                async with asyncio.timeout(remaining):
+                if self._orchestration_enabled():
+                    async with asyncio.timeout(self._orchestration_remaining_timeout()):
+                        orchestrated = await self._maybe_run_orchestration(current_input, stream_callback)
+                else:
                     orchestrated = await self._maybe_run_orchestration(current_input, stream_callback)
             except TimeoutError:
                 await self._cancel_orchestration_tasks("orchestration_timeout")
@@ -1163,6 +1161,9 @@ class AgentRuntime:
             self._record_orchestration_decision("single_agent", "policy_or_availability")
             return None
         self.state.context["orchestration_status"] = "planning"
+        deadline = self.state.context.get("orchestration_deadline_at")
+        if isinstance(deadline, bool) or not isinstance(deadline, (int, float)) or not math.isfinite(deadline):
+            self.state.context["orchestration_deadline_at"] = time.time() + input_data.policy.total_timeout_seconds
         self._record_orchestration_decision("multi_agent_candidate", "policy_allows", allowed_agents=list(input_data.allowed_agent_names))
         try:
             dag = await orchestrator.plan(input_data)
@@ -1176,9 +1177,11 @@ class AgentRuntime:
                 )
                 return self.state
             if self._orchestration_fallback_allowed():
+                self.state.context.pop("orchestration_deadline_at", None)
                 return None
             raise
         if dag is None:
+            self.state.context.pop("orchestration_deadline_at", None)
             reason = (orchestrator.last_plan_record.fallback_reason if orchestrator.last_plan_record else "planner_fallback")
             self._record_orchestration_decision("single_agent", reason)
             return None
@@ -1201,6 +1204,7 @@ class AgentRuntime:
                 )
                 return self.state
             if self._orchestration_fallback_allowed():
+                self.state.context.pop("orchestration_deadline_at", None)
                 return None
             raise
         try:
