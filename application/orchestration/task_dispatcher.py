@@ -497,16 +497,16 @@ class AgentTaskDispatcher:
                 context["approved_pending_id"] = pending.pending_id
             request = replace(request, context=context)
             callback = stream_callback if stream_callback is not None else self._stream_callback
-            if pending.kind != "client_execution_required" and callable(self._pending_resumer):
-                resumed = self._pending_resumer(task, pending, decision, result, agent, request)
-                resumed = await resumed if inspect.isawaitable(resumed) else resumed
-            else:
-                previous_budget = self._prepare_budget(agent)
-                try:
+            previous_budget = self._prepare_budget(agent)
+            try:
+                if pending.kind != "client_execution_required" and callable(self._pending_resumer):
+                    resumed = self._pending_resumer(task, pending, decision, result, agent, request)
+                    resumed = await resumed if inspect.isawaitable(resumed) else resumed
+                else:
                     resumed = agent.execute(*request.agent_call_arguments(), callback)
                     resumed = await resumed if inspect.isawaitable(resumed) else resumed
-                finally:
-                    self._restore_budget(agent, previous_budget, binding.factory is not None)
+            finally:
+                self._restore_budget(agent, previous_budget, binding.factory is not None)
             if not isinstance(resumed, AgentResult):
                 resumed = AgentResult(AgentStatus.SUCCESS, resumed, "Pending task resumed")
             if resumed.private_data:
