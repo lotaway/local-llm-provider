@@ -540,7 +540,14 @@ class MultiAgentOrchestrator:
         self._replan_records.append(record)
         return record
 
-    async def plan(self, input_data: OrchestrationInput) -> AgentTaskDAG | None:
+    async def plan(
+        self,
+        input_data: OrchestrationInput,
+        *,
+        feedback: str | None = None,
+        previous_plan: Mapping[str, Any] | None = None,
+        preserved_tasks: Sequence[AgentTask] = (),
+    ) -> AgentTaskDAG | None:
         self._ensure_not_terminal()
         if self._phase == OrchestrationPhase.REPLAN:
             self.transition_to(OrchestrationPhase.PLAN)
@@ -598,8 +605,14 @@ class MultiAgentOrchestrator:
             )
 
         attempts: list[PlanAttempt] = []
-        feedback: str | None = None
-        previous_plan: Mapping[str, Any] | None = None
+        if feedback is not None and (not isinstance(feedback, str) or not feedback.strip()):
+            raise ValueError("replan feedback must be non-empty text")
+        if previous_plan is None and self._plan_records:
+            previous_plan = self._plan_records[-1].normalized_plan
+        if previous_plan is not None and not isinstance(previous_plan, Mapping):
+            raise ValueError("previous_plan must be a mapping")
+        if any(not isinstance(task, AgentTask) or task.run_id != input_data.run_id for task in preserved_tasks):
+            raise ValueError("preserved tasks must belong to the current Run")
         max_attempts = policy.max_validation_repairs + 1
 
         for attempt_number in range(1, max_attempts + 1):
@@ -668,8 +681,33 @@ class MultiAgentOrchestrator:
                 )
                 return None
 
+            if preserved_tasks:
+                from .planning import _reconstruct_plan, serialize_dag
+
+                preserved_snapshot = serialize_dag(
+                    AgentTaskDAG(input_data.run_id, tuple(preserved_tasks)),
+                    version,
+                )
+                preserved_plan = _reconstruct_plan({"tasks": preserved_snapshot["tasks"]})["plan"]
+                generated = raw_plan.get("plan")
+                if not isinstance(generated, list):
+                    generated = []
+                merged_by_id = {
+                    item.get("task_id"): item
+                    for item in generated
+                    if isinstance(item, Mapping) and isinstance(item.get("task_id"), str)
+                }
+                for item in preserved_plan:
+                    merged_by_id[item["task_id"]] = item
+                raw_plan["plan"] = list(merged_by_id.values())
+
             try:
                 dag = self._validate_plan_data(input_data, raw_plan, context, planning_policy)
+                if preserved_tasks:
+                    task_map = dag.task_map
+                    for preserved in preserved_tasks:
+                        task_map[preserved.task_id] = preserved
+                    dag = AgentTaskDAG(dag.run_id, tuple(task_map.values()))
             except PlanValidationError as error:
                 reason = str(error)
                 attempts.append(PlanAttempt(
