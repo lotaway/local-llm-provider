@@ -388,6 +388,7 @@ class MultiAgentOrchestrator:
         self._run_schedulers: dict[str, TaskDAGScheduler] = {}
         self._run_deadlines: dict[str, float] = {}
         self._run_operations: dict[str, asyncio.Task] = {}
+        self._cleanup_errors: list[dict[str, str]] = []
         self._pending_registry = pending_registry
         self._observability = observability
         self._resource_locks = resource_locks
@@ -463,8 +464,22 @@ class MultiAgentOrchestrator:
                     await operation
             except asyncio.CancelledError:
                 pass
+            except Exception as error:
+                self._cleanup_errors.append({
+                    "run_id": input_data.run_id,
+                    "operation": "wait_for_orchestration_operation",
+                    "error": f"{type(error).__name__}: {error}",
+                })
+                if isinstance(error, TimeoutError):
+                    raise RuntimeError("orchestration operation did not stop before the cleanup timeout") from error
         scheduler = self._scheduler_for(input_data, self._policy_for(input_data))
         execution = await scheduler.cancel_run(input_data.run_id, dag or self._dag)
+        for error in getattr(scheduler, "cleanup_errors", ()):
+            if error not in self._cleanup_errors:
+                self._cleanup_errors.append(dict(error))
+        for error in getattr(self._dispatcher, "cleanup_errors", ()):
+            if error not in self._cleanup_errors:
+                self._cleanup_errors.append(dict(error))
         if execution is not None:
             self._dag = execution.dag
             self._execution = execution
@@ -523,6 +538,10 @@ class MultiAgentOrchestrator:
             if cancel_waiter is not None:
                 cancel_waiter.cancel()
                 await asyncio.gather(cancel_waiter, return_exceptions=True)
+
+    @property
+    def cleanup_errors(self) -> tuple[Mapping[str, str], ...]:
+        return tuple(dict(item) for item in self._cleanup_errors)
 
     def _sync_run_state(self, input_data: OrchestrationInput, dag: AgentTaskDAG | None = None) -> None:
         active = dag if dag is not None else self._dag
@@ -881,6 +900,8 @@ class MultiAgentOrchestrator:
             )
             try:
                 output = await self._await_run_deadline(input_data, invoke_plan_generator(self._planner, request))
+            except OrchestrationError:
+                raise
             except PlanGenerationError as error:
                 reason = f"{error.code}: {error.message}"
                 attempts.append(PlanAttempt(attempt_number, "rejected", None, {}, reason))
@@ -1415,7 +1436,7 @@ class MultiAgentOrchestrator:
             plan_records=self.plan_records,
             error_code="cancelled",
             error_message=message,
-            metadata={"cancelled_by": "host"},
+            metadata={"cancelled_by": "host", "cleanup_errors": list(self.cleanup_errors)},
         )
 
     def cancel(

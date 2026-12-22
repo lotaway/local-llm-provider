@@ -135,7 +135,10 @@ class AgentRuntime:
             if current_input is None:
                 raise RuntimeError("cannot cancel orchestration without its Run input")
             input_data = self._build_orchestration_input(current_input)
-        await orchestrator.cancel_execution(input_data, dag, message=reason)
+        result = await orchestrator.cancel_execution(input_data, dag, message=reason)
+        cleanup_errors = result.metadata.get("cleanup_errors", ()) if result is not None else ()
+        if cleanup_errors:
+            self.state.context.setdefault("runtime_cleanup_errors", []).extend(cleanup_errors)
         self.state.status = RuntimeStatus.FAILED
         self.state.error_message = "orchestration_cancelled"
         self.state.context["orchestration_status"] = "cancelled"
