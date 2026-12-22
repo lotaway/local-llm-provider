@@ -469,3 +469,49 @@ def test_runtime_streams_safe_task_lifecycle_events_through_existing_callback():
     assert any(item["event_type"] == "task_started" for item in task_events)
     assert any(item["event_type"] == "task_completed" for item in task_events)
     assert all("thought_process" not in item and "prompt" not in item for item in task_events)
+
+
+def test_runtime_enforces_orchestration_deadline_and_cancels_running_tasks():
+    class SlowAgent(FakeAgent):
+        async def execute(self, input_data, context, private_context, stream_callback=None):
+            await asyncio.sleep(1)
+            return AgentResult(AgentStatus.SUCCESS, "late")
+
+    runtime = AgentRuntime(None, max_iterations=3)
+    runtime.register_agent("qa", FakeAgent("qa", "qa"))
+    runtime.register_agent("task_llm", SlowAgent("task_llm", ""))
+    runtime.register_agent("task_rag", FakeAgent("task_rag", "rag-answer"))
+    runtime.initialize({
+        "enable_multi_agent_orchestration": True,
+        "orchestration_policy": {
+            "enabled": True,
+            "total_timeout_seconds": 0.05,
+            "max_parallel_tasks": 2,
+        },
+        "session_id": "sess-timeout",
+    })
+    runtime.initialize_run("run-timeout", "slow comparison", start_agent="qa", initial_context={"session_id": "sess-timeout"})
+    dispatcher = AgentTaskDispatcher(
+        "run-timeout",
+        {"task_llm": runtime.agents["task_llm"], "task_rag": runtime.agents["task_rag"]},
+        session_id="sess-timeout",
+        runtime_context=dict(runtime.state.context),
+    )
+    runtime.orchestrator = MultiAgentOrchestrator(
+        OrchestrationPolicy(total_timeout_seconds=0.05),
+        planner=lambda req: PlanOutput({"completed": False, "plan": [
+            {"task_id": "T1", "description": "slow", "agent_type": "llm", "dependencies": [], "timeout_seconds": 60, "output_schema": {"type": "string"}},
+            {"task_id": "T2", "description": "fast", "agent_type": "rag", "dependencies": [], "timeout_seconds": 60, "output_schema": {"type": "string"}},
+        ]}),
+        dispatcher=dispatcher,
+        session_id="sess-timeout",
+    )
+    runtime.orchestration_dispatcher = dispatcher
+    runtime.orchestration_result_aggregator = TaskResultAggregator(dispatcher.result_loader())
+
+    state = asyncio.run(runtime.execute("slow comparison", start_agent="qa"))
+
+    assert state.status == RuntimeStatus.FAILED
+    assert state.error_message == "orchestration_timeout"
+    assert state.context["orchestration_status"] == "timed_out"
+    assert runtime.orchestrator.phase.value == "cancelled"
