@@ -27,6 +27,7 @@ SHARED_CONTEXT_KEYS = frozenset({
     "available_skills",
     "capabilities",
     "planning_hints",
+    "completed_task_results",
     "planning_policy",
     "runtime_environment_version",
 })
