@@ -823,6 +823,8 @@ class AgentRuntime:
                 self.state.error_message = "orchestration_waiting_not_supported"
                 return self.state
             cancelled = tuple(t.task_id for t in (run_state.tasks if run_state else ()) if str(getattr(t.status, "value", t.status)) == "cancelled")
+            self._clear_orchestration_pending_projection()
+            self.state.context["orchestration_status"] = "aggregating"
             if cancelled or (getattr(orchestrator, "phase", None) and getattr(orchestrator.phase, "value", "") == "cancelled"):
                 self.state.status = RuntimeStatus.FAILED
                 self.state.error_message = "orchestration_cancelled"
@@ -866,6 +868,7 @@ class AgentRuntime:
                 plan_records=orchestrator.plan_records,
             )
             self.state.status = RuntimeStatus.COMPLETED
+            self.state.context["orchestration_status"] = "completed"
             self.state.final_result = final.final_answer
             self.state.final_meta = {"orchestrated": True, "task_count": len(execution.dag.tasks), "run_id": str(self.state.context.get("run_id") or "")}
             if self.trace_collector:
@@ -887,6 +890,13 @@ class AgentRuntime:
             self.state.status = RuntimeStatus.FAILED
             self.state.error_message = f"orchestration_resume_error:{type(e).__name__}"
             return self.state
+
+    def _clear_orchestration_pending_projection(self):
+        self.state.context["orchestration_waiting_task_ids"] = []
+        self.state.context["orchestration_pending_tasks"] = []
+        self.state.context["pending_tasks"] = []
+        self.state.context.pop("pending_human_tool", None)
+        self.state.context.pop("pending_client_execution", None)
 
     def _store_orchestration_dag(self, dag, version=None):
         from application.orchestration.planning import serialize_dag
@@ -987,6 +997,8 @@ class AgentRuntime:
                 self.state.error_message = "orchestration_waiting_not_supported"
                 return self.state
             cancelled = tuple(t.task_id for t in (run_state.tasks if run_state else ()) if str(getattr(t.status, "value", t.status)) == "cancelled")
+            self._clear_orchestration_pending_projection()
+            self.state.context["orchestration_status"] = "aggregating"
             if cancelled or (getattr(orchestrator, "phase", None) and getattr(orchestrator.phase, "value", "") == "cancelled"):
                 self.state.status = RuntimeStatus.FAILED
                 self.state.error_message = "orchestration_cancelled"
@@ -1032,6 +1044,7 @@ class AgentRuntime:
                 plan_records=orchestrator.plan_records,
             )
             self.state.status = RuntimeStatus.COMPLETED
+            self.state.context["orchestration_status"] = "completed"
             self.state.final_result = final.final_answer
             self.state.final_meta = {
                 "orchestrated": True,
