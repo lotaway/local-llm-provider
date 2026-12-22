@@ -1,4 +1,5 @@
 import json
+from fastapi import HTTPException
 import logging
 import math
 import os

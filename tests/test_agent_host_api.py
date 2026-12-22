@@ -758,3 +758,75 @@ def test_run_recovery_failure_is_persisted_when_runtime_factory_is_unavailable(m
     assert response["status"] == "failed"
     assert response["state"]["error_message"] == "Runtime reconstruction failed (RuntimeError)"
     assert record["runtime_state"] is None
+
+
+def test_run_events_endpoint_supports_cursor_and_sanitizes_payload(monkeypatch):
+    client, manager = _client(
+        monkeypatch,
+        lambda session_id: _runtime(CompleteAgent()),
+    )
+    manager.runs["run-events"] = {
+        "run_id": "run-events",
+        "session_id": "session-events",
+        "client_id": "client-1",
+        "events": [
+            {
+                "event_id": "event-1",
+                "run_id": "run-events",
+                "session_id": "session-events",
+                "task_id": "task-1",
+                "agent_name": "task_llm",
+                "event_type": "task_started",
+                "timestamp": 1.0,
+                "status": "running",
+                "duration_ms": None,
+                "queue_wait_ms": 2.0,
+                "error_code": None,
+                "retry_count": 0,
+                "metadata": {"tool_name": "search"},
+            },
+            {
+                "event_id": "event-2",
+                "run_id": "run-events",
+                "session_id": "session-events",
+                "task_id": "task-1",
+                "agent_name": "task_llm",
+                "event_type": "task_failed",
+                "timestamp": 2.0,
+                "status": "failed",
+                "duration_ms": 10.0,
+                "queue_wait_ms": 2.0,
+                "error_code": "provider_timeout",
+                "retry_count": 1,
+                "metadata": {"error_code": "provider_timeout"},
+            },
+        ],
+    }
+
+    first = client.get("/v1/agents/runs/run-events/events?limit=1").json()
+    second = client.get(
+        "/v1/agents/runs/run-events/events?after_event_id=event-1"
+    ).json()
+
+    assert [event["event_id"] for event in first["events"]] == ["event-1"]
+    assert first["has_more"] is True
+    assert first["next_event_id"] == "event-1"
+    assert [event["event_id"] for event in second["events"]] == ["event-2"]
+    assert second["cursor_expired"] is False
+
+
+def test_run_events_endpoint_rejects_cross_client_access(monkeypatch):
+    client, manager = _client(
+        monkeypatch,
+        lambda session_id: _runtime(CompleteAgent()),
+    )
+    manager.runs["run-events"] = {
+        "run_id": "run-events",
+        "session_id": "session-events",
+        "client_id": "owner-1",
+        "events": [],
+    }
+
+    response = client.get("/v1/agents/runs/run-events/events")
+
+    assert response.status_code == 403

@@ -489,6 +489,22 @@ class MultiAgentOrchestrator:
         self._run_deadlines.pop(input_data.run_id, None)
         if self._dag is not None:
             self._sync_run_state(input_data, self._dag)
+        if target_phase == OrchestrationPhase.CANCEL:
+            await self._observability.emit_run(
+                "run_cancelled",
+                input_data.run_id,
+                input_data.session_id,
+                phase=target_phase.value,
+                error_code="cancelled",
+            ) if callable(getattr(self._observability, "emit_run", None)) else None
+        elif target_phase == OrchestrationPhase.FAIL:
+            await self._observability.emit_run(
+                "run_failed",
+                input_data.run_id,
+                input_data.session_id,
+                phase=target_phase.value,
+                error_code="deadline_exceeded",
+            ) if callable(getattr(self._observability, "emit_run", None)) else None
         return execution
 
     async def _await_run_deadline(
@@ -543,6 +559,16 @@ class MultiAgentOrchestrator:
     @property
     def cleanup_errors(self) -> tuple[Mapping[str, str], ...]:
         return tuple(dict(item) for item in self._cleanup_errors)
+
+    def _schedule_run_event(self, event_type: str, input_data: OrchestrationInput, **metadata: Any) -> None:
+        emit = getattr(self._observability, "emit_run", None)
+        if not callable(emit):
+            return
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            return
+        loop.create_task(emit(event_type, input_data.run_id, input_data.session_id, **metadata))
 
     def _sync_run_state(self, input_data: OrchestrationInput, dag: AgentTaskDAG | None = None) -> None:
         active = dag if dag is not None else self._dag
@@ -1368,6 +1394,7 @@ class MultiAgentOrchestrator:
         self._ensure_not_terminal()
         self._run_deadlines.pop(input_data.run_id, None)
         self.transition_to(OrchestrationPhase.COMPLETE)
+        self._schedule_run_event("run_completed", input_data, phase=self._phase.value, run_status="completed")
         return OrchestrationResult(
             run_id=input_data.run_id,
             session_id=input_data.session_id,
@@ -1399,6 +1426,7 @@ class MultiAgentOrchestrator:
         self._ensure_not_terminal()
         self._run_deadlines.pop(input_data.run_id, None)
         self.transition_to(OrchestrationPhase.FAIL)
+        self._schedule_run_event("run_failed", input_data, phase=self._phase.value, error_code=code)
         return OrchestrationResult(
             run_id=input_data.run_id,
             session_id=input_data.session_id,
@@ -1458,6 +1486,7 @@ class MultiAgentOrchestrator:
             raise OrchestrationError("active Run cancellation requires await cancel_execution()", phase=self._phase, code="async_cancel_required")
         self._run_deadlines.pop(input_data.run_id, None)
         self.transition_to(OrchestrationPhase.CANCEL)
+        self._schedule_run_event("run_cancelled", input_data, phase=self._phase.value, error_code="cancelled")
         return OrchestrationResult(
             run_id=input_data.run_id,
             session_id=input_data.session_id,
