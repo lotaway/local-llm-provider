@@ -455,6 +455,7 @@ class AgentRuntime:
                 "orchestration_task_id": task_view.task_id,
                 "agent_name": task_view.agent_name,
                 "agent": payload.get("agent") or task_view.agent_name,
+                "execution_subject": record.execution_subject,
                 "kind": record.kind,
                 "expires_at": record.expires_at,
             })
@@ -569,6 +570,7 @@ class AgentRuntime:
             "orchestration_task_id": record.task_id,
             "agent_name": record.agent_name,
             "agent": payload.get("agent") or record.agent_name,
+            "execution_subject": record.execution_subject,
             "kind": record.kind,
             "expires_at": record.expires_at,
         })
