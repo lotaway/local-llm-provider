@@ -415,3 +415,33 @@ def test_run_store_roundtrip_preserves_safe_task_projection(tmp_path):
     assert restored["orchestration"]["status"] == "partial_success"
     assert restored["tasks"][0]["task_id"] == "task-1"
     assert restored["tasks"][0]["progress"] == 100
+
+
+def test_run_store_roundtrip_preserves_bounded_event_history(tmp_path):
+    store = Store(tmp_path / "runs.json")
+    store.runs["run-1"] = {
+        "run_id": "run-1",
+        "session_id": "session-1",
+        "client_id": "client-1",
+        "runtime": None,
+        "runtime_state": {"status": "completed", "context": {}},
+        "events": [{
+            "event_id": "event-1",
+            "event_type": "task_completed",
+            "run_id": "run-1",
+            "session_id": "session-1",
+            "task_id": "task-1",
+            "agent_name": "task_llm",
+            "timestamp": 1.0,
+            "status": "succeeded",
+            "error_code": None,
+            "metadata": {},
+        }],
+        "stored_response": {"status": "completed"},
+    }
+
+    payload = store._build_store_payload()
+    restored = store._restore_run_record(payload["runs"][0])
+
+    assert restored["events"][0]["event_id"] == "event-1"
+    assert restored["events"][0]["event_type"] == "task_completed"

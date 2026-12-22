@@ -248,3 +248,61 @@ def test_llm_failure_metrics_include_latency_without_provider_error_payload():
     assert metrics["llm_average_duration_ms"] >= 0
     assert "private provider response" not in str(event)
     assert "private prompt" not in str(event)
+
+
+def test_run_level_events_are_safe_and_delivered_to_sinks():
+    from application.runtime.task_observability import TaskObservability
+
+    received = []
+    observability = TaskObservability()
+
+    async def sink(event):
+        received.append(event)
+
+    async def run():
+        observability.add_event_sink(sink)
+        event = await observability.emit_run(
+            "plan_created",
+            "run-1",
+            "session-1",
+            plan_version=2,
+            task_count=3,
+            secret_prompt="do not expose",
+            error_code="provider_timeout:private details",
+        )
+        await observability.flush()
+        return event
+
+    event = asyncio.run(run())
+
+    assert event.event_type == "plan_created"
+    assert event.metadata["plan_version"] == 2
+    assert "secret_prompt" not in event.metadata
+    assert event.error_code == "provider_timeout"
+    assert len(received) == 1
+    assert received[0].event_id == event.event_id
+
+
+def test_task_observability_sanitizes_error_metadata():
+    from types import SimpleNamespace
+    from application.runtime.task_observability import TaskObservability
+
+    async def run():
+        observability = TaskObservability()
+        task = SimpleNamespace(
+            run_id="run-1",
+            task_id="task-1",
+            agent_name="task_llm",
+            status=SimpleNamespace(value="failed"),
+            started_at=None,
+            finished_at=None,
+            created_at=0,
+            error="authorization_denied:secret-token",
+            retry_count=0,
+        )
+        event = await observability.emit("task_failed", task, error_code=task.error)
+        return event
+
+    event = asyncio.run(run())
+    assert event.error_code == "authorization_denied"
+    assert event.metadata["error_code"] == "authorization_denied"

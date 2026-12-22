@@ -1,4 +1,5 @@
 import json
+from fastapi import HTTPException
 import logging
 import math
 import os
@@ -186,6 +187,7 @@ class AgentRunStoreMixin:
             "response": self._json_safe(record.get("stored_response") or {}),
             "decisions": self._json_safe(list(record.get("decisions") or [])),
             "client_results": self._json_safe(list(record.get("client_results") or [])),
+            "events": self._json_safe(list(record.get("events") or [])[-2000:]),
         }
 
     def _snapshot_runtime_state(self, record: Dict[str, Any]) -> Optional[Dict[str, Any]]:
@@ -310,6 +312,7 @@ class AgentRunStoreMixin:
             "tasks": self._json_safe(item.get("tasks") or []),
             "decisions": list(item.get("decisions") or []),
             "client_results": list(item.get("client_results") or []),
+            "events": list(item.get("events") or [])[-2000:],
         }
 
     @staticmethod
@@ -410,6 +413,51 @@ class AgentRunStoreMixin:
             state["error_message"] = "Interrupted by server restart"
         response["error"] = "Interrupted by server restart"
         return response
+
+    def get_run_events(
+        self,
+        run_id: str,
+        client_id: str = "",
+        client_identity: Optional[Dict[str, Any]] = None,
+        after_event_id: Optional[str] = None,
+        limit: int = 100,
+    ) -> Dict[str, Any]:
+        record = self.runs.get(run_id)
+        if not record:
+            raise HTTPException(status_code=404, detail="Run not found")
+        self._assert_owner(record, client_id, client_identity)
+        if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 500:
+            raise HTTPException(status_code=422, detail="event_limit_out_of_range")
+        events = list(record.get("events") or [])
+        runtime = record.get("runtime")
+        observability = getattr(runtime, "task_observability", None) if runtime is not None else None
+        if observability is not None:
+            existing_ids = {event.get("event_id") for event in events}
+            serialize = getattr(self, "_serialize_task_event", None)
+            if callable(serialize):
+                for event in observability.events(run_id):
+                    serialized = serialize(event)
+                    if serialized.get("event_id") not in existing_ids:
+                        events.append(serialized)
+                        existing_ids.add(serialized.get("event_id"))
+                events.sort(key=lambda event: (event.get("timestamp") or 0, event.get("event_id") or ""))
+        if len(events) > 2000:
+            events = events[-2000:]
+        cursor_expired = False
+        if after_event_id:
+            cursor = next((index for index, event in enumerate(events) if event.get("event_id") == after_event_id), None)
+            if cursor is None:
+                cursor_expired = bool(events)
+            else:
+                events = events[cursor + 1:]
+        page = events[:limit]
+        return redact_public_data({
+            "run_id": run_id,
+            "events": page,
+            "next_event_id": page[-1].get("event_id") if page else after_event_id,
+            "has_more": len(events) > len(page),
+            "cursor_expired": cursor_expired,
+        })
 
     def _response(self, record: Dict[str, Any]) -> Dict[str, Any]:
         runtime = record.get("runtime")
