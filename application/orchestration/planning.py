@@ -278,7 +278,7 @@ def build_plan_context(
         "session_id": input_data.session_id,
         "original_query": input_data.original_query,
         "current_round_input": _clone(metadata.get("current_round_input", input_data.original_query)),
-        "completed_task_results": _clone(metadata.get("completed_task_results") or {}),
+        "completed_task_results": _redacted(metadata.get("completed_task_results") or {}),
         "replan_reason": metadata.get("replan_reason"),
         "owner_id": metadata.get("owner_id", ""),
         "client_id": metadata.get("client_id", ""),
