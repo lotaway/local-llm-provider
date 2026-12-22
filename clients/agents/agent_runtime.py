@@ -768,6 +768,12 @@ class AgentRuntime:
             if report.status != "ready":
                 self.state.status = RuntimeStatus.FAILED
                 self.state.error_message = f"orchestration_aggregation_{report.status}"
+                await self._emit_orchestration_event(
+                    "run_failed",
+                    execution_mode="multi_agent",
+                    reason_code=f"aggregation_{report.status}",
+                    plan_version=len(orchestrator.plan_records),
+                )
                 return self.state
 
             def _pick_final(r):
@@ -803,6 +809,29 @@ class AgentRuntime:
             self.state.status = RuntimeStatus.FAILED
             self.state.error_message = f"orchestration_resume_error:{type(e).__name__}"
             return self.state
+
+    def _store_orchestration_dag(self, dag, version=None):
+        from application.orchestration.planning import serialize_dag
+
+        resolved_version = int(
+            version
+            if version is not None
+            else self.state.context.get("orchestration_plan_version") or 1
+        )
+        snapshot = serialize_dag(dag, resolved_version)
+        self.state.context["orchestration_plan_version"] = resolved_version
+        self.state.context["orchestration_dag_snapshot"] = snapshot
+        return snapshot
+
+    async def _emit_orchestration_event(self, event_type, **metadata):
+        emit_event = getattr(self.task_observability, "emit_run_event", None)
+        if not callable(emit_event):
+            return None
+        run_id = str(self.state.context.get("run_id") or "")
+        session_id = str(self.state.context.get("session_id") or self.session_id or run_id)
+        if not run_id:
+            return None
+        return await emit_event(run_id, session_id, event_type, **metadata)
 
     def _record_orchestration_decision(self, mode: str, reason: str, **extra: Any) -> None:
         record = {
@@ -855,6 +884,13 @@ class AgentRuntime:
             return None
         try:
             validated = await orchestrator.validate(input_data, dag)
+            self._store_orchestration_dag(validated, len(orchestrator.plan_records))
+            await self._emit_orchestration_event(
+                "plan_created",
+                execution_mode="multi_agent",
+                plan_version=len(orchestrator.plan_records),
+                task_count=len(validated.tasks),
+            )
         except Exception as e:
             self._record_orchestration_decision("single_agent", "validation_error", error_type=type(e).__name__)
             if self._orchestration_fallback_allowed():
@@ -862,6 +898,7 @@ class AgentRuntime:
             raise
         try:
             execution = await orchestrator.dispatch(input_data, validated)
+            self._store_orchestration_dag(execution.dag, len(orchestrator.plan_records))
             run_state = orchestrator.run_state
             if run_state and run_state.waiting_task_ids:
                 resumed = await self._enter_orchestration_wait(input_data, execution.dag, run_state)
@@ -917,6 +954,12 @@ class AgentRuntime:
             if self.trace_collector:
                 self.trace_collector.persist_workflow(str(final.final_answer))
             self._record_orchestration_decision("multi_agent_completed", "completed", task_count=len(execution.dag.tasks))
+            await self._emit_orchestration_event(
+                "run_completed",
+                execution_mode="multi_agent",
+                plan_version=len(orchestrator.plan_records),
+                task_count=len(execution.dag.tasks),
+            )
             return self.state
         except asyncio.CancelledError:
             self.state.status = RuntimeStatus.FAILED
