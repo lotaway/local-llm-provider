@@ -16,7 +16,8 @@ logger = logging.getLogger("agent.task_observability")
 SAFE_METADATA_KEYS = frozenset({
     "model_id", "tool_name", "error_code", "attempt", "dependency_count",
     "prompt_tokens", "completion_tokens", "total_tokens", "estimated_cost",
-    "effect", "side_effect_state", "retry_count",
+    "effect", "side_effect_state", "retry_count", "phase", "plan_version",
+    "task_count", "replan_count", "run_status",
 })
 
 
@@ -51,14 +52,46 @@ class TaskObservability:
             raise ValueError("max_events must be a positive integer")
         if isinstance(max_pending_sinks, bool) or not isinstance(max_pending_sinks, int) or max_pending_sinks < 1:
             raise ValueError("max_pending_sinks must be a positive integer")
-        self._event_sink = event_sink
+        self._event_sinks = [event_sink] if event_sink is not None else []
         self._max_events = max_events
         self._max_pending_sinks = max_pending_sinks
         self._events = []
         self._sink_tasks = set()
+        self._sink_lock = asyncio.Lock()
+
+    def set_event_sink(self, event_sink):
+        if event_sink is not None and not callable(event_sink):
+            raise ValueError("event_sink must be callable")
+        self._event_sinks = [event_sink] if event_sink is not None else []
+
+    def add_event_sink(self, event_sink):
+        if not callable(event_sink):
+            raise ValueError("event_sink must be callable")
+        self._event_sinks.append(event_sink)
 
     async def emit(self, event_type, task, session_id="", **metadata):
         event = self._task_event(event_type, task, session_id, metadata)
+        self._record(event)
+        self._send(event)
+        return event
+
+    async def emit_run(self, event_type, run_id, session_id="", **metadata):
+        safe = {key: value for key, value in metadata.items() if key in SAFE_METADATA_KEYS}
+        event = TaskTraceEvent(
+            str(uuid.uuid4()),
+            str(run_id),
+            str(session_id),
+            None,
+            None,
+            str(event_type),
+            time.time(),
+            safe.get("run_status"),
+            None,
+            None,
+            self._safe_error_code(safe.get("error_code")),
+            None,
+            safe,
+        )
         self._record(event)
         self._send(event)
         return event
@@ -97,7 +130,7 @@ class TaskObservability:
             del self._events[:overflow]
 
     def _send(self, event):
-        if not self._event_sink:
+        if not self._event_sinks:
             return
         if len(self._sink_tasks) >= self._max_pending_sinks:
             logger.warning(
@@ -107,9 +140,14 @@ class TaskObservability:
             return
 
         async def dispatch():
-            result = await asyncio.to_thread(self._event_sink, event)
-            if inspect.isawaitable(result):
-                await result
+            async with self._sink_lock:
+                for sink in tuple(self._event_sinks):
+                    if inspect.iscoroutinefunction(sink):
+                        await sink(event)
+                    else:
+                        result = await asyncio.to_thread(sink, event)
+                        if inspect.isawaitable(result):
+                            await result
 
         task = asyncio.create_task(dispatch())
         self._sink_tasks.add(task)
@@ -144,7 +182,7 @@ class TaskObservability:
         return TaskTraceEvent(
             str(uuid.uuid4()), task.run_id, session_id, task.task_id, task.agent_name,
             event_type, time.time(), task.status.value, self._duration(task),
-            self._queue_wait(task), task.error, task.retry_count, safe,
+            self._queue_wait(task), self._safe_error_code(task.error), task.retry_count, safe,
         )
 
     @staticmethod
@@ -152,9 +190,16 @@ class TaskObservability:
         return TaskTraceEvent(
             str(uuid.uuid4()), context.get("run_id", ""), context.get("session_id", ""),
             context.get("task_id"), context.get("agent_name"), "llm_call",
-            time.time(), metric.status, metric.duration_ms, None, metric.error_type,
+            time.time(), metric.status, metric.duration_ms, None, TaskObservability._safe_error_code(metric.error_type),
             None, metadata,
         )
+
+    @staticmethod
+    def _safe_error_code(value):
+        code = str(value or "").split(":", 1)[0].strip()
+        if not code or len(code) > 80 or not all(char.isalnum() or char in "._-" for char in code):
+            return "task_failed" if value else None
+        return code
 
     @staticmethod
     def _duration(task):
@@ -184,7 +229,7 @@ class TaskObservability:
             "retry_count": task.retry_count,
             "duration_ms": TaskObservability._duration(task),
             "queue_wait_ms": TaskObservability._queue_wait(task),
-            "error_code": task.error,
+            "error_code": TaskObservability._safe_error_code(task.error),
             "side_effect_state": task.side_effect_state,
         }
 
