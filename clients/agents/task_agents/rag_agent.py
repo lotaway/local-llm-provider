@@ -31,7 +31,8 @@ class RAGTaskAgent(BaseAgent):
         origin = context.get("original_query", "")
         query = f"{origin}\nTask: {desc}" if desc else origin
         from clients.agents.untrusted_context import UntrustedContextFormatter
-        untrusted = UntrustedContextFormatter().format_context(context)
+        upstream = context.get("upstream_task_results")
+        untrusted = UntrustedContextFormatter().format_data("upstream_task_results", upstream) if upstream else ""
         return f"{query}\n\n{untrusted}" if untrusted else query
 
     def _ensure_rag(self):
