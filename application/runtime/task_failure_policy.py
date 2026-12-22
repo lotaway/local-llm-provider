@@ -84,11 +84,15 @@ class TaskFailurePolicy:
         else:
             category = TaskFailureCategory.PERMANENT
         write_effect = effect in {"idempotent_write", "non_idempotent_write"}
-        if write_effect and task.side_effect_state == "uncertain" and not idempotent:
-            category = TaskFailureCategory.SIDE_EFFECT_UNKNOWN
-        elif write_effect and task.side_effect_state == "committed" and not idempotent:
-            category = TaskFailureCategory.SIDE_EFFECT_COMMITTED
         attempts_remain = task.retry_count < task.retry_policy.max_attempts
+        if write_effect and task.side_effect_state == "uncertain" and not (
+            idempotent
+            and category in {TaskFailureCategory.RETRYABLE, TaskFailureCategory.PROVIDER_FAULT}
+            and attempts_remain
+        ):
+            category = TaskFailureCategory.SIDE_EFFECT_UNKNOWN
+        elif write_effect and task.side_effect_state == "committed":
+            category = TaskFailureCategory.SIDE_EFFECT_COMMITTED
         side_effect_safe = task.side_effect_state in {"none", "not_started"} or idempotent
         retryable = (
             category in {TaskFailureCategory.RETRYABLE, TaskFailureCategory.PROVIDER_FAULT}

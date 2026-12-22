@@ -116,7 +116,7 @@ class AgentRuntime:
         if orchestrator is None:
             return False
         phase = getattr(getattr(orchestrator, "phase", None), "value", "")
-        if phase in {"complete", "fail", "cancel"}:
+        if phase in {"complete", "fail", "cancel"} or self.state.status == RuntimeStatus.COMPLETED:
             return False
         run_id = str(self.state.context.get("run_id") or "")
         active_deadline = run_id in getattr(orchestrator, "_run_deadlines", {})
@@ -697,7 +697,11 @@ class AgentRuntime:
                     self._record_orchestration_decision("multi_agent_cancelled", "cancelled", cancelled_task_ids=list(cancelled))
                     return self.state
 
-                report = await aggregator.aggregate(execution.dag)
+                report = await orchestrator._await_run_deadline(
+                    input_data,
+                    aggregator.aggregate(execution.dag),
+                    execution.dag,
+                )
                 if report.status == "ready":
                     def _pick_final(result_report):
                         dependencies = {dependency for task in execution.dag.tasks for dependency in task.dependencies}
@@ -713,7 +717,11 @@ class AgentRuntime:
                         values = [result_report.outputs[task_id] for task_id in terminals]
                         return "\n\n".join(value if isinstance(value, str) else str(value) for value in values)
 
-                    final = await aggregator.finalize(report, _pick_final)
+                    final = await orchestrator._await_run_deadline(
+                        input_data,
+                        aggregator.finalize(report, _pick_final),
+                        execution.dag,
+                    )
                     orchestrator.complete(
                         input_data,
                         dag=execution.dag,
@@ -791,7 +799,7 @@ class AgentRuntime:
                     used_orchestration=True,
                 )
             self.state.status = RuntimeStatus.FAILED
-            self.state.error_message = f"orchestration_finalize_error:{type(error).__name__}"
+            self.state.error_message = "orchestration_cancelled" if orchestrator.phase.value == "cancel" else f"orchestration_finalize_error:{type(error).__name__}"
             self._orchestration_resume = None
             return self.state
 
@@ -823,7 +831,7 @@ class AgentRuntime:
                     used_orchestration=True,
                 )
             self.state.status = RuntimeStatus.FAILED
-            self.state.error_message = f"orchestration_resume_error:{type(error).__name__}"
+            self.state.error_message = "orchestration_cancelled" if orchestrator.phase.value == "cancel" else f"orchestration_resume_error:{type(error).__name__}"
             return self.state
 
     def _record_orchestration_decision(self, mode: str, reason: str, **extra: Any) -> None:
