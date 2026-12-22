@@ -120,3 +120,51 @@ def test_runtime_factory_assembles_orchestration_and_can_execute_multi_agent_pla
     assert report.outputs["T2"] == "rag-answer"
     assert runtime.agents["task_llm"].calls
     assert runtime.agents["task_rag"].calls
+
+
+def test_runtime_factory_planner_returns_full_plan_instead_of_first_task(monkeypatch):
+    class FakePlanningAgent:
+        async def execute(self, input_data, context, private_context, stream_callback=None):
+            context["current_plan"] = {
+                "tasks": [
+                    {
+                        "task_id": "T1",
+                        "agent_name": "task_llm",
+                        "input": {"description": "first"},
+                        "dependencies": [],
+                        "output_schema": {"type": "string"},
+                    },
+                    {
+                        "task_id": "T2",
+                        "agent_name": "task_rag",
+                        "input": {"description": "second"},
+                        "dependencies": [],
+                        "output_schema": {"type": "string"},
+                    },
+                ]
+            }
+            return AgentResult(AgentStatus.SUCCESS, {"description": "first"})
+
+    monkeypatch.setattr(RuntimeFactory, "_ensure_rag", staticmethod(lambda llm, instance=None: FakeRAG()))
+    monkeypatch.setattr(RuntimeFactory, "_ensure_permission_manager", staticmethod(lambda pm: FakePermissionManager()))
+    monkeypatch.setattr(RuntimeFactory, "_load_mcp", staticmethod(lambda mcp, runtime: runtime.state.context.setdefault("available_mcp_tools", [])))
+    monkeypatch.setattr(RuntimeFactory, "_setup_context", staticmethod(lambda runtime, perm: runtime.state.context.update({
+        "available_skills": [],
+        "capabilities": [],
+        "planning_hints": {"capabilities": []},
+        "planning_policy": {"max_tasks": 12},
+        "runtime_environment_version": "1",
+    })))
+    monkeypatch.setattr("clients.agents.planning_agent.PlanningAgent", lambda llm: FakePlanningAgent())
+
+    runtime = RuntimeFactory.create_with_all_agents(FakeLLM())
+    runtime.agents["task_llm"] = FakeAgent("llm-answer")
+    runtime.agents["task_rag"] = FakeAgent("rag-answer")
+    runtime.initialize_run("run-plan-wrapper", "compare two sources", start_agent="qa", initial_context={"session_id": "sess-1"})
+
+    input_data = runtime._build_orchestration_input("compare two sources")
+    dag = asyncio.run(runtime.orchestrator.plan(input_data))
+
+    assert dag is not None
+    assert {task.task_id for task in dag.tasks} == {"T1", "T2"}
+    assert {task.agent_name for task in dag.tasks} == {"task_llm", "task_rag"}
