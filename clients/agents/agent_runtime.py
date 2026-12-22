@@ -425,78 +425,154 @@ class AgentRuntime:
         )
 
     async def _enter_orchestration_wait(self, input_data, dag, run_state) -> bool:
-        waiting = [t for t in run_state.tasks if str(getattr(t.status, "value", t.status)) in {"waiting_human", "waiting_client"}]
-        if len(waiting) != 1:
-            # AGORCH-020 full parallel waiting not implemented yet.
+        waiting = [
+            task for task in run_state.tasks
+            if str(getattr(task.status, "value", task.status)) in {"waiting_human", "waiting_client"}
+        ]
+        if not waiting:
             return False
-        task_view = waiting[0]
-        pending_id = task_view.pending_id
-        if not pending_id:
-            return False
-        registries = [self.task_pending_registry]
-        orchestrator = getattr(self, "orchestrator", None)
-        if orchestrator is not None:
-            if getattr(orchestrator, "_pending_registry", None) is not None:
-                registries.append(orchestrator._pending_registry)
-            for sched in (getattr(orchestrator, "_run_schedulers", {}) or {}).values():
-                reg = getattr(sched, "_pending_registry", None)
-                if reg is not None:
-                    registries.append(reg)
-        pending = None
-        for registry in registries:
-            try:
-                pending = await registry.get(pending_id)
-                break
-            except Exception:
-                continue
-        if pending is None:
-            return False
-        payload = dict(getattr(pending, "payload", {}) or {})
-        if not payload:
-            return False
-        payload.setdefault("pending_id", pending_id)
-        payload.setdefault("run_id", str(self.state.context.get("run_id") or ""))
-        payload.setdefault("session_id", str(self.state.context.get("session_id") or self.session_id or ""))
-        payload["orchestration"] = True
-        payload["orchestration_task_id"] = task_view.task_id
-        payload["agent_name"] = task_view.agent_name
+        run_id = str(self.state.context.get("run_id") or "")
+        registry = getattr(self.orchestrator, "_pending_registry", None) or self.task_pending_registry
+        records = await registry.list_pending(run_id)
+        records_by_id = {record.pending_id: record for record in records}
+        human_pending = None
+        client_pending = None
+        pending_tasks = []
+        waiting_task_ids = []
+        for task_view in waiting:
+            record = records_by_id.get(task_view.pending_id)
+            if record is None or record.task_id != task_view.task_id or record.agent_name != task_view.agent_name:
+                self.state.status = RuntimeStatus.FAILED
+                self.state.error_message = "orchestration_pending_record_missing"
+                return False
+            payload = dict(record.payload)
+            payload.update({
+                "pending_id": record.pending_id,
+                "execution_id": record.execution_id,
+                "run_id": record.run_id,
+                "session_id": str(self.state.context.get("session_id") or self.session_id or ""),
+                "orchestration": True,
+                "orchestration_task_id": task_view.task_id,
+                "agent_name": task_view.agent_name,
+                "agent": payload.get("agent") or task_view.agent_name,
+                "kind": record.kind,
+                "expires_at": record.expires_at,
+            })
+            waiting_task_ids.append(task_view.task_id)
+            pending_tasks.append({
+                "pending_id": record.pending_id,
+                "execution_id": record.execution_id,
+                "task_id": record.task_id,
+                "agent_name": record.agent_name,
+                "kind": record.kind,
+                "status": record.status,
+                "expires_at": record.expires_at,
+            })
+            if record.kind == "client_execution_required":
+                if client_pending is None:
+                    client_pending = payload
+            elif human_pending is None:
+                human_pending = payload
+
+        from application.orchestration.planning import serialize_dag
         self._orchestration_resume = {
             "input_data": input_data,
             "dag": dag,
-            "waiting_task_id": task_view.task_id,
-            "waiting_pending_id": pending_id,
-            "waiting_kind": str(getattr(pending, "kind", "")),
-            "agent_name": task_view.agent_name,
         }
-        self.state.context["orchestration_waiting_task_ids"] = [task_view.task_id]
-        if str(getattr(task_view.status, "value", task_view.status)) == "waiting_client":
-            payload["kind"] = "client_execution_required"
-            payload.setdefault("execution_id", pending_id)
-            payload.setdefault("expires_at", float(getattr(pending, "expires_at", 0) or 0) or time.time() + 600)
-            payload["orchestration"] = True
-            self.state.context["pending_client_execution"] = payload
-            self.state.status = RuntimeStatus.WAITING_CLIENT
-            self.state.current_agent = "orchestrator"
-            self.state.context["orchestration_status"] = "running_with_waiting" if not all(
-                str(getattr(t.status, "value", t.status)) in {"waiting_human", "waiting_client"} for t in run_state.tasks
-            ) else "all_waiting"
-            self._record_orchestration_decision("multi_agent_waiting_client", "waiting_client_task", waiting_task_ids=[task_view.task_id], task_id=task_view.task_id)
-            return True
-        # human waiting: expose as orchestration-scoped pending, preserving original kind.
-        payload["original_pending_kind"] = str(getattr(pending, "kind", "") or payload.get("kind", ""))
-        payload["kind"] = "orchestration_task_waiting"
-        payload.setdefault("agent", task_view.agent_name)
-        payload.setdefault("task", f"orchestration task {task_view.task_id}")
-        args = payload.get("arguments") or {"description": payload.get("task", "")}
-        payload["arguments"] = dict(args) if isinstance(args, Mapping) else args
-        self.state.context["pending_human_tool"] = payload
-        self.state.status = RuntimeStatus.WAITING_HUMAN
+        self.state.context["orchestration_waiting_task_ids"] = waiting_task_ids
+        self.state.context["orchestration_pending_tasks"] = pending_tasks
+        self.state.context["orchestration_resume_snapshot"] = {
+            "schema_version": 1,
+            "dag": serialize_dag(
+                dag,
+                int(self.state.context.get("orchestration_plan_version") or 1),
+            ),
+            "task_pending_records": await registry.snapshot_run(run_id),
+        }
+        self.state.context["task_pending_records"] = await registry.snapshot_run(run_id)
+        self.state.context["pending_tasks"] = pending_tasks
+        if human_pending is not None:
+            self.state.context["pending_human_tool"] = human_pending
+        else:
+            self.state.context.pop("pending_human_tool", None)
+        if client_pending is not None:
+            self.state.context["pending_client_execution"] = client_pending
+        else:
+            self.state.context.pop("pending_client_execution", None)
+        self.state.status = (
+            RuntimeStatus.WAITING_HUMAN
+            if human_pending is not None
+            else RuntimeStatus.WAITING_CLIENT
+        )
         self.state.current_agent = "orchestrator"
-        self.state.context["orchestration_status"] = "running_with_waiting" if not all(
-            str(getattr(t.status, "value", t.status)) in {"waiting_human", "waiting_client"} for t in run_state.tasks
-        ) else "all_waiting"
-        self._record_orchestration_decision("multi_agent_waiting_human", "waiting_human_task", waiting_task_ids=[task_view.task_id], task_id=task_view.task_id)
+        self.state.context["orchestration_status"] = (
+            "all_waiting" if len(waiting) == len(run_state.tasks) else "running_with_waiting"
+        )
+        self._record_orchestration_decision(
+            "multi_agent_waiting",
+            "pending_tasks",
+            waiting_task_ids=waiting_task_ids,
+            pending_count=len(waiting_task_ids),
+        )
+        self._save_current_state()
         return True
+
+    async def _restore_orchestration_resume(self):
+        if isinstance(self._orchestration_resume, dict):
+            return self._orchestration_resume
+        snapshot = self.state.context.get("orchestration_resume_snapshot")
+        if not isinstance(snapshot, dict) or snapshot.get("schema_version") != 1:
+            return None
+        if self.orchestrator is None:
+            return None
+        from application.orchestration.planning import deserialize_dag
+        run_id = str(self.state.context.get("run_id") or "")
+        dag = deserialize_dag(snapshot.get("dag") or {})
+        if dag.run_id != run_id:
+            raise ValueError("orchestration DAG snapshot belongs to another Run")
+        registry = getattr(self.orchestrator, "_pending_registry", None) or self.task_pending_registry
+        records = snapshot.get("task_pending_records") or []
+        await registry.restore_run(run_id, records)
+        input_data = self._build_orchestration_input(
+            self.state.context.get("original_query") or self.state.context.get("initial_input")
+        )
+        self._orchestration_resume = {"input_data": input_data, "dag": dag}
+        return self._orchestration_resume
+
+    async def _orchestration_pending_payload(self, pending_id, client=False):
+        if not pending_id:
+            return None
+        resume = await self._restore_orchestration_resume()
+        if resume is None:
+            return None
+        registry = getattr(self.orchestrator, "_pending_registry", None) or self.task_pending_registry
+        records = await registry.list_pending(str(self.state.context.get("run_id") or ""))
+        record = next(
+            (
+                item for item in records
+                if item.pending_id == pending_id or (client and item.execution_id == pending_id)
+            ),
+            None,
+        )
+        if record is None:
+            return None
+        task = resume["dag"].task_map.get(record.task_id)
+        if task is None or task.agent_name != record.agent_name:
+            raise ValueError("orchestration pending task identity mismatch")
+        payload = dict(record.payload)
+        payload.update({
+            "pending_id": record.pending_id,
+            "execution_id": record.execution_id,
+            "run_id": record.run_id,
+            "session_id": str(self.state.context.get("session_id") or self.session_id or ""),
+            "orchestration": True,
+            "orchestration_task_id": record.task_id,
+            "agent_name": record.agent_name,
+            "agent": payload.get("agent") or record.agent_name,
+            "kind": record.kind,
+            "expires_at": record.expires_at,
+        })
+        return payload
 
     async def _resume_orchestration_after_human(self, pending: Dict[str, Any], action: str, feedback: str, data: Any) -> RuntimeState:
         resume = self._orchestration_resume
