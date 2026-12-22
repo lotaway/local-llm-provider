@@ -56,6 +56,21 @@ A decision request includes `session_id`, `pending_id`, and a `decision` allowed
 
 A Client Execution result includes `session_id`, `execution_id`, `success`, and either `data` or `error`. The result must match the current unexpired pending execution and the registered client identity/capability. The server never performs a client-only filesystem or desktop action itself.
 
+### Task status and lifecycle events
+
+| Method | Path | Purpose |
+| --- | --- | --- |
+| GET | `/v1/agents/runs/{run_id}/tasks` | Read the owner-scoped task status projection |
+| GET | `/v1/agents/runs/{run_id}/events` | Read cursor-based Run/Task lifecycle events |
+| GET | `/v1/agents/runs/{run_id}/events/stream` | Subscribe to lifecycle events using Server-Sent Events |
+| GET | `/v1/agents/runs/{run_id}/task-metrics` | Read task metrics for the owned Run |
+
+Task status contains task ID, registered Agent name, state, dependencies, retry count, timestamps, duration, queue wait, safe error code and dependency progress. It does not include task input, output content, private context, tool arguments or credentials.
+
+Event responses include `event_id`, `run_id`, `session_id`, optional `task_id` / `agent_name`, event type, timestamp and allowlisted metadata. Use the returned `next_cursor` as the `after` query parameter on the next request. If the cursor has expired from the bounded event window, the response sets `cursor_reset=true` and resumes from the timestamp cursor.
+
+The SSE endpoint emits event IDs and event names and ends when the Run reaches a terminal or Pending state. Clients should treat unknown event names as ignorable and use the polling endpoint to continue observing a waiting Run.
+
 ## Client registration
 
 | Method | Path | Purpose |
