@@ -540,7 +540,7 @@ class AgentRuntime:
         dag = deserialize_dag(snapshot.get("dag") or {})
         if dag.run_id != run_id:
             raise ValueError("orchestration DAG snapshot belongs to another Run")
-        registry = getattr(self.orchestrator, "_pending_registry", None) or self.task_pending_registry
+        registry = self._orchestration_pending_registry()
         records = snapshot.get("task_pending_records") or []
         await registry.restore_run(run_id, records)
         input_data = self._build_orchestration_input(
@@ -555,7 +555,7 @@ class AgentRuntime:
         resume = await self._restore_orchestration_resume()
         if resume is None:
             return None
-        registry = getattr(self.orchestrator, "_pending_registry", None) or self.task_pending_registry
+        registry = self._orchestration_pending_registry()
         records = await registry.list_pending(str(self.state.context.get("run_id") or ""))
         record = next(
             (
@@ -703,7 +703,7 @@ class AgentRuntime:
             )
             resume["dag"] = execution.dag
             from application.orchestration.planning import serialize_dag
-            registry = getattr(self.orchestrator, "_pending_registry", None) or self.task_pending_registry
+            registry = self._orchestration_pending_registry()
             self.state.context["orchestration_resume_snapshot"] = {
                 "schema_version": 1,
                 "dag": serialize_dag(
