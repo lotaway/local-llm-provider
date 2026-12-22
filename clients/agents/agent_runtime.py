@@ -1565,7 +1565,9 @@ class AgentRuntime:
             return self.state
         self._validate_pending_identity(pending)
         self._assert_client_execution(exec_id, session_id, pending)
-        if self.state.status != RuntimeStatus.WAITING_CLIENT:
+        if self.state.status != RuntimeStatus.WAITING_CLIENT and not (
+            pending.get("orchestration") is True and self.state.status == RuntimeStatus.WAITING_HUMAN
+        ):
             raise Exception("Agent is not waiting for client execution result")
         self._validate_client_result(pending, success, result_data, error)
         self._store_client_result(exec_id, result_data, success, error)
