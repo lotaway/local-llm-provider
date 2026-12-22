@@ -329,6 +329,106 @@ class AgentTaskDispatcher:
         """Scheduler handler returning the neutral task scheduler outcome."""
         return (await self.execute(task, stream_callback=stream_callback)).outcome
 
+    async def resume(
+        self,
+        task: AgentTask,
+        pending: Any,
+        decision: str,
+        result: Any = None,
+        *,
+        executor: Callable[..., Any] | None = None,
+    ) -> TaskExecutionOutcome:
+        self._assert_task(task)
+        if pending.run_id != task.run_id or pending.task_id != task.task_id or pending.agent_name != task.agent_name:
+            raise ValueError("pending decision does not match the dispatched task")
+        started_at = task.started_at or datetime.now(timezone.utc)
+        binding = self._agents.get(task.agent_name)
+        if binding is None:
+            return (await self._failure(task, started_at, "agent_not_registered", f"agent {task.agent_name} is not registered for this run")).outcome
+        if not binding.available:
+            return (await self._failure(task, started_at, "agent_unavailable", f"agent {task.agent_name} is not available")).outcome
+        descriptor = self._descriptors.get(task.agent_name)
+        if not binding.delegable or (descriptor is not None and not descriptor.allowed):
+            return (await self._failure(task, started_at, "agent_not_delegable", f"agent {task.agent_name} is not delegable for this run")).outcome
+        try:
+            await self._authorize(task, descriptor)
+            self._validate_input(task)
+        except AgentTaskDispatchError as error:
+            return (await self._failure(task, started_at, error.code, error.message)).outcome
+        execution = self._context_factory.create(task)
+        request = self._build_request(task, execution)
+        context = dict(request.context)
+        context["human_decision"] = {
+            "approved": decision in {"approve", "authorization_completed", "mark_completed"},
+            "decision": decision,
+            "result": result,
+        }
+        context["approved_pending_id"] = pending.pending_id
+        request = AgentExecutionRequest(
+            task_id=request.task_id,
+            run_id=request.run_id,
+            session_id=request.session_id,
+            agent_name=request.agent_name,
+            task_input=request.task_input,
+            context=context,
+            private_context=request.private_context,
+            context_snapshot=request.context_snapshot,
+            llm_budget=request.llm_budget,
+            model_router=request.model_router,
+            metadata=request.metadata,
+        )
+        task_scoped = binding.factory is not None
+        agent = None
+        acquired_lock = None
+        try:
+            if task_scoped:
+                try:
+                    created = binding.factory(task.agent_name)
+                    agent = await created if inspect.isawaitable(created) else created
+                except asyncio.CancelledError:
+                    raise
+                except Exception as error:
+                    raise AgentTaskDispatchError("agent_creation_failed", f"failed to create agent {task.agent_name}") from error
+            else:
+                agent = binding.agent
+                acquired_lock = self._agent_lock(task.agent_name)
+                await acquired_lock.acquire()
+            if agent is None or not callable(getattr(agent, "execute", None)):
+                raise AgentTaskDispatchError("agent_unavailable", f"agent {task.agent_name} has no execute method")
+            if _is_disabled(getattr(agent, "available", True)) or _is_disabled(getattr(agent, "enabled", True)):
+                raise AgentTaskDispatchError("agent_unavailable", f"agent {task.agent_name} is disabled")
+            if _is_disabled(getattr(agent, "delegable", True)) or _is_disabled(getattr(agent, "allow_delegation", True)):
+                raise AgentTaskDispatchError("agent_not_delegable", f"agent {task.agent_name} disallows delegation")
+            previous_budget = self._prepare_budget(agent)
+            try:
+                if executor is None:
+                    value = agent.execute(*request.agent_call_arguments(), None)
+                else:
+                    value = executor(task, pending, decision, result, agent, request)
+                value = await value if inspect.isawaitable(value) else value
+            finally:
+                self._restore_budget(agent, previous_budget, task_scoped)
+        except asyncio.CancelledError:
+            raise
+        except AgentTaskDispatchError as error:
+            return (await self._failure(task, started_at, error.code, error.message)).outcome
+        except Exception as error:
+            if task.input.get("effect") == "non_idempotent_write":
+                raise
+            return (await self._failure(
+                task,
+                started_at,
+                "resume_execution_failed",
+                f"{type(error).__name__}: {error}",
+                side_effect_state=self._uncertain_side_effect(task),
+            )).outcome
+        finally:
+            if acquired_lock is not None:
+                acquired_lock.release()
+            if task_scoped and agent is not None:
+                await self._cleanup(agent)
+        return (await self._normalize_result(task, started_at, agent, request, value)).outcome
+
     async def execute(
         self,
         task: AgentTask,
@@ -833,7 +933,7 @@ class AgentTaskDispatcher:
 
         pending_id = str(uuid.uuid5(
             _PENDING_NAMESPACE,
-            f"{task.run_id}:{task.task_id}:attempt-{task.retry_count}:{pending_kind}",
+            f"{task.run_id}:{task.task_id}:attempt-{task.retry_count}:{pending_kind}{':resume-' + str(request.context.get('approved_pending_id')) if request.context.get('approved_pending_id') else ''}",
         ))
         subject = (
             data.get("execution_subject")
