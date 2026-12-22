@@ -381,3 +381,23 @@ def test_recovery_marks_interrupted_unknown_tool_effect_as_uncertain():
     assert restored.tasks[0].status == AgentTaskStatus.FAILED
     assert restored.tasks[0].side_effect_state == "uncertain"
     assert restored.tasks[0].error == "interrupted_execution_recovery"
+
+
+def test_replan_context_exposes_completed_outputs_as_redacted_data():
+    from application.orchestration.planning import build_plan_context
+
+    data = input_data(metadata={
+        "planning_policy": {"max_tasks": 4},
+        "capabilities": [],
+        "authorized_capabilities": [],
+        "client_capabilities": [],
+        "completed_task_results": {
+            "T1": {"answer": "completed", "api_key": "private"},
+        },
+        "replan_reason": "task T2 failed",
+    })
+    context, _ = build_plan_context(data)
+
+    assert context["completed_task_results"]["T1"]["answer"] == "completed"
+    assert context["completed_task_results"]["T1"]["api_key"] != "private"
+    assert context["replan_reason"] == "task T2 failed"
