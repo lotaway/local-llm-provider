@@ -340,6 +340,8 @@ class RuntimeFactory:
                 context_snapshot=snapshot,
                 llm_budget=runtime.llm_budget,
                 model_router=runtime.model_router,
+                private_contexts=runtime.state.private_contexts,
+                pending_resumer=runtime._resume_orchestration_task,
                 authorization_checker=lambda task, ctx: RuntimeFactory._task_authorized(task, ctx, permission_manager),
             )
             orchestrator = MultiAgentOrchestrator(
