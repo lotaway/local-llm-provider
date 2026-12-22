@@ -274,3 +274,34 @@ def test_scheduler_uses_process_wide_limiter_by_default():
     scheduler = TaskDAGScheduler()
 
     assert scheduler._global_semaphore is GLOBAL_TASK_LIMITER
+
+
+def test_scheduler_enforces_per_agent_concurrency_for_task_scoped_agents():
+    async def run():
+        scheduler = TaskDAGScheduler(max_concurrency=4, per_agent_concurrency=1)
+        active = 0
+        peak = 0
+
+        async def handler(item):
+            nonlocal active, peak
+            active += 1
+            peak = max(peak, active)
+            await asyncio.sleep(0.01)
+            active -= 1
+            return TaskExecutionOutcome(
+                AgentTaskStatus.SUCCEEDED,
+                result_ref=f"result://{item.task_id}",
+            )
+
+        dag = AgentTaskDAG("run-1", (
+            task("a"),
+            task("b"),
+            task("c"),
+        ))
+        execution = await scheduler.execute(dag, handler)
+        return peak, execution
+
+    peak, execution = asyncio.run(run())
+
+    assert peak == 1
+    assert execution.completed
