@@ -96,3 +96,5 @@ Health endpoints are public and intentionally small: `GET /health/live` reports 
 - Raw prompts, task inputs, result references, pending IDs, credentials, private contexts, and unfiltered error messages are not part of the public event schema.
 
 Lifecycle event types include `plan_created`, `plan_revised`, `task_queued`, `task_started`, `task_waiting`, `task_retry`, `task_completed`, `task_failed`, `task_cancelled`, `run_completed`, `run_failed`, and `run_cancelled`.
+
+A structured streaming consumer may implement `emit_event(payload)` or `on_event(payload)` to receive lifecycle events without mixing them into plain-text token chunks.

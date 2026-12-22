@@ -441,6 +441,8 @@ class AgentRunStoreMixin:
                         events.append(serialized)
                         existing_ids.add(serialized.get("event_id"))
                 events.sort(key=lambda event: (event.get("timestamp") or 0, event.get("event_id") or ""))
+        if len(events) > 2000:
+            events = events[-2000:]
         cursor_expired = False
         if after_event_id:
             cursor = next((index for index, event in enumerate(events) if event.get("event_id") == after_event_id), None)
