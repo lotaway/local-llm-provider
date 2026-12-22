@@ -328,3 +328,28 @@ def test_scheduler_does_not_retry_permanent_or_user_decision_failures(error_code
 
     assert calls == 1
     assert result.dag.task_map["a"].status == AgentTaskStatus.FAILED
+
+
+def test_scheduler_continues_independent_tasks_while_another_task_is_pending():
+    started = []
+
+    async def handler(item):
+        started.append(item.task_id)
+        if item.task_id == "a":
+            return TaskExecutionOutcome(
+                AgentTaskStatus.WAITING_HUMAN,
+                pending_id="pending-a",
+                agent_name=item.agent_name,
+                execution_subject="run-1",
+                pending_kind="tool_approval",
+                pending_payload={"kind": "tool_approval", "task_id": item.task_id},
+            )
+        return success(item.task_id)
+
+    result = asyncio.run(TaskDAGScheduler(max_concurrency=1).execute(
+        dag(task("a"), task("b")), handler
+    ))
+
+    assert started == ["a", "b"]
+    assert result.dag.task_map["a"].status == AgentTaskStatus.WAITING_HUMAN
+    assert result.dag.task_map["b"].status == AgentTaskStatus.SUCCEEDED

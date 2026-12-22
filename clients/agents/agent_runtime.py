@@ -453,6 +453,7 @@ class AgentRuntime:
             "waiting_task_id": task_view.task_id,
             "waiting_pending_id": pending_id,
             "waiting_kind": str(getattr(pending, "kind", "")),
+            "execution_subject": str(getattr(pending, "execution_subject", "")),
             "agent_name": task_view.agent_name,
         }
         self.state.context["orchestration_waiting_task_ids"] = [item.task_id for item in waiting]
@@ -486,109 +487,121 @@ class AgentRuntime:
         return True
 
     async def _resume_orchestration_after_human(self, pending: Dict[str, Any], action: str, feedback: str, data: Any) -> RuntimeState:
-        resume = self._orchestration_resume
-        if not isinstance(resume, dict):
-            self.state.status = RuntimeStatus.FAILED
-            self.state.error_message = "orchestration_resume_missing"
-            return self.state
-        dag = resume.get("dag")
-        task_id = str(resume.get("waiting_task_id") or "")
-        if dag is None or not task_id:
-            self.state.status = RuntimeStatus.FAILED
-            self.state.error_message = "orchestration_resume_invalid"
-            return self.state
-        task = dag.task_map.get(task_id)
-        if task is None:
-            self.state.status = RuntimeStatus.FAILED
-            self.state.error_message = "orchestration_resume_task_missing"
-            return self.state
-        from domain.runtime.task_dag import AgentTaskStatus, AgentTaskDAG
-        from application.runtime.task_result_aggregator import ResolvedTaskOutput
-
-        if action in {"reject", "cancel"}:
-            updated = task.transition(AgentTaskStatus.CANCELLED if action == "cancel" else AgentTaskStatus.FAILED,
-                                      error=None if action == "cancel" else "pending_rejected")
-        elif action == "approve":
-            agent = self.agents.get(task.agent_name)
-            if agent is None:
-                self.state.status = RuntimeStatus.FAILED
-                self.state.error_message = "orchestration_resume_agent_missing"
-                return self.state
-            try:
-                if pending.get("tool") and pending.get("agent") and pending.get("tool_identity_fingerprint"):
-                    replay_result = await self._execute_pending(pending, data, approval_required=True)
-                    value = replay_result
-                else:
-                    ctx = dict(self.state.context)
-                    ctx["human_decision"] = {"approved": True, "decision": action, "feedback": feedback, "data": data}
-                    ctx["approved_pending_id"] = pending.get("pending_id")
-                    result = await agent.execute(pending.get("arguments") or {"description": pending.get("task", "")}, ctx, self.state.private_contexts.get(task.agent_name, {}))
-                    if result.status == AgentStatus.NEEDS_HUMAN:
-                        self.state.status = RuntimeStatus.FAILED
-                        self.state.error_message = "orchestration_resume_rewait_not_supported"
-                        return self.state
-                    if result.status not in {AgentStatus.SUCCESS, AgentStatus.CONTINUE, AgentStatus.COMPLETE}:
-                        updated = task.transition(AgentTaskStatus.FAILED, error=str(getattr(result, "error_code", None) or "task_failed"))
-                        new_dag = AgentTaskDAG(dag.run_id, tuple(updated if t.task_id == task_id else t for t in dag.tasks))
-                        self._orchestration_resume["dag"] = new_dag
-                        return await self._continue_orchestration_dag(resume.get("input_data"), new_dag)
-                    value = result.data if result.data is not None else result.message
-                result_ref = f"result://{task.run_id}/{task.task_id}/resumed-{int(time.time()*1000)}"
-                if self.orchestration_dispatcher is not None:
-                    try:
-                        await self.orchestration_dispatcher._results.save_output(
-                            ResolvedTaskOutput(run_id=task.run_id, task_id=task.task_id, result_ref=result_ref, value=value, quality_score=1.0)
-                        )
-                    except Exception:
-                        pass
-                running = task.transition(AgentTaskStatus.RUNNING)
-                updated = running.transition(AgentTaskStatus.SUCCEEDED, result_ref=result_ref, side_effect_state="none")
-            except Exception as e:
-                running = task.transition(AgentTaskStatus.RUNNING)
-                updated = running.transition(AgentTaskStatus.FAILED, error=f"resume_execution_failed:{type(e).__name__}")
-        else:
-            self.state.status = RuntimeStatus.FAILED
-            self.state.error_message = f"unsupported_orchestration_decision:{action}"
-            return self.state
-
-        new_dag = AgentTaskDAG(dag.run_id, tuple(updated if t.task_id == task_id else t for t in dag.tasks))
-        self._orchestration_resume["dag"] = new_dag
-        return await self._continue_orchestration_dag(resume.get("input_data"), new_dag)
+        return await self._resume_orchestration_pending(
+            pending,
+            action,
+            {"feedback": feedback, "data": data},
+        )
 
     async def _resume_orchestration_after_client(self, pending: Dict[str, Any], success: bool, result_data: Any, error: str) -> RuntimeState:
+        return await self._resume_orchestration_pending(
+            pending,
+            "client_result",
+            {"success": success, "data": result_data, "error": error},
+        )
+
+    async def _resume_orchestration_pending(self, pending: Dict[str, Any], decision: str, result: Any) -> RuntimeState:
         resume = self._orchestration_resume
         if not isinstance(resume, dict):
             self.state.status = RuntimeStatus.FAILED
             self.state.error_message = "orchestration_resume_missing"
             return self.state
         dag = resume.get("dag")
-        task_id = str(resume.get("waiting_task_id") or "")
-        if dag is None or not task_id:
+        input_data = resume.get("input_data")
+        pending_id = str(resume.get("waiting_pending_id") or pending.get("pending_id") or "")
+        subject = str(resume.get("execution_subject") or "")
+        if dag is None or not pending_id or not subject:
             self.state.status = RuntimeStatus.FAILED
             self.state.error_message = "orchestration_resume_invalid"
             return self.state
-        task = dag.task_map.get(task_id)
-        if task is None:
+        orchestrator = self.orchestrator
+        dispatcher = self.orchestration_dispatcher or getattr(orchestrator, "dispatcher", None)
+        if orchestrator is None or dispatcher is None or not callable(getattr(dispatcher, "resume", None)):
             self.state.status = RuntimeStatus.FAILED
-            self.state.error_message = "orchestration_resume_task_missing"
+            self.state.error_message = "orchestration_resume_dispatcher_missing"
             return self.state
-        from domain.runtime.task_dag import AgentTaskStatus
-        if not success:
-            updated = task.transition(AgentTaskStatus.FAILED, error=str(error or "client_execution_failed"))
-        else:
-            result_ref = f"result://{task.run_id}/{task.task_id}/client-{int(time.time()*1000)}"
-            if self.orchestration_dispatcher is not None:
-                try:
-                    from application.runtime.task_result_aggregator import ResolvedTaskOutput
-                    await self.orchestration_dispatcher._results.save_output(ResolvedTaskOutput(run_id=task.run_id, task_id=task.task_id, result_ref=result_ref, value=result_data, quality_score=1.0))
-                except Exception:
-                    pass
-            running = task.transition(AgentTaskStatus.RUNNING)
-            updated = running.transition(AgentTaskStatus.SUCCEEDED, result_ref=result_ref, side_effect_state="none")
-        from domain.runtime.task_dag import AgentTaskDAG
-        new_dag = AgentTaskDAG(dag.run_id, tuple(updated if t.task_id == task_id else t for t in dag.tasks))
-        self._orchestration_resume["dag"] = new_dag
-        return await self._continue_orchestration_dag(resume.get("input_data"), new_dag)
+
+        async def execute_resumed(task, registered_pending, action, result_payload, agent, request):
+            if registered_pending.kind == "client_execution_required":
+                if result_payload.get("success"):
+                    metadata = {"quality_score": 1.0}
+                    if task.input.get("effect") in {"idempotent_write", "non_idempotent_write"}:
+                        metadata["side_effect_state"] = "committed"
+                    return AgentResult(AgentStatus.SUCCESS, result_payload.get("data"), metadata=metadata)
+                error_code = "client_offline" if "offline" in str(result_payload.get("error") or "").lower() else "client_execution_failed"
+                return AgentResult(
+                    AgentStatus.FAILURE,
+                    None,
+                    str(result_payload.get("error") or error_code),
+                    metadata={"error_code": error_code},
+                )
+
+            payload = dict(registered_pending.payload)
+            payload["pending_id"] = registered_pending.pending_id
+            if payload.get("tool") and payload.get("agent") and payload.get("tool_identity_fingerprint"):
+                replay_value = await self._execute_pending(
+                    payload,
+                    result_payload.get("data") if isinstance(result_payload, dict) else result_payload,
+                    approval_required=True,
+                )
+                if self.state.status == RuntimeStatus.FAILED:
+                    return AgentResult(
+                        AgentStatus.FAILURE,
+                        None,
+                        self.state.error_message or "pending_resume_failed",
+                        metadata={"error_code": "resume_execution_failed"},
+                    )
+                if self.state.status == RuntimeStatus.WAITING_HUMAN:
+                    next_pending = self.state.context.get("pending_human_tool") or {}
+                    return AgentResult(AgentStatus.NEEDS_HUMAN, next_pending, metadata={"quality_score": 0.0})
+                metadata = {"quality_score": 1.0}
+                if task.input.get("effect") in {"idempotent_write", "non_idempotent_write"}:
+                    metadata["side_effect_state"] = "committed"
+                return AgentResult(AgentStatus.SUCCESS, replay_value, metadata=metadata)
+
+            context = dict(request.context)
+            context["human_decision"] = {
+                "approved": action in {"approve", "authorization_completed", "mark_completed"},
+                "decision": action,
+                "feedback": result_payload.get("feedback") if isinstance(result_payload, dict) else "",
+                "data": result_payload.get("data") if isinstance(result_payload, dict) else result_payload,
+            }
+            context["approved_pending_id"] = registered_pending.pending_id
+            value = agent.execute(
+                dict(request.task_input),
+                context,
+                dict(request.private_context),
+                None,
+            )
+            return await value if hasattr(value, "__await__") else value
+
+        try:
+            execution = await orchestrator.resume(
+                input_data,
+                dag,
+                pending_id=pending_id,
+                subject=subject,
+                decision=decision,
+                decision_id=str(uuid.uuid4()),
+                handler=lambda task, registered_pending, action, payload: dispatcher.resume(
+                    task,
+                    registered_pending,
+                    action,
+                    payload,
+                    executor=execute_resumed,
+                ),
+                result=result,
+            )
+            self._orchestration_resume["dag"] = execution.dag
+            return await self._continue_orchestration_dag(input_data, execution.dag)
+        except asyncio.CancelledError:
+            self.state.status = RuntimeStatus.FAILED
+            self.state.error_message = "orchestration_cancelled"
+            raise
+        except Exception as error:
+            self.state.status = RuntimeStatus.FAILED
+            self.state.error_message = f"orchestration_resume_error:{type(error).__name__}"
+            return self.state
 
     async def _continue_orchestration_dag(self, input_data, dag) -> RuntimeState:
         orchestrator = self.orchestrator

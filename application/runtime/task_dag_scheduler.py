@@ -156,8 +156,6 @@ class TaskDAGScheduler:
     async def _execute_loop(self, dag, states, handler, semaphore):
         while True:
             self._skip_blocked(states)
-            if self._has_waiting(states):
-                break
             await self._emit_dependency_wait(states)
             ready = await self._ready_batch(states)
             if not ready:
@@ -384,6 +382,7 @@ class TaskDAGScheduler:
                 raise ValueError("pending decision does not match waiting Task")
             if decision in {"reject", "cancel"}:
                 updated = task.transition(AgentTaskStatus.CANCELLED if decision == "cancel" else AgentTaskStatus.FAILED, error=None if decision == "cancel" else "pending_rejected")
+                await self._emit("task_cancelled" if decision == "cancel" else "task_failed", updated, error_code=updated.error)
             else:
                 updated = await self._execute_resumed_task(task, pending, decision, decision_id, handler, result)
             await self._pending_registry.complete(

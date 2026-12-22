@@ -1004,8 +1004,42 @@ class MultiAgentOrchestrator:
         self._sync_run_state(input_data, execution.dag)
         return execution
 
-    async def resume(self, input_data: OrchestrationInput, dag: AgentTaskDAG):
-        raise NotImplementedError("resume is implemented by AGORCH-020/AGORCH-021")
+    async def resume(
+        self,
+        input_data: OrchestrationInput,
+        dag: AgentTaskDAG,
+        *,
+        pending_id: str,
+        subject: str,
+        decision: str,
+        decision_id: str,
+        handler: Callable[..., Awaitable[TaskExecutionOutcome]],
+        result: Any = None,
+    ) -> TaskDAGExecution:
+        self._ensure_not_terminal()
+        if self._phase != OrchestrationPhase.WAIT:
+            raise OrchestrationError(
+                f"cannot resume from phase: {self._phase.value}",
+                phase=self._phase,
+                code="invalid_resume_phase",
+            )
+        if not isinstance(dag, AgentTaskDAG) or dag.run_id != input_data.run_id:
+            raise ValueError("dag must belong to the same run")
+        scheduler = self._scheduler_for(input_data, self._policy_for(input_data))
+        execution = await scheduler.resume_pending(
+            dag,
+            pending_id,
+            subject,
+            decision,
+            decision_id,
+            handler,
+            result,
+        )
+        self._dag = execution.dag
+        self._execution = execution
+        self.transition_to(OrchestrationPhase.RESUME)
+        self._sync_run_state(input_data, execution.dag)
+        return execution
 
     async def aggregate(self, input_data: OrchestrationInput, dag: AgentTaskDAG, task_results: Sequence[TaskResult]) -> AggregationReport:
         raise NotImplementedError("aggregate is implemented by AGORCH-008/AGORCH-013")

@@ -182,3 +182,50 @@ def test_cancel_signal_supports_event_and_callable():
     assert orch.is_cancelled(data_callable) is False
     flag["value"] = True
     assert orch.is_cancelled(data_callable) is True
+
+
+def test_orchestrator_resume_uses_scheduler_pending_claim_and_restores_task():
+    from application.runtime.task_dag_scheduler import TaskExecutionOutcome
+    from application.runtime.task_pending import TaskPendingRegistry
+    from domain.runtime.task_dag import AgentTask, AgentTaskDAG, AgentTaskStatus
+
+    registry = TaskPendingRegistry()
+
+    async def dispatch(item):
+        return TaskExecutionOutcome(
+            AgentTaskStatus.WAITING_HUMAN,
+            pending_id="pending-T1",
+            agent_name=item.agent_name,
+            execution_subject="run-1",
+            pending_kind="tool_approval",
+            pending_payload={"kind": "tool_approval"},
+        )
+
+    orch = MultiAgentOrchestrator(
+        dispatcher=type("Dispatcher", (), {"dispatch": staticmethod(dispatch)})(),
+        pending_registry=registry,
+    )
+    orch.transition_to(OrchestrationPhase.VALIDATE)
+    orch.transition_to(OrchestrationPhase.DISPATCH)
+    data = _input()
+    dag = AgentTaskDAG("run-1", (
+        AgentTask(task_id="T1", run_id="run-1", agent_name="planner", input={"description": "wait"}, input_schema={"type": "object"}),
+    ))
+    execution = asyncio.run(orch.dispatch(data, dag))
+    pending = asyncio.run(registry.get("pending-T1"))
+
+    async def resume_handler(item, registered, decision, payload):
+        return TaskExecutionOutcome(AgentTaskStatus.SUCCEEDED, result_ref="result://T1-resumed")
+
+    resumed = asyncio.run(orch.resume(
+        data,
+        execution.dag,
+        pending_id=pending.pending_id,
+        subject=pending.execution_subject,
+        decision="approve",
+        decision_id="decision-1",
+        handler=resume_handler,
+    ))
+
+    assert resumed.dag.task_map["T1"].status == AgentTaskStatus.SUCCEEDED
+    assert orch.phase == OrchestrationPhase.RESUME
