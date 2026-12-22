@@ -1164,9 +1164,11 @@ class AgentRuntime:
         except Exception as e:
             self._record_orchestration_decision("single_agent", "planner_error", error_type=type(e).__name__)
             if getattr(e, "code", "") == "plan_authorization_failed":
-                self.state.status = RuntimeStatus.FAILED
-                self.state.context["orchestration_status"] = "failed"
-                self.state.error_message = "orchestration_plan_authorization_failed"
+                self._mark_orchestration_failed(
+                    input_data,
+                    "orchestration_plan_authorization_failed",
+                    "planner authorization policy rejected the plan",
+                )
                 return self.state
             if self._orchestration_fallback_allowed():
                 return None
@@ -1187,9 +1189,11 @@ class AgentRuntime:
         except Exception as e:
             self._record_orchestration_decision("single_agent", "validation_error", error_type=type(e).__name__)
             if getattr(e, "code", "") == "plan_authorization_failed":
-                self.state.status = RuntimeStatus.FAILED
-                self.state.context["orchestration_status"] = "failed"
-                self.state.error_message = "orchestration_plan_authorization_failed"
+                self._mark_orchestration_failed(
+                    input_data,
+                    "orchestration_plan_authorization_failed",
+                    "planner authorization policy rejected the plan",
+                )
                 return self.state
             if self._orchestration_fallback_allowed():
                 return None
