@@ -330,14 +330,31 @@ class IdempotentTaskHandler:
     def attempt_keys(self) -> frozenset[tuple[str, str, int]]:
         return frozenset(self._attempts)
 
-    async def __call__(self, task: AgentTask) -> TaskExecutionOutcome:
-        key = (task.run_id, task.task_id, task.retry_count)
+    async def __call__(self, task: AgentTask, *resume_args) -> TaskExecutionOutcome:
+        if resume_args:
+            pending, decision, result = resume_args
+            key = (
+                task.run_id,
+                task.task_id,
+                task.retry_count,
+                "resume",
+                pending.pending_id,
+                pending.decision_id,
+            )
+        else:
+            key = (task.run_id, task.task_id, task.retry_count, "dispatch")
         async with self._guard:
             entry = self._attempts.setdefault(key, {"lock": asyncio.Lock(), "outcome": None})
         async with entry["lock"]:
             if entry["outcome"] is not None:
                 return entry["outcome"]
-            outcome = await self._dispatcher.dispatch(task)
+            if resume_args:
+                resume = getattr(self._dispatcher, "resume", None)
+                if not callable(resume):
+                    raise OrchestrationError("dispatcher cannot resume pending tasks", code="resume_not_supported")
+                outcome = await resume(task, pending, decision, result)
+            else:
+                outcome = await self._dispatcher.dispatch(task)
             entry["outcome"] = outcome
             return outcome
 
@@ -349,11 +366,11 @@ class ResourceBoundTaskHandler:
         self._handler = handler
         self._locks = locks
 
-    async def __call__(self, task: AgentTask) -> TaskExecutionOutcome:
+    async def __call__(self, task: AgentTask, *resume_args) -> TaskExecutionOutcome:
         async with AsyncExitStack() as stack:
             for tag in task.resource_tags:
                 await stack.enter_async_context(self._locks.acquire(tag))
-            return await self._handler(task)
+            return await self._handler(task, *resume_args)
 
 
 class MultiAgentOrchestrator:
@@ -1004,8 +1021,44 @@ class MultiAgentOrchestrator:
         self._sync_run_state(input_data, execution.dag)
         return execution
 
-    async def resume(self, input_data: OrchestrationInput, dag: AgentTaskDAG):
-        raise NotImplementedError("resume is implemented by AGORCH-020/AGORCH-021")
+    async def resume(
+        self,
+        input_data: OrchestrationInput,
+        dag: AgentTaskDAG,
+        *,
+        pending_id: str,
+        subject: str,
+        decision: str,
+        decision_id: str,
+        result: Any = None,
+    ) -> TaskDAGExecution:
+        if self._phase not in {OrchestrationPhase.WAIT, OrchestrationPhase.RESUME}:
+            raise OrchestrationError(
+                f"cannot resume from phase: {self._phase.value}",
+                phase=self._phase,
+                code="invalid_resume_phase",
+            )
+        if self._phase == OrchestrationPhase.WAIT:
+            self.transition_to(OrchestrationPhase.RESUME)
+        if not isinstance(dag, AgentTaskDAG) or dag.run_id != input_data.run_id:
+            raise ValueError("dag must belong to the same Run")
+        scheduler = self._scheduler_for(input_data, self._policy_for(input_data))
+        handler = IdempotentTaskHandler(self._dispatcher)
+        if self._resource_locks is not None:
+            handler = ResourceBoundTaskHandler(handler, self._resource_locks)
+        resumed = await scheduler.resume_pending(
+            dag,
+            pending_id,
+            subject,
+            decision,
+            decision_id,
+            handler,
+            result,
+        )
+        self._dag = resumed.dag
+        self._execution = resumed
+        return await self.continue_dispatch(input_data, resumed.dag)
+
 
     async def aggregate(self, input_data: OrchestrationInput, dag: AgentTaskDAG, task_results: Sequence[TaskResult]) -> AggregationReport:
         raise NotImplementedError("aggregate is implemented by AGORCH-008/AGORCH-013")
