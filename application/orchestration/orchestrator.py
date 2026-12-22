@@ -387,6 +387,7 @@ class MultiAgentOrchestrator:
         self._scheduler = scheduler
         self._run_schedulers: dict[str, TaskDAGScheduler] = {}
         self._run_deadlines: dict[str, float] = {}
+        self._run_operations: dict[str, asyncio.Task] = {}
         self._pending_registry = pending_registry
         self._observability = observability
         self._resource_locks = resource_locks
@@ -453,6 +454,15 @@ class MultiAgentOrchestrator:
         dag: AgentTaskDAG | None,
         target_phase: OrchestrationPhase,
     ) -> TaskDAGExecution | None:
+        operation = self._run_operations.get(input_data.run_id)
+        current = asyncio.current_task()
+        if operation is not None and operation is not current and not operation.done():
+            operation.cancel()
+            try:
+                async with asyncio.timeout(10):
+                    await operation
+            except asyncio.CancelledError:
+                pass
         scheduler = self._scheduler_for(input_data, self._policy_for(input_data))
         execution = await scheduler.cancel_run(input_data.run_id, dag or self._dag)
         if execution is not None:
@@ -480,6 +490,7 @@ class MultiAgentOrchestrator:
             await self._cancel_scheduled_run(input_data, dag, OrchestrationPhase.CANCEL)
             raise OrchestrationError("orchestration cancelled", phase=self._phase, code="cancelled")
         task = asyncio.create_task(operation)
+        self._run_operations[input_data.run_id] = task
         cancel_waiter = None
         waiters = {task}
         if isinstance(input_data.cancel_signal, asyncio.Event):
@@ -507,6 +518,8 @@ class MultiAgentOrchestrator:
                 await self._cancel_scheduled_run(input_data, dag, OrchestrationPhase.CANCEL)
             raise
         finally:
+            if self._run_operations.get(input_data.run_id) is task:
+                self._run_operations.pop(input_data.run_id, None)
             if cancel_waiter is not None:
                 cancel_waiter.cancel()
                 await asyncio.gather(cancel_waiter, return_exceptions=True)
@@ -1408,7 +1421,7 @@ class MultiAgentOrchestrator:
     ) -> OrchestrationResult:
         self._ensure_not_terminal()
         scheduler = self._run_schedulers.get(input_data.run_id) or self._scheduler
-        if scheduler is not None and (input_data.run_id in scheduler._run_tasks or scheduler._resume_tasks.get(input_data.run_id)):
+        if input_data.run_id in self._run_operations or (scheduler is not None and (input_data.run_id in scheduler._run_tasks or scheduler._resume_tasks.get(input_data.run_id))):
             raise OrchestrationError("active Run cancellation requires await cancel_execution()", phase=self._phase, code="async_cancel_required")
         self._run_deadlines.pop(input_data.run_id, None)
         self.transition_to(OrchestrationPhase.CANCEL)

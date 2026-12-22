@@ -118,7 +118,10 @@ class AgentRuntime:
         phase = getattr(getattr(orchestrator, "phase", None), "value", "")
         if phase in {"complete", "fail", "cancel"}:
             return False
-        return isinstance(self._orchestration_resume, dict) or getattr(orchestrator, "_dag", None) is not None
+        run_id = str(self.state.context.get("run_id") or "")
+        active_deadline = run_id in getattr(orchestrator, "_run_deadlines", {})
+        active_operation = run_id in getattr(orchestrator, "_run_operations", {})
+        return active_deadline or active_operation or isinstance(self._orchestration_resume, dict) or getattr(orchestrator, "_dag", None) is not None
 
     async def _cancel_active_orchestration(self, reason: str) -> None:
         if not self._has_pending_orchestration():
