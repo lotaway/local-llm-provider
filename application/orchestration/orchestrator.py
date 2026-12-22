@@ -105,6 +105,7 @@ class OrchestrationPolicy:
     min_tasks_for_orchestration: int = 2
     max_tasks: int = 16
     max_parallel_tasks: int = 4
+    max_parallel_tasks_per_agent: int = 2
     max_replans: int = 1
     max_validation_repairs: int = 1
     total_timeout_seconds: float = 300.0
@@ -119,6 +120,7 @@ class OrchestrationPolicy:
             "min_tasks_for_orchestration": (2, 16),
             "max_tasks": (1, 128),
             "max_parallel_tasks": (1, 64),
+            "max_parallel_tasks_per_agent": (1, 64),
             "max_replans": (0, 10),
             "max_validation_repairs": (0, 10),
         }
@@ -847,6 +849,7 @@ class MultiAgentOrchestrator:
                 )
             scheduler = TaskDAGScheduler(
                 max_concurrency=policy.max_parallel_tasks,
+                per_agent_concurrency=policy.max_parallel_tasks_per_agent,
                 pending_registry=self._pending_registry,
                 observability=self._observability,
                 resource_available=resource_available,
