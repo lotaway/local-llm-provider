@@ -528,6 +528,7 @@ def test_runtime_replans_failed_tasks_without_repeating_completed_tasks():
             self.calls += 1
             if self.calls == 1:
                 return AgentResult(AgentStatus.FAILURE, "temporary failure", error_code="temporary_failure")
+            assert context["completed_task_results"]["T2"] == "preserved"
             return AgentResult(AgentStatus.SUCCESS, "recovered", metadata={"quality_score": 1.0})
 
     llm = FailOnceAgent()
