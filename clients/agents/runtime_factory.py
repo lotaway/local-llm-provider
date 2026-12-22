@@ -339,9 +339,13 @@ class RuntimeFactory:
                 runtime.orchestration_result_aggregator = None
                 return None
             snapshot = runtime.state.context.get("context_snapshot_obj")
+            orchestration_input = runtime._build_orchestration_input(
+                runtime.state.context.get("current_input")
+            )
             dispatcher = AgentTaskDispatcher(
                 run_id=run_id,
                 agents=dict(runtime.agents),
+                descriptors=orchestration_input.available_agents,
                 session_id=session_id,
                 runtime_context=dict(runtime.state.context),
                 context_snapshot=snapshot,
