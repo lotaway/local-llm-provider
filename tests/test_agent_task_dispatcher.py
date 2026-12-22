@@ -312,3 +312,68 @@ def test_scheduler_accepts_dispatcher_handler_without_agent_coupling():
     assert execution.completed is True
     assert all(item.status == AgentTaskStatus.SUCCEEDED for item in execution.dag.tasks)
     assert len(agent.calls) == 2
+
+
+def test_dispatcher_passes_only_declared_upstream_results_to_dependent_task():
+    first_agent = FakeAgent(AgentResult(AgentStatus.SUCCESS, {"answer": "upstream"}))
+    second_agent = FakeAgent()
+    dispatcher = AgentTaskDispatcher(
+        "run-1",
+        {"task_llm": first_agent, "task_rag": second_agent},
+        session_id="sess-1",
+        runtime_context=runtime_context(),
+    )
+    first = task("first", "task_llm")
+    second = task("second", "task_rag", dependencies=("first",))
+    unrelated = task("unrelated", "task_llm")
+
+    async def run():
+        first_result = await dispatcher.execute(first)
+        unrelated_result = await dispatcher.execute(unrelated)
+        second_result = await dispatcher.execute(second)
+        return first_result, unrelated_result, second_result
+
+    first_result, unrelated_result, second_result = asyncio.run(run())
+    context = second_agent.calls[0][1]
+
+    assert first_result.outcome.status == AgentTaskStatus.SUCCEEDED
+    assert unrelated_result.outcome.status == AgentTaskStatus.SUCCEEDED
+    assert second_result.outcome.status == AgentTaskStatus.SUCCEEDED
+    assert context["upstream_task_results"] == {
+        "first": {
+            "result_ref": first_result.outcome.result_ref,
+            "value": {"answer": "upstream"},
+            "quality_score": 0.9,
+        }
+    }
+    assert "unrelated" not in context["upstream_task_results"]
+
+
+def test_dispatcher_rejects_dependent_task_when_upstream_result_is_missing():
+    agent = FakeAgent()
+    dispatcher = dispatcher_for(agent)
+    dependent = task("second", dependencies=("first",))
+
+    result = asyncio.run(dispatcher.execute(dependent))
+
+    assert result.outcome.status == AgentTaskStatus.FAILED
+    assert result.task_result.error_code == "dependency_result_unavailable"
+    assert agent.calls == []
+
+
+def test_dispatcher_result_snapshot_restores_outputs_and_redacts_sensitive_fields():
+    dispatcher = dispatcher_for(FakeAgent(AgentResult(
+        AgentStatus.SUCCESS,
+        {"answer": "done", "api_key": "secret-value"},
+        metadata={"quality_score": 0.9},
+    )))
+    result = asyncio.run(dispatcher.execute(task()))
+    snapshot_data = asyncio.run(dispatcher.result_snapshot())
+
+    restored = dispatcher_for(FakeAgent())
+    asyncio.run(restored.restore_result_snapshot(snapshot_data))
+    output = asyncio.run(restored.result_store.load(result.outcome.result_ref))
+
+    assert output.value["answer"] == "done"
+    assert output.value["api_key"] != "secret-value"
+    assert output.quality_score == 0.9
