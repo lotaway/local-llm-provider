@@ -1165,6 +1165,46 @@ class MultiAgentOrchestrator:
             metadata=metadata or {},
         )
 
+    async def cancel_run(
+        self,
+        input_data: OrchestrationInput,
+        dag: AgentTaskDAG | None = None,
+        message: str = "orchestration cancelled",
+    ) -> OrchestrationResult:
+        active_dag = dag or self._dag
+        execution = self._execution
+        scheduler = self._scheduler_for(input_data, self._policy_for(input_data))
+        if active_dag is not None:
+            execution = await scheduler.cancel_run(input_data.run_id, active_dag)
+            active_dag = execution.dag
+        else:
+            await scheduler.cancel_run(input_data.run_id)
+            if self._pending_registry is not None:
+                await self._pending_registry.cancel_run(input_data.run_id)
+        self._dag = active_dag
+        self._execution = execution
+        if self._phase in _TERMINAL_PHASES:
+            return OrchestrationResult(
+                run_id=input_data.run_id,
+                session_id=input_data.session_id,
+                phase=self._phase,
+                dag=active_dag,
+                task_results=(),
+                aggregation=None,
+                replan_records=self.replan_records,
+                final_answer=None,
+                used_orchestration=active_dag is not None,
+                plan_records=self.plan_records,
+                error_code="cancelled",
+                error_message=message,
+            )
+        return self.cancel(
+            input_data,
+            message=message,
+            dag=active_dag,
+            used_orchestration=active_dag is not None,
+        )
+
     def _ensure_not_terminal(self) -> None:
         if self._phase in _TERMINAL_PHASES:
             raise OrchestrationError(
