@@ -11,6 +11,7 @@ Decompose the user's goal into a bounded list of independent or explicitly depen
 Use only these agent_type values: llm, rag, mcp, rest, skill.
 Every task must include task_id, description, agent_type, dependencies, output_schema, and required.
 Set required to false only when failure of that task must not block a valid final answer.
+Set verify_output to true when the task result needs independent verification by the Verification Agent.
 For mcp, rest, and skill tasks, tool_name and arguments are required and must match an available capability. Skill tasks must also use the exact skill_name from that capability.
 Declare execution_location as client for all local machine actions.
 Use explicit dependency IDs. Never rely on natural-language ordering.
@@ -31,7 +32,8 @@ Return only JSON:
     "resource_tags": [],
     "model_id": "optional server-allowlisted model ID",
     "output_schema": {"type": "string"},
-    "required": true
+    "required": true,
+    "verify_output": false
   }],
   "reasoning": "Short rationale",
   "change_reason": "initial_plan",
