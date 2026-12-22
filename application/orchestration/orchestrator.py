@@ -1087,6 +1087,7 @@ class MultiAgentOrchestrator:
             policy_version=policy_version,
         )
         self._plan_records.append(record)
+        self._run_deadlines.pop(input_data.run_id, None)
         return record
 
     def _validate_plan_data(

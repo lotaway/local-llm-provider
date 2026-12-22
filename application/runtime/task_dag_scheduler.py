@@ -580,12 +580,12 @@ class TaskDAGScheduler:
             except asyncio.CancelledError:
                 pass
             except Exception as error:
+                self._cleanup_errors.append({
+                    "run_id": run_id,
+                    "operation": "wait_for_run_task",
+                    "error": f"{type(error).__name__}: {error}",
+                })
                 if isinstance(error, TimeoutError):
-                    self._cleanup_errors.append({
-                        "run_id": run_id,
-                        "operation": "wait_for_run_task",
-                        "error": f"{type(error).__name__}: {error}",
-                    })
                     raise RuntimeError("Run child task did not stop before the cleanup timeout") from error
         resume_tasks = tuple(self._resume_tasks.get(run_id, ()))
         for resume_task in resume_tasks:
