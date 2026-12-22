@@ -324,11 +324,21 @@ class RuntimeFactory:
 
         async def planner(request):
             context = dict(request.runtime_context)
-            return await planning_agent.execute(
+            if request.feedback:
+                context["planning_feedback"] = request.feedback
+            if request.previous_plan:
+                context["previous_plan"] = request.previous_plan
+            context["plan_version"] = len(runtime.orchestrator.plan_records) if runtime.orchestrator else 0
+            result = await planning_agent.execute(
                 request.original_query,
                 context,
                 {},
             )
+            if getattr(result.status, "value", result.status) == "success":
+                current_plan = context.get("current_plan")
+                if isinstance(current_plan, dict):
+                    return {"current_plan": current_plan, "model_id": context.get("default_model_id")}
+            return result
 
         def bind():
             run_id = str(runtime.state.context.get("run_id") or "").strip()
