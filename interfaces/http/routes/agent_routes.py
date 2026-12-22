@@ -406,6 +406,7 @@ class AgentRunManager(AgentRunAcceptanceMixin, AgentRunStoreMixin, AgentRunConve
             "agent_config", "model_config", "max_iterations", "prompt_template",
             "available_skills", "skill_load_errors", "available_figma_tools",
             "planning_policy", "llm_budget_policy", "default_model_id",
+            "orchestration_policy", "enable_multi_agent_orchestration",
             "model_router", "model_catalog", "agent_registry", "tool_registry",
         }:
             context.pop(key, None)
