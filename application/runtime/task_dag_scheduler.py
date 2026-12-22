@@ -352,11 +352,15 @@ class TaskDAGScheduler:
             if replay and pending.task_outcome is None:
                 return TaskDAGExecution(dag)
             task = dag.task_map[pending.task_id]
-            updated = (
-                self._restore_task_outcome(task, pending.task_outcome)
-                if replay
-                else await self._resume_task(task, pending, decision, decision_id, handler, result)
-            )
+            if replay:
+                updated = self._restore_task_outcome(task, pending.task_outcome)
+            else:
+                agent_semaphore = self._agent_semaphores.setdefault(
+                    task.agent_name,
+                    asyncio.Semaphore(self._per_agent_concurrency),
+                )
+                async with agent_semaphore:
+                    updated = await self._resume_task(task, pending, decision, decision_id, handler, result)
             states = dict(dag.task_map)
             states[task.task_id] = updated
             return TaskDAGExecution(AgentTaskDAG(dag.run_id, tuple(states.values())))
