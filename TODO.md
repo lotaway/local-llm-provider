@@ -614,7 +614,8 @@
   - 已接入 Redis idempotency reservation：以 owner_id/session_id/idempotency_key 为 scope，Lua 原子预留 fingerprint；重复请求区分 in-progress、已接受 Run 和 fingerprint mismatch，成功接受后绑定 run_id，失败时 token-safe release；共享 Run Store lookup 可从 Redis 恢复匹配的 Run。配置 `RUN_IDEMPOTENCY_REDIS_PREFIX`、`RUN_IDEMPOTENCY_RESERVATION_LEASE_SECONDS`。
   - 已新增 Redis Client Registry backend：registration、capabilities、heartbeat、disconnect、online/expiry 状态使用 Redis 共享；heartbeat 与过期转 offline 由 Lua 原子执行，过期客户端必须重新注册。配置 `RUN_CLIENT_REGISTRY_REDIS_PREFIX`。
   - 已新增 Redis lease-based global semaphore，接入 `MAX_AGENT_TASK_CONCURRENCY_GLOBAL` 与 `MAX_LLM_CONCURRENCY_GLOBAL`；通过 Lua 原子 acquire、renew、release，活动期间续租，配置 `GLOBAL_CONCURRENCY_BACKEND=redis`、`GLOBAL_CONCURRENCY_REDIS_PREFIX`、`GLOBAL_CONCURRENCY_LEASE_SECONDS`，默认仍为 memory。
-  - 当前 Redis Run Store、idempotency reservation、Client Registry 和 Task/LLM global concurrency 已有共享后端；live Runtime/task ownership、跨实例运行状态刷新仍未共享，Host 继续拒绝多 Worker。
+  - 已增加 version-aware shared Run/Session refresh：Run read、context metadata、Session latest、Run ownership lookup 和 Session deletion 会读取较新的 Redis snapshot；发现远端 Run 仍为 running 时 fail closed，不在本地重建并修改远端活动 Run。
+  - 当前 Redis Run Store、idempotency reservation、Client Registry、Task/LLM global concurrency 和 Run/Session read refresh 已接入；live Runtime/task ownership、跨实例 Run mutation routing 仍未共享，Host 继续拒绝多 Worker。
 
 - [x] **AGORCH-042** 建立单 Agent 与多 Agent 的策略开关和降级路径 (`tests/test_runtime_factory_orchestration.py`, `tests/test_runtime_orchestration_entry.py`)
   - 提供服务端配置控制多 Agent 编排启用状态、适用 Agent、最大并发数和预算上限。
