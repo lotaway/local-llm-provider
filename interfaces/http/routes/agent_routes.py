@@ -1063,8 +1063,19 @@ class AgentRunManager(AgentRunAcceptanceMixin, AgentRunStoreMixin, AgentRunConve
             runtime_state["error_message"] = "Run cancelled"
             context = runtime_state.setdefault("context", {})
             if isinstance(context, dict):
+                pending_by_task = {}
                 for pending in context.get("task_pending_records") or []:
-                    if isinstance(pending, dict) and pending.get("status") in {"pending", "claimed"}:
+                    if not isinstance(pending, dict):
+                        continue
+                    if pending.get("task_id"):
+                        pending_by_task[str(pending["task_id"])] = pending
+                    if pending.get("status") == "claimed":
+                        pending.setdefault("task_outcome", {
+                            "error": "claimed_action_interrupted",
+                            "side_effect_state": "uncertain",
+                        })
+                        pending["status"] = "cancelled"
+                    elif pending.get("status") == "pending":
                         pending["status"] = "cancelled"
                 context.pop("pending_human_tool", None)
                 context.pop("pending_client_execution", None)
@@ -1073,13 +1084,23 @@ class AgentRunManager(AgentRunAcceptanceMixin, AgentRunStoreMixin, AgentRunConve
                 context["orchestration_waiting_task_ids"] = []
                 context["orchestration_status"] = "cancelled"
         tasks = record.get("tasks") or []
+        runtime_state = record.get("runtime_state")
+        context = runtime_state.get("context") if isinstance(runtime_state, dict) else {}
+        pending_by_task = {
+            str(item.get("task_id")): item
+            for item in context.get("task_pending_records", []) or []
+            if isinstance(item, dict) and item.get("task_id")
+        } if isinstance(context, dict) else {}
         for task in tasks:
             if isinstance(task, dict) and task.get("status") in {
                 "pending", "ready", "running", "waiting_human", "waiting_client",
             }:
+                pending = pending_by_task.get(str(task.get("task_id") or ""))
+                outcome = pending.get("task_outcome") or {} if pending is not None else {}
+                interrupted = isinstance(outcome, dict) and outcome.get("error") == "claimed_action_interrupted"
                 task["status"] = "cancelled"
                 task["progress"] = 100
-                task["error_summary"] = ""
+                task["error_summary"] = "side_effect_uncertain" if interrupted else ""
         orchestration = record.get("orchestration")
         if isinstance(orchestration, dict):
             orchestration["status"] = "cancelled"
