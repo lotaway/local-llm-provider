@@ -569,7 +569,8 @@ class AgentRuntime:
                 else requested_set
             )
             policy_data["allowed_agent_names"] = tuple(configured_set.intersection(requested_set))
-        
+        configured_agents = policy_data.get("allowed_agent_names")
+
         allowed_agents = (
             {name for name in configured_agents if isinstance(name, str) and name.strip()}
             if isinstance(configured_agents, (list, tuple, set))
