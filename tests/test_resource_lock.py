@@ -235,6 +235,7 @@ def test_redis_resource_lock_rejects_stale_fencing_token():
     async def run():
         async with manager.acquire("resource-1") as old_token:
             assert manager.validate_fencing_token("resource-1", old_token)
+        assert not manager.validate_fencing_token("resource-1", old_token)
         async with manager.acquire("resource-1") as new_token:
             assert new_token > old_token
             assert not manager.validate_fencing_token("resource-1", old_token)
