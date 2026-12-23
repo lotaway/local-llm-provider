@@ -64,7 +64,7 @@ def test_scheduler_limits_concurrency_per_agent_without_blocking_other_agents():
         return success(item.task_id)
 
     result = asyncio.run(TaskDAGScheduler(
-        max_concurrency=4,
+        max_concurrency=2,
         max_concurrency_per_agent=1,
     ).execute(
         dag(

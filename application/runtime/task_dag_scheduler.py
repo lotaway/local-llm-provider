@@ -205,9 +205,13 @@ class TaskDAGScheduler:
             key=lambda task: (-task.priority, task.created_at, task.task_id),
         )
         available = []
+        agent_counts = {}
         for task in tasks:
+            if agent_counts.get(task.agent_name, 0) >= self._max_concurrency_per_agent:
+                continue
             if await self._has_resources(task):
                 available.append(task)
+                agent_counts[task.agent_name] = agent_counts.get(task.agent_name, 0) + 1
             else:
                 await self._emit("resource_wait", task)
             if len(available) == self._max_concurrency:
