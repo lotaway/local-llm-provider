@@ -98,7 +98,9 @@ class QuotaReservation:
 def _normalize_usage(usage: Mapping[str, Any]) -> dict[str, float]:
     normalized = {}
     for metric in _METRICS:
-        raw = usage.get(metric, 0) or 0
+        raw = usage.get(metric, 0)
+        if raw is None:
+            raw = 0
         if isinstance(raw, bool):
             raise ValueError(f"{metric} usage must be finite and non-negative")
         value = float(raw)
