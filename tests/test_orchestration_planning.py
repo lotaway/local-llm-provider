@@ -189,6 +189,37 @@ def test_plan_uses_planner_single_agent_completion_as_fallback():
     assert record.model_id == "planner-v1"
 
 
+def test_normalize_plan_output_preserves_planner_clarification_decision():
+    request = PlanRequest(
+        run_id="run-1",
+        session_id="sess-1",
+        original_query="configure the deployment",
+        attempt=1,
+        runtime_context={},
+        available_agents=(),
+        planning_policy={},
+    )
+
+    mapping_output = normalize_plan_output({
+        "completed": True,
+        "clarification_required": True,
+        "final_answer": "Which deployment environment should I target?",
+    }, request)
+    agent_output = normalize_plan_output(
+        AgentResult(
+            AgentStatus.COMPLETE,
+            "Which deployment environment should I target?",
+            metadata={"clarification_required": True},
+        ),
+        request,
+    )
+
+    assert mapping_output.fallback_reason == "planner_clarification"
+    assert mapping_output.final_answer == "Which deployment environment should I target?"
+    assert agent_output.fallback_reason == "planner_clarification"
+    assert agent_output.final_answer == "Which deployment environment should I target?"
+
+
 def test_plan_rejects_agents_outside_run_allowlist():
     data = input_data(available_agents=(
         AgentDescriptor(name="task_llm", description="answer"),
