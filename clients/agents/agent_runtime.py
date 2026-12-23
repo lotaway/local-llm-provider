@@ -318,6 +318,10 @@ class AgentRuntime:
         self.state.context.update(context)
         self.state.context.update(environment)
         self.state.context.update(self._validated_session_context(assembled))
+        self.set_quota_scope(
+            context.get("owner_id") or context.get("client_id"),
+            context.get("session_id") or self.session_id,
+        )
         self.state.context.update(
             current_input=current_input,
             initial_input=current_input,
@@ -326,6 +330,18 @@ class AgentRuntime:
         self.state.current_agent = start_agent
         self._refresh_orchestration_binding()
         self._run_prepared = True
+
+    def set_quota_scope(self, owner_id=None, session_id=None) -> None:
+        from application.runtime.quota_ledger import build_quota_scopes
+
+        scopes = build_quota_scopes(
+            str(owner_id) if owner_id else None,
+            str(session_id) if session_id else None,
+        )
+        if self.llm_budget is not None:
+            self.llm_budget.set_quota_scopes(scopes)
+        if self.tool_call_budget is not None:
+            self.tool_call_budget.set_quota_scopes(scopes)
 
     async def execute(
         self,

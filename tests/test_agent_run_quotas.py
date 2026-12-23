@@ -85,3 +85,86 @@ def test_agent_host_accepts_single_server_worker(monkeypatch):
     manager = AgentRunManager()
 
     assert manager.runs == {}
+
+
+
+def test_runtime_initialization_scopes_llm_and_tool_budgets_to_owner_and_session(monkeypatch):
+    from clients.agents.agent_runtime import AgentRuntime
+    monkeypatch.setenv("MAX_LLM_REQUESTS_PER_USER", "7")
+    monkeypatch.setenv("MAX_TOOL_CALLS_PER_SESSION", "9")
+
+    class ScopedBudget:
+        def __init__(self):
+            self.scopes = ()
+
+        def reset(self):
+            return None
+
+        def set_quota_scopes(self, scopes):
+            self.scopes = tuple(scopes)
+
+    runtime = AgentRuntime(None, max_iterations=3)
+    llm_budget = ScopedBudget()
+    tool_budget = ScopedBudget()
+    runtime.llm_budget = llm_budget
+    runtime.tool_call_budget = tool_budget
+
+    runtime.initialize_run(
+        "run-1",
+        "query",
+        initial_context={"owner_id": "owner-1", "session_id": "session-1"},
+    )
+
+    assert llm_budget.scopes == tool_budget.scopes
+    assert [scope.scope_type for scope in llm_budget.scopes] == ["user", "session"]
+    assert llm_budget.scopes[0].subject == "owner-1"
+    assert llm_budget.scopes[0].limits.requests == 7
+    assert llm_budget.scopes[1].subject == "session-1"
+    assert llm_budget.scopes[1].limits.tool_calls == 9
+
+
+
+def test_host_recovery_restores_user_and_session_quota_scopes():
+    from application.runtime.quota_ledger import InMemoryQuotaLedger
+    from clients.agents.agent_runtime import AgentRuntime
+    from clients.agents.runtime_state import RuntimeStatus
+
+    class ScopedBudget:
+        def __init__(self):
+            self.scopes = ()
+
+        def set_quota_scopes(self, scopes):
+            self.scopes = tuple(scopes)
+
+    runtime = AgentRuntime(None, max_iterations=3)
+    runtime.llm_budget = ScopedBudget()
+    runtime.tool_call_budget = ScopedBudget()
+    runtime.state.status = RuntimeStatus.WAITING_CLIENT
+    runtime.state.context.update({
+        "run_id": "run-recovery-quota",
+        "session_id": "session-recovery-quota",
+        "owner_id": "owner-recovery-quota",
+        "client_id": "client-recovery-quota",
+    })
+    runtime.quota_ledger = InMemoryQuotaLedger(60)
+
+    manager = object.__new__(AgentRunManager)
+    manager.client_registry = {}
+    manager.create_runtime = lambda session_id: runtime
+    manager._bind_runtime_persistence = lambda restored_runtime: None
+    record = {
+        "run_id": "run-recovery-quota",
+        "session_id": "session-recovery-quota",
+        "owner_id": "owner-recovery-quota",
+        "client_id": "client-recovery-quota",
+        "runtime": None,
+        "runtime_state": runtime.state.to_dict(),
+    }
+
+    restored = manager._rehydrate_runtime(record)
+
+    assert restored is runtime
+    assert [scope.scope_type for scope in runtime.llm_budget.scopes] == ["user", "session"]
+    assert runtime.llm_budget.scopes == runtime.tool_call_budget.scopes
+    assert runtime.llm_budget.scopes[0].subject == "owner-recovery-quota"
+    assert runtime.llm_budget.scopes[1].subject == "session-recovery-quota"
