@@ -168,6 +168,33 @@ def test_verification_budget_exhaustion_blocks_replanning():
     assert assessment.disposition == TaskFailureDisposition.BLOCK
 
 
+def test_verification_execution_failure_blocks_replanning():
+    from application.runtime.task_result_aggregator import VerificationExecutionError
+    from application.runtime.task_failure_policy import TaskFailureDisposition, TaskFailurePolicy
+
+    item = task("quality")
+    values = {
+        "result://quality": output("quality", {"answer": "ok"}),
+    }
+
+    async def verify(value, current_task):
+        raise VerificationExecutionError("verification_execution_failed")
+
+    report = asyncio.run(
+        TaskResultAggregator(
+            values.get,
+            quality_evaluator=verify,
+            max_replans=3,
+        ).aggregate(AgentTaskDAG("run-1", (item,)))
+    )
+
+    assert report.status == AggregationStatus.INCOMPLETE
+    assert report.failures["quality"] == "verification_execution_failed"
+    assert report.can_replan is False
+    assessment = TaskFailurePolicy.assess(item, report.failures["quality"])
+    assert assessment.disposition == TaskFailureDisposition.BLOCK
+
+
 def test_aggregation_rejects_wrong_result_identity_and_output_schema():
     item = task("a")
     wrong_identity = TaskResultAggregator(lambda ref: output("other", {"answer": "ok"}))
