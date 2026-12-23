@@ -1202,7 +1202,7 @@ class MultiAgentOrchestrator:
             capability_id = task.input.get("capability_id")
             expected_kind = tool_agent_kinds.get(task.agent_name)
             tool_name = task.input.get("tool_name")
-            if expected_kind is not None and (
+            if (expected_kind is not None or tool_name is not None) and (
                 not isinstance(capability_id, str)
                 or not capability_id
                 or not isinstance(tool_name, str)
@@ -1221,9 +1221,9 @@ class MultiAgentOrchestrator:
                         code="capability_not_registered",
                         details={"task_id": task.task_id, "capability_id": str(capability_id)},
                     )
-                if expected_kind is not None and (
-                    bound.get("kind") != expected_kind or bound.get("name") != tool_name
-                ):
+                if (
+                    bound.get("name") != tool_name if tool_name is not None else False
+                ) or (expected_kind is not None and bound.get("kind") != expected_kind):
                     raise PlanValidationError(
                         "task tool identity does not match the registered capability",
                         code="capability_identity_mismatch",
