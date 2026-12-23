@@ -205,6 +205,109 @@ def test_runtime_restores_orchestration_pending_snapshot():
     asyncio.run(run())
 
 
+def test_runtime_replans_failed_required_task_and_preserves_completed_output():
+    class ProviderFailureAgent:
+        def __init__(self):
+            self.calls = 0
+
+        async def execute(self, input_data, context, private_context, stream_callback=None):
+            self.calls += 1
+            return AgentResult(
+                AgentStatus.FAILURE,
+                None,
+                "provider timed out",
+                metadata={"error_code": "provider_timeout"},
+            )
+
+    planner_calls = []
+
+    def planner(request):
+        planner_calls.append(request)
+        if len(planner_calls) == 1:
+            return PlanOutput({"completed": False, "plan": [
+                {
+                    "task_id": "T1",
+                    "description": "completed work",
+                    "agent_type": "llm",
+                    "dependencies": [],
+                    "retry_policy": {"max_attempts": 1, "backoff_seconds": 0, "max_backoff_seconds": 0},
+                    "timeout_seconds": 300,
+                    "output_schema": {"type": "string"},
+                },
+                {
+                    "task_id": "T2",
+                    "description": "provider failure",
+                    "agent_type": "rag",
+                    "dependencies": [],
+                    "retry_policy": {"max_attempts": 1, "backoff_seconds": 0, "max_backoff_seconds": 0},
+                    "timeout_seconds": 200,
+                    "output_schema": {"type": "string"},
+                },
+            ]})
+        return PlanOutput({"completed": False, "plan": [
+            {
+                "task_id": "T3",
+                "description": "replacement work",
+                "agent_type": "llm",
+                "dependencies": [],
+                "timeout_seconds": 60,
+                "output_schema": {"type": "string"},
+            },
+        ]})
+
+    runtime = AgentRuntime(None, max_iterations=3)
+    runtime.register_agent("qa", FakeAgent("qa", "qa"))
+    llm = FakeAgent("task_llm", "llm-output")
+    rag = ProviderFailureAgent()
+    runtime.register_agent("task_llm", llm)
+    runtime.register_agent("task_rag", rag)
+    runtime.initialize({
+        "enable_multi_agent_orchestration": True,
+        "orchestration_policy": {
+            "enabled": True,
+            "max_tasks": 4,
+            "max_parallel_tasks": 2,
+            "max_replans": 1,
+            "total_timeout_seconds": 600,
+            "require_parallel_benefit": False,
+        },
+        "session_id": "sess-replan",
+    })
+    runtime.initialize_run("run-replan", "goal", start_agent="qa", initial_context={"session_id": "sess-replan"})
+    dispatcher = AgentTaskDispatcher(
+        "run-replan",
+        {"task_llm": llm, "task_rag": rag},
+        session_id="sess-replan",
+        runtime_context=dict(runtime.state.context),
+    )
+    runtime.orchestrator = MultiAgentOrchestrator(
+        OrchestrationPolicy(
+            max_tasks=4,
+            max_parallel_tasks=2,
+            max_replans=1,
+            total_timeout_seconds=600,
+            require_parallel_benefit=False,
+        ),
+        planner=planner,
+        dispatcher=dispatcher,
+        pending_registry=runtime.task_pending_registry,
+        session_id="sess-replan",
+    )
+    runtime.orchestration_dispatcher = dispatcher
+    runtime.orchestration_result_aggregator = TaskResultAggregator(dispatcher.result_loader())
+
+    state = asyncio.run(runtime.execute("goal", start_agent="qa"))
+
+    assert state.status == RuntimeStatus.COMPLETED
+    assert "llm-output" in state.final_result
+    assert len(planner_calls) == 2
+    assert planner_calls[1].runtime_context["replan_context"]["completed_results"][0]["task_id"] == "T1"
+    assert planner_calls[1].runtime_context["replan_context"]["unfinished_tasks"][0]["task_id"] == "T2"
+    assert llm.calls == 2
+    assert rag.calls == 1
+    assert any(item["mode"] == "multi_agent_replanning" for item in state.context["orchestration_decisions"])
+
+
 def test_runtime_falls_back_to_normal_path_when_orchestration_disabled():
     class QA:
         name = "qa"
