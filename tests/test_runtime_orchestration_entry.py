@@ -204,10 +204,10 @@ def test_runtime_restores_orchestration_pending_snapshot():
         )
         source.state.context["orchestration_resume_snapshot"] = {
             "schema_version": 2,
-            "dag": serialize_dag(dag, 1),
-            "plan_version": 1,
-            "replan_count": 0,
-            "validation_repair_count": 0,
+            "dag": serialize_dag(dag, 2),
+            "plan_version": 2,
+            "replan_count": 1,
+            "validation_repair_count": 1,
             "task_pending_records": await source.task_pending_registry.snapshot_run("run-restore"),
             "task_result_records": await source_dispatcher.result_snapshot(),
             "budgets": {
@@ -235,6 +235,9 @@ def test_runtime_restores_orchestration_pending_snapshot():
         assert recovered.llm_budget.snapshot()["requests"] == 1
         assert recovered.llm_budget.snapshot()["used_tokens"] == 9
         assert recovered.tool_call_budget.used == 3
+        assert len(recovered.orchestrator.plan_records) == 2
+        assert len(recovered.orchestrator.replan_records) == 1
+        assert recovered.state.context["orchestration_validation_repair_count"] == 1
 
     asyncio.run(run())
 
