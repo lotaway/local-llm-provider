@@ -375,6 +375,70 @@ def test_live_runtime_reconciles_expired_pending_records_before_resume():
     asyncio.run(run())
 
 
+def test_runtime_resolves_completed_secondary_pending_from_recovery_snapshot():
+    from types import SimpleNamespace
+
+    from application.runtime.task_pending import TaskPendingRegistry
+
+    async def run():
+        runtime = AgentRuntime(None, max_iterations=2)
+        registry = TaskPendingRegistry()
+        await registry.register(
+            "run-completed",
+            "T2",
+            "task_rag",
+            "pending-secondary",
+            "client-secondary",
+            "operation_approval",
+            {"tool": "read"},
+        )
+        await registry.claim_decision(
+            "run-completed",
+            "T2",
+            "task_rag",
+            "pending-secondary",
+            "client-secondary",
+            "approve",
+            "decision-secondary",
+        )
+        await registry.complete(
+            "pending-secondary",
+            "decision-secondary",
+            task_outcome={
+                "status": "succeeded",
+                "result_ref": "result://secondary",
+            },
+        )
+        task = SimpleNamespace(
+            task_id="T2",
+            agent_name="task_rag",
+            pending_id="pending-secondary",
+        )
+        dag = SimpleNamespace(task_map={"T2": task})
+
+        class Orchestrator:
+            _pending_registry = registry
+
+            async def reconcile_pending_records(self, input_data, current_dag, records):
+                return current_dag
+
+        runtime.task_pending_registry = registry
+        runtime.orchestrator = Orchestrator()
+        runtime._orchestration_resume = {
+            "input_data": object(),
+            "dag": dag,
+        }
+        runtime.state.context["run_id"] = "run-completed"
+
+        payload = await runtime._orchestration_pending_payload("pending-secondary")
+
+        assert payload["pending_id"] == "pending-secondary"
+        assert payload["orchestration_task_id"] == "T2"
+        assert payload["agent_name"] == "task_rag"
+
+    asyncio.run(run())
+
+
 def test_runtime_replans_failed_required_task_and_preserves_completed_output():
     class ProviderFailureAgent:
         def __init__(self, budget):
