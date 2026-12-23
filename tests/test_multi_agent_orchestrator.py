@@ -141,7 +141,7 @@ def test_planner_orchestrator_dispatcher_scheduler_pipeline_runs_parallel_and_re
         execution = await orchestrator.dispatch(data, dag)
         report = await TaskResultAggregator(dispatcher.result_loader()).aggregate(execution.dag)
 
-        assert report.status.value == "ready"
+        assert report.status == "ready"
         assert state["max_active"] == 2
         assert state["dependent_context"] == {
             "T1": {"answer": "T1"},
