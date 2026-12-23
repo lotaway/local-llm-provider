@@ -694,12 +694,18 @@ def test_cross_client_run_access_forbidden(monkeypatch):
 
 def test_cancel_run(monkeypatch):
     runtime = _runtime(WaitAgent())
-    client, _ = _client(monkeypatch, lambda session_id: runtime)
+    client, manager = _client(monkeypatch, lambda session_id: runtime)
     created = client.post("/v1/agents/runs", json={"query": "hello", "session_id": "s1", "background": False}).json()
+    assert created["status"] == "waiting_human"
+    assert runtime.state.context.get("pending_human_tool")
     res = client.post(f"/v1/agents/runs/{created['run_id']}/cancel")
     assert res.status_code == 200
     body = res.json()
-    assert body["status"] == "failed"
+    assert body["status"] == "cancelled"
+    assert runtime.state.context.get("pending_human_tool") is None
+    assert runtime.state.context.get("pending_client_execution") is None
+    assert runtime.state.context.get("pending_tasks") == []
+    assert manager.runs[created["run_id"]]["state"].status == RuntimeStatus.CANCELLED
 
 
 def test_rehydrated_runtime_rebinds_orchestration_services(monkeypatch):
