@@ -28,13 +28,14 @@ class AgentRunAcceptanceMixin:
         reservation = None
         retained_reservation = False
         try:
-            if self.idempotency_reservations is not None and req.idempotency_key:
+            idempotency_manager = getattr(self, "idempotency_reservations", None)
+            if idempotency_manager is not None and req.idempotency_key:
                 fingerprint = str(req._idempotency_fingerprint or "")
                 if not fingerprint:
                     raise HTTPException(status_code=400, detail="Idempotency fingerprint is required")
                 try:
                     result = await asyncio.to_thread(
-                        self.idempotency_reservations.reserve,
+                        idempotency_manager.reserve,
                         client_id or "anonymous",
                         session_id,
                         req.idempotency_key,
@@ -68,7 +69,7 @@ class AgentRunAcceptanceMixin:
                 )
                 if idempotency_reservation is not None:
                     committed = await asyncio.to_thread(
-                        self.idempotency_reservations.commit,
+                        idempotency_manager.commit,
                         idempotency_reservation,
                         str(record["run_id"]),
                     )
@@ -89,7 +90,7 @@ class AgentRunAcceptanceMixin:
                 await self._release_run_slot(reservation)
             if idempotency_reservation is not None:
                 try:
-                    await asyncio.to_thread(self.idempotency_reservations.release, idempotency_reservation)
+                    await asyncio.to_thread(idempotency_manager.release, idempotency_reservation)
                 except Exception as error:
                     logger.warning(
                         "Failed to release idempotency reservation",
