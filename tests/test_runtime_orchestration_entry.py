@@ -247,6 +247,7 @@ def test_runtime_restores_orchestration_pending_snapshot():
 
     async def run():
         import json
+        import time
 
         source, source_dispatcher = create_runtime()
 
