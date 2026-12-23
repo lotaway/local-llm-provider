@@ -113,6 +113,8 @@ def test_plan_validates_model_output_and_records_plan_versions():
     assert record.normalized_plan["version"] == 1
     assert len(record.normalized_plan["tasks"]) == 2
     assert record.normalized_plan["policy_version"] == "policy-v1"
+    assert record.normalized_plan["decision_reason"] == "parallel_independent_work"
+    assert record.to_metadata()["decision_reason"] == "parallel_independent_work"
     assert record.attempts[-1].status == "accepted"
     assert record.attempts[-1].reason is None
     assert planner.requests[0].runtime_context["original_query"] == "compare two sources"
@@ -403,3 +405,63 @@ def test_normalize_plan_output_accepts_planning_agent_current_plan_result():
     assert [item["task_id"] for item in output.data["plan"]] == ["T1", "T2"]
     assert output.data["plan"][1]["agent_type"] == "rag"
     assert output.data["plan"][1]["dependencies"] == ["T1"]
+
+
+
+def test_normalize_plan_output_preserves_only_known_decision_reasons():
+    request = PlanRequest(
+        run_id="run-1",
+        session_id="sess-1",
+        original_query="compare two sources",
+        attempt=1,
+        runtime_context={},
+        available_agents=(),
+        planning_policy={},
+    )
+
+    valid = normalize_plan_output(
+        raw_plan(plan_task("T1"), plan_task("T2", "rag"), decision_reason="dependency_required"),
+        request,
+    )
+    invalid = normalize_plan_output(
+        raw_plan(plan_task("T1"), plan_task("T2", "rag"), decision_reason="delegate_everything"),
+        request,
+    )
+
+    assert valid.metadata["decision_reason"] == "dependency_required"
+    assert "decision_reason" not in invalid.metadata
+
+
+def test_normalize_plan_output_preserves_decision_reason_from_planning_agent_result():
+    request = PlanRequest(
+        run_id="run-1",
+        session_id="sess-1",
+        original_query="compare two sources",
+        attempt=1,
+        runtime_context={},
+        available_agents=(),
+        planning_policy={},
+    )
+    current_plan = {
+        "tasks": [
+            {
+                "task_id": "T1",
+                "agent_name": "task_llm",
+                "input": {"task_id": "T1", "description": "first", "agent_type": "llm", "dependencies": []},
+                "dependencies": [],
+                "output_schema": {"type": "string"},
+            },
+            {
+                "task_id": "T2",
+                "agent_name": "task_rag",
+                "input": {"task_id": "T2", "description": "second", "agent_type": "rag", "dependencies": []},
+                "dependencies": [],
+                "output_schema": {"type": "string"},
+            },
+        ],
+        "decision_reason": "parallel_independent_work",
+    }
+
+    output = normalize_plan_output(AgentResult(AgentStatus.SUCCESS, current_plan), request)
+
+    assert output.data["decision_reason"] == "parallel_independent_work"
