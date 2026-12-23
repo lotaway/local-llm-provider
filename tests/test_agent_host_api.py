@@ -418,6 +418,47 @@ def test_authorization_completed_keeps_pending_when_not_authorized(monkeypatch):
     assert run["pending"]["pending_id"] == pending_id
 
 
+def test_run_orchestration_policy_reaches_runtime_through_http(monkeypatch):
+    created = []
+
+    def runtime_factory(session_id):
+        runtime = AgentRuntime(None, max_iterations=3)
+        runtime.register_agent("qa", CompleteAgent())
+        created.append(runtime)
+        return runtime
+
+    client, _ = _client(monkeypatch, runtime_factory)
+    response = client.post(
+        "/v1/agents/runs",
+        json={
+            "query": "simple request",
+            "background": False,
+            "context": {
+                "orchestration_request_policy": {
+                    "mode": "auto",
+                    "allowed_agents": ["task_mcp"],
+                    "max_tasks": 128,
+                },
+            },
+            "orchestration_policy": {
+                "mode": "single_agent",
+                "allowed_agents": ["task_llm"],
+                "max_tasks": 4,
+                "max_parallel_tasks": 2,
+            },
+        },
+    )
+
+    assert response.status_code == 200
+    assert len(created) == 1
+    assert created[0].state.context["orchestration_request_policy"] == {
+        "mode": "single_agent",
+        "allowed_agents": ["task_llm"],
+        "max_tasks": 4,
+        "max_parallel_tasks": 2,
+    }
+
+
 def test_run_request_accepts_bounded_orchestration_policy():
     request = agent_routes.RunRequest.model_validate({
         "query": "compare two sources",
