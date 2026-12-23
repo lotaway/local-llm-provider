@@ -608,7 +608,8 @@
   - Runtime 初始化和 Host 恢复均按 owner_id/session_id 绑定同一 quota scopes；Planner、委派 Agent 和 ToolCallBudget 共享对应 ledger。
   - 新增 quota 原子性、settlement、失败请求、LLM/ToolCall 接入、Redis Lua 调用及 Runtime scope 回归测试。
   - 新增可选 Redis LeaseLockManager：Session acceptance lock 与 MCP/REST/Skill resource lock 共用带独立资源键的租约，包含 owner token、TTL 自动续租、token-safe release 和递增 fencing token；配置 `RESOURCE_LOCK_BACKEND=redis` 启用，默认仍为 memory。当前 provider 尚未消费 fencing token，不能据此宣称外部副作用已具备 stale-worker rejection。
-  - 剩余：跨进程共享 active Run admission、Run Store、idempotency reservation、client registry、global concurrency，以及 provider 侧 fencing token 校验；Host 继续拒绝多 Worker。
+  - 已新增 RedisActiveRunAdmission 租约原语：通过 Redis ZSET/Lua 原子执行 per-owner/global 并发上限校验、租约过期清理、续租和释放；新增内存实现及回归测试。该原语尚未接入 Host 生命周期。
+  - 剩余：将 active Run lease 接入 Host 创建、等待、恢复、终态和 shutdown 生命周期；共享 Run Store、idempotency reservation、client registry、global concurrency，以及 provider 侧 fencing token 校验；Host 继续拒绝多 Worker。
 
 - [x] **AGORCH-042** 建立单 Agent 与多 Agent 的策略开关和降级路径 (`tests/test_runtime_factory_orchestration.py`, `tests/test_runtime_orchestration_entry.py`)
   - 提供服务端配置控制多 Agent 编排启用状态、适用 Agent、最大并发数和预算上限。
