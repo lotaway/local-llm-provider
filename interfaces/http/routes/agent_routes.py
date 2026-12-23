@@ -1057,6 +1057,44 @@ class AgentRunManager(AgentRunAcceptanceMixin, AgentRunStoreMixin, AgentRunConve
         if isinstance(state, dict):
             state["status"] = "failed"
             state["error_message"] = "Run cancelled"
+        runtime_state = record.get("runtime_state")
+        if isinstance(runtime_state, dict):
+            runtime_state["status"] = "failed"
+            runtime_state["error_message"] = "Run cancelled"
+            context = runtime_state.setdefault("context", {})
+            if isinstance(context, dict):
+                for pending in context.get("task_pending_records") or []:
+                    if isinstance(pending, dict) and pending.get("status") in {"pending", "claimed"}:
+                        pending["status"] = "cancelled"
+                context.pop("pending_human_tool", None)
+                context.pop("pending_client_execution", None)
+                context["pending_tasks"] = []
+                context["orchestration_pending_tasks"] = []
+                context["orchestration_waiting_task_ids"] = []
+                context["orchestration_status"] = "cancelled"
+        tasks = record.get("tasks") or []
+        for task in tasks:
+            if isinstance(task, dict) and task.get("status") in {
+                "pending", "ready", "running", "waiting_human", "waiting_client",
+            }:
+                task["status"] = "cancelled"
+                task["progress"] = 100
+                task["error_summary"] = ""
+        orchestration = record.get("orchestration")
+        if isinstance(orchestration, dict):
+            orchestration["status"] = "cancelled"
+            orchestration["waiting_human_count"] = 0
+            orchestration["waiting_client_count"] = 0
+            orchestration["cancelled_count"] = sum(
+                task.get("status") == "cancelled"
+                for task in tasks
+                if isinstance(task, dict)
+            )
+        stored_orchestration = stored.get("orchestration")
+        if isinstance(stored_orchestration, dict):
+            stored_orchestration["status"] = "cancelled"
+            stored_orchestration["waiting_human_count"] = 0
+            stored_orchestration["waiting_client_count"] = 0
         record["stored_response"] = stored
 
     def metrics_snapshot(self) -> Dict[str, Any]:
