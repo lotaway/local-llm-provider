@@ -1236,10 +1236,12 @@ class MultiAgentOrchestrator:
                         details={"task_id": task.task_id, "capability_id": str(capability_id)},
                     )
                 required_capability = task.input.get("required_capability")
+                aliases = bound.get("capability_aliases") or ()
                 if required_capability and required_capability not in {
                     str(capability_id),
                     bound.get("name"),
                     bound.get("permission"),
+                    *aliases,
                 }:
                     raise PlanValidationError(
                         "task required capability does not match the registered capability",
