@@ -465,7 +465,8 @@
   - 已集成 TaskResultAggregator：校验 TaskResult 身份、引用、输出 schema、重复引用和可选 quality_evaluator；区分必需/可选任务失败。
   - 已实现有限输出验证修复：retryable 的 schema/quality 失败可按 max_validation_repairs 重试；失败后再按 max_replans 重规划，预算与 Run deadline 共享。
   - 已通过 RunFinalResultRegistry.finalize_once 保证最终结果幂等；Host 复用 Conversation Service 的 assistant message 持久化路径和 run-scoped idempotency key。
-  - 回归测试：`tests/test_runtime_orchestration_entry.py`、`tests/test_runtime_factory_orchestration.py`、`tests/test_agent_host_api.py`
+  - 新增 `tests/test_run_final_result_registry.py`：覆盖 Conversation 持久化失败后的重试、并发 finalize_once 只运行一次 finalizer、非 READY 聚合不得提交。
+  - 回归测试：`tests/test_runtime_orchestration_entry.py`、`tests/test_runtime_factory_orchestration.py`、`tests/test_agent_host_api.py`、`tests/test_run_final_result_registry.py`
   - 剩余：接入可配置 Verification Agent/validator 的有限验证轮数，并补齐聚合失败、最终消息写入失败和补偿恢复测试。
   - 所有必需 Task 进入终态后，由现有 TaskResultAggregator 按计划和输出 schema 聚合。
   - 明确部分成功、可选任务失败、必需任务失败、结果冲突和缺失输出的处理策略。
