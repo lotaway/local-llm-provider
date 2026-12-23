@@ -330,11 +330,12 @@ def normalize_plan_output(value: Any, request: PlanRequest) -> PlanOutput:
             raise PlanGenerationError("planner_needs_client", value.message or "planner needs client execution")
         if value.status == AgentStatus.COMPLETE:
             final_answer = _extract_final_answer(value.data)
+            clarification_required = metadata.get("clarification_required") is True
             return PlanOutput(
                 data={},
                 model_id=model_id,
                 metadata=metadata,
-                fallback_reason="planner_completed",
+                fallback_reason="planner_clarification" if clarification_required else "planner_completed",
                 final_answer=final_answer,
             )
         value = value.data
@@ -342,11 +343,12 @@ def normalize_plan_output(value: Any, request: PlanRequest) -> PlanOutput:
     if isinstance(value, Mapping):
         model_id = model_id or value.get("model_id")
         if value.get("completed") is True:
+            clarification_required = value.get("clarification_required") is True
             return PlanOutput(
                 data=_clone(value),
                 model_id=model_id,
                 metadata=metadata,
-                fallback_reason="planner_completed",
+                fallback_reason="planner_clarification" if clarification_required else "planner_completed",
                 final_answer=_extract_final_answer(value),
             )
         if "plan" in value:
