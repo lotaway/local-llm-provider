@@ -646,17 +646,58 @@ class AgentTaskDispatcher:
             raise AgentTaskDispatchError("agent_unauthorized", f"agent {task.agent_name} is not in the allowlist")
         if task.input.get("execution_location") == "client" and not client_capability_allowed(task.input, context):
             raise AgentTaskDispatchError("client_capability_denied", "client capability is not authorized for this task")
-        required = []
-        for key in ("required_capability", "capability_id"):
-            value = task.input.get(key)
-            if isinstance(value, str) and value.strip():
-                required.append(value)
-        if required and "run_id" in context:
-            authorized = context.get("authorized_capabilities")
-            if not isinstance(authorized, list):
-                raise AgentTaskDispatchError("capability_denied", "run authorization capabilities are unavailable")
-            allowed = set(str(item) for item in authorized)
-            if "*" not in allowed and any(item not in allowed for item in required):
+        tool_agent_kinds = {"task_mcp": "mcp", "task_figma": "rest", "task_skill": "skill"}
+        expected_kind = tool_agent_kinds.get(task.agent_name)
+        capability_id = task.input.get("capability_id")
+        tool_name = task.input.get("tool_name")
+        bound_capability = None
+        if expected_kind is not None and (
+            not isinstance(capability_id, str)
+            or not capability_id
+            or not isinstance(tool_name, str)
+            or not tool_name
+        ):
+            raise AgentTaskDispatchError(
+                "capability_not_registered",
+                "tool-backed task must reference a registered capability and tool name",
+            )
+        if capability_id:
+            capabilities = context.get("capabilities")
+            if not isinstance(capabilities, (list, tuple)):
+                raise AgentTaskDispatchError("capability_not_registered", "run capability registry is unavailable")
+            bound_capability = next(
+                (
+                    item for item in capabilities
+                    if isinstance(item, Mapping) and str(item.get("id") or "") == str(capability_id)
+                ),
+                None,
+            )
+            if bound_capability is None:
+                raise AgentTaskDispatchError("capability_not_registered", "task capability is not registered for this Run")
+            if expected_kind is not None and (
+                bound_capability.get("kind") != expected_kind
+                or bound_capability.get("name") != tool_name
+            ):
+                raise AgentTaskDispatchError("capability_identity_mismatch", "task tool identity does not match the Run capability")
+            if task.input.get("permission") != bound_capability.get("permission"):
+                raise AgentTaskDispatchError("capability_permission_mismatch", "task permission does not match the Run capability")
+        required = {
+            str(value)
+            for value in (
+                task.input.get("required_capability"),
+                capability_id,
+                tool_name,
+                task.input.get("permission"),
+                bound_capability.get("name") if bound_capability else None,
+            )
+            if value
+        }
+        authorized = context.get("authorized_capabilities")
+        if "run_id" in context and authorized is not None:
+            if not isinstance(authorized, (list, tuple, set)):
+                raise AgentTaskDispatchError("capability_denied", "run authorization capabilities are invalid")
+            allowed = {str(item) for item in authorized}
+            if "*" not in allowed and not required.intersection(allowed):
                 raise AgentTaskDispatchError("capability_denied", "task capability is not authorized for this run")
         if self._authorization_checker is not None:
             result = self._authorization_checker(task, context)
