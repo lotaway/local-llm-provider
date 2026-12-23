@@ -103,3 +103,95 @@ def test_lookup_distinguishes_missing_reservation_from_in_progress():
     result = manager.lookup("owner-1", "session-1", "request-1", "fingerprint-1")
 
     assert result.status == "missing"
+
+
+from contextlib import asynccontextmanager
+from types import SimpleNamespace
+
+import pytest
+
+from application.runtime.idempotency_reservation import IdempotencyReservation
+from interfaces.http.routes.agent_run_acceptance import AgentRunAcceptanceMixin
+
+
+class ReservationHarness(AgentRunAcceptanceMixin):
+    def __init__(self, result):
+        self.idempotency_reservations = ReservationManager(result)
+        self.committed = []
+        self.released = []
+        self.prepared = False
+
+    def _resolve_session_id(self, session_id, client_id):
+        return session_id or "session-1"
+
+    async def _reserve_run_slot(self, owner_id):
+        return "slot"
+
+    async def _release_run_slot(self, reservation):
+        self.released.append(reservation)
+
+    @asynccontextmanager
+    async def _session_start_lock_for(self, session_id):
+        yield
+
+    def _prepare_run_locked(self, req, client_id, client_identity, session_id, before_start, active_run_reservation=None):
+        self.prepared = True
+        return {"run_id": "run-accepted"}, "query", {}
+
+    def _start_background(self, record, query, start_agent, context):
+        return {"run_id": record["run_id"]}
+
+
+class ReservationManager:
+    def __init__(self, result):
+        self.result = result
+
+    def reserve(self, owner_id, session_id, key, fingerprint):
+        return self.result
+
+    def commit(self, reservation, run_id):
+        self.committed.append((reservation, run_id))
+        return True
+
+    def release(self, reservation):
+        return True
+
+
+@pytest.mark.asyncio
+async def test_run_acceptance_commits_idempotency_reservation_after_run_creation():
+    reservation = IdempotencyReservation("owner-1", "session-1", "request-1", "fingerprint-1", "token-1", 0)
+    harness = ReservationHarness(SimpleNamespace(status="acquired", reservation=reservation))
+    harness.idempotency_reservations.committed = []
+
+    request = SimpleNamespace(
+        session_id="session-1",
+        idempotency_key="request-1",
+        _idempotency_fingerprint="fingerprint-1",
+        background=True,
+        start_agent="qa",
+    )
+
+    result = await harness.start_run(request, client_id="owner-1")
+
+    assert result["run_id"] == "run-accepted"
+    assert harness.prepared
+    assert harness.idempotency_reservations.committed == [(reservation, "run-accepted")]
+
+
+@pytest.mark.asyncio
+async def test_run_acceptance_rejects_duplicate_in_progress_reservation():
+    harness = ReservationHarness(SimpleNamespace(status="in_progress", reservation=None))
+    harness.get_run_by_idempotency_key = lambda *args: None
+    request = SimpleNamespace(
+        session_id="session-1",
+        idempotency_key="request-1",
+        _idempotency_fingerprint="fingerprint-1",
+        background=True,
+        start_agent="qa",
+    )
+
+    with pytest.raises(Exception) as error:
+        await harness.start_run(request, client_id="owner-1")
+
+    assert getattr(error.value, "status_code", None) == 409
+    assert not harness.prepared
