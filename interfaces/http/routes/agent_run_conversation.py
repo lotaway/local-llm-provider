@@ -27,16 +27,46 @@ class AgentRunConversationMixin:
                 )
 
     def _persist_final_message(self, record: Dict[str, Any]) -> bool:
+        if record.get("final_message_id"):
+            self._enqueue_memory_extraction_if_available(record)
+            return True
+        if self._reconcile_existing_final_message(record):
+            return True
         state = self._final_state(record)
         if not self._is_successful_final_state(state):
             return True
         content, content_type = self._serialize_final_result(state.get("final_result"))
         if content is None:
             return True
-        if record.get("final_message_id"):
-            self._enqueue_memory_extraction_if_available(record)
-            return True
         return self._append_final_message(record, content, content_type)
+
+    def _reconcile_existing_final_message(self, record: Dict[str, Any]) -> bool:
+        owner_id = str(record.get("client_id") or "")
+        run_id = str(record.get("run_id") or "")
+        session_id = str(record.get("session_id") or "")
+        if not owner_id or not run_id or not session_id:
+            return False
+        service = session_routes._message_service()
+        lookup = getattr(service, "get_by_idempotency_key", None)
+        if not callable(lookup):
+            return False
+        try:
+            message = lookup(
+                session_id,
+                owner_id,
+                f"run:{run_id}:assistant:final:v1",
+            )
+        except Exception as error:
+            logger.error(
+                "Failed to reconcile final Conversation message",
+                extra={"error_type": type(error).__name__},
+            )
+            return False
+        if message is None:
+            return False
+        record["final_message_id"] = message.message_id
+        self._enqueue_memory_extraction_if_available(record)
+        return True
 
     @staticmethod
     def _final_state(record: Dict[str, Any]) -> Optional[Dict[str, Any]]:
