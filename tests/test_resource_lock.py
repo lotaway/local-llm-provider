@@ -225,7 +225,13 @@ def test_redis_resource_lock_rejects_stale_fencing_token():
         def get(self, key):
             return self.counters.get(key)
 
-        def eval(self, script, key_count, key, token, *args):
+        def eval(self, script, key_count, *args):
+            if key_count == 2:
+                lock_key, fence_key, token = args
+                with self.lock:
+                    current = self.values.get(lock_key)
+                    return int(current is not None and self.counters.get(fence_key) == int(token))
+            key, token, *args = args
             with self.lock:
                 current = self.values.get(key)
                 if current is None or current[0] != token:
