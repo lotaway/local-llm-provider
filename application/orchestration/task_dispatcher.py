@@ -704,7 +704,7 @@ class AgentTaskDispatcher:
             if not isinstance(authorized, (list, tuple, set)):
                 raise AgentTaskDispatchError("capability_denied", "run authorization capabilities are invalid")
             allowed = {str(item) for item in authorized}
-            if "*" not in allowed and not required.intersection(allowed):
+            if required and "*" not in allowed and not required.intersection(allowed):
                 raise AgentTaskDispatchError("capability_denied", "task capability is not authorized for this run")
         if self._authorization_checker is not None:
             result = self._authorization_checker(task, context)
