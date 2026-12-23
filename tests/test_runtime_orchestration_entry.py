@@ -745,6 +745,31 @@ def test_runtime_replan_can_pause_for_pending_and_resume_with_original_budgets()
     assert llm.calls == [("T1", False), ("T3", False), ("T3", True)]
 
 
+def test_runtime_aclose_bounds_synchronous_mcp_cleanup():
+    import threading
+
+    async def run():
+        runtime = AgentRuntime(None, max_iterations=2)
+        runtime.RESOURCE_CLEANUP_TIMEOUT_SECONDS = 0.01
+        released = threading.Event()
+        threading.Timer(0.05, released.set).start()
+
+        class BlockingRegistry:
+            def close(self):
+                released.wait()
+
+        runtime.state.context["mcp_registry"] = BlockingRegistry()
+
+        await runtime.aclose()
+
+        assert runtime._closed is True
+        errors = runtime.state.context["runtime_cleanup_errors"]
+        assert errors[0]["resource"] == "mcp_registry"
+        assert "TimeoutError" in errors[0]["error"]
+
+    asyncio.run(run())
+
+
 def test_runtime_retries_output_validation_failure_within_repair_budget():
     class RepairAgent:
         def __init__(self):
