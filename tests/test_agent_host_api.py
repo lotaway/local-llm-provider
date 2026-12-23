@@ -915,6 +915,7 @@ def test_host_restart_preserves_replan_pending_and_run_budgets(monkeypatch, tmp_
     from application.orchestration.planning import PlanOutput
     from application.orchestration.task_dispatcher import AgentTaskDispatcher
     from application.runtime.llm_budget import LLMCallBudget
+    from application.runtime.task_result_aggregator import TaskResultAggregator
     from application.runtime.tool_call_budget import ToolCallBudget
     import asyncio
 
