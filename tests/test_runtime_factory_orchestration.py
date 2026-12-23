@@ -133,6 +133,7 @@ def test_runtime_factory_orchestration_policy_is_disabled_by_default(monkeypatch
     assert runtime.state.context["orchestration_policy"]["enabled"] is False
     assert runtime.state.context["orchestration_policy"]["max_tasks"] == 12
     assert runtime.state.context["orchestration_policy"]["max_parallel_tasks"] == 4
+    assert runtime.state.context["orchestration_policy"]["max_parallel_tasks_per_agent"] == 2
 
 
 def test_runtime_factory_orchestration_policy_reads_bounded_environment(monkeypatch):
@@ -141,6 +142,7 @@ def test_runtime_factory_orchestration_policy_reads_bounded_environment(monkeypa
     monkeypatch.setenv("AGENT_MULTI_AGENT_ORCHESTRATION_ENABLED", "true")
     monkeypatch.setenv("AGENT_ORCHESTRATION_MAX_TASKS", "5")
     monkeypatch.setenv("AGENT_ORCHESTRATION_MAX_PARALLEL_TASKS", "9")
+    monkeypatch.setenv("AGENT_ORCHESTRATION_MAX_PARALLEL_PER_AGENT", "3")
     monkeypatch.setenv("AGENT_ORCHESTRATION_MAX_REPLANS", "20")
     monkeypatch.setenv("AGENT_ORCHESTRATION_TOTAL_TIMEOUT_SECONDS", "5000")
     runtime = AgentRuntime(FakeLLM())
@@ -150,5 +152,6 @@ def test_runtime_factory_orchestration_policy_reads_bounded_environment(monkeypa
     assert policy["enabled"] is True
     assert policy["max_tasks"] == 5
     assert policy["max_parallel_tasks"] == 5
+    assert policy["max_parallel_tasks_per_agent"] == 3
     assert policy["max_replans"] == 10
     assert policy["total_timeout_seconds"] == 300.0
