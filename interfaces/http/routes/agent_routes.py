@@ -1049,8 +1049,8 @@ class AgentRunManager(AgentRunAcceptanceMixin, AgentRunStoreMixin, AgentRunConve
                     extra={"error_type": type(error).__name__},
                 )
         state = runtime.get_state()
-        if state.status.value in {"running", "waiting_human", "waiting_client"}:
-            state.status = RuntimeStatus.CANCELLED
+        if state.status.value in {"running", "waiting_human", "waiting_client", "cancelled"}:
+            state.status = RuntimeStatus.FAILED
             state.error_message = "Run cancelled"
         await self._acleanup_runtime_mcp(record)
 
