@@ -65,6 +65,7 @@ class TaskFailurePolicy:
     _INFRASTRUCTURE_ERRORS = frozenset({
         "dependency_result_store_unavailable",
         "verification_budget_exhausted",
+        "verification_execution_failed",
     })
 
     @classmethod
