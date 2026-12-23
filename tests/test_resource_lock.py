@@ -146,6 +146,10 @@ def test_redis_resource_lock_is_shared_and_issues_fencing_tokens():
                 self.counters[key] = self.counters.get(key, 0) + 1
                 return self.counters[key]
 
+        def get(self, key):
+            with self.lock:
+                return self.counters.get(key)
+
         def eval(self, script, key_count, key, token, *args):
             with self.lock:
                 current = self.values.get(key)
