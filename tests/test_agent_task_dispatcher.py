@@ -395,6 +395,23 @@ def test_dispatcher_binds_tool_name_and_permission_to_run_capability():
     assert len(agent.calls) == 1
 
 
+def test_dispatcher_rejects_required_capability_mismatch():
+    agent = FakeAgent()
+    dispatcher = tool_dispatcher(agent)
+    invalid = tool_task(input={
+        "description": "read file",
+        "tool_name": "read_file",
+        "capability_id": "mcp.read_file",
+        "permission": "file.read",
+        "required_capability": "file.write",
+    })
+
+    result = asyncio.run(dispatcher.execute(invalid))
+
+    assert result.task_result.error_code == "capability_identity_mismatch"
+    assert agent.calls == []
+
+
 def test_dispatcher_rejects_tool_identity_mismatch_and_revoked_permission():
     agent = FakeAgent()
     dispatcher = tool_dispatcher(agent)
