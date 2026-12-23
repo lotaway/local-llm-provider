@@ -145,13 +145,32 @@ class AgentRuntime:
         cleanup_errors = result.metadata.get("cleanup_errors", ()) if result is not None else ()
         if cleanup_errors:
             self.state.context.setdefault("runtime_cleanup_errors", []).extend(cleanup_errors)
-        self.state.status = RuntimeStatus.FAILED
+        self.state.status = RuntimeStatus.CANCELLED
         self.state.error_message = "orchestration_cancelled"
         self.state.context["orchestration_status"] = "cancelled"
         self.state.context.pop("pending_human_tool", None)
         self.state.context.pop("pending_client_execution", None)
+        self.state.context["pending_tasks"] = []
+        self.state.context["orchestration_pending_tasks"] = []
+        self.state.context["orchestration_waiting_task_ids"] = []
+        self.state.context["task_pending_records"] = []
         self._orchestration_resume = None
         self._record_orchestration_decision("multi_agent_cancelled", reason)
+
+    async def cancel(self, reason: str = "user_cancelled") -> RuntimeState:
+        if self.state.status in {RuntimeStatus.COMPLETED, RuntimeStatus.FAILED, RuntimeStatus.CANCELLED}:
+            return self.state
+        if self._has_pending_orchestration():
+            await self._cancel_active_orchestration(reason)
+        else:
+            await self._drain_active_run_task()
+            self.state.context.pop("pending_human_tool", None)
+            self.state.context.pop("pending_client_execution", None)
+            self.state.context["pending_tasks"] = []
+            self.state.status = RuntimeStatus.CANCELLED
+            self.state.error_message = "cancelled"
+        self._save_current_state()
+        return self.state
 
     def close(self) -> None:
         if self._closed:
@@ -1408,6 +1427,9 @@ class AgentRuntime:
             if self._orchestration_resume is None:
                 await self._restore_orchestration_resume(pending)
             self._validate_pending_identity(pending)
+            if action == "cancel":
+                self._record_decision(pending, action, feedback, data)
+                return await self.cancel("user_cancelled")
             if action == "authorization_completed":
                 self._assert_authorized(pending)
                 self._validate_auth_resume_effect(pending)
