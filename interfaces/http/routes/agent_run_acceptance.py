@@ -59,7 +59,33 @@ class AgentRunAcceptanceMixin:
         return await self._execute_foreground(record, query, req.start_agent, context)
 
 
-    async def _reserve_run_slot(self, owner_id: str) -> str:
+    async def _reserve_run_slot(self, owner_id: str):
+        from application.runtime.active_run_admission import (
+            ActiveRunLimitExceeded,
+            RedisActiveRunAdmission,
+        )
+
+        if isinstance(self.active_run_admission, RedisActiveRunAdmission):
+            try:
+                return await asyncio.to_thread(
+                    self.active_run_admission.reserve,
+                    owner_id,
+                    self._active_run_limit("MAX_ACTIVE_RUNS_PER_CLIENT", 4, 256),
+                    self._active_run_limit("MAX_ACTIVE_RUNS_GLOBAL", 64, 4096),
+                )
+            except ActiveRunLimitExceeded as error:
+                detail = (
+                    "active_run_client_limit_exceeded"
+                    if error.scope == "client"
+                    else "active_run_global_limit_exceeded"
+                )
+                raise HTTPException(status_code=429, detail=detail) from error
+            except Exception as error:
+                raise HTTPException(
+                    status_code=503,
+                    detail="active_run_admission_unavailable",
+                ) from error
+
         lock = getattr(self, "run_admission_lock", None)
         if lock is None:
             self.run_admission_lock = asyncio.Lock()
@@ -93,7 +119,14 @@ class AgentRunAcceptanceMixin:
             self.run_reservations = reservations
             return owner_id
 
-    async def _release_run_slot(self, owner_id: str) -> None:
+    async def _release_run_slot(self, owner_id) -> None:
+        from application.runtime.active_run_admission import ActiveRunReservation, RedisActiveRunAdmission
+
+        if isinstance(owner_id, ActiveRunReservation):
+            if isinstance(self.active_run_admission, RedisActiveRunAdmission):
+                await asyncio.to_thread(self.active_run_admission.release, owner_id)
+            return
+
         lock = getattr(self, "run_admission_lock", None)
         if lock is None:
             return
