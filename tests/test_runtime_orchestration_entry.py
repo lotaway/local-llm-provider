@@ -177,6 +177,8 @@ def test_runtime_restores_orchestration_pending_snapshot():
         return runtime, dispatcher
 
     async def run():
+        import json
+
         source, source_dispatcher = create_runtime()
 
         async def invoke():
@@ -210,12 +212,12 @@ def test_runtime_restores_orchestration_pending_snapshot():
             "validation_repair_count": 1,
             "task_pending_records": await source.task_pending_registry.snapshot_run("run-restore"),
             "task_result_records": await source_dispatcher.result_snapshot(),
-            "budgets": {
-                "llm": source.llm_budget.snapshot(),
-                "tool": source.tool_call_budget.snapshot(),
-            },
+            "budgets": source._orchestration_budget_snapshot(),
             "remaining_timeout_seconds": 42,
         }
+        source.state.context["orchestration_resume_snapshot"] = json.loads(
+            json.dumps(source.state.context["orchestration_resume_snapshot"])
+        )
         source.state.context["pending_human_tool"] = {
             "pending_id": "pending-restore",
             "orchestration_task_id": "T1",
