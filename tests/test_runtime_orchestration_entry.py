@@ -659,6 +659,107 @@ def test_runtime_does_not_fallback_after_dispatch_side_effects():
     assert any(d["mode"] == "multi_agent_failed" for d in state.context.get("orchestration_decisions", []))
 
 
+def test_runtime_keeps_independent_progress_while_dependency_task_waits_for_human():
+    class HumanGateAgent:
+        def __init__(self):
+            self.calls = []
+            self.dependency_results = None
+
+        async def execute(self, input_data, context, private_context, stream_callback=None):
+            task_id = context["task_execution_request"]["task_id"]
+            self.calls.append(task_id)
+            if task_id == "T1" and not context.get("human_decision", {}).get("approved"):
+                return AgentResult(
+                    AgentStatus.NEEDS_HUMAN,
+                    {"kind": "tool_approval", "tool": "search", "task": "search", "arguments": {"q": "x"}},
+                )
+            if task_id == "T3":
+                self.dependency_results = context.get("dependency_results")
+            return AgentResult(AgentStatus.SUCCESS, f"{task_id}-done", metadata={"quality_score": 1.0})
+
+    class CountingAgent:
+        def __init__(self):
+            self.calls = []
+            self.dependency_results = None
+
+        async def execute(self, input_data, context, private_context, stream_callback=None):
+            task_id = context["task_execution_request"]["task_id"]
+            self.calls.append(task_id)
+            if task_id == "T4":
+                self.dependency_results = context.get("dependency_results")
+            return AgentResult(AgentStatus.SUCCESS, f"{task_id}-done", metadata={"quality_score": 1.0})
+
+    runtime = AgentRuntime(None, max_iterations=4)
+    runtime.register_agent("qa", FakeAgent("qa", "qa"))
+    llm = HumanGateAgent()
+    rag = CountingAgent()
+    runtime.register_agent("task_llm", llm)
+    runtime.register_agent("task_rag", rag)
+    runtime.initialize({
+        "enable_multi_agent_orchestration": True,
+        "orchestration_policy": {
+            "enabled": True,
+            "max_tasks": 6,
+            "max_parallel_tasks": 2,
+            "max_parallel_tasks_per_agent": 1,
+            "max_replans": 1,
+            "require_parallel_benefit": False,
+        },
+        "session_id": "sess-partial-progress",
+    })
+    runtime.initialize_run(
+        "run-partial-progress",
+        "complete independent and dependent tasks",
+        start_agent="qa",
+        initial_context={"session_id": "sess-partial-progress"},
+    )
+    dispatcher = AgentTaskDispatcher(
+        "run-partial-progress",
+        {"task_llm": llm, "task_rag": rag},
+        session_id="sess-partial-progress",
+        runtime_context=dict(runtime.state.context),
+    )
+    runtime.orchestrator = MultiAgentOrchestrator(
+        OrchestrationPolicy(
+            max_tasks=6,
+            max_parallel_tasks=2,
+            max_parallel_tasks_per_agent=1,
+            max_replans=1,
+            require_parallel_benefit=False,
+        ),
+        planner=lambda request: PlanOutput({"completed": False, "plan": [
+            {"task_id": "T1", "description": "approval-gated task", "agent_type": "llm", "dependencies": [], "timeout_seconds": 60, "output_schema": {"type": "string"}},
+            {"task_id": "T2", "description": "independent task", "agent_type": "rag", "dependencies": [], "timeout_seconds": 60, "output_schema": {"type": "string"}},
+            {"task_id": "T3", "description": "blocked dependent task", "agent_type": "llm", "dependencies": ["T1"], "timeout_seconds": 60, "output_schema": {"type": "string"}},
+            {"task_id": "T4", "description": "independent downstream task", "agent_type": "rag", "dependencies": ["T2"], "timeout_seconds": 60, "output_schema": {"type": "string"}},
+        ]}),
+        dispatcher=dispatcher,
+        pending_registry=runtime.task_pending_registry,
+        session_id="sess-partial-progress",
+    )
+    runtime.orchestration_dispatcher = dispatcher
+    runtime.orchestration_result_aggregator = TaskResultAggregator(dispatcher.result_loader())
+
+    state = asyncio.run(runtime.execute("complete independent and dependent tasks", start_agent="qa"))
+
+    assert state.status == RuntimeStatus.WAITING_HUMAN
+    pending = state.context["pending_human_tool"]
+    assert llm.calls == ["T1"]
+    assert rag.calls == ["T2", "T4"]
+    assert llm.dependency_results is None
+    assert rag.dependency_results == {"T2": "T2-done"}
+    assert runtime.orchestrator.run_state.task_map["T3"].status != AgentTaskStatus.SUCCEEDED
+
+    state = asyncio.run(runtime.handle_decision(True, "approved", pending_id=pending["pending_id"]))
+
+    assert state.status == RuntimeStatus.COMPLETED
+    assert llm.calls == ["T1", "T3"]
+    assert rag.calls == ["T2", "T4"]
+    assert llm.dependency_results == {"T1": "T1-done"}
+    assert "T3-done" in state.final_result
+    assert "T4-done" in state.final_result
+
+
 def test_runtime_resumes_multiple_independent_human_pending_tasks_one_at_a_time():
     class HumanThenSuccess:
         def __init__(self, name):
