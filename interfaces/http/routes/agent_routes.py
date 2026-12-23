@@ -598,12 +598,14 @@ class AgentRunManager(AgentRunAcceptanceMixin, AgentRunStoreMixin, AgentRunConve
             raise HTTPException(status_code=404, detail="Run not found")
         self._assert_owner(record, client_id, client_identity)
         message_saved = self._persist_final_message(record)
+        response = self._response(record)
+        self._persist_recovered_pending_projection(record, response)
         store_saved = not self.store_enabled or self._save_store()
         if not message_saved:
             raise HTTPException(status_code=503, detail="Final Conversation message persistence failed")
         if not store_saved:
             raise HTTPException(status_code=503, detail="Run state persistence failed")
-        return self._response(record)
+        return response
 
     def get_context_metadata(
         self, run_id: str, client_id: str = "",

@@ -508,7 +508,7 @@
   - Host Runtime 重建后会重新绑定 Orchestrator/Dispatcher/ResultAggregator，避免恢复的 Runtime 只有状态快照而缺少编排执行服务。
   - 新增 Host HTTP 端到端测试：两个 Task 同时等待人工决策，先恢复一个并持久化，再重启 Host，恢复另一个；验证已完成 Task 不重跑且最终结果只提交一次。
   - 新增 Run Store recovery regression：全部 Pending 过期后，重启恢复投影将所有对应 Task 置为 failed/pending_expired，Run 与 orchestration 状态均收敛为 failed。
-  - 剩余：执行新增测试并补齐全部 Pending 过期时的 Host 级状态持久化/清理验收。
+  - 新增 Host 重启后读取 Run 的回归测试：全部 Pending 过期时，将 Run/Task 终态、Pending Registry 快照和 stored response 一并持久化，并验证再次重启仍保持 failed 且不残留待处理 Pending。
   - 当子 Agent 进入 waiting_human 或 waiting_client 时，保留对应 task_id、pending_id、agent_name 和执行位置。
   - 一个 Task 等待授权或客户端执行时，其他无依赖且已授权的 Task 可按策略继续执行。
   - Run 状态必须表达仍在运行、存在等待任务、全部等待或已终止等情况，避免单个 Pending 错误地冻结或完成整个 DAG。

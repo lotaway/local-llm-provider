@@ -484,6 +484,69 @@ class AgentRunStoreMixin:
         response["tasks"] = projection["tasks"]
         return redact_public_data(response)
 
+    def _persist_recovered_pending_projection(self, record, response):
+        if record.get("runtime") is not None or response.get("status") != "failed":
+            return False
+        orchestration = response.get("orchestration")
+        runtime_state = record.get("runtime_state")
+        if (
+            not isinstance(orchestration, dict)
+            or orchestration.get("status") != "failed"
+            or not isinstance(runtime_state, dict)
+        ):
+            return False
+        tasks = response.get("tasks") or []
+        if any(
+            isinstance(task, dict) and task.get("status") in {"waiting_human", "waiting_client"}
+            for task in tasks
+        ):
+            return False
+        context = runtime_state.get("context")
+        if not isinstance(context, dict):
+            return False
+        task_errors = {
+            str(task.get("task_id")): str(task.get("error_summary") or "")
+            for task in tasks
+            if isinstance(task, dict) and task.get("task_id")
+        }
+        pending_records = context.get("task_pending_records") or []
+        for pending in pending_records:
+            if not isinstance(pending, dict):
+                continue
+            error = task_errors.get(str(pending.get("task_id") or ""))
+            if error in {"pending_expired", "pending_interrupted"}:
+                pending["status"] = "expired"
+                if error == "pending_interrupted":
+                    pending.setdefault("task_outcome", {
+                        "error": "claimed_action_interrupted",
+                        "side_effect_state": "uncertain",
+                    })
+        record["tasks"] = [dict(task) for task in tasks if isinstance(task, dict)]
+        record["orchestration"] = dict(orchestration)
+        runtime_state["status"] = "failed"
+        state = response.get("state")
+        runtime_state["error_message"] = (
+            str(state.get("error_message") or "pending_expired")
+            if isinstance(state, dict)
+            else "pending_expired"
+        )
+        context["orchestration_status"] = "failed"
+        context["pending_tasks"] = []
+        context["orchestration_pending_tasks"] = []
+        context["orchestration_waiting_task_ids"] = []
+        context.pop("pending_human_tool", None)
+        context.pop("pending_client_execution", None)
+        stored = record.get("stored_response")
+        if isinstance(stored, dict):
+            stored["status"] = "failed"
+            stored_state = stored.setdefault("state", {})
+            if isinstance(stored_state, dict):
+                stored_state["status"] = "failed"
+                stored_state["error_message"] = runtime_state["error_message"]
+            stored["orchestration"] = dict(orchestration)
+            stored["tasks"] = [dict(task) for task in tasks if isinstance(task, dict)]
+        return True
+
     def _orchestration_projection(self, record: Dict[str, Any]) -> Dict[str, Any]:
         runtime = record.get("runtime")
         orchestrator = getattr(runtime, "orchestrator", None) if runtime is not None else None
