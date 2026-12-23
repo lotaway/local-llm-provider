@@ -321,3 +321,49 @@ def test_concurrent_runs_cannot_overbook_shared_user_request_quota():
 
     assert sum(results) == 1
     assert ledger.snapshot("user", "concurrent-user")["requests"] == 1
+
+
+def test_redis_quota_ledger_shares_limits_across_independent_instances():
+    class SharedRedis:
+        def __init__(self):
+            self.hashes = {}
+
+        def eval(self, script, key_count, *values):
+            keys = values[:key_count]
+            args = values[key_count:]
+            if "local fields =" in script:
+                for index, key in enumerate(keys):
+                    base = index * 9
+                    current = self.hashes.setdefault(key, {})
+                    for metric_index, metric in enumerate(("requests", "tokens", "cost", "tool_calls")):
+                        amount = float(args[base + metric_index])
+                        limit = float(args[base + metric_index + 4])
+                        if limit > 0 and current.get(metric, 0) + amount > limit:
+                            return index + 1
+                for index, key in enumerate(keys):
+                    base = index * 9
+                    current = self.hashes.setdefault(key, {})
+                    for metric_index, metric in enumerate(("requests", "tokens", "cost", "tool_calls")):
+                        current[metric] = current.get(metric, 0) + float(args[base + metric_index])
+                return 0
+            for index, key in enumerate(keys):
+                base = index * 5
+                current = self.hashes.setdefault(key, {})
+                for metric_index, metric in enumerate(("requests", "tokens", "cost", "tool_calls")):
+                    current[metric] = max(0, current.get(metric, 0) + float(args[base + metric_index]))
+            return 1
+
+    redis = SharedRedis()
+    first = RedisQuotaLedger(redis, window_seconds=60)
+    second = RedisQuotaLedger(redis, window_seconds=60)
+    scope = QuotaScope("user", "shared-owner", QuotaLimits(requests=1, tokens=20))
+
+    first_reservation = first.reserve((scope,), {"requests": 1, "tokens": 5})
+    second_reservation = second.reserve((scope,), {"requests": 1, "tokens": 5})
+
+    assert first_reservation is not None
+    assert second_reservation is None
+    first.settle(first_reservation, {"requests": 1, "tokens": 3})
+    next_reservation = second.reserve((scope,), {"requests": 0, "tokens": 2})
+
+    assert next_reservation is not None
