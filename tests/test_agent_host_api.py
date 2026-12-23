@@ -280,7 +280,7 @@ def test_planner_clarification_is_persisted_as_final_assistant_message(monkeypat
     persisted = list(messages.messages.values())
     assert len(persisted) == 1
     assert persisted[0].content == question
-    assert persisted[0].role == "assistant"
+    assert persisted[0].role.value == "assistant"
 
 
 def test_orchestrated_host_run_writes_one_final_message_and_isolates_session_runs(monkeypatch):
