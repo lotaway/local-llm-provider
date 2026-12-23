@@ -140,7 +140,9 @@ class RedisLeaseResourceLockManager:
     def validate_fencing_token(self, resource_key: str, fencing_token: int) -> bool:
         if isinstance(fencing_token, bool) or not isinstance(fencing_token, int) or fencing_token < 1:
             return False
-        _, fence_key = self._keys(resource_key)
+        lock_key, fence_key = self._keys(resource_key)
+        if not self.client.exists(lock_key):
+            return False
         current = self.client.get(fence_key)
         try:
             return current is not None and int(current) == fencing_token
