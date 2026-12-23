@@ -773,7 +773,12 @@ class AgentRuntime:
         self.state.context["orchestration_replan_count"] = replan_count
         self.state.context["orchestration_validation_repair_count"] = validation_repair_count
         remaining_timeout = snapshot.get("remaining_timeout_seconds", input_data.policy.total_timeout_seconds)
-        if isinstance(remaining_timeout, bool) or not isinstance(remaining_timeout, (int, float)) or remaining_timeout < 0:
+        if (
+            isinstance(remaining_timeout, bool)
+            or not isinstance(remaining_timeout, (int, float))
+            or not math.isfinite(remaining_timeout)
+            or remaining_timeout < 0
+        ):
             raise ValueError("orchestration recovery deadline is invalid")
         self.orchestrator._run_deadlines[run_id] = asyncio.get_running_loop().time() + float(remaining_timeout)
         active_pending = pending or self.state.context.get("pending_human_tool") or self.state.context.get("pending_client_execution") or {}
