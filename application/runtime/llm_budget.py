@@ -1,4 +1,5 @@
 import asyncio
+import math
 import os
 import time
 import threading
@@ -122,6 +123,9 @@ class LLMCallBudget:
 
     def snapshot(self):
         return {
+            "max_requests": self._max_requests,
+            "max_total_tokens": self._max_total_tokens,
+            "max_cost": self._max_cost,
             "requests": self._requests,
             "used_tokens": self._used_tokens,
             "reserved_tokens": self._reserved_tokens,
@@ -131,6 +135,46 @@ class LLMCallBudget:
             "unpriced_calls": self._unpriced_calls,
             "metrics": tuple(self._metrics),
         }
+
+    def restore(self, snapshot):
+        if not isinstance(snapshot, dict):
+            raise ValueError("LLM budget snapshot must be a mapping")
+        if self._active_calls:
+            raise RuntimeError("Cannot restore an active LLM budget")
+        if snapshot.get("max_requests") != self._max_requests:
+            raise ValueError("LLM request budget snapshot limit does not match the Run policy")
+        if snapshot.get("max_total_tokens") != self._max_total_tokens:
+            raise ValueError("LLM token budget snapshot limit does not match the Run policy")
+        if snapshot.get("max_cost") != self._max_cost:
+            raise ValueError("LLM cost budget snapshot limit does not match the Run policy")
+        requests = snapshot.get("requests")
+        used_tokens = snapshot.get("used_tokens")
+        reserved_tokens = snapshot.get("reserved_tokens", 0)
+        estimated_cost = snapshot.get("estimated_cost", 0.0)
+        reserved_cost = snapshot.get("reserved_cost", 0.0)
+        active_calls = snapshot.get("active_calls", 0)
+        unpriced_calls = snapshot.get("unpriced_calls", 0)
+        for name, value, maximum in (
+            ("requests", requests, self._max_requests),
+            ("used_tokens", used_tokens, self._max_total_tokens),
+            ("unpriced_calls", unpriced_calls, 1000000),
+        ):
+            if isinstance(value, bool) or not isinstance(value, int) or not 0 <= value <= maximum:
+                raise ValueError(f"LLM budget snapshot {name} is invalid")
+        if reserved_tokens != 0 or reserved_cost != 0 or active_calls != 0:
+            raise ValueError("LLM budget snapshot contains in-flight calls")
+        if isinstance(estimated_cost, bool) or not isinstance(estimated_cost, (int, float)) or not math.isfinite(estimated_cost) or estimated_cost < 0:
+            raise ValueError("LLM budget snapshot estimated cost is invalid")
+        if self._max_cost is not None and estimated_cost > self._max_cost:
+            raise ValueError("LLM budget snapshot exceeds the configured cost limit")
+        self._requests = requests
+        self._used_tokens = used_tokens
+        self._reserved_tokens = 0
+        self._estimated_cost = float(estimated_cost)
+        self._reserved_cost = 0.0
+        self._active_calls = 0
+        self._unpriced_calls = unpriced_calls
+        self._metrics = []
 
     async def execute(self, messages, invoke: Callable, model_id: str):
         self._validate_model(model_id)
