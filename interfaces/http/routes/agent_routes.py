@@ -1146,6 +1146,7 @@ class AgentRunManager(AgentRunAcceptanceMixin, AgentRunStoreMixin, AgentRunConve
         status = self._record_status(record)
         if status in {"completed", "failed", "max_iterations", "cancelled"}:
             await self._acleanup_runtime_mcp(record)
+            await self._release_active_run_lease(record)
 
     async def cancel_run(
         self, run_id: str, client_id: str = "",
@@ -1172,6 +1173,7 @@ class AgentRunManager(AgentRunAcceptanceMixin, AgentRunStoreMixin, AgentRunConve
         runtime = record.get("runtime")
         if runtime is None:
             self._mark_stored_cancelled(record)
+            await self._release_active_run_lease(record)
             return
         cancel = getattr(runtime, "cancel", None)
         if callable(cancel):
@@ -1187,6 +1189,7 @@ class AgentRunManager(AgentRunAcceptanceMixin, AgentRunStoreMixin, AgentRunConve
             state.status = RuntimeStatus.FAILED
             state.error_message = "Run cancelled"
         await self._acleanup_runtime_mcp(record)
+        await self._release_active_run_lease(record)
 
     @staticmethod
     def _mark_stored_cancelled(record: Dict[str, Any]) -> None:
