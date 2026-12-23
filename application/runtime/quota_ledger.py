@@ -116,6 +116,7 @@ class InMemoryQuotaLedger:
             raise ValueError("window_seconds must be at least 60")
         self.window_seconds = window_seconds
         self._usage: dict[tuple[str, str, int], dict[str, float]] = {}
+        self._current_window = None
         self._lock = threading.RLock()
 
     def reserve(
@@ -129,7 +130,9 @@ class InMemoryQuotaLedger:
         scope_items = tuple(scopes)
         keys = tuple((scope.scope_type, scope.subject, window_id) for scope in scope_items)
         with self._lock:
-            self._remove_expired_windows(window_id)
+            if self._current_window != window_id:
+                self._remove_expired_windows(window_id)
+                self._current_window = window_id
             for scope, key in zip(scope_items, keys):
                 current = self._usage.get(key, {})
                 for metric in _METRICS:
