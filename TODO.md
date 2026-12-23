@@ -517,7 +517,7 @@
   - 对单用户、单 Session、单 Run 和全局资源分别定义限流作用域。
   - 达到配额时按任务优先级和依赖关系停止新增派发，并返回可解释的终止/降级结果。
   - 验证配置默认值、上下限、并发竞争和多 Run 资源隔离。
-- [ ] **AGORCH-042** 建立单 Agent 与多 Agent 的策略开关和降级路径
+- [x] **AGORCH-042** 建立单 Agent 与多 Agent 的策略开关和降级路径 (`tests/test_runtime_factory_orchestration.py`, `tests/test_runtime_orchestration_entry.py`)
   - 提供服务端配置控制多 Agent 编排启用状态、适用 Agent、最大并发数和预算上限。
   - 支持按 Run / Agent 配置关闭委派；未启用时保持现有顺序执行行为。
   - Orchestrator 初始化失败或计划不可用时按策略回退到单 Agent，权限错误和安全校验失败不得通过回退绕过。
