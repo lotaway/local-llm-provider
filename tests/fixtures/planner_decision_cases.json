@@ -42,21 +42,21 @@
   {
     "id": "parallel_research",
     "query": "分别研究 AMD ROCm 和 NVIDIA CUDA 的 Linux 支持情况、主要限制和开发生态，最后比较两者。",
-    "expected_mode": "dependency_required",
+    "expected_mode": "parallel_independent_work",
     "min_tasks": 3,
     "max_tasks": 5,
     "min_parallel_width": 2,
-    "min_dependencies": 1,
-    "max_dependencies": 16
+    "min_dependencies": 0,
+    "max_dependencies": 0
   },
   {
     "id": "dependency_api",
-    "query": "先检索某个 REST API 的认证方式和请求 schema，再基于检索到的 schema 设计一个可调用的客户端封装。",
+    "query": "分别检索 GitHub REST API 和 GitLab REST API 的认证方式及创建 issue 的请求 schema，然后依据两份 schema 设计一个统一的 issue 创建客户端适配器。",
     "expected_mode": "dependency_required",
-    "min_tasks": 2,
+    "min_tasks": 3,
     "max_tasks": 4,
-    "min_parallel_width": 1,
-    "min_dependencies": 1,
+    "min_parallel_width": 2,
+    "min_dependencies": 2,
     "max_dependencies": 16
   },
   {
