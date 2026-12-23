@@ -50,6 +50,16 @@ if redis.call("GET", KEYS[1]) == ARGV[1] then
 end
 return 0
 """
+_VALIDATE_FENCE_SCRIPT = """
+if redis.call("EXISTS", KEYS[1]) == 0 then
+    return 0
+end
+local current = redis.call("GET", KEYS[2])
+if current and tonumber(current) == tonumber(ARGV[1]) then
+    return 1
+end
+return 0
+"""
 
 
 class RedisLeaseResourceLockManager:
@@ -136,6 +146,18 @@ class RedisLeaseResourceLockManager:
             except asyncio.CancelledError:
                 pass
             await asyncio.to_thread(self.client.eval, _RELEASE_SCRIPT, 1, lock_key, token)
+
+    def validate_fencing_token(self, resource_key: str, fencing_token: int) -> bool:
+        if isinstance(fencing_token, bool) or not isinstance(fencing_token, int) or fencing_token < 1:
+            return False
+        lock_key, fence_key = self._keys(resource_key)
+        return bool(self.client.eval(
+            _VALIDATE_FENCE_SCRIPT,
+            2,
+            lock_key,
+            fence_key,
+            fencing_token,
+        ))
 
     def _keys(self, resource_key):
         digest = hashlib.sha256(str(resource_key).encode("utf-8")).hexdigest()

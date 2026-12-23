@@ -146,7 +146,17 @@ def test_redis_resource_lock_is_shared_and_issues_fencing_tokens():
                 self.counters[key] = self.counters.get(key, 0) + 1
                 return self.counters[key]
 
-        def eval(self, script, key_count, key, token, *args):
+        def get(self, key):
+            with self.lock:
+                return self.counters.get(key)
+
+        def eval(self, script, key_count, *args):
+            if key_count == 2:
+                lock_key, fence_key, token = args
+                with self.lock:
+                    current = self.values.get(lock_key)
+                    return int(current is not None and self.counters.get(fence_key) == int(token))
+            key, token, *args = args
             with self.lock:
                 current = self.values.get(key)
                 if current is None or current[0] != token:
@@ -180,5 +190,141 @@ def test_redis_resource_lock_is_shared_and_issues_fencing_tokens():
         assert second.available("figma:file-1") is True
         async with second.acquire("figma:file-1") as second_fence:
             assert second_fence > first_fence
+
+    asyncio.run(run())
+
+
+def test_redis_resource_lock_rejects_stale_fencing_token():
+    import threading
+    import time
+
+    from application.runtime.resource_lock import RedisLeaseResourceLockManager
+
+    class RedisStub:
+        def __init__(self):
+            self.values = {}
+            self.counters = {}
+            self.lock = threading.Lock()
+
+        def set(self, key, value, nx=False, px=None):
+            with self.lock:
+                current = self.values.get(key)
+                if current and current[1] <= time.monotonic():
+                    self.values.pop(key, None)
+                    current = None
+                if nx and current is not None:
+                    return None
+                self.values[key] = (value, time.monotonic() + px / 1000)
+                return True
+
+        def incr(self, key):
+            with self.lock:
+                self.counters[key] = self.counters.get(key, 0) + 1
+                return self.counters[key]
+
+        def get(self, key):
+            return self.counters.get(key)
+
+        def eval(self, script, key_count, *args):
+            if key_count == 2:
+                lock_key, fence_key, token = args
+                with self.lock:
+                    current = self.values.get(lock_key)
+                    return int(current is not None and self.counters.get(fence_key) == int(token))
+            key, token, *args = args
+            with self.lock:
+                current = self.values.get(key)
+                if current is None or current[0] != token:
+                    return 0
+                if "PEXPIRE" in script:
+                    self.values[key] = (token, time.monotonic() + int(args[0]) / 1000)
+                    return 1
+                self.values.pop(key, None)
+                return 1
+
+    redis = RedisStub()
+    manager = RedisLeaseResourceLockManager(redis, lease_seconds=3)
+    async def run():
+        async with manager.acquire("resource-1") as old_token:
+            assert manager.validate_fencing_token("resource-1", old_token)
+        assert not manager.validate_fencing_token("resource-1", old_token)
+        async with manager.acquire("resource-1") as new_token:
+            assert new_token > old_token
+            assert not manager.validate_fencing_token("resource-1", old_token)
+            assert manager.validate_fencing_token("resource-1", new_token)
+
+    asyncio.run(run())
+
+
+def test_callable_tool_agent_fails_closed_on_stale_provider_fencing_token():
+    from contextlib import asynccontextmanager
+
+    from clients.agents.callable_tool_agent import CallableToolAgent
+
+    class StaleLockManager:
+        @asynccontextmanager
+        async def acquire(self, key):
+            yield 1
+
+        def validate_fencing_token(self, key, token):
+            return False
+
+    agent = CallableToolAgent()
+    agent.resource_lock_manager = StaleLockManager()
+    called = False
+
+    async def invoke(query, task, context):
+        nonlocal called
+        called = True
+        return {"ok": True}
+
+    async def run():
+        with pytest.raises(RuntimeError, match="fencing token is stale or unsupported"):
+            await agent._call_tool_with_lock(
+                {"effect": "idempotent_write", "callable": invoke},
+                "write",
+                "write resource",
+                {},
+            )
+
+    asyncio.run(run())
+
+    assert not called
+
+
+def test_callable_tool_agent_propagates_valid_fencing_token_to_provider():
+    from contextlib import asynccontextmanager
+
+    from clients.agents.callable_tool_agent import CallableToolAgent
+
+    class ValidLockManager:
+        @asynccontextmanager
+        async def acquire(self, key):
+            yield 7
+
+        def validate_fencing_token(self, key, token):
+            return token == 7
+
+    agent = CallableToolAgent()
+    agent.resource_lock_manager = ValidLockManager()
+
+    async def invoke(query, task, context):
+        return {
+            "token": context["_resource_fencing_token"],
+            "key": context["_resource_fencing_key"],
+        }
+
+    async def run():
+        context = {}
+        result = await agent._call_tool_with_lock(
+            {"effect": "idempotent_write", "callable": invoke},
+            "write",
+            "write resource",
+            context,
+        )
+        assert result["token"] == 7
+        assert result["key"].startswith("callable:")
+        assert "_resource_fencing_token" not in context
+        assert "_resource_fencing_key" not in context
 
     asyncio.run(run())
