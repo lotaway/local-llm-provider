@@ -60,19 +60,72 @@ def test_distributed_semaphore_renews_and_releases_owned_lease():
     assert not semaphore.renew("token")
 
 
-def test_async_global_limiter_releases_capacity_after_context():
+def test_async_global_limiter_enforces_capacity_across_instances():
     async def run():
         client = FakeRedis()
         first = RedisAsyncGlobalLimiter(RedisLeaseSemaphore(client, "global:task", 1, 30))
         second = RedisAsyncGlobalLimiter(RedisLeaseSemaphore(client, "global:task", 1, 30))
         entered = []
+        first_entered = asyncio.Event()
+        release_first = asyncio.Event()
 
-        async def worker(limiter, marker):
-            async with limiter:
-                entered.append(marker)
+        async def first_worker():
+            async with first:
+                entered.append("first")
+                first_entered.set()
+                await release_first.wait()
 
-        await asyncio.gather(worker(first, "first"), worker(second, "second"))
+        async def second_worker():
+            async with second:
+                entered.append("second")
+
+        first_task = asyncio.create_task(first_worker())
+        await first_entered.wait()
+        second_task = asyncio.create_task(second_worker())
+        await asyncio.sleep(0.05)
+
+        assert entered == ["first"]
+
+        release_first.set()
+        await asyncio.gather(first_task, second_task)
 
         assert entered == ["first", "second"]
+
+    asyncio.run(run())
+
+
+def test_async_global_limiter_cancellation_does_not_leak_a_waiting_lease():
+    async def run():
+        client = FakeRedis()
+        first = RedisAsyncGlobalLimiter(RedisLeaseSemaphore(client, "global:task", 1, 30))
+        second = RedisAsyncGlobalLimiter(RedisLeaseSemaphore(client, "global:task", 1, 30))
+        first_entered = asyncio.Event()
+        release_first = asyncio.Event()
+
+        async def first_worker():
+            async with first:
+                first_entered.set()
+                await release_first.wait()
+
+        async def second_worker():
+            async with second:
+                return
+
+        first_task = asyncio.create_task(first_worker())
+        await first_entered.wait()
+        second_task = asyncio.create_task(second_worker())
+        await asyncio.sleep(0.05)
+        second_task.cancel()
+        try:
+            await second_task
+        except asyncio.CancelledError:
+            pass
+
+        assert len(client.values["global:task"]) == 1
+
+        release_first.set()
+        await first_task
+
+        assert client.values["global:task"] == {}
 
     asyncio.run(run())
