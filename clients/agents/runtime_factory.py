@@ -331,7 +331,11 @@ class RuntimeFactory:
     def _setup_orchestration(runtime, llm_model, permission_manager):
         from application.orchestration import AgentTaskDispatcher, MultiAgentOrchestrator
         from application.runtime.resource_lock import get_global_resource_lock_manager
-        from application.runtime.task_result_aggregator import TaskResultAggregator
+        from application.runtime.task_result_aggregator import (
+            TaskResultAggregator,
+            VerificationExecutionError,
+        )
+        from application.runtime.llm_budget import LLMBudgetExceededError
         from clients.agents.planning_agent import PlanningAgent
 
         planning_agent = runtime.agents.get("planning") or PlanningAgent(llm_model)
@@ -403,10 +407,16 @@ class RuntimeFactory:
                     result = await verification_agent.execute(value, verification_context, {})
                     status = getattr(getattr(result, "status", None), "value", getattr(result, "status", None))
                     reports = verification_context.get("verifications")
-                    if status != "success" or not isinstance(reports, list) or not reports:
-                        return 0.0
+                    if not isinstance(reports, list) or not reports:
+                        metadata = getattr(result, "metadata", None)
+                        error_type = metadata.get("error_type") if isinstance(metadata, Mapping) else None
+                        if error_type == "LLMBudgetExceededError":
+                            raise LLMBudgetExceededError("verification_budget_exhausted")
+                        raise VerificationExecutionError("verification_execution_failed")
                     report = reports[-1]
-                    if not isinstance(report, Mapping) or report.get("is_valid") is not True or report.get("needs_retry") is True:
+                    if not isinstance(report, Mapping):
+                        raise VerificationExecutionError("verification_report_invalid")
+                    if status != "success" or report.get("is_valid") is not True or report.get("needs_retry") is True:
                         return 0.0
                     return report.get("quality_score")
 

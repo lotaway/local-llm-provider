@@ -83,6 +83,10 @@ class RunFinalResultRegistry:
             return self._locks.setdefault(run_id, asyncio.Lock())
 
 
+class VerificationExecutionError(RuntimeError):
+    pass
+
+
 class TaskResultAggregator:
     def __init__(
         self,
@@ -172,6 +176,8 @@ class TaskResultAggregator:
             outputs[task.task_id] = output.value
         except LLMBudgetExceededError:
             failures[task.task_id] = "verification_budget_exhausted"
+        except VerificationExecutionError:
+            failures[task.task_id] = "verification_execution_failed"
         except Exception as error:
             failures[task.task_id] = str(error) if isinstance(error, ValueError) else f"result_load_failed:{type(error).__name__}"
 
