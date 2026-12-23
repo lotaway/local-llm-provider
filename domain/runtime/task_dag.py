@@ -51,13 +51,13 @@ class AgentTask:
     input_schema: Mapping[str, Any] = field(default_factory=dict)
     output_schema: Mapping[str, Any] = field(default_factory=dict)
     model_id: str | None = None
-    required: bool = True
     pending_id: str | None = None
     execution_subject: str | None = None
     side_effect_state: str = "none"
     created_at: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
     started_at: datetime | None = None
     finished_at: datetime | None = None
+    required: bool = True
 
     def __post_init__(self):
         self._freeze_collections()
