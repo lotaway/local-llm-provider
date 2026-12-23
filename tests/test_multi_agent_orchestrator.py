@@ -190,6 +190,7 @@ def test_orchestrator_emits_auditable_plan_created_event():
         )
 
         await orchestrator.plan(data)
+        await asyncio.sleep(0)
         await observability.flush()
 
         event = next(item for item in observability.events(data.run_id) if item.event_type == "plan_created")
@@ -219,6 +220,7 @@ def test_orchestrator_emits_safe_fallback_reason_event():
         )
 
         await orchestrator.plan(data)
+        await asyncio.sleep(0)
         await observability.flush()
 
         event = next(item for item in observability.events(data.run_id) if item.event_type == "orchestration_fallback")
