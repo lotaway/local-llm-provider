@@ -2397,7 +2397,7 @@ def test_concurrent_decisions_share_one_host_runtime_recovery(monkeypatch, tmp_p
     messages = _stub_session_service(monkeypatch)
     monkeypatch.setenv("AGENT_RUN_STORE_PATH", str(tmp_path / "decision-lock-runs.json"))
     identity = {"client_id": "admin", "token_id": "admin", "role": "admin"}
-    original_agent, original_runtime = _decision_runtime()
+    _, original_runtime = _decision_runtime()
 
     client, manager = _client(
         monkeypatch,
