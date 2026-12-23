@@ -26,6 +26,17 @@ if TYPE_CHECKING:
 
 _PLAN_ID_NAMESPACE = uuid.uuid5(uuid.NAMESPACE_URL, "local-llm-provider/orchestration/plan")
 _REVERSE_AGENT_NAMES = {agent_name: agent_type for agent_type, agent_name in AGENT_NAMES.items()}
+_DECISION_REASONS = frozenset({
+    "direct_answer",
+    "clarification_required",
+    "parallel_independent_work",
+    "dependency_required",
+    "replan_unfinished_work",
+})
+
+
+def _validated_decision_reason(value: Any) -> str | None:
+    return value if isinstance(value, str) and value in _DECISION_REASONS else None
 _PLAN_TASK_FIELDS = frozenset({
     "task_id",
     "description",
@@ -220,6 +231,7 @@ class PlanRecord:
             ],
             "fallback_reason": self.fallback_reason,
             "final_answer": self.final_answer,
+            "decision_reason": self.normalized_plan.get("decision_reason"),
             "policy_version": self.policy_version,
             "created_at": self.created_at.isoformat(),
         }
@@ -331,10 +343,16 @@ def normalize_plan_output(value: Any, request: PlanRequest) -> PlanOutput:
         if value.status == AgentStatus.COMPLETE:
             final_answer = _extract_final_answer(value.data)
             clarification_required = metadata.get("clarification_required") is True
+            decision_reason = _validated_decision_reason(metadata.get("decision_reason"))
+            normalized_metadata = dict(metadata)
+            if decision_reason is not None:
+                normalized_metadata["decision_reason"] = decision_reason
+            else:
+                normalized_metadata.pop("decision_reason", None)
             return PlanOutput(
                 data={},
                 model_id=model_id,
-                metadata=metadata,
+                metadata=normalized_metadata,
                 fallback_reason="planner_clarification" if clarification_required else "planner_completed",
                 final_answer=final_answer,
             )
@@ -344,15 +362,21 @@ def normalize_plan_output(value: Any, request: PlanRequest) -> PlanOutput:
         model_id = model_id or value.get("model_id")
         if value.get("completed") is True:
             clarification_required = value.get("clarification_required") is True
+            decision_reason = _validated_decision_reason(value.get("decision_reason"))
             return PlanOutput(
                 data=_clone(value),
                 model_id=model_id,
-                metadata=metadata,
+                metadata={"decision_reason": decision_reason} if decision_reason else {},
                 fallback_reason="planner_clarification" if clarification_required else "planner_completed",
                 final_answer=_extract_final_answer(value),
             )
         if "plan" in value:
-            return PlanOutput(data=_clone(value), model_id=model_id, metadata=metadata)
+            decision_reason = _validated_decision_reason(value.get("decision_reason"))
+            return PlanOutput(
+                data=_clone(value),
+                model_id=model_id,
+                metadata={"decision_reason": decision_reason} if decision_reason else {},
+            )
         if "current_plan" in value:
             return PlanOutput(
                 data=_reconstruct_plan(value["current_plan"]),
@@ -390,6 +414,7 @@ def serialize_dag(
     reasoning: str = "",
     model_id: str | None = None,
     policy_version: str = "",
+    decision_reason: str | None = None,
 ) -> dict[str, Any]:
     plan_id = str(uuid.uuid5(_PLAN_ID_NAMESPACE, f"{dag.run_id}:{version}"))
     return {
@@ -399,6 +424,7 @@ def serialize_dag(
         "version": version,
         "change_reason": change_reason,
         "reasoning": reasoning,
+        "decision_reason": _validated_decision_reason(decision_reason),
         "model_id": model_id,
         "policy_version": policy_version,
         "tasks": [
@@ -528,6 +554,7 @@ def _reconstruct_plan(current_plan: Any) -> dict[str, Any]:
         "completed": False,
         "plan": reconstructed,
         "reasoning": str(current_plan.get("reasoning") or ""),
+        "decision_reason": _validated_decision_reason(current_plan.get("decision_reason")),
         "change_reason": str(current_plan.get("change_reason") or "initial_plan"),
     }
 
