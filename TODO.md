@@ -533,16 +533,13 @@
 
 ### S9.5 安全边界、配额与运行策略
 
-- [~] **AGORCH-040** 固化子 Agent 委派权限边界
-  - 已在 Orchestrator 与 Dispatcher 双重校验 tool agent 的 capability_id、tool_name、kind、permission；拒绝缺失或错配的工具绑定。
-  - Run 授权按 capability/permission 匹配，不再把 tool permission 当作 agent name；派发时重新检查 PermissionManager，支持权限撤销和 Human approval。
-  - 已增加工具 capability 缺失、工具身份错配、required_capability 提权、授权撤销及 Agent delegation 不受 permission 名称误伤的回归测试。
-  - 剩余：补齐跨 Run/跨 Session 私有上下文访问、恶意 result_ref 和 authorization revoke race 的端到端测试。
-  - Planner 只能选择服务端提供的 Agent allowlist，模型输出不得注册新 Agent、修改 Agent 配置或扩大工具权限。
-  - 子 Agent 权限不得高于主 Run 当前授权；每次工具调用仍经过现有统一授权入口。
-  - ContextSnapshot、上游结果和工具输出均作为不可信数据处理，防止跨 Agent Prompt Injection。
-  - 防止子 Agent 通过任务输入、结果引用或共享上下文读取其他 Task 的私有数据。
-  - 对 Agent 不存在、权限不足、授权撤销和恶意计划建立负向测试。
+- [x] **AGORCH-040** 固化子 Agent 委派权限边界
+  - Planner 只能选择服务端 allowlist 中可用且可委派的 Agent；模型输出不能注册 Agent、创建 capability 或扩大 Run 权限。
+  - Orchestrator 与 Dispatcher 双重校验 tool-backed Task 的 capability_id、tool_name、kind、permission 和 capability aliases；拒绝缺失、错配或提权的绑定。
+  - Run 授权按 capability ID/name/alias/permission 匹配；派发时重新检查 PermissionManager，支持权限撤销和 Human approval。
+  - ContextSnapshot、依赖输出和工具结果按不可信数据处理；只传递成功的直接依赖结果，校验 Run/Task/result_ref 身份和输出大小。
+  - private_context 按 Agent 隔离；跨 Run/Task result_ref 和恶意依赖输出均有负向测试。
+  - 回归测试：`tests/test_agent_task_dispatcher.py`、`tests/test_agent_task_context.py`、`tests/test_orchestration_security.py`、`tests/test_multi_agent_orchestrator.py`、`tests/test_runtime_factory_orchestration.py`、`tests/test_runtime_orchestration_entry.py`
 - [~] **AGORCH-041** 将多 Agent 资源预算落实到真实调度入口
   - 已将 LLM request/token/cost 与 tool-call 使用量写入版本化 orchestration recovery snapshot；恢复时校验原 Run 的预算上限并恢复已用额度，禁止通过 Host 重启重置预算。
   - 已持久化 plan_version、replan_count、validation_repair_count；恢复后继续受原重规划/验证次数限制。
@@ -550,7 +547,9 @@
   - ToolCallBudget 在 initialize_run 时重置一次，覆盖所有委派 Agent、重试和后续重规划；新增 LLM request/token/cost 与工具预算跨重规划测试。
   - 现有 admission scope：每个 API client 默认最多 4 个活动 Run、每个 Session 最多 1 个活动 Run、全局默认 64 个活动 Run；Task/LLM 并发全局限制是进程级，Run 内 request/token/cost/tool-call 预算独立。
   - 回归测试：`tests/test_agent_task_dag_scheduler.py`、`tests/test_multi_agent_orchestrator.py`、`tests/test_runtime_factory_orchestration.py`、`tests/test_run_budget_recovery.py`、`tests/test_llm_call_budget.py`、`tests/test_tool_call_budget.py`、`tests/test_agent_host_api.py`
-  - 剩余：per-user/per-Session request、token、cost、tool-call 配额，以及跨进程共享的 quota/lock backend；当前 global concurrency/active Run 计数只保证单进程。- [x] **AGORCH-042** 建立单 Agent 与多 Agent 的策略开关和降级路径 (`tests/test_runtime_factory_orchestration.py`, `tests/test_runtime_orchestration_entry.py`)
+  - 剩余：per-user/per-Session request、token、cost、tool-call 配额，以及跨进程共享的 quota/lock backend；当前 global concurrency/active Run 计数只保证单进程。
+
+- [x] **AGORCH-042** 建立单 Agent 与多 Agent 的策略开关和降级路径 (`tests/test_runtime_factory_orchestration.py`, `tests/test_runtime_orchestration_entry.py`)
   - 提供服务端配置控制多 Agent 编排启用状态、适用 Agent、最大并发数和预算上限。
   - 支持按 Run / Agent 配置关闭委派；未启用时保持现有顺序执行行为。
   - Orchestrator 初始化失败或计划不可用时按策略回退到单 Agent，权限错误和安全校验失败不得通过回退绕过。
