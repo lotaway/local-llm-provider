@@ -77,8 +77,8 @@ class RedisResourceLockManager:
         retry_interval: float = 0.05,
         key_prefix: str = "agent_resource_lock:",
     ):
-        if lease_seconds < 3:
-            raise ValueError("lease_seconds must be at least 3")
+        if lease_seconds < 0.3:
+            raise ValueError("lease_seconds must be at least 0.3")
         if blocking_timeout < 0:
             raise ValueError("blocking_timeout must be non-negative")
         if retry_interval <= 0:
@@ -190,7 +190,11 @@ def get_global_resource_lock_manager():
     if backend == "memory":
         cache_key = ("memory",)
         with _RESOURCE_LOCK_MANAGERS_GUARD:
-            return _RESOURCE_LOCK_MANAGERS.setdefault(cache_key, ResourceLockManager())
+            manager = _RESOURCE_LOCK_MANAGERS.get(cache_key)
+            if manager is None:
+                manager = ResourceLockManager()
+                _RESOURCE_LOCK_MANAGERS[cache_key] = manager
+            return manager
     if backend != "redis":
         raise ValueError("RESOURCE_LOCK_BACKEND must be memory or redis")
     from application.runtime.quota_ledger import RedisQuotaLedger, get_quota_ledger
