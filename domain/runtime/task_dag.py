@@ -130,7 +130,10 @@ class AgentTask:
             pending_id=self.pending_id if status in {AgentTaskStatus.WAITING_HUMAN, AgentTaskStatus.WAITING_CLIENT} else None,
             execution_subject=self.execution_subject if status in {AgentTaskStatus.WAITING_HUMAN, AgentTaskStatus.WAITING_CLIENT} else None,
             retry_count=retry_count,
-            started_at=self.started_at or (now if status == AgentTaskStatus.RUNNING else None),
+            started_at=self.started_at or (
+                self.created_at if status == AgentTaskStatus.FAILED else
+                now if status == AgentTaskStatus.RUNNING else None
+            ),
             finished_at=now if status in {AgentTaskStatus.SUCCEEDED, AgentTaskStatus.FAILED, AgentTaskStatus.CANCELLED, AgentTaskStatus.SKIPPED} else None,
         )
 
