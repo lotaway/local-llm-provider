@@ -644,6 +644,214 @@ def test_cancel_run(monkeypatch):
     assert body["status"] == "failed"
 
 
+def test_rehydrated_runtime_rebinds_orchestration_services(monkeypatch):
+    manager = agent_routes.AgentRunManager()
+    runtime = AgentRuntime(None, max_iterations=3)
+    runtime.state.status = RuntimeStatus.WAITING_HUMAN
+    runtime.state.context.update({
+        "run_id": "run-rebind",
+        "session_id": "session-rebind",
+        "pending_human_tool": {
+            "pending_id": "pending-rebind",
+            "orchestration": True,
+        },
+    })
+    bound = []
+
+    def bind():
+        bound.append(runtime.state.context["run_id"])
+        runtime.orchestrator = object()
+
+    runtime._orchestration_binder = bind
+    monkeypatch.setattr(manager, "create_runtime", lambda session_id: runtime)
+    record = {
+        "run_id": "run-rebind",
+        "session_id": "session-rebind",
+        "client_id": "client-rebind",
+        "owner_id": "client-rebind",
+        "runtime": None,
+        "runtime_state": runtime.state.to_dict(),
+        "stored_response": {"status": "waiting_human"},
+    }
+
+    restored = manager._rehydrate_runtime(record)
+
+    assert restored is runtime
+    assert bound == ["run-rebind"]
+    assert runtime.orchestrator is not None
+
+
+def test_orchestrated_multiple_pending_tasks_resume_after_host_restart(monkeypatch, tmp_path):
+    from application.orchestration.orchestrator import MultiAgentOrchestrator, OrchestrationPolicy
+    from application.orchestration.planning import PlanOutput
+    from application.orchestration.task_dispatcher import AgentTaskDispatcher
+    from application.runtime.task_result_aggregator import TaskResultAggregator
+
+    _stub_session_service(monkeypatch)
+    store = tmp_path / "orchestration-runs.json"
+    monkeypatch.setenv("AGENT_RUN_STORE_PATH", str(store))
+    plan = PlanOutput({
+        "completed": False,
+        "plan": [
+            {
+                "task_id": "T1",
+                "description": "first independent task",
+                "agent_type": "llm",
+                "dependencies": [],
+                "timeout_seconds": 60,
+                "output_schema": {"type": "string"},
+            },
+            {
+                "task_id": "T2",
+                "description": "second independent task",
+                "agent_type": "rag",
+                "dependencies": [],
+                "timeout_seconds": 60,
+                "output_schema": {"type": "string"},
+            },
+        ],
+    })
+    runtimes = []
+
+    class HumanThenSuccess:
+        def __init__(self, name):
+            self.name = name
+            self.calls = 0
+
+        async def execute(self, input_data, context, private_context, stream_callback=None):
+            self.calls += 1
+            if context.get("human_decision", {}).get("approved"):
+                return AgentResult(
+                    AgentStatus.SUCCESS,
+                    f"{self.name}-completed",
+                    metadata={"quality_score": 1.0},
+                )
+            return AgentResult(
+                AgentStatus.NEEDS_HUMAN,
+                {
+                    "kind": "tool_approval",
+                    "tool": f"{self.name}.approve",
+                    "task": f"approve {self.name}",
+                    "arguments": {},
+                    "effect": "read",
+                },
+                metadata={"quality_score": 0.0},
+            )
+
+    def factory(session_id):
+        runtime = AgentRuntime(None, max_iterations=5, session_id=session_id)
+        llm = HumanThenSuccess("llm")
+        rag = HumanThenSuccess("rag")
+        runtime.register_agent("qa", CompleteAgent())
+        runtime.register_agent("task_llm", llm)
+        runtime.register_agent("task_rag", rag)
+        runtime.initialize({
+            "enable_multi_agent_orchestration": True,
+            "orchestration_policy": {
+                "enabled": True,
+                "require_parallel_benefit": False,
+            },
+            "planning_policy": {"max_tasks": 4},
+            "session_id": session_id,
+        })
+
+        def bind():
+            run_id = str(runtime.state.context.get("run_id") or "")
+            if not run_id:
+                return
+            dispatcher = AgentTaskDispatcher(
+                run_id,
+                {"task_llm": llm, "task_rag": rag},
+                session_id=session_id,
+                runtime_context=dict(runtime.state.context),
+            )
+            runtime.orchestrator = MultiAgentOrchestrator(
+                OrchestrationPolicy(require_parallel_benefit=False),
+                planner=lambda request: plan,
+                dispatcher=dispatcher,
+                pending_registry=runtime.task_pending_registry,
+                observability=runtime.task_observability,
+                session_id=session_id,
+            )
+            runtime.orchestration_dispatcher = dispatcher
+            runtime.orchestration_result_aggregator = TaskResultAggregator(dispatcher.result_loader())
+
+        runtime._orchestration_binder = bind
+        runtime.test_agents = {"llm": llm, "rag": rag}
+        runtimes.append(runtime)
+        return runtime
+
+    manager = agent_routes.AgentRunManager()
+    monkeypatch.setattr(manager, "create_runtime", factory)
+    monkeypatch.setattr(agent_routes, "manager", manager)
+    app = FastAPI()
+
+    @app.middleware("http")
+    async def inject_admin_identity(request, call_next):
+        request.state.client_identity = {"client_id": "admin", "token_id": "admin", "role": "admin"}
+        return await call_next(request)
+
+    app.include_router(agent_routes.router)
+    client = TestClient(app)
+    created = client.post(
+        "/v1/agents/runs",
+        json={
+            "query": "perform two independent tasks",
+            "session_id": "orchestration-restart",
+            "background": False,
+            "idempotency_key": "orchestration-restart-initial",
+        },
+    ).json()
+
+    assert created["status"] == "waiting_human"
+    run_id = created["run_id"]
+    pending_ids = [
+        item["pending_id"]
+        for item in manager.runs[run_id]["runtime"].state.context["orchestration_pending_tasks"]
+    ]
+    assert len(pending_ids) == 2
+
+    first = client.post(
+        f"/v1/agents/runs/{run_id}/decisions",
+        json={
+            "session_id": "orchestration-restart",
+            "pending_id": pending_ids[0],
+            "decision": "approve",
+        },
+    )
+    assert first.status_code == 200
+    assert first.json()["status"] == "waiting_human"
+
+    manager2 = agent_routes.AgentRunManager()
+    monkeypatch.setattr(manager2, "create_runtime", factory)
+    monkeypatch.setattr(agent_routes, "manager", manager2)
+    app2 = FastAPI()
+
+    @app2.middleware("http")
+    async def inject_admin_identity_after_restart(request, call_next):
+        request.state.client_identity = {"client_id": "admin", "token_id": "admin", "role": "admin"}
+        return await call_next(request)
+
+    app2.include_router(agent_routes.router)
+    client2 = TestClient(app2)
+    recovered = client2.get(f"/v1/agents/runs/{run_id}").json()
+
+    assert recovered["status"] == "waiting_human"
+    second = client2.post(
+        f"/v1/agents/runs/{run_id}/decisions",
+        json={
+            "session_id": "orchestration-restart",
+            "pending_id": pending_ids[1],
+            "decision": "approve",
+        },
+    )
+
+    assert second.status_code == 200
+    assert second.json()["status"] == "completed"
+    assert runtimes[-1].test_agents["llm"].calls == 0
+    assert runtimes[-1].test_agents["rag"].calls == 1
+
+
 def test_waiting_run_can_be_rehydrated_after_restart(monkeypatch, tmp_path):
     _stub_session_service(monkeypatch)
     store = tmp_path / "runs.json"
