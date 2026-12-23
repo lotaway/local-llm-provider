@@ -95,6 +95,10 @@ jobs:
             tests/test_agent_llm_budget.py \
             tests/test_tool_execution_authorization.py \
             tests/test_resource_lock.py \
+            tests/test_shared_run_store.py \
+            tests/test_idempotency_reservation.py \
+            tests/test_redis_client_registry.py \
+            tests/test_distributed_semaphore.py \
             tests/test_agent_task_pending.py \
             tests/test_agent_result_aggregator.py \
             tests/test_agent_task_cancellation.py \
