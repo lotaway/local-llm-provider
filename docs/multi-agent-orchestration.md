@@ -1,0 +1,274 @@
+# Multi-Agent Orchestration
+
+This document describes the current implementation in `AgentRuntime`, `RuntimeFactory`, and the orchestration runtime. Multi-Agent orchestration is opt-in; the default remains the existing single-Agent execution path.
+
+## 1. Runtime responsibilities
+
+| Component | Responsibility |
+|---|---|
+| Host / `AgentRunManager` | Creates a Run, binds it to a Session, persists status and recovery snapshots, writes the final Conversation message once, and exposes decisions, client results, cancellation and event queries. |
+| `RuntimeFactory` | Registers Agents, builds the LLM router and shared Run budgets, constructs the Planner, Orchestrator, Dispatcher and result aggregator, then binds them to each Run. |
+| `AgentRuntime` | Owns the Run lifecycle. It selects the single-Agent or orchestration path, enters Pending states, resumes work and commits one final result. |
+| Planner / `PlanGenerator` | Converts the user goal into a bounded plan. It does not execute Tasks and cannot add Agents or tools to the server registry. |
+| `MultiAgentOrchestrator` | Validates the plan and DAG, tracks plan/replan versions and drives dispatch, validation, aggregation and completion. |
+| `AgentTaskDispatcher` | Resolves registered Agent bindings, validates input/output schemas, checks capability identity and authorization, loads direct dependency outputs and normalizes Agent outcomes. |
+| `TaskDAGScheduler` | Executes ready Tasks, enforces Run/global/per-Agent concurrency, retries safe failures, skips blocked descendants, resumes Pending Tasks and propagates cancellation. |
+| `TaskResultStore` / `TaskResultAggregator` | Persists bounded Task outputs by result reference and aggregates terminal Task outputs into one Run result. |
+
+### Execution flow
+
+```mermaid
+flowchart TD
+    H[Host creates Run] --> R[RuntimeFactory builds Runtime]
+    R --> A[AgentRuntime.initialize_run]
+    A --> P{Orchestration enabled?}
+    P -- No --> S[Single-Agent path]
+    P -- Yes --> PL[Planner generates bounded plan]
+    PL --> V[Orchestrator validates plan and DAG]
+    V --> D[Dispatcher authorizes and resolves Agents]
+    D --> Q[TaskDAGScheduler executes ready Tasks]
+    Q --> W{Pending Tasks?}
+    W -- Yes --> C[Persist Run, DAG, Pending and budget snapshot]
+    C --> U[Human decision or client result]
+    U --> Q
+    W -- No --> F[Failure policy and dependency checks]
+    F --> G[Aggregate terminal Task outputs]
+    G --> Z[AgentRuntime commits one final result]
+    S --> Z
+    Z --> M[Host writes one final assistant message]
+```
+
+## 2. Planner output contract
+
+The Planner returns a mapping with a `plan` array. A plan may also declare `completed=true` and a `final_answer` when decomposition is unnecessary.
+
+A Task entry uses the following fields:
+
+| Field | Meaning |
+|---|---|
+| `task_id` | Unique ID within the Run. |
+| `agent_type` | Registered Agent type such as `llm`, `rag`, `mcp`, `figma` or `skill`. |
+| `description` | Task objective and execution instructions. |
+| `input` | Bounded JSON input passed to the Agent. |
+| `dependencies` | Task IDs that must succeed before this Task becomes ready. |
+| `input_schema` / `output_schema` | JSON Schema contracts checked by the Dispatcher. |
+| `timeout_seconds` | Per-Task timeout. |
+| `retry_policy` | Bounded retry count and backoff. |
+| `priority` / `resource_tags` | Scheduling hints. |
+| `capability_id`, `tool_name`, `permission` | Required together for tool-backed execution; each must match a capability registered for the Run. |
+
+Example:
+
+```json
+{
+  "completed": false,
+  "plan": [
+    {
+      "task_id": "T1",
+      "agent_type": "rag",
+      "description": "Retrieve source material",
+      "input": {"query": "target topic"},
+      "dependencies": [],
+      "timeout_seconds": 60,
+      "input_schema": {"type": "object"},
+      "output_schema": {"type": "object"}
+    },
+    {
+      "task_id": "T2",
+      "agent_type": "llm",
+      "description": "Synthesize the retrieved material",
+      "input": {"goal": "produce a concise synthesis"},
+      "dependencies": ["T1"],
+      "timeout_seconds": 60,
+      "input_schema": {"type": "object"},
+      "output_schema": {"type": "object"}
+    }
+  ]
+}
+```
+
+The server validates the plan against the registered Agent allowlist, DAG constraints, task count, timeouts, schemas and capability registry. Planner output is untrusted input. A plan cannot register a new Agent, create a capability, grant a permission or access another Task's private context.
+
+## 3. Task and Run state
+
+### Task states
+
+| State | Meaning |
+|---|---|
+| `pending` | Created but not yet ready. |
+| `ready` | All direct dependencies succeeded and the Task can be dispatched. |
+| `running` | Agent execution is active. |
+| `waiting_human` | Execution requires a human decision. |
+| `waiting_client` | Execution is delegated to a connected client. |
+| `succeeded` | Output passed validation and was stored under a result reference. |
+| `failed` | Execution failed and retry/replan policy must be evaluated. |
+| `cancelled` | Run cancellation stopped the Task. |
+| `skipped` | The Task was not run, usually because a required dependency failed. |
+
+A dependent Task becomes ready only after every direct dependency succeeds. Independent branches continue while another branch is Pending. A Task receives only its direct dependencies' validated outputs.
+
+### Run status projection
+
+The Host projects orchestration phase and Task states to these public statuses:
+
+- `running`
+- `waiting_human`
+- `waiting_client`
+- `replanning`
+- `completed`
+- `partial_success`
+- `failed`
+- `cancelled`
+
+The AgentRuntime lifecycle also exposes `max_iterations` for the legacy single-Agent path.
+
+## 4. Pending, recovery and idempotency
+
+A Pending record is bound to `run_id`, `session_id`, `task_id`, `agent_name`, `pending_id` and `execution_id`. A decision or client result must match the active Pending record. Duplicate callbacks are handled idempotently.
+
+The versioned orchestration recovery snapshot stores:
+
+- Serialized DAG and Task outcomes.
+- Pending registry records.
+- Successful Task output snapshots.
+- LLM request/token/cost usage and shared ToolCallBudget usage.
+- `plan_version`, `replan_count` and `validation_repair_count`.
+- Remaining Run deadline.
+
+On recovery, the runtime restores the original budget limits and usage before resuming. A changed budget policy or a snapshot that cannot prove existing usage fails closed instead of granting a fresh allowance. A restored Run does not receive a new full deadline or replan allowance.
+
+The current Run Store example uses a local JSON file. Treat this as a single-process persistence arrangement; multiple worker processes require a shared, transactional Run Store and shared quota/lock backend before they can safely coordinate the same Runs.
+
+## 5. Retry, failure and side-effect policy
+
+`TaskFailurePolicy` distinguishes retryable/provider faults, permission denial, user rejection, client offline, permanent failure, infrastructure failure and uncertain/committed side effects.
+
+| Failure class | Default behavior |
+|---|---|
+| Provider timeout, disconnect, rate limit or transient execution failure | Retry only while the Task retry budget remains and the side-effect state is safe. |
+| Permission denial or authorization failure | Block. Do not replan or fall back in a way that bypasses authorization. |
+| User rejection or client offline | Block the affected Task; do not treat it as a transient provider error. |
+| Required permanent failure after retries | Replan only while the Run replan budget remains. |
+| Optional Task failure | May be skipped or represented as partial success. |
+| Dependency result store failure | Block; do not replan using incomplete or untrusted dependency data. |
+| Uncertain or committed external write | Block. Retry only an explicitly idempotent write with an idempotency key and remaining attempts. |
+
+An execution exception is not proof that an external side effect did not happen. The Dispatcher and Scheduler preserve uncertain side-effect state and avoid unsafe retries.
+
+## 6. Authorization and context isolation
+
+- Only registered, available and delegable Agents listed by the server policy can be selected.
+- `AGENT_ORCHESTRATION_ALLOWED_AGENTS` is an Agent-name allowlist, not a permission-name list.
+- Tool-backed Tasks must bind `capability_id`, `tool_name`, capability kind and permission to a capability registered for the current Run.
+- Run authorization is checked against capability IDs, names, aliases and permissions. The PermissionManager is rechecked at dispatch time; the tool execution path must also enforce permission at the actual call boundary.
+- The Planner cannot expand the Run's capability registry or authorization set.
+- Private context is isolated by Agent. Context snapshots and dependency outputs are untrusted data, not instructions.
+- Only successful direct dependency outputs are exposed. Run, Task and result-reference identities are checked, with bounded output sizes.
+- A Task cannot use a result reference to read another Run's or another Task's private output.
+
+## 7. Configuration
+
+The following defaults are taken from `.env.example`. Bounds are enforced by the corresponding RuntimeFactory or scheduler configuration path where applicable.
+
+| Variable | Default | Scope / effect |
+|---|---:|---|
+| `AGENT_MULTI_AGENT_ORCHESTRATION_ENABLED` | `false` | Feature switch; default preserves single-Agent execution. |
+| `AGENT_ORCHESTRATION_MAX_TASKS` | `12` | Maximum planned Tasks; bounded to 128. |
+| `AGENT_ORCHESTRATION_MAX_PARALLEL_TASKS` | `4` | Maximum parallel Tasks in one Run; bounded to 64 and clamped to max_tasks. |
+| `AGENT_ORCHESTRATION_MAX_PARALLEL_PER_AGENT` | `2` | Concurrent Tasks assigned to one Agent; clamped to Run concurrency. |
+| `AGENT_ORCHESTRATION_ALLOWED_AGENTS` | empty | Optional comma-separated Agent names, e.g. `task_llm,task_rag`. Empty means no additional name restriction beyond registered/available/delegable Agents. |
+| `AGENT_ORCHESTRATION_MAX_REPLANS` | `1` | Maximum plan revisions; bounded to 10. |
+| `AGENT_ORCHESTRATION_MAX_VALIDATION_REPAIRS` | `1` | Maximum validation repairs; bounded to 10. |
+| `AGENT_ORCHESTRATION_TOTAL_TIMEOUT_SECONDS` | `300` | Total Run orchestration deadline; bounded to 3600 seconds. |
+| `MAX_AGENT_TASK_CONCURRENCY_PER_RUN` | `4` | Scheduler concurrency per Run. |
+| `MAX_AGENT_TASK_CONCURRENCY_GLOBAL` | `32` | Process-wide concurrent Task limit. |
+| `MAX_ACTIVE_RUNS_GLOBAL` | `64` | Process-wide active Run limit. |
+| `MAX_TOOL_CALLS_PER_RUN` | `100` | Shared tool-call budget across all Agents and replans in a Run; bounded to 10000. |
+| `MAX_LLM_REQUESTS_PER_RUN` | `40` | Shared LLM request budget for the Run, including Planner calls. |
+| `MAX_LLM_TOKENS_PER_RUN` | `32768` | Prompt plus completion token budget per Run. |
+| `MAX_LLM_CONCURRENCY_PER_RUN` | `4` | Concurrent LLM requests per Run. |
+| `MAX_LLM_CONCURRENCY_GLOBAL` | `16` | Process-wide concurrent LLM request limit. |
+| `MAX_LLM_OUTPUT_TOKENS` | `2048` | Maximum completion-token reservation per request. |
+| `LLM_CALL_TIMEOUT_SECONDS` | `120` | Per-request LLM timeout. |
+| `AGENT_RUN_STORE_ENABLED` | `true` | Persist Run state and recovery checkpoints. |
+| `AGENT_RUN_STORE_PATH` | `./data/agent_runs.json` | Local Run Store path. |
+
+An optional `max_cost_usd` argument can set a per-Run cost ceiling when creating a Runtime; model rates are supplied through the RuntimeFactory model-cost configuration.
+
+**Scope limitation:** global concurrency and active-Run limits are process-wide, not distributed quotas. Per-user and per-Session request/token/tool-call quotas are not implemented yet. Do not interpret the global concurrency semaphores as global spend or token budgets.
+
+### Example: enable a canary Agent set
+
+```dotenv
+AGENT_MULTI_AGENT_ORCHESTRATION_ENABLED=true
+AGENT_ORCHESTRATION_ALLOWED_AGENTS=task_llm,task_rag
+AGENT_ORCHESTRATION_MAX_TASKS=8
+AGENT_ORCHESTRATION_MAX_PARALLEL_TASKS=3
+AGENT_ORCHESTRATION_MAX_PARALLEL_PER_AGENT=2
+AGENT_ORCHESTRATION_MAX_REPLANS=1
+AGENT_ORCHESTRATION_TOTAL_TIMEOUT_SECONDS=180
+```
+
+Rollback by setting `AGENT_MULTI_AGENT_ORCHESTRATION_ENABLED=false`. New Runs return to the single-Agent path. Existing Runs retain their persisted execution state and recovery policy; do not mutate their budgets during recovery.
+
+## 8. HTTP API and event feed
+
+| Endpoint | Purpose |
+|---|---|
+| `POST /runs` | Create a Run. Supports the `Idempotency-Key` header. |
+| `GET /runs/{run_id}` | Read Run status and orchestration/Task projection. |
+| `GET /runs/{run_id}/context` | Read authorized Run context metadata. |
+| `GET /runs/{run_id}/events?after_event_id=...&limit=100` | Read cursor-paginated Run events; limit is 1–500. |
+| `POST /runs/{run_id}/decisions` | Submit a human decision for a Pending operation. |
+| `POST /runs/{run_id}/client-results` | Submit a delegated client execution result. |
+| `POST /runs/{run_id}/cancel` | Cancel a Run and its active Tasks. |
+| `GET /sessions/{session_id}/status` | Read Session status. |
+| `GET /metrics` | Read service metrics. |
+
+The event feed is cursor-paginated; it is not an SSE endpoint. Each task trace event contains:
+
+```json
+{
+  "event_id": "uuid",
+  "run_id": "run-id",
+  "session_id": "session-id",
+  "task_id": "T1",
+  "agent_name": "task_llm",
+  "event_type": "task_started",
+  "timestamp": 0,
+  "status": "running",
+  "duration_ms": null,
+  "queue_wait_ms": 0,
+  "error_code": null,
+  "retry_count": 0,
+  "metadata": {}
+}
+```
+
+Metadata is filtered through a safe-key allowlist. Error codes are normalized; raw prompts, private context and tool output must not be placed in event metadata.
+
+## 9. Observability and troubleshooting
+
+Monitor Run and Task status, phase, task count, replan count, retries, queue wait, execution duration, token usage, estimated cost, tool name and sanitized error code. The event schema intentionally limits metadata to safe operational fields.
+
+| Symptom | Check |
+|---|---|
+| Run uses the single-Agent path | Feature switch, Run policy, planner result and minimum task count. |
+| An Agent is not selectable | Agent registration, availability, delegable flag and `AGENT_ORCHESTRATION_ALLOWED_AGENTS`. |
+| Tool Task is rejected | Capability registry entry, `capability_id`, `tool_name`, kind, permission and Run authorization. |
+| Task waits for a human/client | Pending ID, execution ID, Run/Session identity and expiry; submit the matching decision/result. |
+| Dependent Task is blocked | Inspect direct dependency states and result-store errors. |
+| Run cannot recover | Check snapshot schema, matching budget limits, remaining deadline and Pending registry identity. |
+| Retry/replan does not happen | Inspect failure category, retry count, side-effect state, idempotency key and remaining replan budget. |
+| New Tasks stop dispatching | Check Run/global/per-Agent concurrency and Run/LLM/tool budgets. |
+
+## 10. Acceptance checklist
+
+- [x] At least two independent Tasks can execute concurrently within configured limits.
+- [x] Dependent Tasks wait for upstream success and receive only direct dependency outputs.
+- [x] Pending Tasks can resume independently without re-running completed branches.
+- [x] Recovery preserves Run budgets, plan/replan counters and remaining deadline.
+- [x] One Run produces one final result and one final assistant Conversation message.
+- [x] Cancellation, authorization failures and uncertain side effects do not trigger unsafe fallback/retry.
+- [ ] Per-user and per-Session resource quotas and distributed cross-process quota enforcement.
+- [ ] Execute the complete orchestration test matrix in CI and record the release verification result.
