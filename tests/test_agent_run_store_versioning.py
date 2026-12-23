@@ -422,6 +422,19 @@ def test_orchestration_projection_marks_only_expired_pending_tasks_failed():
                 started_at=started,
                 finished_at=None,
             ),
+            TaskStateView(
+                task_id="task-interrupted",
+                agent_name="task_mcp",
+                status=AgentTaskStatus.WAITING_HUMAN,
+                dependencies=(),
+                result_ref=None,
+                error_code=None,
+                retry_count=0,
+                pending_id="pending-interrupted",
+                side_effect_state="uncertain",
+                started_at=started,
+                finished_at=None,
+            ),
         ),
     )
     state = SimpleNamespace(
@@ -438,6 +451,11 @@ def test_orchestration_projection_marks_only_expired_pending_tasks_failed():
                 {
                     "pending_id": "pending-active",
                     "status": "pending",
+                    "expires_at": time.time() + 60,
+                },
+                {
+                    "pending_id": "pending-interrupted",
+                    "status": "claimed",
                     "expires_at": time.time() + 60,
                 },
             ],
@@ -460,6 +478,8 @@ def test_orchestration_projection_marks_only_expired_pending_tasks_failed():
     assert response["tasks"][0]["status"] == "failed"
     assert response["tasks"][0]["error_summary"] == "pending_expired"
     assert response["tasks"][1]["status"] == "waiting_human"
+    assert response["tasks"][2]["status"] == "failed"
+    assert response["tasks"][2]["error_summary"] == "pending_interrupted"
 
 
 def test_orchestration_projection_fails_run_when_all_pending_tasks_expire():
