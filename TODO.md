@@ -652,7 +652,8 @@
   - 已覆盖 Planner Agent allowlist、工具 capability/permission 边界、跨 Run/Task result_ref、private_context 隔离、Prompt Injection 与权限撤销。
   - 已覆盖 max_tasks、Run/Agent/global concurrency、Run LLM request/token/cost、ToolCallBudget、deadline、重试和重规划次数限制。
   - 新增 LLM budget enforcement 测试：provider 失败仍消耗 request quota，token/cost reservation 在调用前执行，模型 allowlist 不能绕过。
-  - 剩余：per-user/per-Session quota 与跨进程共享 quota 尚未实现；需在对应基础设施接入后补充并发竞争测试。
+  - 已实现 per-user/per-Session request/token/cost/tool-call 固定窗口配额，支持 Redis Lua 原子多 scope 预留；新增跨 Run 独立预算共享同一用户/Session 配额，以及 12 个并发 Run 竞争单一 request quota 的回归测试。
+  - 剩余：provider 侧 fencing token 校验、共享 Run Store 与 client registry 集成后的多实例安全测试。
   - 验证 Planner 不能调用 allowlist 之外的 Agent 或扩大工具权限。
   - 验证子 Agent 无法读取其他 Task 的 private_context 或未授权结果。
   - 验证任务数量、并发度、LLM token、工具调用和总 deadline 在重试/重规划后仍受限。
