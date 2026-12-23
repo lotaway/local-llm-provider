@@ -95,18 +95,18 @@ def test_pending_registry_snapshot_restores_records_and_fails_closed_for_claimed
             "run-1", "b", "task_mcp", "p-b", "client-1",
             "operation_approval", {"tool": "read", "effect": "read"},
         )
-        await source.claim_decision("run-1", "b", "task_mcp", "p-b", "client-1", "approve", "decision-b")
+        await source.claim_decision("run-1", "a", "task_mcp", "p-a", "client-1", "approve", "decision-a")
         snapshot = await source.snapshot_run("run-1")
 
         restored = TaskPendingRegistry()
         records = await restored.restore_run("run-1", snapshot)
 
         assert len(records) == 2
-        assert (await restored.get("p-a")).status == "pending"
-        interrupted = await restored.get("p-b")
+        assert (await restored.get("p-b")).status == "pending"
+        interrupted = await restored.get("p-a")
         assert interrupted.status == "expired"
         assert interrupted.task_outcome["error"] == "claimed_action_interrupted"
-        assert interrupted.task_outcome["side_effect_state"] == "none"
+        assert interrupted.task_outcome["side_effect_state"] == "uncertain"
 
     asyncio.run(run())
 
