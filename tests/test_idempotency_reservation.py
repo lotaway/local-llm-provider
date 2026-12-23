@@ -1,6 +1,15 @@
 import json
+from contextlib import asynccontextmanager
+from types import SimpleNamespace
 
-from application.runtime.idempotency_reservation import RedisIdempotencyReservations
+import pytest
+from fastapi import HTTPException
+
+from application.runtime.idempotency_reservation import (
+    IdempotencyReservation,
+    RedisIdempotencyReservations,
+)
+from interfaces.http.routes.agent_run_acceptance import AgentRunAcceptanceMixin
 
 
 class FakeRedis:
@@ -103,16 +112,6 @@ def test_lookup_distinguishes_missing_reservation_from_in_progress():
     result = manager.lookup("owner-1", "session-1", "request-1", "fingerprint-1")
 
     assert result.status == "missing"
-
-
-from contextlib import asynccontextmanager
-from types import SimpleNamespace
-
-import pytest
-from fastapi import HTTPException
-
-from application.runtime.idempotency_reservation import IdempotencyReservation
-from interfaces.http.routes.agent_run_acceptance import AgentRunAcceptanceMixin
 
 
 class ReservationHarness(AgentRunAcceptanceMixin):
