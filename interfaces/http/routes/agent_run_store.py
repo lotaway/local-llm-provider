@@ -472,6 +472,15 @@ class AgentRunStoreMixin:
         projection = self._orchestration_projection(record)
         if projection["orchestration"] is not None:
             response["orchestration"] = projection["orchestration"]
+            if (
+                projection["orchestration"].get("status") == "failed"
+                and response.get("status") in {"waiting_human", "waiting_client"}
+            ):
+                response["status"] = "failed"
+                state = response.get("state")
+                if isinstance(state, dict):
+                    state["status"] = "failed"
+                    state["error_message"] = "pending_expired"
         response["tasks"] = projection["tasks"]
         return redact_public_data(response)
 
