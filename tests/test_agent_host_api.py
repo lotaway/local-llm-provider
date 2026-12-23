@@ -2466,3 +2466,118 @@ def test_concurrent_decisions_share_one_host_runtime_recovery(monkeypatch, tmp_p
     assert recovery["agent"].calls == 2
     assert first["status"] == second["status"] == "completed"
     assert len([item for item in messages.messages.values() if item.role.value == "assistant"]) == 1
+
+
+
+def test_host_cancel_racing_with_non_idempotent_write_preserves_uncertain_outcome(monkeypatch):
+    from application.orchestration.orchestrator import MultiAgentOrchestrator, OrchestrationPolicy
+    from application.orchestration.planning import PlanOutput
+    from application.orchestration.task_dispatcher import AgentTaskDispatcher
+    from application.runtime.task_result_aggregator import TaskResultAggregator
+
+    messages = _stub_session_service(monkeypatch)
+    started = threading.Event()
+    cleaned = threading.Event()
+    plan = PlanOutput({
+        "completed": False,
+        "plan": [
+            {
+                "task_id": "T1",
+                "description": "commit an external write",
+                "agent_type": "llm",
+                "dependencies": [],
+                "effect": "non_idempotent_write",
+                "timeout_seconds": 60,
+                "output_schema": {"type": "string"},
+            },
+        ],
+    })
+
+    class SlowWriteAgent:
+        name = "task_llm"
+
+        async def execute(self, input_data, context, private_context, stream_callback=None):
+            started.set()
+            try:
+                await asyncio.Event().wait()
+            finally:
+                cleaned.set()
+
+    def factory(session_id):
+        runtime = AgentRuntime(None, max_iterations=5, session_id=session_id)
+        llm = SlowWriteAgent()
+        runtime.register_agent("qa", CompleteAgent())
+        runtime.register_agent("task_llm", llm)
+        runtime.initialize({
+            "enable_multi_agent_orchestration": True,
+            "orchestration_policy": {
+                "enabled": True,
+                "max_tasks": 2,
+                "max_parallel_tasks": 1,
+                "max_replans": 0,
+                "total_timeout_seconds": 120,
+                "require_parallel_benefit": False,
+            },
+            "planning_policy": {"max_tasks": 2},
+            "session_id": session_id,
+        })
+
+        def bind():
+            run_id = str(runtime.state.context.get("run_id") or "")
+            if not run_id:
+                return
+            dispatcher = AgentTaskDispatcher(
+                run_id,
+                {"task_llm": llm},
+                session_id=session_id,
+                runtime_context=dict(runtime.state.context),
+            )
+            runtime.orchestrator = MultiAgentOrchestrator(
+                OrchestrationPolicy(
+                    max_tasks=2,
+                    max_parallel_tasks=1,
+                    max_replans=0,
+                    total_timeout_seconds=120,
+                    require_parallel_benefit=False,
+                ),
+                planner=lambda request: plan,
+                dispatcher=dispatcher,
+                pending_registry=runtime.task_pending_registry,
+                observability=runtime.task_observability,
+                session_id=session_id,
+            )
+            runtime.orchestration_dispatcher = dispatcher
+            runtime.orchestration_result_aggregator = TaskResultAggregator(dispatcher.result_loader())
+
+        runtime._orchestration_binder = bind
+        return runtime
+
+    identity = {"client_id": "admin", "token_id": "admin", "role": "admin"}
+    client, manager = _client(monkeypatch, factory, messages, identity)
+    created = client.post(
+        "/v1/agents/runs",
+        json={
+            "query": "perform an external write",
+            "session_id": "host-cancel-write-boundary",
+            "background": True,
+            "idempotency_key": "host-cancel-write-boundary",
+        },
+    )
+
+    assert created.status_code == 200
+    run_id = created.json()["run_id"]
+    assert started.wait(timeout=5) is True
+
+    cancelled = client.post(f"/v1/agents/runs/{run_id}/cancel")
+
+    assert cancelled.status_code == 200
+    body = cancelled.json()
+    assert body["status"] == "failed"
+    assert body["orchestration"]["status"] == "cancelled"
+    assert body["tasks"][0]["status"] == "cancelled"
+    assert body["tasks"][0]["error_summary"] == "side_effect_uncertain"
+    assert cleaned.is_set()
+    runtime = manager.runs[run_id]["runtime"]
+    assert runtime.state.context.get("pending_human_tool") is None
+    assert runtime.state.context.get("pending_client_execution") is None
+    assert runtime.state.context.get("orchestration_pending_tasks") == []

@@ -564,7 +564,7 @@
   - 新增 SkillRegistry 异步 aclose 阻塞注入测试，验证超过 cleanup timeout 后记录错误并继续结束 Runtime 清理。
   - 新增 Host 级恢复后取消测试：多个 Pending 一并取消，claimed 写操作保留 `side_effect_uncertain`，不会被错误显示为普通取消或允许重试。
   - 修复 Host 对 live Runtime 的取消路径：先调用 `AgentRuntime.cancel()`，确保非编排 Pending 也被清理，再关闭 Runtime；新增 Host API 回归测试验证 Pending 投影清空且保持既有 failed 终态 API 契约。
-  - 剩余：补齐 Host 级并发取消与外部副作用提交边界的交错验收。
+  - 新增 Host 级并发取消与外部副作用提交边界测试：background Run 正在执行 non-idempotent write 时发起取消，Host 等待 Agent cleanup，Task 标记为 cancelled/side_effect_uncertain，Run 保持 failed API 终态且清空 Pending 投影。
   - Run cancel、deadline、Host shutdown 和 Runtime cleanup 均传播到 Orchestrator、Scheduler 和所有子任务。
   - 取消流程等待子任务退出并释放 task-scoped Agent、锁、MCP/Skill 资源和回调。
   - 已发生或状态未知的外部副作用必须保留结果记录，不得因协程取消将其标记为未执行。
