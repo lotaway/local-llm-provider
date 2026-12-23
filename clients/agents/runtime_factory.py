@@ -417,7 +417,7 @@ class RuntimeFactory:
             )
             if value
         }
-        if authorized is not None:
+        if authorized is not None and candidates:
             if not isinstance(authorized, (list, tuple, set)):
                 return False
             authorized_set = {str(item) for item in authorized}
