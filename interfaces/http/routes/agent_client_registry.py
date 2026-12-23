@@ -37,7 +37,7 @@ class ClientRegistryMixin:
 
     def _build_registration_entry(self, client_id: str, req: ClientRegistrationRequest, requested: list[str], allowed: list[str]) -> Dict[str, Any]:
         now = time.time()
-        prev = self.client_registry.get(client_id, {})
+        prev = self._client_registry_get(client_id) or {}
         return {
             "client_id": client_id, "client_name": req.client_name, "capabilities": requested,
             "authorized_capabilities": allowed, "status": "online",
@@ -54,8 +54,10 @@ class ClientRegistryMixin:
             )
             if status == "missing":
                 raise HTTPException(status_code=404, detail="Client not registered")
-            if status != "online" or entry is None:
+            if status == "expired":
                 raise HTTPException(status_code=409, detail="Client heartbeat expired; re-register required")
+            if status != "online" or entry is None:
+                raise HTTPException(status_code=409, detail="Client is offline; re-register required")
             return dict(entry)
         entry = self._require_registered_client(client_id)
         self._assert_client_online(client_id, {})
@@ -159,7 +161,10 @@ class ClientRegistryMixin:
             raise HTTPException(status_code=409, detail="Client must register capabilities before starting runs")
         if entry.get("status") != "online":
             raise HTTPException(status_code=409, detail="Client is offline; re-register required")
-        last_seen = float(entry.get("last_seen_at") or entry.get("updated_at") or 0)
+        try:
+            last_seen = float(entry.get("last_seen_at") or entry.get("updated_at") or 0)
+        except (TypeError, ValueError):
+            last_seen = 0
         timeout = self._client_heartbeat_timeout()
         if time.time() - last_seen > timeout:
             entry["status"] = "offline"
