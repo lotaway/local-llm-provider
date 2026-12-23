@@ -99,6 +99,8 @@ def test_runtime_factory_assembles_orchestration_and_can_execute_multi_agent_pla
     assert runtime.orchestration_dispatcher is not None
     assert runtime.orchestration_result_aggregator is not None
     assert runtime.orchestrator.dispatcher is runtime.orchestration_dispatcher
+    assert runtime.orchestration_planning_agent.llm_budget is runtime.llm_budget
+    assert runtime.orchestration_planning_agent.model_router is runtime.model_router
 
     runtime.orchestrator._planner = lambda request: PlanOutput({
         "completed": False,

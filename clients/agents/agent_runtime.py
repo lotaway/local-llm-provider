@@ -515,6 +515,7 @@ class AgentRuntime:
             min_tasks_for_orchestration=int(policy_data.get("min_tasks_for_orchestration", 2)),
             max_tasks=int(policy_data.get("max_tasks", 16)),
             max_parallel_tasks=int(policy_data.get("max_parallel_tasks", 4)),
+            max_parallel_tasks_per_agent=int(policy_data.get("max_parallel_tasks_per_agent", 2)),
             max_replans=int(policy_data.get("max_replans", 1)),
             max_validation_repairs=int(policy_data.get("max_validation_repairs", 1)),
             total_timeout_seconds=float(policy_data.get("total_timeout_seconds", 300.0)),
