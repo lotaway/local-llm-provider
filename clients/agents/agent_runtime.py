@@ -748,7 +748,17 @@ class AgentRuntime:
 
     async def _restore_orchestration_resume(self, pending=None):
         if isinstance(self._orchestration_resume, dict):
-            return self._orchestration_resume
+            resume = self._orchestration_resume
+            registry = self._orchestration_pending_registry()
+            run_id = str(self.state.context.get("run_id") or "")
+            records = await registry.snapshot_run(run_id)
+            resume["dag"] = await self.orchestrator.reconcile_pending_records(
+                resume["input_data"],
+                resume["dag"],
+                records,
+            )
+            self.state.context["task_pending_records"] = records
+            return resume
         snapshot = self.state.context.get("orchestration_resume_snapshot")
         if not isinstance(snapshot, dict):
             return None
