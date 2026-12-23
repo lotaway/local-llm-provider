@@ -254,8 +254,11 @@ class TaskPendingRegistry:
                     item.get("execution_id"),
                 )
                 expires_at = item.get("expires_at")
+                created_at = item.get("created_at", now)
                 if isinstance(expires_at, bool) or not isinstance(expires_at, (int, float)) or not math.isfinite(expires_at):
                     raise TaskPendingError("task pending snapshot expiry is invalid")
+                if isinstance(created_at, bool) or not isinstance(created_at, (int, float)) or not math.isfinite(created_at):
+                    raise TaskPendingError("task pending snapshot creation time is invalid")
                 if status == "claimed":
                     status = "expired"
                     outcome = {
@@ -275,7 +278,7 @@ class TaskPendingRegistry:
                     kind=item["kind"],
                     payload=payload,
                     status=status,
-                    created_at=float(item.get("created_at") or now),
+                    created_at=float(created_at),
                     expires_at=float(expires_at),
                     decision_id=item.get("decision_id") if status == "completed" else None,
                     decision=item.get("decision") if status == "completed" else None,
