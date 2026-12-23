@@ -494,7 +494,8 @@
   - 新增 final-message reconciliation：Run Store 恢复快照缺少 final_message_id 时，先按 Session/owner/run-scoped idempotency key 查询 Conversation，恢复已提交消息引用，避免把已提交消息再次当作未提交。
   - 新增恢复快照丢失 final_message_id 的回归测试，验证消息引用可恢复且不会重复创建消息。
   - 新增 Host 级故障交错测试：Conversation final message 已写入、Run Store 随后保存失败，客户端使用原 Idempotency-Key 重放后恢复成功，且只保留一条 assistant message。
-  - 剩余：补齐 Host shutdown、Conversation 持久化失败和 Run 恢复交错时的端到端故障注入；该修复只恢复消息引用，不把因重启中断的 Run 擅自改判为 completed。
+  - 新增 Host shutdown + Run Store 恢复交错测试：最终 assistant message 已写入，但最终快照和 shutdown 快照均保存失败；新 Host 从旧 running 快照恢复为 interrupted/failed，再使用原 Idempotency-Key 重放时找回已存在的 final_message_id，不创建第二条消息，也不把 Run 错误改判为 completed。
+  - 剩余：补齐 Conversation repository 自身写入超时/提交结果未知，以及 Host shutdown 与正在执行的 Conversation append 同时发生时的故障注入。
   - 所有必需 Task 进入终态后，由现有 TaskResultAggregator 按计划和输出 schema 聚合。
   - 明确部分成功、可选任务失败、必需任务失败、结果冲突和缺失输出的处理策略。
   - 对需要验证的结果调用配置的 Verification Agent 或验证器，并限制验证轮数和预算。
