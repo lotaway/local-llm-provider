@@ -1,6 +1,5 @@
 import asyncio
 import hashlib
-import logging
 import os
 import uuid
 from contextlib import asynccontextmanager
@@ -147,19 +146,19 @@ class RedisLeaseResourceLockManager:
         )
 
 
-_GLOBAL_RESOURCE_LOCK_MANAGER = ResourceLockManager()
-_GLOBAL_RESOURCE_LOCK_BACKEND = None
+_MEMORY_RESOURCE_LOCK_MANAGER = ResourceLockManager()
+_REDIS_RESOURCE_LOCK_MANAGER = None
 
 
 def get_global_resource_lock_manager():
-    global _GLOBAL_RESOURCE_LOCK_MANAGER, _GLOBAL_RESOURCE_LOCK_BACKEND
+    global _REDIS_RESOURCE_LOCK_MANAGER
     backend = os.getenv("RESOURCE_LOCK_BACKEND", "memory").strip().lower()
     if backend == "memory":
-        return _GLOBAL_RESOURCE_LOCK_MANAGER
+        return _MEMORY_RESOURCE_LOCK_MANAGER
     if backend != "redis":
         raise ValueError("RESOURCE_LOCK_BACKEND must be memory or redis")
-    if isinstance(_GLOBAL_RESOURCE_LOCK_MANAGER, RedisLeaseResourceLockManager):
-        return _GLOBAL_RESOURCE_LOCK_MANAGER
+    if _REDIS_RESOURCE_LOCK_MANAGER is not None:
+        return _REDIS_RESOURCE_LOCK_MANAGER
     redis_url = os.getenv("REDIS_URL", "").strip()
     if not redis_url:
         raise RuntimeError("REDIS_URL is required when RESOURCE_LOCK_BACKEND=redis")
@@ -175,14 +174,13 @@ def get_global_resource_lock_manager():
     lease_seconds = _bounded_env_float("RESOURCE_LOCK_LEASE_SECONDS", 120, 3600)
     wait_timeout = _bounded_env_float("RESOURCE_LOCK_WAIT_TIMEOUT_SECONDS", 300, 3600)
     prefix = os.getenv("RESOURCE_LOCK_REDIS_PREFIX", "agent_resource_lock:").strip()
-    _GLOBAL_RESOURCE_LOCK_MANAGER = RedisLeaseResourceLockManager(
+    _REDIS_RESOURCE_LOCK_MANAGER = RedisLeaseResourceLockManager(
         client,
         key_prefix=prefix or "agent_resource_lock:",
         lease_seconds=lease_seconds,
         wait_timeout_seconds=wait_timeout,
     )
-    _GLOBAL_RESOURCE_LOCK_BACKEND = backend
-    return _GLOBAL_RESOURCE_LOCK_MANAGER
+    return _REDIS_RESOURCE_LOCK_MANAGER
 
 
 def _bounded_env_float(name, default, maximum):
