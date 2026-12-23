@@ -155,6 +155,8 @@ The current Run Store example uses a local JSON file. Treat this as a single-pro
 | Permission denial or authorization failure | Block. Do not replan or fall back in a way that bypasses authorization. |
 | User rejection or client offline | Block the affected Task; do not treat it as a transient provider error. |
 | Required permanent failure after retries | Replan only while the Run replan budget remains. |
+
+A replan may itself produce a Pending Task. The Run then persists the revised DAG, plan version, replan count, TaskResults and remaining budget/deadline; after approval, only the Pending Task resumes and completed branches are not re-executed.
 | Optional Task failure | May be skipped or represented as partial success. |
 | Dependency result store failure | Block; do not replan using incomplete or untrusted dependency data. |
 | Uncertain or committed external write | Block. Retry only an explicitly idempotent write with an idempotency key and remaining attempts. |
