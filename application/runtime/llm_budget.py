@@ -92,12 +92,15 @@ class LLMCallBudget:
         cost_per_1k_tokens=None,
         global_limiter=GLOBAL_LLM_LIMITER,
         metric_sink=None,
+        quota_ledger=None,
     ):
         self._validate_limits(max_requests, max_total_tokens, max_concurrency, max_output_tokens, timeout_seconds)
         self._validate_cost(max_cost, cost_per_1k_tokens)
         self._counter = token_counter
         self._global_limiter = global_limiter
         self._metric_sink = metric_sink
+        self._quota_ledger = quota_ledger
+        self._quota_scopes = ()
         self.max_output_tokens = max_output_tokens
         self._max_requests = max_requests
         self._max_total_tokens = max_total_tokens
@@ -196,19 +199,38 @@ class LLMCallBudget:
         self._unpriced_calls = unpriced_calls
         self._metrics = []
 
+    def set_quota_scopes(self, scopes) -> None:
+        if self._active_calls:
+            raise RuntimeError("Cannot change quota scope while LLM calls are active")
+        self._quota_scopes = tuple(scopes or ())
+
     async def execute(self, messages, invoke: Callable, model_id: str):
         self._validate_model(model_id)
         prompt_tokens = self._counter.count_messages(messages, model_id)
         reservation = prompt_tokens + self.max_output_tokens
-        await self._reserve(reservation, model_id)
+        quota_reservation = await self._reserve(reservation, model_id)
         started = time.perf_counter()
         try:
             result = await self._invoke(invoke)
             completion_tokens = self._counter.count_text(self._response_text(result), model_id)
-            await self._settle(reservation, prompt_tokens, completion_tokens, model_id, started)
+            await self._settle(
+                reservation,
+                prompt_tokens,
+                completion_tokens,
+                model_id,
+                started,
+                quota_reservation,
+            )
             return result
         except BaseException as error:
-            await self._release(reservation, model_id, prompt_tokens, started, error)
+            await self._release(
+                reservation,
+                model_id,
+                prompt_tokens,
+                started,
+                error,
+                quota_reservation,
+            )
             raise
 
     async def _invoke(self, invoke):
@@ -222,10 +244,24 @@ class LLMCallBudget:
             self._assert_request_budget()
             self._assert_token_budget(tokens)
             self._assert_cost_budget(tokens, model_id)
+            estimated_cost = self._cost(tokens, model_id)
+            if self._quota_ledger is not None and self._quota_scopes:
+                if any(scope.limits.cost > 0 for scope in self._quota_scopes) and not self._has_pricing(model_id):
+                    raise LLMBudgetExceededError("Scoped LLM cost quota requires model token pricing")
+                quota_reservation = await asyncio.to_thread(
+                    self._quota_ledger.reserve,
+                    self._quota_scopes,
+                    {"requests": 1, "tokens": tokens, "cost": estimated_cost},
+                )
+                if quota_reservation is None:
+                    raise LLMBudgetExceededError("User or Session LLM quota exhausted")
+            else:
+                quota_reservation = None
             self._requests += 1
             self._reserved_tokens += tokens
             self._active_calls += 1
-            self._reserved_cost += self._cost(tokens, model_id)
+            self._reserved_cost += estimated_cost
+            return quota_reservation
 
     def _assert_request_budget(self):
         if self._requests >= self._max_requests:
@@ -243,7 +279,15 @@ class LLMCallBudget:
         if self._estimated_cost + self._reserved_cost + self._cost(tokens, model_id) > self._max_cost:
             raise LLMBudgetExceededError("Run LLM cost budget exhausted")
 
-    async def _settle(self, reservation, prompt_tokens, completion_tokens, model_id, started):
+    async def _settle(
+        self,
+        reservation,
+        prompt_tokens,
+        completion_tokens,
+        model_id,
+        started,
+        quota_reservation=None,
+    ):
         total = prompt_tokens + completion_tokens
         async with self._lock:
             self._reserved_tokens -= reservation
@@ -255,13 +299,33 @@ class LLMCallBudget:
             self._unpriced_calls += 0 if priced else 1
             self._active_calls -= 1
             self._append_metric(model_id, prompt_tokens, completion_tokens, started, "success", None, cost if priced else None)
+        if quota_reservation is not None:
+            await asyncio.to_thread(
+                self._quota_ledger.settle,
+                quota_reservation,
+                {"requests": 1, "tokens": total, "cost": cost},
+            )
 
-    async def _release(self, reservation, model_id, prompt_tokens, started, error):
+    async def _release(
+        self,
+        reservation,
+        model_id,
+        prompt_tokens,
+        started,
+        error,
+        quota_reservation=None,
+    ):
         async with self._lock:
             self._reserved_tokens -= reservation
             self._reserved_cost -= self._cost(reservation, model_id)
             self._active_calls -= 1
             self._append_metric(model_id, prompt_tokens, 0, started, "failed", type(error).__name__, None)
+        if quota_reservation is not None:
+            await asyncio.to_thread(
+                self._quota_ledger.settle,
+                quota_reservation,
+                {"requests": 1, "tokens": prompt_tokens, "cost": self._cost(prompt_tokens, model_id)},
+            )
 
     def _append_metric(self, model_id, prompt, completion, started, status, error, cost):
         from application.runtime.task_observability import TASK_TRACE_CONTEXT
