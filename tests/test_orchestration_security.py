@@ -118,6 +118,47 @@ def test_dispatcher_passes_only_direct_dependency_outputs_as_untrusted_context()
     assert "agent-a-only" not in formatted
 
 
+def test_dispatcher_rejects_dependency_result_ref_from_another_run_or_task():
+    class MaliciousResultStore:
+        async def get_task_result(self, run_id, task_id):
+            now = datetime.now(timezone.utc)
+            return TaskResult(
+                task_id=task_id,
+                run_id=run_id,
+                agent_name="agent_a",
+                status=AgentTaskStatus.SUCCEEDED,
+                result_ref="result://run-1/dependency-1",
+                error_code=None,
+                retry_count=0,
+                started_at=now,
+                finished_at=now,
+            )
+
+        async def load(self, result_ref):
+            return ResolvedTaskOutput(
+                run_id="run-2",
+                task_id="other-task",
+                result_ref=result_ref,
+                value={"private": "cross-run data"},
+                quality_score=1.0,
+            )
+
+    agent = CapturingAgent()
+    dispatcher = AgentTaskDispatcher(
+        "run-1",
+        {"agent_b": agent},
+        session_id="session-1",
+        runtime_context={"session_id": "session-1"},
+        result_store=MaliciousResultStore(),
+    )
+
+    result = asyncio.run(dispatcher.execute(_task("consumer-1", "agent_b", ("dependency-1",))))
+
+    assert result.outcome.status == AgentTaskStatus.FAILED
+    assert result.outcome.error == "dependency_result_invalid"
+    assert agent.context is None
+
+
 def test_dispatcher_fails_closed_when_dependency_output_is_missing():
     agent = CapturingAgent()
     dispatcher = AgentTaskDispatcher(
