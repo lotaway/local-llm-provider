@@ -141,6 +141,33 @@ def test_quality_evaluator_supports_async_verification():
     assert report.outputs["quality"]["answer"] == "verified"
 
 
+def test_verification_budget_exhaustion_blocks_replanning():
+    from application.runtime.llm_budget import LLMBudgetExceededError
+    from application.runtime.task_failure_policy import TaskFailureDisposition, TaskFailurePolicy
+
+    item = task("quality")
+    values = {
+        "result://quality": output("quality", {"answer": "ok"}),
+    }
+
+    async def verify(value, current_task):
+        raise LLMBudgetExceededError("llm_request_limit_exceeded")
+
+    report = asyncio.run(
+        TaskResultAggregator(
+            values.get,
+            quality_evaluator=verify,
+            max_replans=3,
+        ).aggregate(AgentTaskDAG("run-1", (item,)))
+    )
+
+    assert report.status == AggregationStatus.INCOMPLETE
+    assert report.failures["quality"] == "verification_budget_exhausted"
+    assert report.can_replan is False
+    assessment = TaskFailurePolicy.assess(item, report.failures["quality"])
+    assert assessment.disposition == TaskFailureDisposition.BLOCK
+
+
 def test_aggregation_rejects_wrong_result_identity_and_output_schema():
     item = task("a")
     wrong_identity = TaskResultAggregator(lambda ref: output("other", {"answer": "ok"}))

@@ -7,6 +7,7 @@ from types import MappingProxyType
 from typing import Any, Callable, Mapping
 
 from domain.runtime.task_dag import AgentTask, AgentTaskDAG, AgentTaskStatus
+from application.runtime.llm_budget import LLMBudgetExceededError
 from domain.runtime.task_result import TaskResult
 from application.runtime.task_failure_policy import TaskFailureDisposition, TaskFailurePolicy
 
@@ -169,6 +170,8 @@ class TaskResultAggregator:
             if score < self._min_quality:
                 raise ValueError("output_quality_below_threshold")
             outputs[task.task_id] = output.value
+        except LLMBudgetExceededError:
+            failures[task.task_id] = "verification_budget_exhausted"
         except Exception as error:
             failures[task.task_id] = str(error) if isinstance(error, ValueError) else f"result_load_failed:{type(error).__name__}"
 

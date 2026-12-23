@@ -479,7 +479,9 @@
   - 已接入可选 VerificationAgent：`AGENT_ORCHESTRATION_VERIFICATION_ENABLED=true` 时对每个成功 Task 输出执行语义验证，分数由 `AGENT_ORCHESTRATION_MIN_QUALITY` 控制；验证调用复用 Run LLM budget，验证失败返回 0 分进入现有验证修复/重规划策略。
   - 默认关闭，避免改变现有延迟和 LLM 预算；启用时若 VerificationAgent 缺失则 Runtime 装配失败。
   - 已新增 RuntimeFactory 装配测试覆盖启用/默认关闭、原始目标上下文与质量阈值。
-  - 剩余：补齐真实 VerificationAgent 输出异常、验证预算耗尽、最终消息写入失败和补偿恢复测试。
+  - 验证预算耗尽现在归类为 infrastructure/block，禁止通过重规划反复消耗已耗尽预算；新增聚合器与 TaskFailurePolicy 回归测试。
+  - Host 最终消息写入失败后的幂等重放恢复已由 `tests/test_agent_host_api.py` 覆盖。
+  - 剩余：补齐真实 VerificationAgent 异常输出、最终消息补偿恢复及多故障交错测试。
   - 所有必需 Task 进入终态后，由现有 TaskResultAggregator 按计划和输出 schema 聚合。
   - 明确部分成功、可选任务失败、必需任务失败、结果冲突和缺失输出的处理策略。
   - 对需要验证的结果调用配置的 Verification Agent 或验证器，并限制验证轮数和预算。
