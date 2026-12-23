@@ -634,6 +634,7 @@
 - [~] **AGORCH-054** 完成多 Agent 编排文档与运行验收
   - 已新增 `docs/multi-agent-orchestration.md` 并链接到 README，记录职责/时序、Plan schema、Task/Run 状态、Pending 恢复、重试/重规划、权限、API/event schema、配置和故障排查。
   - 已列出验收清单，并明确 per-user/per-Session 与跨进程 quota 尚未实现；完整测试矩阵仍需在 CI/发布环境执行。
+  - 新增分层 pytest 验收命令：Planner/Runtime、Pending/Host、Aggregator/Verification、Scheduler/Concurrency、Budget recovery 和全量测试。
   - 更新 Agent Runtime / Host / RuntimeFactory / Planner / Orchestrator / Dispatcher / Scheduler 的职责和调用时序图。
   - 记录计划 schema、Task 状态机、Run 状态映射、Pending 恢复、重试/重规划和结果聚合协议。
   - 更新 API / streaming event schema、配置项、默认值、权限边界和错误语义。
