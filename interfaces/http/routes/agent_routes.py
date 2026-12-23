@@ -665,6 +665,7 @@ class AgentRunManager(AgentRunAcceptanceMixin, AgentRunStoreMixin, AgentRunConve
         state,
         client_id: str = "",
         owner_id: str = "",
+        active_run_reservation: Optional[Dict[str, Any]] = None,
     ) -> Dict[str, Any]:
         return {
             "run_id": run_id,
@@ -673,6 +674,7 @@ class AgentRunManager(AgentRunAcceptanceMixin, AgentRunStoreMixin, AgentRunConve
             "state": state,
             "client_id": client_id,
             "owner_id": owner_id or client_id,
+            "active_run_reservation": active_run_reservation,
             "decisions": [],
             "client_results": [],
             "events": [],
