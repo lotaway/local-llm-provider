@@ -293,6 +293,21 @@ The event feed is cursor-paginated; it is not an SSE endpoint. Each task trace e
 
 Metadata is filtered through a safe-key allowlist. Error codes are normalized; raw prompts, private context and tool output must not be placed in event metadata.
 
+## Release verification matrix
+
+Run the focused suites before the full repository suite:
+
+```bash
+python -m pytest -q tests/test_orchestration_planning.py tests/test_planning_agent.py tests/test_runtime_orchestration_entry.py
+python -m pytest -q tests/test_agent_task_pending.py tests/test_agent_run_store_versioning.py tests/test_agent_host_api.py
+python -m pytest -q tests/test_agent_result_aggregator.py tests/test_runtime_factory_orchestration.py
+python -m pytest -q tests/test_multi_agent_orchestrator.py tests/test_agent_task_dag_scheduler.py
+python -m pytest -q tests/test_llm_call_budget.py tests/test_tool_call_budget.py tests/test_run_budget_recovery.py
+python -m pytest -q
+```
+
+The focused suites cover Planner direct/clarification decisions, multi-Agent planning and dispatch, Pending lifecycle and Host recovery, result aggregation and Verification, Run budget restoration, concurrency and shutdown cleanup. Release acceptance must also verify the documented external limitation: per-user/per-Session request/token/cost/tool quotas and cross-process quota/lock coordination require a shared backend and are not provided by the current single-process admission controls.
+
 ## 9. Observability and troubleshooting
 
 Runtime cleanup bounds each MCP/Skill close operation to 10 seconds by default. A timeout is recorded in `runtime_cleanup_errors`; cleanup continues for the remaining resources and the Runtime is marked closed.
