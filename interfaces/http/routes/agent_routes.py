@@ -706,6 +706,12 @@ class AgentRunManager(AgentRunAcceptanceMixin, AgentRunStoreMixin, AgentRunConve
             "owner_id": str(record.get("owner_id") or record.get("client_id") or ""),
             "client_id": str(record.get("client_id") or ""),
         })
+        set_quota_scope = getattr(runtime, "set_quota_scope", None)
+        if callable(set_quota_scope):
+            set_quota_scope(
+                record.get("owner_id") or record.get("client_id"),
+                record.get("session_id") or runtime.session_id,
+            )
         client_entry = self.client_registry.get(str(record.get("client_id") or ""))
         if isinstance(client_entry, dict):
             runtime.state.context["client_capabilities"] = list(client_entry.get("capabilities") or [])
