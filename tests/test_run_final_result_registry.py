@@ -6,6 +6,7 @@ from application.runtime.task_result_aggregator import (
     AggregationReport,
     AggregationStatus,
     RunFinalResultRegistry,
+    TaskResultAggregator,
 )
 
 
@@ -82,7 +83,7 @@ def test_concurrent_finalization_runs_finalizer_once():
 
 def test_finalization_rejects_non_ready_aggregation():
     async def run():
-        registry = RunFinalResultRegistry()
+        aggregator = TaskResultAggregator(lambda result_ref: None)
         report = AggregationReport(
             run_id="run-finalize",
             status=AggregationStatus.INCOMPLETE,
@@ -95,10 +96,9 @@ def test_finalization_rejects_non_ready_aggregation():
         )
 
         with pytest.raises(ValueError, match="only a fully validated aggregation"):
-            await registry.finalize_once(
-                "run-finalize",
-                lambda value: "must not commit",
+            await aggregator.finalize(
                 report,
+                lambda value: "must not commit",
             )
 
     asyncio.run(run())
