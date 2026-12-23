@@ -1298,6 +1298,15 @@ class AgentRunManager(AgentRunAcceptanceMixin, AgentRunStoreMixin, AgentRunConve
                 pass
         for record in list(self.runs.values()):
             await self._acleanup_runtime_mcp(record)
+        for task in list(self.active_run_lease_tasks.values()):
+            if not task.done():
+                task.cancel()
+        for task in list(self.active_run_lease_tasks.values()):
+            try:
+                await task
+            except asyncio.CancelledError:
+                pass
+        self.active_run_lease_tasks.clear()
         self.tasks.clear()
         if self._memory_worker_task is not None and not self._memory_worker_task.done():
             self._memory_worker_task.cancel()
