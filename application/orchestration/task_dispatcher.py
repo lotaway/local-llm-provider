@@ -651,7 +651,7 @@ class AgentTaskDispatcher:
         capability_id = task.input.get("capability_id")
         tool_name = task.input.get("tool_name")
         bound_capability = None
-        if expected_kind is not None and (
+        if (expected_kind is not None or tool_name is not None) and (
             not isinstance(capability_id, str)
             or not capability_id
             or not isinstance(tool_name, str)
@@ -674,9 +674,9 @@ class AgentTaskDispatcher:
             )
             if bound_capability is None:
                 raise AgentTaskDispatchError("capability_not_registered", "task capability is not registered for this Run")
-            if expected_kind is not None and (
-                bound_capability.get("kind") != expected_kind
-                or bound_capability.get("name") != tool_name
+            if (
+                (tool_name is not None and bound_capability.get("name") != tool_name)
+                or (expected_kind is not None and bound_capability.get("kind") != expected_kind)
             ):
                 raise AgentTaskDispatchError("capability_identity_mismatch", "task tool identity does not match the Run capability")
             if task.input.get("permission") != bound_capability.get("permission"):
