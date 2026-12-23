@@ -491,12 +491,12 @@
 
 ### S9.4 API、事件与客户端可见状态
 
-- [ ] **AGORCH-030** 定义 Run / Task 的状态投影
+- [x] **AGORCH-030** 定义 Run / Task 的状态投影 (`tests/test_agent_run_store_versioning.py`, `tests/test_agent_host_api.py`)
   - 将 DAG 执行状态映射为现有 Agent Host Run 状态，不向 API 直接暴露内部可变对象。
   - 提供经过脱敏和授权过滤的任务摘要：task_id、agent_name、状态、进度、开始/结束时间和安全错误摘要。
   - 明确哪些字段仅管理员/调试权限可见，普通客户端不得读取 private_context、内部 Prompt、工具凭证或其他 Agent 的私有数据。
   - 对部分成功、等待授权、等待客户端和重规划中的 Run 定义稳定状态语义。
-- [ ] **AGORCH-031** 将 Task 生命周期事件接入现有流式输出与观察接口
+- [x] **AGORCH-031** 将 Task 生命周期事件接入现有流式输出与观察接口 (`tests/test_agent_task_observability.py`, `tests/test_runtime_orchestration_entry.py`, `tests/test_agent_host_api.py`)
   - 复用现有 stream callback / Host event 协议输出 plan_created、task_started、task_waiting、task_completed、task_failed、plan_revised 和 run_completed 等事件。
   - 事件包含 run_id、task_id、agent_name、event_id、时间和必要的安全摘要。
   - 事件顺序、重复投递和断线重连必须有明确语义；不得将内部思维链或隐藏 Prompt 作为事件内容。
