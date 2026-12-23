@@ -533,7 +533,10 @@
   - 回归测试：`tests/test_agent_task_pending.py`、`tests/test_agent_task_dispatcher.py`、`tests/test_orchestration_planning.py`
   - 已新增 Host HTTP 端到端恢复测试：两个独立 Task 同时等待人工决策，先恢复一个并持久化，重启 Host 后恢复另一个，验证完成的 Task 不重跑。
   - 已覆盖 Host 重建后重新绑定 Orchestrator/Dispatcher/ResultAggregator，以及不兼容 Runtime snapshot schema 的 fail-closed 回归测试。
-  - 剩余：执行新增测试，并补齐恢复时 Agent 不可用、权限撤销及恢复锁竞争的故障注入。
+  - 新增 Host HTTP 故障注入：Host 重启后 Agent factory 不可用时，恢复请求返回 409 并持久化 failed 状态，不留下可重试的半恢复 Runtime。
+  - 新增 Host HTTP 权限撤销测试：Pending 创建时具备 filesystem，Host 重启后权限被撤销，Client result 回调返回 403 且 Pending 保持 waiting_client。
+  - 新增同一 Run 两个并发 decision 请求的恢复锁竞争测试：只创建一个恢复 Runtime、只执行一次恢复 Agent，并通过原 decision_id 幂等返回同一 completed 状态。
+  - 剩余：在项目 CI 中执行新增故障注入测试并修复运行中发现的问题。
   - Run 进入 waiting_human / waiting_client、服务关闭或达到可恢复检查点时，持久化 DAG、plan_version、Task 状态、TaskResult 引用、Pending 关联和必要的恢复元数据。
   - 恢复时重建 Orchestrator、Dispatcher 和 Agent 执行环境，不序列化或复用旧 Python Agent、MCP transport、client/process 等运行时对象。
   - 只恢复允许恢复的 Task；对 running 状态的外部副作用先检查幂等执行记录或不确定状态，不得直接盲目重放。
