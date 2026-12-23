@@ -27,6 +27,8 @@ class ToolCallBudget:
 
     def set_quota_scopes(self, scopes) -> None:
         with self._lock:
+            if self._used:
+                raise RuntimeError("Cannot change quota scope after tool usage has started")
             self._quota_scopes = tuple(scopes or ())
 
     def reserve(self, count: int = 1) -> bool:
