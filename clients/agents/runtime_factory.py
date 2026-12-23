@@ -331,9 +331,11 @@ class RuntimeFactory:
     def _setup_orchestration(runtime, llm_model, permission_manager):
         from application.orchestration import AgentTaskDispatcher, MultiAgentOrchestrator
         from application.runtime.resource_lock import get_global_resource_lock_manager
-        from application.runtime.task_result_aggregator import TaskResultAggregator
-from application.runtime.task_result_aggregator import VerificationExecutionError
-from application.runtime.llm_budget import LLMBudgetExceededError
+        from application.runtime.task_result_aggregator import (
+            TaskResultAggregator,
+            VerificationExecutionError,
+        )
+        from application.runtime.llm_budget import LLMBudgetExceededError
         from clients.agents.planning_agent import PlanningAgent
 
         planning_agent = runtime.agents.get("planning") or PlanningAgent(llm_model)
