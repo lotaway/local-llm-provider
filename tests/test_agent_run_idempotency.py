@@ -117,3 +117,27 @@ def test_client_id_named_admin_does_not_bypass_run_owner_check():
     assert error.value.status_code == 403
 
     manager._assert_owner(record, "admin", {"client_id": "admin", "role": "admin"})
+
+
+class SharedRunStore:
+    def __init__(self, records):
+        self.records = records
+
+    def list(self):
+        return self.records
+
+
+def test_run_lookup_refreshes_accepted_idempotent_run_from_shared_store():
+    manager = AgentRunManager()
+    manager.store_enabled = False
+    snapshot = manager._snapshot_record(build_record())
+    manager.run_store_backend = "redis"
+    manager.shared_run_store = SharedRunStore([("run-1", 4, snapshot)])
+    manager._store_versions = {}
+
+    response = manager.get_run_by_idempotency_key(
+        "session-1", "client-a", "request-1", "fingerprint-1"
+    )
+
+    assert response["run_id"] == "run-1"
+    assert manager._store_versions["run-1"] == 4
