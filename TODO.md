@@ -461,6 +461,8 @@
   - 已强化 Planner 决策约束：要求比较独立性、真实依赖、规划/调度/协调开销及 token/cost 开销；优先单 Agent 处理简单或主要串行任务，禁止人为拆分和重复工作。
   - 新增受限 decision_reason 字段并写入 Plan/直接完成结果元数据，未知值使用安全默认值；新增对应回归测试。
   - 修复 decision_reason 在 PlanningAgent → PlanOutput normalization → Orchestrator PlanRecord/快照链路中的丢失；结构化计划记录和 PlanRecord.to_metadata 现在保留经过白名单校验的决策原因，未知枚举不会进入审计元数据。新增标准化和持久化回归测试。
+  - 新增真实模型评估 CLI：复用 PlanningAgent.SYSTEM_PROMPT，对 OpenAI-compatible endpoint 执行直接回答、澄清、独立并行和依赖计划用例；使用 AgentPlanValidator 校验计划结构、依赖拓扑和并行宽度，并将原始模型响应及判定写入 JSONL。新增 8 个评估场景和运行文档。
+  - 剩余：在真实模型 endpoint 上执行评估并审查/固化真实输出样本；当前环境没有可用的项目模型 endpoint 凭证，不能伪造模型回归结果。
   - 剩余：补齐真实 Planner LLM 输出的可分解性/并行收益评估和真实模型回归样本；当前新增测试验证决策契约，不代表已完成真实模型评估。
   - 明确由主 Agent / Planner 何时拆分任务、何时直接执行、何时请求澄清。
   - 根据任务可分解性、依赖关系、预期收益、延迟、token 预算和并发配额决定是否并行。
