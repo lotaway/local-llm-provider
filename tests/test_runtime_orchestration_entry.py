@@ -440,6 +440,7 @@ def test_runtime_retries_output_validation_failure_within_repair_budget():
 
 def test_runtime_tool_permissions_do_not_disable_delegable_agents():
     runtime = AgentRuntime(None, max_iterations=2)
+    runtime.register_agent("qa", FakeAgent("qa", "qa"))
     runtime.register_agent("task_mcp", FakeAgent("mcp"))
     runtime.initialize({"orchestration_policy": {"enabled": True}})
     runtime.initialize_run(
