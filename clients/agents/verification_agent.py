@@ -79,4 +79,9 @@ class VerificationAgent(BaseAgent):
         context.setdefault("completed_tasks", []).append(task.get("task_id"))
 
     def _handle_error(self, error: Exception, data: Any) -> AgentResult:
-        return AgentResult(AgentStatus.SUCCESS, data, f"VerifyError: {str(error)}", next_agent="risk")
+        return AgentResult(
+            AgentStatus.FAILURE,
+            None,
+            f"VerifyError: {type(error).__name__}",
+            metadata={"error_type": type(error).__name__},
+        )
