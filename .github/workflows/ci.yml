@@ -78,6 +78,7 @@ jobs:
             tests/test_session_deletion_repository.py \
             tests/test_session_deletion_service.py \
             tests/test_agent_run_quotas.py \
+            tests/test_active_run_admission.py \
             tests/test_agent_request_quotas.py \
             tests/test_context_snapshot_quotas.py \
             tests/test_http_request_limits.py \
