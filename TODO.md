@@ -602,7 +602,9 @@
   - 验证任务数量、并发度、LLM token、工具调用和总 deadline 在重试/重规划后仍受限。
   - 验证权限撤销、恶意 TaskResult、Prompt Injection 和不可信工具输出不能改变授权策略。
   - 验证超限、权限拒绝和安全校验失败不会被单 Agent 降级路径绕过。
-- [ ] **AGORCH-054** 完成多 Agent 编排文档与运行验收
+- [~] **AGORCH-054** 完成多 Agent 编排文档与运行验收
+  - 已新增 `docs/multi-agent-orchestration.md` 并链接到 README，记录职责/时序、Plan schema、Task/Run 状态、Pending 恢复、重试/重规划、权限、API/event schema、配置和故障排查。
+  - 已列出验收清单，并明确 per-user/per-Session 与跨进程 quota 尚未实现；完整测试矩阵仍需在 CI/发布环境执行。
   - 更新 Agent Runtime / Host / RuntimeFactory / Planner / Orchestrator / Dispatcher / Scheduler 的职责和调用时序图。
   - 记录计划 schema、Task 状态机、Run 状态映射、Pending 恢复、重试/重规划和结果聚合协议。
   - 更新 API / streaming event schema、配置项、默认值、权限边界和错误语义。
