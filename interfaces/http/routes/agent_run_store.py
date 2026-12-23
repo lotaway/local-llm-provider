@@ -601,11 +601,21 @@ class AgentRunStoreMixin:
             if status not in allowed_statuses:
                 status = "unknown"
             pending = pending_by_id.get(str(getattr(task, "pending_id", "") or ""))
+            pending_status = str(pending.get("status") or "") if pending is not None else ""
+            pending_expired = (
+                pending_status == "expired"
+                or (
+                    pending_status == "pending"
+                    and isinstance(pending.get("expires_at"), (int, float))
+                    and not isinstance(pending.get("expires_at"), bool)
+                    and pending.get("expires_at") <= time.time()
+                )
+            ) if pending is not None else False
             error_code = (
                 "pending_interrupted"
-                if status == "failed" and pending is not None and pending.get("status") == "claimed"
+                if status == "failed" and pending_status == "claimed"
                 else "pending_expired"
-                if status == "failed" and pending is not None and pending.get("status") == "expired"
+                if status == "failed" and pending_expired
                 else ""
             )
             error = error_code or str(getattr(task, "error_code", "") or "").split(":", 1)[0].strip()
