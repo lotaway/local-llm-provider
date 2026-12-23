@@ -732,7 +732,6 @@ def test_runtime_replan_can_pause_for_pending_and_resume_with_original_budgets()
     assert llm_budget.snapshot()["requests"] == 2
 
     resumed = asyncio.run(runtime.handle_decision(
-        "sess-replan-pending",
         approved=True,
         pending_id=pending_id,
     ))
@@ -1549,3 +1548,209 @@ def test_runtime_orchestration_deadline_cancels_active_tasks():
     assert hanging.calls == 1
 
 
+
+
+
+def _build_replan_pending_runtime(pending_ttl=None):
+    import time
+
+    from application.orchestration.orchestrator import OrchestrationPolicy
+    from application.orchestration.planning import PlanOutput
+    from application.orchestration.task_dispatcher import AgentTaskDispatcher
+    from application.runtime.llm_budget import LLMCallBudget
+    from application.runtime.tool_call_budget import ToolCallBudget
+
+    planner_calls = []
+    tool_budget = ToolCallBudget(4)
+    llm_budget = LLMCallBudget(
+        type("TokenCounter", (), {
+            "count_messages": lambda self, messages, model_id=None: 5,
+            "count_text": lambda self, value, model_id=None: 4,
+        })(),
+        max_requests=2,
+        max_total_tokens=100,
+        max_concurrency=2,
+        max_output_tokens=10,
+        timeout_seconds=2,
+        allowed_model_ids=["test-model"],
+    )
+
+    async def planner(request):
+        async def invoke():
+            return "plan"
+
+        await llm_budget.execute(
+            [{"role": "user", "content": request.original_query}],
+            invoke,
+            "test-model",
+        )
+        planner_calls.append(request)
+        if len(planner_calls) == 1:
+            return PlanOutput({"completed": False, "plan": [
+                {
+                    "task_id": "T1",
+                    "description": "completed branch",
+                    "agent_type": "llm",
+                    "dependencies": [],
+                    "retry_policy": {"max_attempts": 1, "backoff_seconds": 0, "max_backoff_seconds": 0},
+                    "timeout_seconds": 60,
+                    "output_schema": {"type": "string"},
+                },
+                {
+                    "task_id": "T2",
+                    "description": "provider failure branch",
+                    "agent_type": "rag",
+                    "dependencies": [],
+                    "retry_policy": {"max_attempts": 1, "backoff_seconds": 0, "max_backoff_seconds": 0},
+                    "timeout_seconds": 60,
+                    "output_schema": {"type": "string"},
+                },
+            ]})
+        return PlanOutput({"completed": False, "plan": [
+            {
+                "task_id": "T3",
+                "description": "replacement branch requiring approval",
+                "agent_type": "llm",
+                "dependencies": [],
+                "timeout_seconds": 60,
+                "output_schema": {"type": "string"},
+            },
+        ]})
+
+    class ReplanWaitAgent:
+        name = "task_llm"
+
+        def __init__(self):
+            self.calls = []
+
+        async def execute(self, input_data, context, private_context, stream_callback=None):
+            task_id = context["task_execution_request"]["task_id"]
+            self.calls.append((task_id, bool(context.get("human_decision"))))
+            assert tool_budget.reserve()
+            if task_id == "T3" and not context.get("human_decision"):
+                pending = {
+                    "kind": "tool_approval",
+                    "tool": "task_llm.approve",
+                    "task": "approve replacement task",
+                    "arguments": {},
+                    "effect": "read",
+                }
+                if pending_ttl is not None:
+                    pending["expires_at"] = time.time() + pending_ttl
+                return AgentResult(AgentStatus.NEEDS_HUMAN, pending)
+            return AgentResult(AgentStatus.SUCCESS, f"{task_id}-output")
+
+    class ProviderFailureAgent:
+        name = "task_rag"
+
+        async def execute(self, input_data, context, private_context, stream_callback=None):
+            assert tool_budget.reserve()
+            return AgentResult(
+                AgentStatus.FAILURE,
+                None,
+                "provider timed out",
+                metadata={"error_code": "provider_timeout"},
+            )
+
+    runtime = AgentRuntime(None, max_iterations=3)
+    runtime.llm_budget = llm_budget
+    runtime.tool_call_budget = tool_budget
+    runtime.register_agent("qa", FakeAgent("qa", "qa"))
+    llm = ReplanWaitAgent()
+    rag = ProviderFailureAgent()
+    runtime.register_agent("task_llm", llm)
+    runtime.register_agent("task_rag", rag)
+    runtime.initialize({
+        "enable_multi_agent_orchestration": True,
+        "orchestration_policy": {
+            "enabled": True,
+            "max_tasks": 4,
+            "max_parallel_tasks": 2,
+            "max_replans": 1,
+            "total_timeout_seconds": 600,
+            "require_parallel_benefit": False,
+        },
+        "session_id": "sess-replan-interleaving",
+    })
+    runtime.initialize_run(
+        "run-replan-interleaving",
+        "goal",
+        start_agent="qa",
+        initial_context={"session_id": "sess-replan-interleaving"},
+    )
+    dispatcher = AgentTaskDispatcher(
+        "run-replan-interleaving",
+        {"task_llm": llm, "task_rag": rag},
+        session_id="sess-replan-interleaving",
+        runtime_context=dict(runtime.state.context),
+        llm_budget=llm_budget,
+    )
+    runtime.orchestrator = MultiAgentOrchestrator(
+        OrchestrationPolicy(
+            max_tasks=4,
+            max_parallel_tasks=2,
+            max_replans=1,
+            total_timeout_seconds=600,
+            require_parallel_benefit=False,
+        ),
+        planner=planner,
+        dispatcher=dispatcher,
+        pending_registry=runtime.task_pending_registry,
+        session_id="sess-replan-interleaving",
+    )
+    runtime.orchestration_dispatcher = dispatcher
+    runtime.orchestration_result_aggregator = TaskResultAggregator(dispatcher.result_loader())
+    return runtime, llm, planner_calls, tool_budget, llm_budget
+
+
+def test_replan_pending_cancellation_cancels_only_unfinished_work_and_preserves_budgets():
+    runtime, llm, planner_calls, tool_budget, llm_budget = _build_replan_pending_runtime()
+
+    async def run():
+        waiting = await runtime.execute("goal", start_agent="qa")
+        waiting_status = waiting.status
+        pending_before = await runtime.task_pending_registry.list_pending("run-replan-interleaving")
+        cancelled = await runtime.cancel("cancel_during_replan_pending")
+        pending_after = await runtime.task_pending_registry.list_pending("run-replan-interleaving")
+        return waiting_status, pending_before, cancelled, pending_after
+
+    waiting_status, pending_before, cancelled, pending_after = asyncio.run(run())
+
+    assert waiting_status == RuntimeStatus.WAITING_HUMAN
+    assert len(pending_before) == 1
+    assert cancelled.status == RuntimeStatus.CANCELLED
+    assert pending_after == ()
+    assert runtime.state.context.get("pending_human_tool") is None
+    assert runtime.state.context["orchestration_pending_tasks"] == []
+    assert len(planner_calls) == 2
+    assert llm.calls == [("T1", False), ("T3", False)]
+    assert tool_budget.used == 3
+    assert llm_budget.snapshot()["requests"] == 2
+
+
+def test_replan_pending_expiry_fails_run_without_restarting_completed_branches():
+    runtime, llm, planner_calls, tool_budget, llm_budget = _build_replan_pending_runtime(0.05)
+
+    async def run():
+        waiting = await runtime.execute("goal", start_agent="qa")
+        waiting_status = waiting.status
+        pending_id = waiting.context["pending_human_tool"]["pending_id"]
+        await asyncio.sleep(0.1)
+        try:
+            await runtime.handle_decision(approved=True, pending_id=pending_id)
+        except ValueError:
+            pass
+        active_pending = await runtime.task_pending_registry.list_pending("run-replan-interleaving")
+        return waiting_status, active_pending
+
+    waiting_status, active_pending = asyncio.run(run())
+
+    assert waiting_status == RuntimeStatus.WAITING_HUMAN
+    assert active_pending == ()
+    assert runtime.state.status == RuntimeStatus.FAILED
+    assert runtime.state.context.get("pending_human_tool") is None
+    assert runtime.state.context["orchestration_pending_tasks"] == []
+    assert len(planner_calls) == 2
+    assert llm.calls == [("T1", False), ("T3", False)]
+    assert tool_budget.used == 3
+    assert llm_budget.snapshot()["requests"] == 2
