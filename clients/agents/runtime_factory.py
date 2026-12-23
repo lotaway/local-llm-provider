@@ -181,6 +181,7 @@ class RuntimeFactory:
     def _setup_llm_runtime(runtime, llm, rag, model_registry, model_costs, max_cost_usd, trace_collector=None):
         from application.runtime.llm_budget import AdaptiveTokenCounter, LLMCallBudget
         from application.runtime.llm_model_router import LLMModelRouter
+        from application.runtime.quota_ledger import get_quota_ledger
 
         default_id = RuntimeFactory._model_id(llm)
         models = dict(model_registry or {})
@@ -190,6 +191,7 @@ class RuntimeFactory:
         from application.runtime.task_observability import TaskObservability
         sink = getattr(trace_collector, "record_task_event", None)
         observability = TaskObservability(sink if callable(sink) else None)
+        quota_ledger = get_quota_ledger()
         budget = LLMCallBudget(
             AdaptiveTokenCounter(router),
             allowed_model_ids=router.allowed_model_ids,
@@ -201,7 +203,9 @@ class RuntimeFactory:
             max_cost=max_cost_usd,
             cost_per_1k_tokens=rates or None,
             metric_sink=observability.record_llm_metric,
+            quota_ledger=quota_ledger,
         )
+        runtime.quota_ledger = quota_ledger
         runtime.set_llm_budget(budget, router)
         runtime.task_observability = observability
         rag.model_router = router
@@ -278,7 +282,8 @@ class RuntimeFactory:
         }
         from application.runtime.tool_call_budget import ToolCallBudget
         runtime.tool_call_budget = ToolCallBudget(
-            RuntimeFactory._bounded_env_int("MAX_TOOL_CALLS_PER_RUN", 100, 10000)
+            RuntimeFactory._bounded_env_int("MAX_TOOL_CALLS_PER_RUN", 100, 10000),
+            quota_ledger=getattr(runtime, "quota_ledger", None),
         )
         for agent in runtime.agents.values():
             setattr(agent, "tool_call_budget", runtime.tool_call_budget)
