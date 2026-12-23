@@ -220,6 +220,25 @@ def test_normalize_plan_output_preserves_planner_clarification_decision():
     assert agent_output.final_answer == "Which deployment environment should I target?"
 
 
+def test_planner_completion_and_clarification_are_not_blocked_by_fallback_policy():
+    policy = OrchestrationPolicy(allow_single_agent_fallback=False)
+    for reason, answer in (
+        ("planner_completed", "Direct answer"),
+        ("planner_clarification", "Which environment should I target?"),
+    ):
+        orchestrator = MultiAgentOrchestrator(
+            policy=policy,
+            planner=ScriptedPlanner(PlanOutput(
+                fallback_reason=reason,
+                final_answer=answer,
+            )),
+        )
+
+        assert asyncio.run(orchestrator.plan(input_data(policy=policy))) is None
+        assert orchestrator.last_plan_record.fallback_reason == reason
+        assert orchestrator.last_plan_record.final_answer == answer
+
+
 def test_plan_rejects_agents_outside_run_allowlist():
     data = input_data(available_agents=(
         AgentDescriptor(name="task_llm", description="answer"),
