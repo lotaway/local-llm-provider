@@ -592,7 +592,11 @@
   - 覆盖 Run 取消、Task 超时、Provider 断连、MCP 失败、客户端离线、进程重启和恢复。
   - 覆盖重试、部分成功、必需任务失败、重规划、重复回调和外部副作用不确定状态。
   - 验证资源锁释放、后台协程退出、幂等性和无重复最终消息。
-- [ ] **AGORCH-053** 增加多 Agent 安全与配额测试
+- [~] **AGORCH-053** 增加多 Agent 安全与配额测试
+  - 已覆盖 Planner Agent allowlist、工具 capability/permission 边界、跨 Run/Task result_ref、private_context 隔离、Prompt Injection 与权限撤销。
+  - 已覆盖 max_tasks、Run/Agent/global concurrency、Run LLM request/token/cost、ToolCallBudget、deadline、重试和重规划次数限制。
+  - 新增 LLM budget enforcement 测试：provider 失败仍消耗 request quota，token/cost reservation 在调用前执行，模型 allowlist 不能绕过。
+  - 剩余：per-user/per-Session quota 与跨进程共享 quota 尚未实现；需在对应基础设施接入后补充并发竞争测试。
   - 验证 Planner 不能调用 allowlist 之外的 Agent 或扩大工具权限。
   - 验证子 Agent 无法读取其他 Task 的 private_context 或未授权结果。
   - 验证任务数量、并发度、LLM token、工具调用和总 deadline 在重试/重规划后仍受限。
