@@ -164,6 +164,9 @@ class AgentRunManager(AgentRunAcceptanceMixin, AgentRunStoreMixin, AgentRunConve
         self._store_lock = threading.RLock()
         self.store_path = os.getenv("AGENT_RUN_STORE_PATH", "").strip()
         self.store_enabled = os.getenv("AGENT_RUN_STORE_ENABLED", "").lower() in {"1","true","yes"} or bool(self.store_path)
+        from application.runtime.active_run_admission import RedisActiveRunAdmission
+        if isinstance(self.active_run_admission, RedisActiveRunAdmission) and not self.store_enabled:
+            raise RuntimeError("Redis active Run admission requires a durable Run Store")
         if self.store_enabled:
             self._load_store()
 
