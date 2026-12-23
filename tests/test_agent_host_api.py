@@ -1464,6 +1464,87 @@ def test_host_shutdown_drains_all_background_runs_and_closes_each_runtime():
     assert manager.tasks == {}
 
 
+def test_get_run_persists_all_expired_pending_cleanup_after_host_restart(monkeypatch, tmp_path):
+    monkeypatch.setenv("AGENT_RUN_STORE_PATH", str(tmp_path / "expired-run.json"))
+    manager = agent_routes.AgentRunManager()
+    record = {
+        "run_id": "run-expired-host",
+        "session_id": "session-expired-host",
+        "client_id": "client-expired-host",
+        "owner_id": "client-expired-host",
+        "runtime": None,
+        "runtime_state": {
+            "status": "waiting_human",
+            "error_message": "",
+            "context": {
+                "run_id": "run-expired-host",
+                "session_id": "session-expired-host",
+                "pending_human_tool": {"pending_id": "pending-expired-host"},
+                "pending_tasks": [{"pending_id": "pending-expired-host"}],
+                "orchestration_pending_tasks": [{"pending_id": "pending-expired-host"}],
+                "orchestration_waiting_task_ids": ["T1"],
+                "orchestration_status": "waiting_human",
+                "task_pending_records": [{
+                    "run_id": "run-expired-host",
+                    "task_id": "T1",
+                    "agent_name": "task_llm",
+                    "pending_id": "pending-expired-host",
+                    "execution_id": "pending-expired-host",
+                    "execution_subject": "client-expired-host",
+                    "kind": "operation_approval",
+                    "payload": {"tool": "read", "effect": "read"},
+                    "status": "pending",
+                    "created_at": time.time() - 120,
+                    "expires_at": time.time() - 60,
+                }],
+            },
+        },
+        "stored_response": {
+            "status": "waiting_human",
+            "state": {"status": "waiting_human", "error_message": ""},
+        },
+        "orchestration": {
+            "status": "waiting_human",
+            "task_count": 1,
+            "completed_count": 0,
+            "failed_count": 0,
+            "skipped_count": 0,
+            "waiting_human_count": 1,
+            "waiting_client_count": 0,
+        },
+        "tasks": [{
+            "task_id": "T1",
+            "agent_name": "task_llm",
+            "status": "waiting_human",
+            "progress": 50,
+            "error_summary": "",
+        }],
+    }
+    manager.runs[record["run_id"]] = record
+    manager.session_latest[record["session_id"]] = record["run_id"]
+    assert manager._save_store()
+
+    recovered = agent_routes.AgentRunManager()
+    response = recovered.get_run(record["run_id"], client_id=record["client_id"])
+
+    assert response["status"] == "failed"
+    assert response["orchestration"]["status"] == "failed"
+    assert response["tasks"][0]["status"] == "failed"
+    assert response["tasks"][0]["error_summary"] == "pending_expired"
+    persisted = recovered.runs[record["run_id"]]
+    assert persisted["runtime_state"]["status"] == "failed"
+    assert persisted["runtime_state"]["error_message"] == "pending_expired"
+    assert persisted["runtime_state"]["context"]["task_pending_records"][0]["status"] == "expired"
+    assert persisted["runtime_state"]["context"]["pending_tasks"] == []
+    assert persisted["runtime_state"]["context"]["orchestration_pending_tasks"] == []
+    assert persisted["runtime_state"]["context"]["orchestration_waiting_task_ids"] == []
+    assert persisted["runtime_state"]["context"].get("pending_human_tool") is None
+
+    after_restart = agent_routes.AgentRunManager()
+    assert after_restart.runs[record["run_id"]]["runtime_state"]["status"] == "failed"
+    assert after_restart.runs[record["run_id"]]["tasks"][0]["status"] == "failed"
+
+
 def test_cancel_recovered_run_cancels_pending_task_projection():
     import asyncio
 
