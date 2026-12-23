@@ -491,6 +491,7 @@
   - 新增 VerificationAgent 错误状态、聚合器异常分类和 TaskFailurePolicy 阻断测试。
   - 新增 final-message reconciliation：Run Store 恢复快照缺少 final_message_id 时，先按 Session/owner/run-scoped idempotency key 查询 Conversation，恢复已提交消息引用，避免把已提交消息再次当作未提交。
   - 新增恢复快照丢失 final_message_id 的回归测试，验证消息引用可恢复且不会重复创建消息。
+  - 新增 Host 级故障交错测试：Conversation final message 已写入、Run Store 随后保存失败，客户端使用原 Idempotency-Key 重放后恢复成功，且只保留一条 assistant message。
   - 剩余：补齐 Host shutdown、Conversation 持久化失败和 Run 恢复交错时的端到端故障注入；该修复只恢复消息引用，不把因重启中断的 Run 擅自改判为 completed。
   - 所有必需 Task 进入终态后，由现有 TaskResultAggregator 按计划和输出 schema 聚合。
   - 明确部分成功、可选任务失败、必需任务失败、结果冲突和缺失输出的处理策略。
