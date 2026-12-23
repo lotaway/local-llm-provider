@@ -189,6 +189,56 @@ def test_plan_uses_planner_single_agent_completion_as_fallback():
     assert record.model_id == "planner-v1"
 
 
+def test_normalize_plan_output_preserves_planner_clarification_decision():
+    request = PlanRequest(
+        run_id="run-1",
+        session_id="sess-1",
+        original_query="configure the deployment",
+        attempt=1,
+        runtime_context={},
+        available_agents=(),
+        planning_policy={},
+    )
+
+    mapping_output = normalize_plan_output({
+        "completed": True,
+        "clarification_required": True,
+        "final_answer": "Which deployment environment should I target?",
+    }, request)
+    agent_output = normalize_plan_output(
+        AgentResult(
+            AgentStatus.COMPLETE,
+            "Which deployment environment should I target?",
+            metadata={"clarification_required": True},
+        ),
+        request,
+    )
+
+    assert mapping_output.fallback_reason == "planner_clarification"
+    assert mapping_output.final_answer == "Which deployment environment should I target?"
+    assert agent_output.fallback_reason == "planner_clarification"
+    assert agent_output.final_answer == "Which deployment environment should I target?"
+
+
+def test_planner_completion_and_clarification_are_not_blocked_by_fallback_policy():
+    policy = OrchestrationPolicy(allow_single_agent_fallback=False)
+    for reason, answer in (
+        ("planner_completed", "Direct answer"),
+        ("planner_clarification", "Which environment should I target?"),
+    ):
+        orchestrator = MultiAgentOrchestrator(
+            policy=policy,
+            planner=ScriptedPlanner(PlanOutput(
+                fallback_reason=reason,
+                final_answer=answer,
+            )),
+        )
+
+        assert asyncio.run(orchestrator.plan(input_data(policy=policy))) is None
+        assert orchestrator.last_plan_record.fallback_reason == reason
+        assert orchestrator.last_plan_record.final_answer == answer
+
+
 def test_plan_rejects_agents_outside_run_allowlist():
     data = input_data(available_agents=(
         AgentDescriptor(name="task_llm", description="answer"),

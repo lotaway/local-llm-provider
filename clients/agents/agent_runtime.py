@@ -1335,7 +1335,17 @@ class AgentRuntime:
                 return None
             raise
         if dag is None:
-            reason = orchestrator.last_plan_record.fallback_reason if orchestrator.last_plan_record else "planner_fallback"
+            record = orchestrator.last_plan_record
+            reason = record.fallback_reason if record else "planner_fallback"
+            if record is not None and record.final_answer and reason in {"planner_completed", "planner_clarification"}:
+                self.state.final_result = record.final_answer
+                self.state.current_agent = "planning"
+                self.state.status = RuntimeStatus.COMPLETED
+                self._record_orchestration_decision(
+                    "clarification_requested" if reason == "planner_clarification" else "single_agent",
+                    reason,
+                )
+                return self.state
             self._record_orchestration_decision("single_agent", reason)
             return None
         try:

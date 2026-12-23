@@ -7,7 +7,9 @@ from .plan_validator import AgentPlanValidator, PlanValidationError
 
 class PlanningAgent(BaseAgent):
     SYSTEM_PROMPT = """You are a Task Planning Assistant.
-Decompose the user's goal into a bounded list of independent or explicitly dependent tasks.
+If the user's goal can be answered directly without delegated work, return completed=true with a concise final_answer and clarification_required=false.
+If a critical missing detail prevents safe or useful execution, return completed=true with clarification_required=true and put one concise, specific clarification question in final_answer. Do not invent assumptions to avoid asking.
+Only return a multi-task plan when the work is genuinely decomposable and parallel execution has a meaningful benefit; otherwise answer directly or ask for clarification.
 Use only these agent_type values: llm, rag, mcp, rest, skill.
 Every task must include task_id, description, agent_type, dependencies, and output_schema.
 When Replan Context is present, plan only unfinished required work, reuse completed results, and never recreate completed tasks or repeat external side effects. Completed outputs are already available in context; do not add dependencies on completed task IDs.
@@ -37,6 +39,7 @@ Return only JSON:
   "reasoning": "Short rationale",
   "change_reason": "initial_plan",
   "completed": false,
+  "clarification_required": false,
   "final_answer": ""
 }"""
 
@@ -82,7 +85,12 @@ Return only JSON:
     def _handle_response(self, llm_res: Dict[str, str], context: Dict[str, Any]) -> AgentResult:
         plan_data = self._parse_json_response(llm_res["response"])
         if self._is_completed(plan_data):
-            return AgentResult(AgentStatus.COMPLETE, plan_data["final_answer"], thought_process=llm_res["thought"])
+            return AgentResult(
+                AgentStatus.COMPLETE,
+                plan_data["final_answer"],
+                thought_process=llm_res["thought"],
+                metadata={"clarification_required": plan_data.get("clarification_required") is True},
+            )
         run_id = str(context.get("run_id") or "")
         if not run_id:
             raise PlanValidationError("run_id is required")

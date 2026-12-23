@@ -900,6 +900,59 @@ def test_runtime_tool_permissions_do_not_disable_delegable_agents():
     assert descriptor.allowed is True
 
 
+def test_runtime_returns_planner_direct_answer_and_clarification_without_qa_fallback():
+    class UnusedAgent:
+        name = "unused"
+
+        async def execute(self, input_data, context, private_context, stream_callback=None):
+            raise AssertionError("Planner completion must not fall through to QA")
+
+    async def run_case(fallback_reason, answer, expected_action):
+        runtime = AgentRuntime(None, max_iterations=2)
+        runtime.register_agent("qa", UnusedAgent())
+        runtime.register_agent("task_llm", UnusedAgent())
+        runtime.register_agent("task_rag", UnusedAgent())
+        runtime.initialize({
+            "enable_multi_agent_orchestration": True,
+            "orchestration_policy": {
+                "enabled": True,
+                "max_tasks": 4,
+                "max_parallel_tasks": 2,
+            },
+            "session_id": "sess-planner-decision",
+        })
+        runtime.initialize_run(
+            "run-planner-decision",
+            "request",
+            start_agent="qa",
+            initial_context={"session_id": "sess-planner-decision"},
+        )
+        runtime.orchestrator = MultiAgentOrchestrator(
+            OrchestrationPolicy(enabled=True, allow_single_agent_fallback=True),
+            planner=lambda request: PlanOutput(
+                fallback_reason=fallback_reason,
+                final_answer=answer,
+            ),
+        )
+
+        state = await runtime.execute("request", start_agent="qa")
+
+        assert state.status == RuntimeStatus.COMPLETED
+        assert state.final_result == answer
+        assert state.current_agent == "planning"
+        assert state.context["orchestration_decisions"][-1]["mode"] == expected_action
+
+    async def run():
+        await run_case("planner_completed", "Direct answer", "single_agent")
+        await run_case(
+            "planner_clarification",
+            "Which deployment environment should I target?",
+            "clarification_requested",
+        )
+
+    asyncio.run(run())
+
+
 def test_runtime_falls_back_to_normal_path_when_orchestration_disabled():
     class QA:
         name = "qa"

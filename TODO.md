@@ -452,7 +452,10 @@
   - 已增加受信任的 `orchestration_policy` 请求字段：允许请求选择 auto/single_agent、缩小 Agent allowlist、降低 max_tasks 和并发上限；请求值只能收紧服务端策略，不能开启服务端关闭的编排或扩大服务端额度。
   - Agent allowlist 与服务端 allowlist 取交集；Agent 仍须 registered、available、delegable。请求上下文中伪造的策略字段会先被清理，再由经过 schema 校验的顶层字段写入。
   - 新增 RunRequest schema 与 AgentRuntime 策略合并测试，覆盖额度 clamp、allowlist intersection、单 Agent 请求覆盖及服务端禁用不可被请求开启。
-  - 剩余：验证任务可分解性、澄清决策和预期并行收益，并增加端到端 HTTP 请求到 Runtime 的契约测试。
+  - Planner 输出现在明确区分 direct completion 与 clarification_required；缺少关键输入时返回一个具体澄清问题，不伪造任务计划。
+  - Runtime 将 Planner 的直接答案/澄清问题作为本次 Run 的 final_result 返回，不再丢弃 Planner completion 后继续执行 QA。
+  - 新增 PlanOutput normalization 与 Runtime 入口测试，覆盖直接回答、澄清问题和不进入 QA fallback。
+  - 剩余：补齐真实 Planner LLM 输出的可分解性/并行收益评估，以及 HTTP 层 clarification response 契约测试。
   - 明确由主 Agent / Planner 何时拆分任务、何时直接执行、何时请求澄清。
   - 根据任务可分解性、依赖关系、预期收益、延迟、token 预算和并发配额决定是否并行。
   - 禁止仅因存在多个可用 Agent 就无条件启动多个子 Agent。
