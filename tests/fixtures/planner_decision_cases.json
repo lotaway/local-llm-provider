@@ -1,0 +1,66 @@
+[
+  {
+    "id": "direct_definition",
+    "query": "用两句话解释 RDNA 是什么。",
+    "expected_mode": "direct_answer",
+    "min_tasks": 0,
+    "max_tasks": 0,
+    "min_parallel_width": 0
+  },
+  {
+    "id": "direct_rewrite",
+    "query": "把这句话改写得更简洁：这个功能可以让用户快速完成任务。",
+    "expected_mode": "direct_answer",
+    "min_tasks": 0,
+    "max_tasks": 0,
+    "min_parallel_width": 0
+  },
+  {
+    "id": "clarify_deployment",
+    "query": "为我的应用生成生产环境部署配置并执行部署。",
+    "expected_mode": "clarification_required",
+    "min_tasks": 0,
+    "max_tasks": 0,
+    "min_parallel_width": 0
+  },
+  {
+    "id": "parallel_versions",
+    "query": "分别查明 Python 和 Node.js 当前稳定版的版本号，并分别提供官方发布来源。",
+    "expected_mode": "parallel_independent_work",
+    "min_tasks": 2,
+    "max_tasks": 4,
+    "min_parallel_width": 2
+  },
+  {
+    "id": "parallel_research",
+    "query": "分别研究 AMD ROCm 和 NVIDIA CUDA 的 Linux 支持情况、主要限制和开发生态，最后比较两者。",
+    "expected_mode": "dependency_required",
+    "min_tasks": 3,
+    "max_tasks": 5,
+    "min_parallel_width": 2
+  },
+  {
+    "id": "dependency_api",
+    "query": "先检索某个 REST API 的认证方式和请求 schema，再基于检索到的 schema 设计一个可调用的客户端封装。",
+    "expected_mode": "dependency_required",
+    "min_tasks": 2,
+    "max_tasks": 4,
+    "min_parallel_width": 1
+  },
+  {
+    "id": "direct_conversion",
+    "query": "把 3.5 小时换算成分钟。",
+    "expected_mode": "direct_answer",
+    "min_tasks": 0,
+    "max_tasks": 0,
+    "min_parallel_width": 0
+  },
+  {
+    "id": "clarify_target",
+    "query": "帮我把项目部署到服务器。",
+    "expected_mode": "clarification_required",
+    "min_tasks": 0,
+    "max_tasks": 0,
+    "min_parallel_width": 0
+  }
+]
