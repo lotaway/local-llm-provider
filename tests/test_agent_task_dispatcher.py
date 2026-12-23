@@ -350,7 +350,7 @@ def tool_task(**overrides):
     return AgentTask(**values)
 
 
-def tool_dispatcher(agent, **overrides):
+def tool_dispatcher(agent, authorization_checker=None):
     capabilities = [{
         "id": "mcp.read_file",
         "kind": "mcp",
@@ -364,9 +364,9 @@ def tool_dispatcher(agent, **overrides):
         runtime_context=runtime_context(
             authorized_capabilities=["file.read"],
             capabilities=capabilities,
-            **overrides,
         ),
         context_snapshot=snapshot(),
+        authorization_checker=authorization_checker,
     )
 
 
