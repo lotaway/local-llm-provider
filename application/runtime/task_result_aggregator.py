@@ -1,5 +1,6 @@
 import asyncio
 import inspect
+import math
 import time
 from dataclasses import dataclass, field
 from types import MappingProxyType
@@ -155,7 +156,7 @@ class TaskResultAggregator:
             output = await self._load_output(task.result_ref)
             self._validate_output_identity(output, run_id, task)
             self._validate_output_schema(output.value, task.output_schema)
-            score = self._quality_score(output, task)
+            score = await self._quality_score(output, task)
             if score < self._min_quality:
                 raise ValueError("output_quality_below_threshold")
             outputs[task.task_id] = output.value
@@ -166,10 +167,15 @@ class TaskResultAggregator:
         output = self._result_loader(result_ref)
         return await output if inspect.isawaitable(output) else output
 
-    def _quality_score(self, output, task):
+    async def _quality_score(self, output, task):
         if self._quality_evaluator:
-            return self._quality_evaluator(output.value, task)
-        return output.quality_score if output.quality_score is not None else 1.0
+            score = self._quality_evaluator(output.value, task)
+            score = await score if inspect.isawaitable(score) else score
+        else:
+            score = output.quality_score if output.quality_score is not None else 1.0
+        if isinstance(score, bool) or not isinstance(score, (int, float)) or not math.isfinite(score) or not 0 <= score <= 1:
+            raise ValueError("output_quality_score_invalid")
+        return float(score)
 
     @staticmethod
     def _validate_output_identity(output, run_id, task):
