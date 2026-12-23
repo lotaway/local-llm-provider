@@ -487,8 +487,8 @@
   - Host decision / client-result 回调只恢复对应 Task，再由 Scheduler 继续推进可执行任务。
   - 多个 Pending 同时存在时，逐一验证授权、幂等、过期、取消和跨 Task 隔离。
 - [~] **AGORCH-021** 实现 Orchestrator 的暂停与恢复
-  - 已增加版本化 DAG、Pending 记录和成功 TaskResult 输出快照；恢复时重新构造 Orchestrator/Dispatcher，并将中断中的 claimed 写操作按 uncertain 处理。
-  - 恢复时延续原 Run 的剩余 deadline，不重新获得完整超时额度。
+  - 已增加版本化 DAG、Pending 记录、成功 TaskResult 输出和 LLM/Tool 预算快照；恢复时重新构造 Orchestrator/Dispatcher，恢复已用预算、plan/replan/validation 次数和原 Run 剩余 deadline。
+  - 中断中的 claimed 写操作按 uncertain 处理；旧版缺少预算快照时 fail closed，避免通过重启重置额度。
   - 回归测试：`tests/test_agent_task_pending.py`、`tests/test_agent_task_dispatcher.py`、`tests/test_orchestration_planning.py`
   - 剩余：补齐 AgentRuntime/Host 进程重启后的端到端恢复测试和 snapshot schema 故障注入。
   - Run 进入 waiting_human / waiting_client、服务关闭或达到可恢复检查点时，持久化 DAG、plan_version、Task 状态、TaskResult 引用、Pending 关联和必要的恢复元数据。
