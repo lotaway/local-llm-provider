@@ -225,6 +225,64 @@ def test_final_message_persistence_failure_recovers_on_idempotent_replay(monkeyp
     assert len(messages.messages) == 1
 
 
+def test_planner_clarification_is_persisted_as_final_assistant_message(monkeypatch):
+    from application.orchestration.orchestrator import MultiAgentOrchestrator, OrchestrationPolicy
+    from application.orchestration.planning import PlanOutput
+
+    messages = _stub_session_service(monkeypatch)
+    question = "Which deployment environment should I target?"
+
+    def runtime_factory(session_id):
+        runtime = AgentRuntime(None, max_iterations=3, session_id=session_id)
+        runtime.register_agent("qa", CompleteAgent())
+        runtime.register_agent("task_llm", CompleteAgent())
+        runtime.register_agent("task_rag", CompleteAgent())
+        runtime.initialize({
+            "enable_multi_agent_orchestration": True,
+            "orchestration_policy": {
+                "enabled": True,
+                "max_tasks": 4,
+                "max_parallel_tasks": 2,
+            },
+            "session_id": session_id,
+        })
+
+        def bind():
+            runtime.orchestrator = MultiAgentOrchestrator(
+                OrchestrationPolicy(enabled=True),
+                planner=lambda request: PlanOutput(
+                    fallback_reason="planner_clarification",
+                    final_answer=question,
+                ),
+            )
+
+        runtime._orchestration_binder = bind
+        return runtime
+
+    client, manager = _client(
+        monkeypatch,
+        runtime_factory,
+        messages,
+        {"client_id": "admin", "token_id": "admin", "role": "admin"},
+    )
+    response = client.post(
+        "/v1/agents/runs",
+        json={
+            "query": "configure deployment",
+            "session_id": "planner-clarification",
+            "background": False,
+            "idempotency_key": "planner-clarification-key",
+        },
+    )
+
+    assert response.status_code == 200
+    assert response.json()["status"] == "completed"
+    persisted = list(messages.messages.values())
+    assert len(persisted) == 1
+    assert persisted[0].content == question
+    assert persisted[0].role.value == "assistant"
+
+
 def test_orchestrated_host_run_writes_one_final_message_and_isolates_session_runs(monkeypatch):
     messages = _stub_session_service(monkeypatch)
     runtimes = []
