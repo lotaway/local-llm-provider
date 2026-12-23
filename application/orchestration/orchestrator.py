@@ -834,6 +834,7 @@ class MultiAgentOrchestrator:
                 reasoning=str(record.normalized_plan.get("reasoning") or ""),
                 model_id=record.model_id,
                 policy_version=record.policy_version,
+                decision_reason=record.normalized_plan.get("decision_reason"),
             )
             self._plan_records[-1] = replace(record, normalized_plan=normalized)
         self._dag = combined
@@ -1070,6 +1071,7 @@ class MultiAgentOrchestrator:
                 task_count=len(dag.tasks),
                 execution_mode="multi_agent",
                 reason_code="initial_plan_accepted" if version == 1 else "replan_accepted",
+                decision_reason=output.metadata.get("decision_reason") or raw_plan.get("decision_reason"),
                 replan_count=len(self._replan_records),
             )
             return dag
