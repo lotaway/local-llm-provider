@@ -20,7 +20,18 @@ def _global_task_concurrency() -> int:
     return min(max(value, 1), 512)
 
 
-GLOBAL_TASK_LIMITER = AsyncGlobalLimiter(_global_task_concurrency())
+def _global_task_limiter():
+    backend = os.getenv("GLOBAL_CONCURRENCY_BACKEND", "memory").strip().lower()
+    limit = _global_task_concurrency()
+    if backend == "redis":
+        from application.runtime.distributed_semaphore import get_redis_global_limiter
+        return get_redis_global_limiter("task", limit)
+    if backend != "memory":
+        raise RuntimeError("GLOBAL_CONCURRENCY_BACKEND must be memory or redis")
+    return AsyncGlobalLimiter(limit)
+
+
+GLOBAL_TASK_LIMITER = _global_task_limiter()
 
 
 @dataclass(frozen=True, slots=True)
