@@ -177,3 +177,12 @@ def test_run_store_mixin_rejects_stale_snapshot_writer():
     latest = MixinStore(redis_client)
     latest._load_store()
     assert latest.runs["run-1"]["runtime_state"]["current_agent"] == "first-writer"
+
+
+def test_run_store_mixin_fails_closed_when_redis_recovery_data_is_corrupt():
+    redis_client = FakeRedis()
+    redis_client.values["agent_run_store:run:broken"] = "{"
+    store = MixinStore(redis_client)
+
+    with pytest.raises(RuntimeError, match="Shared Run Store could not be loaded"):
+        store._load_store()
