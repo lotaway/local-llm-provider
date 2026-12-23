@@ -540,6 +540,8 @@
   - 防止子 Agent 通过任务输入、结果引用或共享上下文读取其他 Task 的私有数据。
   - 对 Agent 不存在、权限不足、授权撤销和恶意计划建立负向测试。
 - [~] **AGORCH-041** 将多 Agent 资源预算落实到真实调度入口
+  - 已将 LLM request/token/cost 与 tool-call 使用量写入版本化 orchestration recovery snapshot；恢复时校验原 Run 的预算上限并恢复已用额度，禁止通过 Host 重启重置预算。
+  - 同时持久化 plan_version、replan_count、validation_repair_count，恢复后继续受原重规划/验证次数限制。
   - 已完成 per-agent concurrency 限制：新增 `AGENT_ORCHESTRATION_MAX_PARALLEL_PER_AGENT`，同时约束普通调度与 Pending 恢复入口；由 Run policy 注入 Scheduler，并限制在全局 Run 并发以内。RuntimeFactory 配置已贯通 AgentRuntime 的 OrchestrationPolicy；Planner 也复用同一 Run 的 LLM budget 和 model router。
   - 已补齐 ToolCallBudget 的 Run 生命周期：每次 initialize_run 重置一次，共享预算继续覆盖所有委派 Agent 和后续重规划。
   - 回归测试：`tests/test_agent_task_dag_scheduler.py`、`tests/test_multi_agent_orchestrator.py`、`tests/test_runtime_factory_orchestration.py`
