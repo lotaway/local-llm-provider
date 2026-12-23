@@ -27,6 +27,7 @@ class FakeRedis:
             next_version = version + 1
             self.values[key] = json.dumps({
                 "version": next_version,
+                "run_id": run_id,
                 "record": json.loads(payload),
             })
             return next_version
