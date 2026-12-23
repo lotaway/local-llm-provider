@@ -306,6 +306,11 @@ class RuntimeFactory:
             RuntimeFactory._bounded_env_int("AGENT_ORCHESTRATION_MAX_PARALLEL_PER_AGENT", 2, 64),
             max_parallel_tasks,
         )
+        allowed_agent_names = tuple(
+            name.strip()
+            for name in os.getenv("AGENT_ORCHESTRATION_ALLOWED_AGENTS", "").split(",")
+            if name.strip()
+        )
         runtime.state.context["orchestration_policy"] = {
             "enabled": enabled,
             "allow_single_agent_fallback": True,
@@ -314,6 +319,7 @@ class RuntimeFactory:
             "max_tasks": max_tasks,
             "max_parallel_tasks": max_parallel_tasks,
             "max_parallel_tasks_per_agent": max_parallel_tasks_per_agent,
+            "allowed_agent_names": allowed_agent_names or None,
             "max_replans": RuntimeFactory._bounded_env_int("AGENT_ORCHESTRATION_MAX_REPLANS", 1, 10),
             "max_validation_repairs": 1,
             "total_timeout_seconds": RuntimeFactory._bounded_env_float(
