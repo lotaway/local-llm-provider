@@ -514,6 +514,7 @@
   - Run 投影现按 task_id/pending_id 对照 Pending Registry 快照和 expires_at：过期 Pending 显示为 failed/pending_expired，Host 中断时遗留的 claimed Pending 显示为 failed/pending_interrupted；cancelled Pending 显示为 cancelled。
   - 多 Pending 中只将过期/中断的对应 Task 标记为失败投影，仍有效的 Pending 保持 waiting；全部 Pending 失效时 Run 投影收敛为 failed。已覆盖运行中 Runtime 和 Host 重启后 runtime_state-only 的投影测试。
   - AgentRuntime 在 live resume 和 Host recovery 时都会将 expired/cancelled/中断 claimed Pending 对应的等待 Task 同步为 FAILED/CANCELLED DAG 状态，并刷新 Pending 快照。
+  - 新增 Host HTTP 级多 Client Pending 回归测试：同一 Run 的两个独立 Task 分别等待客户端执行，先回传任意一个 execution_id 后另一个 Pending 仍保持等待；第二个回传后 Run 聚合完成且仅提交一条 assistant message。
   - 恢复某个仍有效 Pending 前先对同 Run 的所有 Pending 做状态对账；过期 Task 不会被重新执行，其他有效 Pending 保持等待。所有 Pending 均失效时，过期回调会触发 DAG 收敛；存在有效 Pending 时，恢复后继续调度其他 READY 分支。
   - 已保留 completed Pending 的原 decision_id，在 Host 恢复后允许 secondary Pending 通过原 decision/result fingerprint 幂等重放，并恢复已保存的 Task outcome。
   - 新增 Orchestrator 单元测试、Runtime snapshot 恢复测试和 live Runtime 过期对账测试，覆盖过期、中断写入 uncertain、有效 Pending 隔离和 completed Pending replay。

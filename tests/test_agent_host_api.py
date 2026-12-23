@@ -2124,3 +2124,145 @@ def test_shutdown_during_conversation_append_preserves_idempotent_recovery(monke
     assert replay.json()["final_message_id"] == original_message_id
     assert append_attempts == 1
     assert len(messages.messages) == 1
+
+
+
+def test_host_resumes_multiple_client_pending_tasks_independently(monkeypatch):
+    from application.orchestration.orchestrator import MultiAgentOrchestrator, OrchestrationPolicy
+    from application.orchestration.planning import PlanOutput
+    from application.orchestration.task_dispatcher import AgentTaskDispatcher
+    from application.runtime.task_result_aggregator import TaskResultAggregator
+
+    messages = _stub_session_service(monkeypatch)
+    plan = PlanOutput({
+        "completed": False,
+        "decision_reason": "parallel_independent_work",
+        "plan": [
+            {
+                "task_id": "T1",
+                "description": "first client task",
+                "agent_type": "llm",
+                "dependencies": [],
+                "timeout_seconds": 60,
+                "output_schema": {"type": "string"},
+            },
+            {
+                "task_id": "T2",
+                "description": "second client task",
+                "agent_type": "rag",
+                "dependencies": [],
+                "timeout_seconds": 60,
+                "output_schema": {"type": "string"},
+            },
+        ],
+    })
+
+    class ClientWaitAgent:
+        def __init__(self, name):
+            self.name = name
+            self.calls = 0
+
+        async def execute(self, input_data, context, private_context, stream_callback=None):
+            self.calls += 1
+            return AgentResult(
+                AgentStatus.NEEDS_CLIENT_EXECUTION,
+                {"kind": "client_execution_required", "task": self.name},
+                "client execution is required",
+            )
+
+    agents_by_runtime = {}
+
+    def factory(session_id):
+        runtime = AgentRuntime(None, max_iterations=5, session_id=session_id)
+        llm = ClientWaitAgent("task_llm")
+        rag = ClientWaitAgent("task_rag")
+        runtime.register_agent("qa", CompleteAgent())
+        runtime.register_agent("task_llm", llm)
+        runtime.register_agent("task_rag", rag)
+        runtime.initialize({
+            "enable_multi_agent_orchestration": True,
+            "orchestration_policy": {
+                "enabled": True,
+                "require_parallel_benefit": True,
+            },
+            "planning_policy": {"max_tasks": 4},
+            "session_id": session_id,
+        })
+
+        def bind():
+            run_id = str(runtime.state.context.get("run_id") or "")
+            if not run_id:
+                return
+            dispatcher = AgentTaskDispatcher(
+                run_id,
+                {"task_llm": llm, "task_rag": rag},
+                session_id=session_id,
+                runtime_context=dict(runtime.state.context),
+                private_contexts=runtime.state.private_contexts,
+            )
+            runtime.orchestrator = MultiAgentOrchestrator(
+                OrchestrationPolicy(require_parallel_benefit=True),
+                planner=lambda request: plan,
+                dispatcher=dispatcher,
+                pending_registry=runtime.task_pending_registry,
+                observability=runtime.task_observability,
+                session_id=session_id,
+            )
+            runtime.orchestration_dispatcher = dispatcher
+            runtime.orchestration_result_aggregator = TaskResultAggregator(dispatcher.result_loader())
+
+        runtime._orchestration_binder = bind
+        agents_by_runtime[id(runtime)] = (llm, rag)
+        return runtime
+
+    identity = {"client_id": "admin", "token_id": "admin", "role": "admin"}
+    client, manager = _client(monkeypatch, factory, messages, identity)
+    created = client.post(
+        "/v1/agents/runs",
+        json={
+            "query": "perform two independent client tasks",
+            "session_id": "host-multi-client-pending",
+            "background": False,
+            "idempotency_key": "host-multi-client-pending",
+        },
+    ).json()
+
+    assert created["status"] == "waiting_client"
+    run_id = created["run_id"]
+    runtime = manager.runs[run_id]["runtime"]
+    pending = list(runtime.state.context["orchestration_pending_tasks"])
+    assert len(pending) == 2
+
+    first = client.post(
+        f"/v1/agents/runs/{run_id}/client-results",
+        json={
+            "session_id": "host-multi-client-pending",
+            "execution_id": pending[0]["execution_id"],
+            "success": True,
+            "data": {"result": "first"},
+        },
+    )
+
+    assert first.status_code == 200
+    assert first.json()["status"] == "waiting_client"
+    remaining = list(runtime.state.context["orchestration_pending_tasks"])
+    assert len(remaining) == 1
+    assert remaining[0]["execution_id"] == pending[1]["execution_id"]
+
+    second = client.post(
+        f"/v1/agents/runs/{run_id}/client-results",
+        json={
+            "session_id": "host-multi-client-pending",
+            "execution_id": pending[1]["execution_id"],
+            "success": True,
+            "data": {"result": "second"},
+        },
+    )
+
+    assert second.status_code == 200
+    assert second.json()["status"] == "completed"
+    assert "first" in str(runtime.state.final_result)
+    assert "second" in str(runtime.state.final_result)
+    assert agents_by_runtime[id(runtime)][0].calls == 1
+    assert agents_by_runtime[id(runtime)][1].calls == 1
+    assert len([item for item in messages.messages.values() if item.role.value == "assistant"]) == 1
