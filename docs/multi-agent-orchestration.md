@@ -214,6 +214,9 @@ The following defaults are taken from `.env.example`. Bounds are enforced by the
 | `MAX_LLM_CONCURRENCY_GLOBAL` | `16` | Process-wide concurrent LLM request limit. |
 | `MAX_LLM_OUTPUT_TOKENS` | `2048` | Maximum completion-token reservation per request. |
 | `RUN_QUOTA_BACKEND` | `memory` | `memory` for one process or `redis` for shared user/Session quota accounting. |
+| `RUN_ADMISSION_BACKEND` | `memory` | `memory` for process-local active Run limits or `redis` for atomic shared leases. Redis mode requires the durable Run Store. |
+| `RUN_ADMISSION_REDIS_PREFIX` | `agent_active_run:` | Redis key prefix for active Run lease sets. |
+| `ACTIVE_RUN_LEASE_SECONDS` | `300` | Active Run lease TTL; Host renews it until terminal status. |
 | `REDIS_URL` | — | Required when `RUN_QUOTA_BACKEND=redis`; the Redis Python package must be installed. |
 | `RUN_QUOTA_WINDOW_SECONDS` | `86400` | Fixed quota window in seconds, bounded to 60–604800. |
 | `RUN_QUOTA_REDIS_PREFIX` | `agent_quota:` | Redis key prefix for hashed user and Session quota keys. |
