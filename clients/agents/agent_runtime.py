@@ -692,8 +692,11 @@ class AgentRuntime:
         return True
 
     def _orchestration_budget_snapshot(self):
+        llm_snapshot = self.llm_budget.snapshot() if self.llm_budget is not None else None
+        if llm_snapshot is not None:
+            llm_snapshot.pop("metrics", None)
         return {
-            "llm": self.llm_budget.snapshot() if self.llm_budget is not None else None,
+            "llm": llm_snapshot,
             "tool": self.tool_call_budget.snapshot() if self.tool_call_budget is not None else None,
         }
 
@@ -746,15 +749,24 @@ class AgentRuntime:
             or self.state.context.get("initial_input")
             or self.state.context.get("current_input")
         )
-        plan_version = snapshot.get("plan_version", 1)
-        replan_count = snapshot.get("replan_count", 0)
+        dag_snapshot = snapshot.get("dag") or {}
+        plan_version = snapshot.get(
+            "plan_version",
+            dag_snapshot.get("plan_version", self.state.context.get("orchestration_plan_version", 1)),
+        )
+        if isinstance(plan_version, bool) or not isinstance(plan_version, int):
+            raise ValueError("restored plan version is invalid")
+        replan_count = snapshot.get("replan_count", plan_version - 1)
         dag = self.orchestrator.restore_state(
             input_data,
             dag,
             plan_version=plan_version,
             replan_count=replan_count,
         )
-        validation_repair_count = snapshot.get("validation_repair_count", 0)
+        validation_repair_count = snapshot.get(
+            "validation_repair_count",
+            self.state.context.get("orchestration_validation_repair_count", 0),
+        )
         if isinstance(validation_repair_count, bool) or not isinstance(validation_repair_count, int) or not 0 <= validation_repair_count <= input_data.policy.max_validation_repairs:
             raise ValueError("restored validation repair count is invalid")
         self.state.context["orchestration_plan_version"] = plan_version
