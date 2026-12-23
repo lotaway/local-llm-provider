@@ -2266,3 +2266,195 @@ def test_host_resumes_multiple_client_pending_tasks_independently(monkeypatch):
     assert agents_by_runtime[id(runtime)][0].calls == 1
     assert agents_by_runtime[id(runtime)][1].calls == 1
     assert len([item for item in messages.messages.values() if item.role.value == "assistant"]) == 1
+
+
+
+def test_host_decision_fails_closed_when_agent_is_unavailable_after_restart(monkeypatch, tmp_path):
+    messages = _stub_session_service(monkeypatch)
+    monkeypatch.setenv("AGENT_RUN_STORE_PATH", str(tmp_path / "agent-runs.json"))
+    identity = {"client_id": "admin", "token_id": "admin", "role": "admin"}
+    agent, runtime = _decision_runtime()
+
+    client, manager = _client(monkeypatch, lambda session_id: runtime, messages, identity)
+    created = client.post(
+        "/v1/agents/runs",
+        json={
+            "query": "hello",
+            "session_id": "agent-unavailable-recovery",
+            "start_agent": "task_mcp",
+            "background": False,
+            "idempotency_key": "agent-unavailable-recovery",
+        },
+    ).json()
+
+    assert created["status"] == "waiting_human"
+    asyncio.run(manager.shutdown())
+
+    recovered_manager = agent_routes.AgentRunManager()
+    replay_client, recovered_manager = _client(
+        monkeypatch,
+        lambda session_id: (_ for _ in ()).throw(RuntimeError("agent package unavailable")),
+        messages,
+        identity,
+        manager=recovered_manager,
+    )
+    response = replay_client.post(
+        f"/v1/agents/runs/{created['run_id']}/decisions",
+        json={
+            "session_id": "agent-unavailable-recovery",
+            "pending_id": created["pending"]["pending_id"],
+            "decision": "approve",
+        },
+    )
+
+    assert response.status_code == 409
+    record = recovered_manager.runs[created["run_id"]]
+    assert record["runtime"] is None
+    assert record["runtime_state"] is None
+    assert record["stored_response"]["status"] == "failed"
+    assert "Runtime reconstruction failed" in record["stored_response"]["error"]
+
+
+def test_client_capability_revocation_is_enforced_after_host_recovery(monkeypatch, tmp_path):
+    messages = _stub_session_service(monkeypatch)
+    monkeypatch.setenv("AGENT_RUN_STORE_PATH", str(tmp_path / "client-revocation-runs.json"))
+    original_identity = {
+        "client_id": "client-revoked",
+        "token_id": "token-revoked",
+        "role": "client",
+        "authorized_capabilities": ["filesystem"],
+    }
+
+    class ClientWaitAgent:
+        name = "qa"
+
+        async def execute(self, *args, **kwargs):
+            return AgentResult(
+                AgentStatus.NEEDS_CLIENT_EXECUTION,
+                {
+                    "kind": "client_execution_required",
+                    "action": "client_execution_required",
+                    "tool": "read_file",
+                    "task": "read project file",
+                    "arguments": {"path": "."},
+                    "required_capability": "filesystem",
+                },
+                next_agent="qa",
+            )
+
+    def factory(session_id):
+        runtime = AgentRuntime(None, max_iterations=5, session_id=session_id)
+        runtime.register_agent("qa", ClientWaitAgent())
+        return runtime
+
+    client, manager = _client(monkeypatch, factory, messages, original_identity)
+    created = client.post(
+        "/v1/agents/runs",
+        json={
+            "query": "read a project file",
+            "session_id": "client-revocation-recovery",
+            "background": False,
+            "idempotency_key": "client-revocation-recovery",
+        },
+    ).json()
+
+    assert created["status"] == "waiting_client"
+    execution_id = created["pending"]["execution_id"]
+    asyncio.run(manager.shutdown())
+
+    revoked_identity = {
+        "client_id": "client-revoked",
+        "token_id": "token-revoked",
+        "role": "client",
+        "authorized_capabilities": [],
+    }
+    recovered_manager = agent_routes.AgentRunManager()
+    replay_client, recovered_manager = _client(
+        monkeypatch,
+        factory,
+        messages,
+        revoked_identity,
+        manager=recovered_manager,
+    )
+    response = replay_client.post(
+        f"/v1/agents/runs/{created['run_id']}/client-results",
+        json={
+            "session_id": "client-revocation-recovery",
+            "execution_id": execution_id,
+            "success": True,
+            "data": {"files": []},
+        },
+    )
+
+    assert response.status_code == 403
+    record = recovered_manager.runs[created["run_id"]]
+    assert record["runtime"].state.status == RuntimeStatus.WAITING_CLIENT
+    assert record["runtime"].state.context["pending_client_execution"]["execution_id"] == execution_id
+    assert record["runtime"].state.context["client_capabilities"] == []
+
+
+def test_concurrent_decisions_share_one_host_runtime_recovery(monkeypatch, tmp_path):
+    messages = _stub_session_service(monkeypatch)
+    monkeypatch.setenv("AGENT_RUN_STORE_PATH", str(tmp_path / "decision-lock-runs.json"))
+    identity = {"client_id": "admin", "token_id": "admin", "role": "admin"}
+    original_agent, original_runtime = _decision_runtime()
+
+    client, manager = _client(
+        monkeypatch,
+        lambda session_id: original_runtime,
+        messages,
+        identity,
+    )
+    created = client.post(
+        "/v1/agents/runs",
+        json={
+            "query": "hello",
+            "session_id": "decision-lock-recovery",
+            "start_agent": "task_mcp",
+            "background": False,
+            "idempotency_key": "decision-lock-recovery",
+        },
+    ).json()
+
+    assert created["status"] == "waiting_human"
+    asyncio.run(manager.shutdown())
+
+    recovered_manager = agent_routes.AgentRunManager()
+    recovery = {"calls": 0, "agent": None}
+
+    def recovered_factory(session_id):
+        recovery["calls"] += 1
+        agent, runtime = _decision_runtime()
+        agent.calls = 1
+        recovery["agent"] = agent
+        return runtime
+
+    monkeypatch.setattr(recovered_manager, "create_runtime", recovered_factory)
+    request = agent_routes.DecisionRequest.model_validate({
+        "session_id": "decision-lock-recovery",
+        "pending_id": created["pending"]["pending_id"],
+        "decision": "approve",
+    })
+
+    async def submit_twice():
+        return await asyncio.gather(
+            recovered_manager.decide(
+                created["run_id"],
+                request,
+                client_id="admin",
+                client_identity=identity,
+            ),
+            recovered_manager.decide(
+                created["run_id"],
+                request,
+                client_id="admin",
+                client_identity=identity,
+            ),
+        )
+
+    first, second = asyncio.run(submit_twice())
+
+    assert recovery["calls"] == 1
+    assert recovery["agent"].calls == 2
+    assert first["status"] == second["status"] == "completed"
+    assert len([item for item in messages.messages.values() if item.role.value == "assistant"]) == 1
