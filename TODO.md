@@ -509,7 +509,9 @@
   - 已增加版本化 DAG、Pending 记录、成功 TaskResult 输出和 LLM/Tool 预算快照；恢复时重新构造 Orchestrator/Dispatcher，恢复已用预算、plan/replan/validation 次数和原 Run 剩余 deadline。
   - 中断中的 claimed 写操作按 uncertain 处理；旧版缺少预算快照时 fail closed，避免通过重启重置额度。
   - 回归测试：`tests/test_agent_task_pending.py`、`tests/test_agent_task_dispatcher.py`、`tests/test_orchestration_planning.py`
-  - 剩余：补齐 AgentRuntime/Host 进程重启后的端到端恢复测试和 snapshot schema 故障注入。
+  - 已新增 Host HTTP 端到端恢复测试：两个独立 Task 同时等待人工决策，先恢复一个并持久化，重启 Host 后恢复另一个，验证完成的 Task 不重跑。
+  - 已覆盖 Host 重建后重新绑定 Orchestrator/Dispatcher/ResultAggregator，以及不兼容 Runtime snapshot schema 的 fail-closed 回归测试。
+  - 剩余：执行新增测试，并补齐恢复时 Agent 不可用、权限撤销及恢复锁竞争的故障注入。
   - Run 进入 waiting_human / waiting_client、服务关闭或达到可恢复检查点时，持久化 DAG、plan_version、Task 状态、TaskResult 引用、Pending 关联和必要的恢复元数据。
   - 恢复时重建 Orchestrator、Dispatcher 和 Agent 执行环境，不序列化或复用旧 Python Agent、MCP transport、client/process 等运行时对象。
   - 只恢复允许恢复的 Task；对 running 状态的外部副作用先检查幂等执行记录或不确定状态，不得直接盲目重放。
