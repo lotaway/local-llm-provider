@@ -472,6 +472,15 @@ class AgentRunStoreMixin:
         projection = self._orchestration_projection(record)
         if projection["orchestration"] is not None:
             response["orchestration"] = projection["orchestration"]
+            if (
+                projection["orchestration"].get("status") == "failed"
+                and response.get("status") in {"waiting_human", "waiting_client"}
+            ):
+                response["status"] = "failed"
+                state = response.get("state")
+                if isinstance(state, dict):
+                    state["status"] = "failed"
+                    state["error_message"] = "pending_expired"
         response["tasks"] = projection["tasks"]
         return redact_public_data(response)
 
@@ -480,12 +489,77 @@ class AgentRunStoreMixin:
         orchestrator = getattr(runtime, "orchestrator", None) if runtime is not None else None
         run_state = getattr(orchestrator, "run_state", None)
         if run_state is None:
-            return {
-                "orchestration": record.get("orchestration"),
-                "tasks": list(record.get("tasks") or []),
+            tasks = [dict(item) for item in record.get("tasks") or [] if isinstance(item, dict)]
+            runtime_state = record.get("runtime_state") or {}
+            context = runtime_state.get("context") if isinstance(runtime_state, dict) else {}
+            pending_records = context.get("task_pending_records") if isinstance(context, dict) else []
+            pending_by_task = {
+                str(item.get("task_id")): item
+                for item in pending_records or []
+                if isinstance(item, dict) and item.get("task_id")
             }
+            for task in tasks:
+                pending = pending_by_task.get(str(task.get("task_id") or ""))
+                if pending is None or task.get("status") not in {"waiting_human", "waiting_client"}:
+                    continue
+                pending_status = str(pending.get("status") or "pending")
+                expires_at = pending.get("expires_at")
+                if pending_status == "pending" and isinstance(expires_at, (int, float)) and not isinstance(expires_at, bool) and expires_at <= time.time():
+                    pending_status = "expired"
+                if pending_status in {"expired", "claimed"}:
+                    task["status"] = "failed"
+                    task["progress"] = 100
+                    task["error_summary"] = "pending_interrupted" if pending_status == "claimed" else "pending_expired"
+                elif pending_status == "cancelled":
+                    task["status"] = "cancelled"
+                    task["progress"] = 100
+                    task["error_summary"] = ""
+            orchestration = dict(record.get("orchestration") or {})
+            statuses = [str(task.get("status") or "") for task in tasks]
+            waiting_human = sum(status == "waiting_human" for status in statuses)
+            waiting_client = sum(status == "waiting_client" for status in statuses)
+            failed = sum(status == "failed" for status in statuses)
+            completed = sum(status == "succeeded" for status in statuses)
+            skipped = sum(status == "skipped" for status in statuses)
+            orchestration.update({
+                "failed_count": failed,
+                "completed_count": completed,
+                "waiting_human_count": waiting_human,
+                "waiting_client_count": waiting_client,
+            })
+            if failed and not waiting_human and not waiting_client and all(
+                status in {"succeeded", "failed", "cancelled", "skipped"} for status in statuses
+            ):
+                orchestration["status"] = "partial_success" if completed or skipped else "failed"
+            elif waiting_human:
+                orchestration["status"] = "waiting_human"
+            elif waiting_client:
+                orchestration["status"] = "waiting_client"
+            return {"orchestration": orchestration, "tasks": tasks}
 
-        statuses = [str(getattr(task.status, "value", task.status)) for task in run_state.tasks]
+        state = runtime.get_state()
+        pending_records = state.context.get("task_pending_records") or []
+        pending_by_id = {
+            str(item.get("pending_id")): item
+            for item in pending_records
+            if isinstance(item, dict) and item.get("pending_id")
+        }
+        statuses = []
+        projected_statuses = {}
+        for task in run_state.tasks:
+            status = str(getattr(task.status, "value", task.status))
+            pending = pending_by_id.get(str(getattr(task, "pending_id", "") or ""))
+            if pending is not None and status in {"waiting_human", "waiting_client"}:
+                pending_status = str(pending.get("status") or "pending")
+                expires_at = pending.get("expires_at")
+                if pending_status == "pending" and isinstance(expires_at, (int, float)) and not isinstance(expires_at, bool) and expires_at <= time.time():
+                    pending_status = "expired"
+                if pending_status in {"expired", "claimed"}:
+                    status = "failed"
+                elif pending_status == "cancelled":
+                    status = "cancelled"
+            statuses.append(status)
+            projected_statuses[str(task.task_id)] = status
         completed = sum(status == "succeeded" for status in statuses)
         failed = sum(status == "failed" for status in statuses)
         skipped = sum(status == "skipped" for status in statuses)
@@ -504,6 +578,8 @@ class AgentRunStoreMixin:
             run_status = "waiting_client"
         elif phase == "replan":
             run_status = "replanning"
+        elif failed and all(status in {"succeeded", "failed", "cancelled", "skipped"} for status in statuses):
+            run_status = "partial_success" if completed or skipped else "failed"
         else:
             run_status = "running"
 
@@ -521,10 +597,28 @@ class AgentRunStoreMixin:
         allowed_statuses = set(progress_by_status)
         tasks = []
         for task in run_state.tasks:
-            status = str(getattr(task.status, "value", task.status))
+            status = projected_statuses.get(str(task.task_id), str(getattr(task.status, "value", task.status)))
             if status not in allowed_statuses:
                 status = "unknown"
-            error = str(getattr(task, "error_code", "") or "").split(":", 1)[0].strip()
+            pending = pending_by_id.get(str(getattr(task, "pending_id", "") or ""))
+            pending_status = str(pending.get("status") or "") if pending is not None else ""
+            pending_expired = (
+                pending_status == "expired"
+                or (
+                    pending_status == "pending"
+                    and isinstance(pending.get("expires_at"), (int, float))
+                    and not isinstance(pending.get("expires_at"), bool)
+                    and pending.get("expires_at") <= time.time()
+                )
+            ) if pending is not None else False
+            error_code = (
+                "pending_interrupted"
+                if status == "failed" and pending_status == "claimed"
+                else "pending_expired"
+                if status == "failed" and pending_expired
+                else ""
+            )
+            error = error_code or str(getattr(task, "error_code", "") or "").split(":", 1)[0].strip()
             if not error or len(error) > 80 or not all(char.isalnum() or char in "._-" for char in error):
                 error = "task_failed" if getattr(task, "error_code", None) else ""
             started_at = getattr(task, "started_at", None)

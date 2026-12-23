@@ -490,7 +490,9 @@
   - 已支持通过 pending_id / execution_id 定位同一 Run 内任意 Pending，不再只能处理当前 UI 投影的第一个 Pending；保留各 Task 的原始 pending kind 和权限验证。
   - 已向 Run 状态投影全部 pending_tasks，并覆盖多个 Human Pending 乱序恢复、多个 Client Pending 独立回传及 Human/Client 混合等待。
   - 回归测试：`tests/test_runtime_orchestration_entry.py`
-  - 剩余：补齐 Pending 过期/撤销时的状态投影与 Host 重启后的多 Pending 端到端验收。
+  - Run 投影现按 task_id/pending_id 对照 Pending Registry 快照和 expires_at：过期 Pending 显示为 failed/pending_expired，Host 中断时遗留的 claimed Pending 显示为 failed/pending_interrupted；cancelled Pending 显示为 cancelled。
+  - 多 Pending 中只将过期/中断的对应 Task 标记为失败投影，仍有效的 Pending 保持 waiting；全部 Pending 失效时 Run 投影收敛为 failed。已覆盖运行中 Runtime 和 Host 重启后 runtime_state-only 的投影测试。
+  - 剩余：将过期 Pending 的投影状态同步回 DAG/TaskResult，并验证无关可执行分支继续推进；补齐 Host 重启后多 Pending 的真实端到端验收。
   - 当子 Agent 进入 waiting_human 或 waiting_client 时，保留对应 task_id、pending_id、agent_name 和执行位置。
   - 一个 Task 等待授权或客户端执行时，其他无依赖且已授权的 Task 可按策略继续执行。
   - Run 状态必须表达仍在运行、存在等待任务、全部等待或已终止等情况，避免单个 Pending 错误地冻结或完成整个 DAG。

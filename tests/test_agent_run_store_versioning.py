@@ -378,6 +378,173 @@ def test_run_response_projects_only_safe_orchestration_task_summaries():
     assert "private_contexts" not in response
 
 
+def test_orchestration_projection_marks_only_expired_pending_tasks_failed():
+    from datetime import datetime, timezone
+    from types import SimpleNamespace
+
+    from application.orchestration.orchestrator import (
+        OrchestrationPhase,
+        OrchestrationRunState,
+        TaskStateView,
+    )
+    from domain.runtime.task_dag import AgentTaskStatus
+    from clients.agents.runtime_state import RuntimeStatus
+
+    started = datetime.now(timezone.utc)
+    run_state = OrchestrationRunState(
+        run_id="run-expiry",
+        session_id="session-expiry",
+        phase=OrchestrationPhase.WAIT,
+        tasks=(
+            TaskStateView(
+                task_id="task-expired",
+                agent_name="task_llm",
+                status=AgentTaskStatus.WAITING_HUMAN,
+                dependencies=(),
+                result_ref=None,
+                error_code=None,
+                retry_count=0,
+                pending_id="pending-expired",
+                side_effect_state="none",
+                started_at=started,
+                finished_at=None,
+            ),
+            TaskStateView(
+                task_id="task-active",
+                agent_name="task_rag",
+                status=AgentTaskStatus.WAITING_HUMAN,
+                dependencies=(),
+                result_ref=None,
+                error_code=None,
+                retry_count=0,
+                pending_id="pending-active",
+                side_effect_state="none",
+                started_at=started,
+                finished_at=None,
+            ),
+            TaskStateView(
+                task_id="task-interrupted",
+                agent_name="task_mcp",
+                status=AgentTaskStatus.WAITING_HUMAN,
+                dependencies=(),
+                result_ref=None,
+                error_code=None,
+                retry_count=0,
+                pending_id="pending-interrupted",
+                side_effect_state="uncertain",
+                started_at=started,
+                finished_at=None,
+            ),
+        ),
+    )
+    state = SimpleNamespace(
+        status=RuntimeStatus.WAITING_HUMAN,
+        current_agent="orchestrator",
+        final_result=None,
+        context={
+            "task_pending_records": [
+                {
+                    "pending_id": "pending-expired",
+                    "status": "pending",
+                    "expires_at": time.time() - 1,
+                },
+                {
+                    "pending_id": "pending-active",
+                    "status": "pending",
+                    "expires_at": time.time() + 60,
+                },
+                {
+                    "pending_id": "pending-interrupted",
+                    "status": "claimed",
+                    "expires_at": time.time() + 60,
+                },
+            ],
+        },
+    )
+    runtime = SimpleNamespace(
+        orchestrator=SimpleNamespace(run_state=run_state, replan_records=()),
+        get_state=lambda: state,
+    )
+
+    response = Store("unused")._response({
+        "run_id": "run-expiry",
+        "session_id": "session-expiry",
+        "runtime": runtime,
+    })
+
+    assert response["orchestration"]["status"] == "waiting_human"
+    assert response["orchestration"]["failed_count"] == 1
+    assert response["orchestration"]["waiting_human_count"] == 1
+    assert response["tasks"][0]["status"] == "failed"
+    assert response["tasks"][0]["error_summary"] == "pending_expired"
+    assert response["tasks"][1]["status"] == "waiting_human"
+    assert response["tasks"][2]["status"] == "failed"
+    assert response["tasks"][2]["error_summary"] == "pending_interrupted"
+
+
+def test_orchestration_projection_fails_run_when_all_pending_tasks_expire():
+    from datetime import datetime, timezone
+    from types import SimpleNamespace
+
+    from application.orchestration.orchestrator import (
+        OrchestrationPhase,
+        OrchestrationRunState,
+        TaskStateView,
+    )
+    from domain.runtime.task_dag import AgentTaskStatus
+    from clients.agents.runtime_state import RuntimeStatus
+
+    run_state = OrchestrationRunState(
+        run_id="run-expiry",
+        session_id="session-expiry",
+        phase=OrchestrationPhase.WAIT,
+        tasks=(
+            TaskStateView(
+                task_id="task-expired",
+                agent_name="task_llm",
+                status=AgentTaskStatus.WAITING_HUMAN,
+                dependencies=(),
+                result_ref=None,
+                error_code=None,
+                retry_count=0,
+                pending_id="pending-expired",
+                side_effect_state="none",
+                started_at=datetime.now(timezone.utc),
+                finished_at=None,
+            ),
+        ),
+    )
+    state = SimpleNamespace(
+        status=RuntimeStatus.WAITING_HUMAN,
+        current_agent="orchestrator",
+        final_result=None,
+        context={
+            "task_pending_records": [{
+                "pending_id": "pending-expired",
+                "status": "pending",
+                "expires_at": time.time() - 1,
+            }],
+        },
+    )
+    runtime = SimpleNamespace(
+        orchestrator=SimpleNamespace(run_state=run_state, replan_records=()),
+        get_state=lambda: state,
+    )
+
+    response = Store("unused")._response({
+        "run_id": "run-expiry",
+        "session_id": "session-expiry",
+        "runtime": runtime,
+    })
+
+    assert response["status"] == "failed"
+    assert response["state"]["status"] == "failed"
+    assert response["state"]["error_message"] == "pending_expired"
+    assert response["orchestration"]["status"] == "failed"
+    assert response["orchestration"]["failed_count"] == 1
+    assert response["tasks"][0]["status"] == "failed"
+
+
 def test_run_store_roundtrip_preserves_safe_task_projection(tmp_path):
     store = Store(tmp_path / "runs.json")
     store.runs["run-1"] = {
@@ -415,6 +582,70 @@ def test_run_store_roundtrip_preserves_safe_task_projection(tmp_path):
     assert restored["orchestration"]["status"] == "partial_success"
     assert restored["tasks"][0]["task_id"] == "task-1"
     assert restored["tasks"][0]["progress"] == 100
+
+
+def test_recovered_run_projection_marks_expired_pending_without_hiding_active_pending():
+    store = Store("unused")
+    record = {
+        "run_id": "run-recovered",
+        "session_id": "session-recovered",
+        "runtime": None,
+        "runtime_state": {
+            "status": "waiting_human",
+            "context": {
+                "task_pending_records": [
+                    {
+                        "task_id": "task-expired",
+                        "pending_id": "pending-expired",
+                        "status": "pending",
+                        "expires_at": time.time() - 1,
+                    },
+                    {
+                        "task_id": "task-active",
+                        "pending_id": "pending-active",
+                        "status": "pending",
+                        "expires_at": time.time() + 60,
+                    },
+                ],
+            },
+        },
+        "orchestration": {
+            "status": "waiting_human",
+            "phase": "wait",
+            "task_count": 2,
+            "completed_count": 0,
+            "failed_count": 0,
+            "skipped_count": 0,
+            "waiting_human_count": 2,
+            "waiting_client_count": 0,
+            "replan_count": 0,
+        },
+        "tasks": [
+            {
+                "task_id": "task-expired",
+                "agent_name": "task_llm",
+                "status": "waiting_human",
+                "progress": 50,
+                "error_summary": "",
+            },
+            {
+                "task_id": "task-active",
+                "agent_name": "task_rag",
+                "status": "waiting_human",
+                "progress": 50,
+                "error_summary": "",
+            },
+        ],
+    }
+
+    response = store._response(record)
+
+    assert response["orchestration"]["status"] == "waiting_human"
+    assert response["orchestration"]["failed_count"] == 1
+    assert response["orchestration"]["waiting_human_count"] == 1
+    assert response["tasks"][0]["status"] == "failed"
+    assert response["tasks"][0]["error_summary"] == "pending_expired"
+    assert response["tasks"][1]["status"] == "waiting_human"
 
 
 def test_run_store_roundtrip_preserves_bounded_event_history(tmp_path):
