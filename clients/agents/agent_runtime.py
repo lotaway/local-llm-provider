@@ -851,6 +851,30 @@ class AgentRuntime:
             None,
         )
         if record is None:
+            snapshots = await registry.snapshot_run(str(self.state.context.get("run_id") or ""))
+            expired = next(
+                (
+                    item for item in snapshots
+                    if item.get("pending_id") == pending_id
+                    or (client and item.get("execution_id") == pending_id)
+                ),
+                None,
+            )
+            if expired is not None and expired.get("status") in {"expired", "cancelled"}:
+                if not records and not any(
+                    task.status in {AgentTaskStatus.WAITING_HUMAN, AgentTaskStatus.WAITING_CLIENT}
+                    for task in resume["dag"].tasks
+                ):
+                    self.state.status = RuntimeStatus.RUNNING
+                    await self._continue_orchestration_dag(resume["input_data"], resume["dag"])
+                    self._save_current_state()
+                    if self.state.status in {
+                        RuntimeStatus.COMPLETED,
+                        RuntimeStatus.FAILED,
+                        RuntimeStatus.CANCELLED,
+                    }:
+                        return None
+                raise ValueError("pending has expired" if expired.get("status") == "expired" else "pending was cancelled")
             return None
         task = resume["dag"].task_map.get(record.task_id)
         if task is None or task.agent_name != record.agent_name or task.pending_id != record.pending_id:
