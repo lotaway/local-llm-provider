@@ -21,7 +21,7 @@ class FakeRedis:
         envelope = json.loads(current) if current is not None else None
         version = int(envelope["version"]) if envelope else 0
         if "next_version" in script:
-            expected, payload = args
+            expected, payload, run_id = args
             if version != int(expected):
                 return -(version + 1)
             next_version = version + 1
