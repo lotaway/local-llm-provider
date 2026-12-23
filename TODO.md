@@ -487,7 +487,11 @@
   - 只恢复允许恢复的 Task；对 running 状态的外部副作用先检查幂等执行记录或不确定状态，不得直接盲目重放。
   - 对 schema 版本不兼容、Agent 不可用、授权撤销、Pending 过期和结果引用丢失提供安全失败路径。
   - 保证同一 run_id / task_id 不会被重复恢复并发执行，遵循当前单实例部署约束和现有 Run lock 机制。
-- [ ] **AGORCH-022** 定义任务失败后的依赖处置与重规划
+- [~] **AGORCH-022** 定义任务失败后的依赖处置与重规划
+  - 已通过 TaskFailurePolicy 区分 retry/skip/block/partial-success/replan；Orchestrator.replan 保留成功结果，只生成未完成必需任务，并检查剩余任务数、超时和尝试预算。
+  - 已新增 Runtime 入口级重规划测试，覆盖 Provider 故障重试耗尽后重新规划，验证已成功任务不重复执行。
+  - 回归测试：`tests/test_task_failure_policy.py`、`tests/test_multi_agent_orchestrator.py`、`tests/test_runtime_orchestration_entry.py`
+  - 剩余：补齐重规划期间再次 Pending、超时、取消和恢复后的预算连续性测试。
   - 区分可重试错误、不可重试错误、权限拒绝、用户拒绝、客户端离线、Provider 故障和外部副作用结果未知。
   - 根据 Task 必需性和 DAG 依赖关系决定 retry、skip、block、cancel、partial-success 或 replan。
   - 重规划必须基于当前未完成任务、已完成 TaskResult 和剩余预算，不得重复执行已确认成功的副作用任务。
