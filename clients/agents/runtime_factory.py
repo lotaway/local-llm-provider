@@ -302,6 +302,10 @@ class RuntimeFactory:
             max_tasks,
         )
         runtime.state.context["enable_multi_agent_orchestration"] = enabled
+        max_parallel_tasks_per_agent = min(
+            RuntimeFactory._bounded_env_int("AGENT_ORCHESTRATION_MAX_PARALLEL_PER_AGENT", 2, 64),
+            max_parallel_tasks,
+        )
         runtime.state.context["orchestration_policy"] = {
             "enabled": enabled,
             "allow_single_agent_fallback": True,
@@ -309,6 +313,7 @@ class RuntimeFactory:
             "min_tasks_for_orchestration": 2,
             "max_tasks": max_tasks,
             "max_parallel_tasks": max_parallel_tasks,
+            "max_parallel_tasks_per_agent": max_parallel_tasks_per_agent,
             "max_replans": RuntimeFactory._bounded_env_int("AGENT_ORCHESTRATION_MAX_REPLANS", 1, 10),
             "max_validation_repairs": 1,
             "total_timeout_seconds": RuntimeFactory._bounded_env_float(

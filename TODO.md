@@ -511,7 +511,10 @@
   - ContextSnapshot、上游结果和工具输出均作为不可信数据处理，防止跨 Agent Prompt Injection。
   - 防止子 Agent 通过任务输入、结果引用或共享上下文读取其他 Task 的私有数据。
   - 对 Agent 不存在、权限不足、授权撤销和恶意计划建立负向测试。
-- [ ] **AGORCH-041** 将多 Agent 资源预算落实到真实调度入口
+- [~] **AGORCH-041** 将多 Agent 资源预算落实到真实调度入口
+  - 已完成 per-agent concurrency 限制：新增 `AGENT_ORCHESTRATION_MAX_PARALLEL_PER_AGENT`，同时约束普通调度与 Pending 恢复入口；由 Run policy 注入 Scheduler，并限制在全局 Run 并发以内。
+  - 回归测试：`tests/test_agent_task_dag_scheduler.py`、`tests/test_multi_agent_orchestrator.py`、`tests/test_runtime_factory_orchestration.py`
+  - 剩余：继续核查并补齐 LLM request/token、tool-call、deadline、成本预算在重试/验证/重规划路径上的统一扣减和作用域测试。
   - 将 max_tasks、max_concurrency、per-agent concurrency、LLM request/token budget、tool-call budget、deadline 和成本上限落实到 Orchestrator / Dispatcher。
   - 确保重试、验证 Agent 和重规划消耗同一 Run 总预算，不能重置或绕过配额。
   - 对单用户、单 Session、单 Run 和全局资源分别定义限流作用域。

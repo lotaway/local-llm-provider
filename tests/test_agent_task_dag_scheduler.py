@@ -6,11 +6,11 @@ from application.runtime.task_dag_scheduler import TaskDAGScheduler, TaskExecuti
 from domain.runtime.task_dag import AgentTask, AgentTaskDAG, AgentTaskStatus, TaskRetryPolicy
 
 
-def task(task_id, dependencies=(), priority=0, timeout_seconds=1, retry_policy=None):
+def task(task_id, dependencies=(), priority=0, timeout_seconds=1, retry_policy=None, agent_name="task_llm"):
     return AgentTask(
         task_id=task_id,
         run_id="run-1",
-        agent_name="task_llm",
+        agent_name=agent_name,
         input={"description": task_id},
         dependencies=dependencies,
         priority=priority,
@@ -47,6 +47,37 @@ def test_scheduler_runs_independent_tasks_concurrently_and_respects_limit():
     assert peak == 2
     assert result.completed
     assert all(item.status == AgentTaskStatus.SUCCEEDED for item in result.dag.tasks)
+
+
+def test_scheduler_limits_concurrency_per_agent_without_blocking_other_agents():
+    active = {}
+    peak = {}
+    total_peak = 0
+
+    async def handler(item):
+        nonlocal total_peak
+        active[item.agent_name] = active.get(item.agent_name, 0) + 1
+        peak[item.agent_name] = max(peak.get(item.agent_name, 0), active[item.agent_name])
+        total_peak = max(total_peak, sum(active.values()))
+        await asyncio.sleep(0.02)
+        active[item.agent_name] -= 1
+        return success(item.task_id)
+
+    result = asyncio.run(TaskDAGScheduler(
+        max_concurrency=4,
+        max_concurrency_per_agent=1,
+    ).execute(
+        dag(
+            task("a1", agent_name="task_llm"),
+            task("a2", agent_name="task_llm"),
+            task("b1", agent_name="task_rag"),
+        ),
+        handler,
+    ))
+
+    assert peak == {"task_llm": 1, "task_rag": 1}
+    assert total_peak == 2
+    assert result.completed
 
 
 def test_scheduler_never_runs_dependents_before_success():
@@ -217,13 +248,18 @@ def test_scheduler_rejects_excessive_concurrency():
     with pytest.raises(ValueError, match="between 1 and 64"):
         TaskDAGScheduler(max_concurrency=65)
 
+    with pytest.raises(ValueError, match="max_concurrency_per_agent"):
+        TaskDAGScheduler(max_concurrency_per_agent=65)
+
 
 def test_scheduler_uses_bounded_environment_concurrency(monkeypatch):
     monkeypatch.setenv("MAX_AGENT_TASK_CONCURRENCY_PER_RUN", "1000")
+    monkeypatch.setenv("AGENT_ORCHESTRATION_MAX_PARALLEL_PER_AGENT", "1000")
 
     scheduler = TaskDAGScheduler()
 
     assert scheduler._max_concurrency == 64
+    assert scheduler._max_concurrency_per_agent == 64
 
 
 def test_multiple_run_schedulers_share_process_wide_task_limit():
