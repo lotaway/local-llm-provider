@@ -81,6 +81,43 @@ def test_concurrent_finalization_runs_finalizer_once():
     asyncio.run(run())
 
 
+def test_cancelled_finalization_does_not_block_idempotent_retry():
+    async def run():
+        registry = RunFinalResultRegistry()
+        started = asyncio.Event()
+        never_release = asyncio.Event()
+        calls = []
+
+        async def cancelled_finalizer(report):
+            calls.append("cancelled")
+            started.set()
+            await never_release.wait()
+            return "unreachable"
+
+        pending = asyncio.create_task(
+            registry.finalize_once("run-finalize", cancelled_finalizer, make_report())
+        )
+        await started.wait()
+        pending.cancel()
+
+        with pytest.raises(asyncio.CancelledError):
+            await pending
+
+        assert await registry.get("run-finalize") is None
+
+        result = await registry.finalize_once(
+            "run-finalize",
+            lambda report: calls.append("retry") or "recovered final answer",
+            make_report(),
+        )
+
+        assert result.final_answer == "recovered final answer"
+        assert calls == ["cancelled", "retry"]
+        assert await registry.get("run-finalize") == result
+
+    asyncio.run(run())
+
+
 def test_finalization_rejects_non_ready_aggregation():
     async def run():
         aggregator = TaskResultAggregator(lambda result_ref: None)
