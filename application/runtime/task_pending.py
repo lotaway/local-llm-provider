@@ -197,6 +197,106 @@ class TaskPendingRegistry:
                 cancelled.append(updated)
             return tuple(cancelled)
 
+    async def snapshot_run(self, run_id: str) -> list[dict[str, Any]]:
+        if not isinstance(run_id, str) or not run_id.strip():
+            raise TaskPendingError("run_id is required")
+        async with self._lock:
+            self._expire_due_locked()
+            records = [record for record in self._records.values() if record.run_id == run_id]
+            return [
+                {
+                    "run_id": record.run_id,
+                    "task_id": record.task_id,
+                    "agent_name": record.agent_name,
+                    "pending_id": record.pending_id,
+                    "execution_id": record.execution_id,
+                    "execution_subject": record.execution_subject,
+                    "kind": record.kind,
+                    "payload": _thaw_payload(record.payload),
+                    "status": record.status,
+                    "created_at": record.created_at,
+                    "expires_at": record.expires_at,
+                    "decision_id": record.decision_id,
+                    "decision": record.decision,
+                    "decision_fingerprint": record.decision_fingerprint,
+                    "result_fingerprint": record.result_fingerprint,
+                    "task_outcome": _thaw_payload(record.task_outcome) if record.task_outcome is not None else None,
+                }
+                for record in records
+            ]
+
+    async def restore_run(self, run_id: str, snapshots: Any) -> tuple[TaskPending, ...]:
+        if not isinstance(run_id, str) or not run_id.strip():
+            raise TaskPendingError("run_id is required")
+        if not isinstance(snapshots, (list, tuple)) or len(snapshots) > 256:
+            raise TaskPendingError("task pending snapshot list is invalid")
+        restored = []
+        now = time.time()
+        async with self._lock:
+            for item in snapshots:
+                if not isinstance(item, Mapping) or item.get("run_id") != run_id:
+                    raise TaskPendingError("task pending snapshot belongs to another Run")
+                status = str(item.get("status") or "pending")
+                if status not in {"pending", "claimed", "completed", "cancelled", "expired"}:
+                    raise TaskPendingError("task pending snapshot status is invalid")
+                payload = item.get("payload")
+                outcome = item.get("task_outcome")
+                if outcome is not None and not isinstance(outcome, Mapping):
+                    raise TaskPendingError("task pending outcome snapshot is invalid")
+                self._validate_registration(
+                    run_id,
+                    item.get("task_id"),
+                    item.get("agent_name"),
+                    item.get("pending_id"),
+                    item.get("execution_subject"),
+                    item.get("kind"),
+                    payload,
+                    item.get("execution_id"),
+                )
+                expires_at = item.get("expires_at")
+                if isinstance(expires_at, bool) or not isinstance(expires_at, (int, float)) or not math.isfinite(expires_at):
+                    raise TaskPendingError("task pending snapshot expiry is invalid")
+                if status == "claimed":
+                    status = "expired"
+                    outcome = {
+                        "status": "failed",
+                        "error": "claimed_action_interrupted",
+                        "side_effect_state": "uncertain" if (payload or {}).get("effect") in {"write", "idempotent_write", "non_idempotent_write"} else "none",
+                    }
+                if float(expires_at) <= now and status == "pending":
+                    status = "expired"
+                record = TaskPending(
+                    run_id=run_id,
+                    task_id=item["task_id"],
+                    agent_name=item["agent_name"],
+                    pending_id=item["pending_id"],
+                    execution_id=item.get("execution_id") or item["pending_id"],
+                    execution_subject=item["execution_subject"],
+                    kind=item["kind"],
+                    payload=payload,
+                    status=status,
+                    created_at=float(item.get("created_at") or now),
+                    expires_at=float(expires_at),
+                    decision_id=item.get("decision_id") if status == "completed" else None,
+                    decision=item.get("decision") if status == "completed" else None,
+                    decision_fingerprint=item.get("decision_fingerprint") if status == "completed" else None,
+                    result_fingerprint=item.get("result_fingerprint") if status == "completed" else None,
+                    task_outcome=outcome,
+                )
+                existing = self._records.get(record.pending_id)
+                if existing is not None:
+                    if existing != record:
+                        raise TaskPendingConflictError("restored pending conflicts with an existing record")
+                    restored.append(existing)
+                    continue
+                self._assert_execution_id_available(run_id, record.pending_id, record.execution_id)
+                if record.status == "pending":
+                    self._assert_task_has_no_pending(run_id, record.task_id)
+                self._records[record.pending_id] = record
+                restored.append(record)
+        return tuple(restored)
+
+
     async def get(self, pending_id: str) -> TaskPending:
         async with self._lock:
             self._expire_due_locked()
