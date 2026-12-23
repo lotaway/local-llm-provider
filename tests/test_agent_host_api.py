@@ -644,6 +644,43 @@ def test_cancel_run(monkeypatch):
     assert body["status"] == "failed"
 
 
+def test_rehydrated_runtime_rebinds_orchestration_services(monkeypatch):
+    manager = agent_routes.AgentRunManager()
+    runtime = AgentRuntime(None, max_iterations=3)
+    runtime.state.status = RuntimeStatus.WAITING_HUMAN
+    runtime.state.context.update({
+        "run_id": "run-rebind",
+        "session_id": "session-rebind",
+        "pending_human_tool": {
+            "pending_id": "pending-rebind",
+            "orchestration": True,
+        },
+    })
+    bound = []
+
+    def bind():
+        bound.append(runtime.state.context["run_id"])
+        runtime.orchestrator = object()
+
+    runtime._orchestration_binder = bind
+    monkeypatch.setattr(manager, "create_runtime", lambda session_id: runtime)
+    record = {
+        "run_id": "run-rebind",
+        "session_id": "session-rebind",
+        "client_id": "client-rebind",
+        "owner_id": "client-rebind",
+        "runtime": None,
+        "runtime_state": runtime.state.to_dict(),
+        "stored_response": {"status": "waiting_human"},
+    }
+
+    restored = manager._rehydrate_runtime(record)
+
+    assert restored is runtime
+    assert bound == ["run-rebind"]
+    assert runtime.orchestrator is not None
+
+
 def test_waiting_run_can_be_rehydrated_after_restart(monkeypatch, tmp_path):
     _stub_session_service(monkeypatch)
     store = tmp_path / "runs.json"
