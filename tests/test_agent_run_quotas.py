@@ -90,8 +90,6 @@ def test_agent_host_accepts_single_server_worker(monkeypatch):
 
 def test_runtime_initialization_scopes_llm_and_tool_budgets_to_owner_and_session(monkeypatch):
     from clients.agents.agent_runtime import AgentRuntime
-    from application.runtime.quota_ledger import QuotaScope
-
     monkeypatch.setenv("MAX_LLM_REQUESTS_PER_USER", "7")
     monkeypatch.setenv("MAX_TOOL_CALLS_PER_SESSION", "9")
 
