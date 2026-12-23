@@ -217,6 +217,7 @@ def test_normalize_plan_output_preserves_planner_clarification_decision():
     )
 
     assert mapping_output.fallback_reason == "planner_clarification"
+    assert mapping_output.metadata["decision_reason"] == "clarification_required"
     assert mapping_output.final_answer == "Which deployment environment should I target?"
     assert agent_output.fallback_reason == "planner_clarification"
     assert agent_output.final_answer == "Which deployment environment should I target?"
