@@ -40,7 +40,7 @@ flowchart TD
 
 ## 2. Planner output contract
 
-The Planner returns a mapping with a `plan` array. A plan may also declare `completed=true` and a `final_answer` when decomposition is unnecessary.
+The Planner chooses one of three outcomes: direct completion, clarification, or a validated multi-Task plan. For a directly answerable request it returns `completed=true`, `clarification_required=false` and `final_answer`. If a critical input is missing, it returns `completed=true`, `clarification_required=true` and one concise question in `final_answer`; the Runtime surfaces that question as the Run's final assistant response instead of discarding it and falling through to QA. A multi-Task plan is reserved for genuinely decomposable work with meaningful parallel benefit.
 
 A Task entry uses the following fields:
 
