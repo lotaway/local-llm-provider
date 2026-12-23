@@ -192,3 +192,26 @@ def test_client_registry_counts_shared_online_clients():
     registry.set("client-3", {"status": "online"})
 
     assert registry.count_online() == 2
+
+
+def test_client_registry_state_is_shared_across_registry_instances():
+    redis = FakeRedis()
+    first = RedisClientRegistry(redis)
+    second = RedisClientRegistry(redis)
+    first.set("client-1", {
+        "client_id": "client-1",
+        "status": "online",
+        "capabilities": ["shell"],
+        "last_seen_at": 100,
+        "updated_at": 100,
+    })
+
+    assert second.get("client-1")["capabilities"] == ["shell"]
+    status, heartbeat = second.heartbeat("client-1", 105, 10)
+
+    assert status == "online"
+    assert first.get("client-1")["last_seen_at"] == 105
+    disconnected = second.disconnect("client-1", 110)
+
+    assert disconnected["status"] == "offline"
+    assert first.get("client-1")["status"] == "offline"

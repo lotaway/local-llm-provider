@@ -76,3 +76,58 @@ def test_redis_active_run_admission_maps_limit_errors():
         admission.reserve("owner-1", 2, 2)
 
     assert error.value.scope == "global"
+
+
+def test_redis_active_run_admission_shares_owner_and_global_limits_across_instances():
+    class SharedRedis:
+        def __init__(self):
+            self.zsets = {}
+
+        def eval(self, script, key_count, *args):
+            global_key, owner_key, *values = args
+            global_set = self.zsets.setdefault(global_key, {})
+            owner_set = self.zsets.setdefault(owner_key, {})
+            if "ZREMRANGEBYSCORE" in script:
+                now, expires_at, owner_limit, global_limit, token = values
+                global_set = {member: score for member, score in global_set.items() if score > float(now)}
+                owner_set = {member: score for member, score in owner_set.items() if score > float(now)}
+                self.zsets[global_key] = global_set
+                self.zsets[owner_key] = owner_set
+                if len(owner_set) >= int(owner_limit):
+                    return 1
+                if len(global_set) >= int(global_limit):
+                    return 2
+                global_set[token] = float(expires_at)
+                owner_set[token] = float(expires_at)
+                return 0
+            if "ZSCORE" in script:
+                token, expires_at, ttl = values
+                if token not in global_set or token not in owner_set:
+                    return 0
+                global_set[token] = float(expires_at)
+                owner_set[token] = float(expires_at)
+                return 1
+            token = values[0]
+            global_set.pop(token, None)
+            owner_set.pop(token, None)
+            return 1
+
+    redis = SharedRedis()
+    first = RedisActiveRunAdmission(redis, lease_seconds=30)
+    second = RedisActiveRunAdmission(redis, lease_seconds=30)
+
+    first_reservation = first.reserve("owner-1", 1, 2)
+    with pytest.raises(ActiveRunLimitExceeded) as owner_error:
+        second.reserve("owner-1", 1, 2)
+    assert owner_error.value.scope == "client"
+    second_reservation = second.reserve("owner-2", 1, 2)
+
+    with pytest.raises(ActiveRunLimitExceeded) as error:
+        first.reserve("owner-3", 1, 2)
+
+    assert error.value.scope == "global"
+    assert second.renew(second_reservation)
+    first.release(first_reservation)
+    third_reservation = second.reserve("owner-3", 1, 2)
+
+    assert third_reservation.owner_id == "owner-3"
