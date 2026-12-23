@@ -940,7 +940,7 @@ def test_runtime_returns_planner_direct_answer_and_clarification_without_qa_fall
         assert state.status == RuntimeStatus.COMPLETED
         assert state.final_result == answer
         assert state.current_agent == "planning"
-        assert state.context["orchestration_decisions"][-1]["action"] == expected_action
+        assert state.context["orchestration_decisions"][-1]["mode"] == expected_action
 
     async def run():
         await run_case("planner_completed", "Direct answer", "single_agent")
