@@ -1802,3 +1802,47 @@ def test_runtime_event_sink_persists_safe_task_events(monkeypatch):
     assert event["event_type"] == "run_failed"
     assert event["error_code"] == "provider_timeout"
     assert "private message" not in str(event)
+
+
+
+def test_final_message_store_failure_recovers_on_idempotent_replay(monkeypatch):
+    messages = _stub_session_service(monkeypatch)
+
+    def runtime_factory(session_id):
+        runtime = AgentRuntime(None, max_iterations=3)
+        runtime.register_agent("qa", CompleteAgent())
+        return runtime
+
+    client, manager = _client(
+        monkeypatch,
+        runtime_factory,
+        messages,
+        {"client_id": "admin", "token_id": "admin", "role": "admin"},
+    )
+    manager.store_enabled = True
+    save_attempts = 0
+
+    def flaky_save_store():
+        nonlocal save_attempts
+        save_attempts += 1
+        return save_attempts != 2
+
+    monkeypatch.setattr(manager, "_save_store", flaky_save_store)
+    payload = {
+        "query": "complete request",
+        "session_id": "final-message-store-recovery",
+        "background": False,
+        "idempotency_key": "final-message-store-recovery-key",
+    }
+
+    first = client.post("/v1/agents/runs", json=payload)
+
+    assert first.status_code == 503
+    assert len(messages.messages) == 1
+
+    replay = client.post("/v1/agents/runs", json=payload)
+
+    assert replay.status_code == 200
+    assert replay.json()["final_message_id"]
+    assert save_attempts == 3
+    assert len(messages.messages) == 1
