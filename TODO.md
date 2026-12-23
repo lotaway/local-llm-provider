@@ -458,7 +458,9 @@
   - 新增 Host HTTP 契约测试：Planner clarification 作为唯一 assistant final message 写入 Conversation，Run 返回 completed，QA 不会重复执行。
   - 新增 PlanningAgent 直接回答/澄清输出元数据测试，验证 completed 与 clarification_required 语义不丢失。
   - 新增 plan_created/plan_revised/orchestration_fallback 结构化事件，记录 execution_mode、稳定 reason_code、plan_version 和 task_count；不记录模型 reasoning 或用户 final_answer。
-  - 剩余：补齐真实 Planner LLM 输出的可分解性/并行收益评估和真实模型回归样本。
+  - 已强化 Planner 决策约束：要求比较独立性、真实依赖、规划/调度/协调开销及 token/cost 开销；优先单 Agent 处理简单或主要串行任务，禁止人为拆分和重复工作。
+  - 新增受限 decision_reason 字段并写入 Plan/直接完成结果元数据，未知值使用安全默认值；新增对应回归测试。
+  - 剩余：补齐真实 Planner LLM 输出的可分解性/并行收益评估和真实模型回归样本；当前新增测试验证决策契约，不代表已完成真实模型评估。
   - 明确由主 Agent / Planner 何时拆分任务、何时直接执行、何时请求澄清。
   - 根据任务可分解性、依赖关系、预期收益、延迟、token 预算和并发配额决定是否并行。
   - 禁止仅因存在多个可用 Agent 就无条件启动多个子 Agent。
