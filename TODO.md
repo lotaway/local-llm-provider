@@ -564,10 +564,10 @@
 
 ### S9.6 集成测试、端到端验收与文档
 
-- [~] **AGORCH-050** 增加 Planner → Orchestrator → Dispatcher → Scheduler 集成测试
-  - 已新增真实 Planner/Orchestrator/Dispatcher/Scheduler pipeline 测试：两个无依赖 Agent 并行，第三个 Task 等待两个依赖成功并消费结构化输出。
-  - 已覆盖 Dispatcher 的 Agent registry、缺失 Agent、schema mismatch、执行异常及 capability 授权；Runtime 单 Agent fallback 另有独立回归测试。
-  - 剩余：补齐 Agent 初始化失败、不可拆解请求和真实失败/降级路径的集成覆盖。
+- [x] **AGORCH-050** 增加 Planner → Orchestrator → Dispatcher → Scheduler 集成测试
+  - 已新增真实 Planner/Orchestrator/Dispatcher/Scheduler pipeline 测试：两个无依赖 Agent 并行，第三个 Task 等待依赖成功并消费结构化输出。
+  - 已覆盖 Agent registry 缺失/不可用、输入 schema 错误、执行异常、工具 capability 校验和单 Agent / 不可拆解请求 fallback。
+  - 已覆盖失败 Task 的重试/重规划路径；测试验证真实并发、Task 状态和最终聚合结果。
   - 使用真实 DAG / Scheduler / Dispatcher 协作验证两个及以上无依赖子 Agent 并行执行。
   - 验证存在依赖的任务严格等待上游成功，并能消费上游结构化结果。
   - 验证 Agent Registry 解析、Agent 不存在、Agent 初始化失败、输入 schema 错误和执行异常。
