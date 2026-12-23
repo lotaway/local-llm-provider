@@ -13,8 +13,12 @@ from application.orchestration.orchestrator import (
     OrchestrationPolicy,
     ReplanRecord,
 )
-from application.orchestration.planning import build_plan_context
-from domain.runtime.task_dag import AgentTask, AgentTaskDAG
+from application.orchestration.planning import PlanOutput, build_plan_context
+from application.orchestration.task_dispatcher import AgentTaskDispatcher
+from application.runtime.task_pending import TaskPendingRegistry
+from application.runtime.task_result_aggregator import TaskResultAggregator
+from clients.agents.agent_base import AgentResult, AgentStatus
+from domain.runtime.task_dag import AgentTask, AgentTaskDAG, AgentTaskStatus
 
 
 def _snapshot(run_id="run-1", session_id="sess-1"):
@@ -49,6 +53,104 @@ def _input(**overrides):
     )
     data.update(overrides)
     return OrchestrationInput(**data)
+
+
+def test_planner_orchestrator_dispatcher_scheduler_pipeline_runs_parallel_and_respects_dependencies():
+    async def run():
+        gate = asyncio.Event()
+        state = {"active": 0, "max_active": 0, "dependent_context": None}
+
+        class PipelineAgent:
+            def __init__(self, name):
+                self.name = name
+
+            async def execute(self, input_data, context, private_context, stream_callback=None):
+                task_id = context["task_execution_request"]["task_id"]
+                if task_id in {"T1", "T2"}:
+                    state["active"] += 1
+                    state["max_active"] = max(state["max_active"], state["active"])
+                    if state["active"] == 2:
+                        gate.set()
+                    await asyncio.wait_for(gate.wait(), timeout=1)
+                    state["active"] -= 1
+                if task_id == "T3":
+                    state["dependent_context"] = context.get("dependency_results")
+                return AgentResult(AgentStatus.SUCCESS, {"answer": task_id})
+
+        llm = PipelineAgent("task_llm")
+        rag = PipelineAgent("task_rag")
+        dispatcher = AgentTaskDispatcher(
+            "run-pipeline",
+            {"task_llm": llm, "task_rag": rag},
+            session_id="sess-pipeline",
+            runtime_context={
+                "run_id": "run-pipeline",
+                "session_id": "sess-pipeline",
+                "authorized_capabilities": [],
+            },
+        )
+        planner = lambda request: PlanOutput({"completed": False, "plan": [
+            {
+                "task_id": "T1",
+                "description": "independent language task",
+                "agent_type": "llm",
+                "dependencies": [],
+                "timeout_seconds": 60,
+                "output_schema": {"type": "object", "properties": {"answer": {"type": "string"}}, "required": ["answer"]},
+            },
+            {
+                "task_id": "T2",
+                "description": "independent retrieval task",
+                "agent_type": "rag",
+                "dependencies": [],
+                "timeout_seconds": 60,
+                "output_schema": {"type": "object", "properties": {"answer": {"type": "string"}}, "required": ["answer"]},
+            },
+            {
+                "task_id": "T3",
+                "description": "dependent synthesis task",
+                "agent_type": "llm",
+                "dependencies": ["T1", "T2"],
+                "timeout_seconds": 60,
+                "output_schema": {"type": "object", "properties": {"answer": {"type": "string"}}, "required": ["answer"]},
+            },
+        ]})
+        data = _input(
+            run_id="run-pipeline",
+            session_id="sess-pipeline",
+            context_snapshot=_snapshot("run-pipeline", "sess-pipeline"),
+            available_agents=(
+                AgentDescriptor(name="task_llm", capabilities=("llm",)),
+                AgentDescriptor(name="task_rag", capabilities=("rag",)),
+            ),
+            policy=OrchestrationPolicy(
+                max_tasks=4,
+                max_parallel_tasks=2,
+                max_parallel_tasks_per_agent=1,
+                require_parallel_benefit=True,
+            ),
+        )
+        orchestrator = MultiAgentOrchestrator(
+            data.policy,
+            planner=planner,
+            dispatcher=dispatcher,
+            pending_registry=TaskPendingRegistry(),
+        )
+
+        dag = await orchestrator.plan(data)
+        execution = await orchestrator.dispatch(data, dag)
+        report = await TaskResultAggregator(dispatcher.result_loader()).aggregate(execution.dag)
+
+        assert report.status.value == "ready"
+        assert state["max_active"] == 2
+        assert state["dependent_context"] == {
+            "T1": {"answer": "T1"},
+            "T2": {"answer": "T2"},
+        }
+        assert all(execution.dag.task_map[item].status == AgentTaskStatus.SUCCEEDED for item in ("T1", "T2", "T3"))
+        assert set(report.outputs) == {"T1", "T2", "T3"}
+
+    asyncio.run(run())
 
 
 def test_orchestrator_rejects_tool_task_without_registered_capability():
