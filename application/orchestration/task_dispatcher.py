@@ -681,11 +681,13 @@ class AgentTaskDispatcher:
                 raise AgentTaskDispatchError("capability_identity_mismatch", "task tool identity does not match the Run capability")
             if task.input.get("permission") != bound_capability.get("permission"):
                 raise AgentTaskDispatchError("capability_permission_mismatch", "task permission does not match the Run capability")
+            aliases = bound_capability.get("capability_aliases") or ()
             required_capability = task.input.get("required_capability")
             if required_capability and required_capability not in {
                 str(capability_id),
                 bound_capability.get("name"),
                 bound_capability.get("permission"),
+                *aliases,
             }:
                 raise AgentTaskDispatchError("capability_identity_mismatch", "required capability does not match the Run capability")
         required = {
@@ -696,6 +698,7 @@ class AgentTaskDispatcher:
                 tool_name,
                 task.input.get("permission"),
                 bound_capability.get("name") if bound_capability else None,
+                *(bound_capability.get("capability_aliases") or ()) if bound_capability else (),
             )
             if value
         }
