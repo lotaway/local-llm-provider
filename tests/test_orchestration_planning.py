@@ -20,6 +20,7 @@ from application.orchestration.planning import (
     deserialize_dag,
 )
 from clients.agents.agent_base import AgentResult, AgentStatus
+from domain.runtime.task_dag import AgentTaskDAG, AgentTaskStatus
 
 
 def snapshot():
@@ -269,6 +270,30 @@ def test_dag_snapshot_roundtrip_preserves_pending_and_side_effect_state():
     assert restored.task_map["T1"].pending_id == "pending-T1"
     assert restored.task_map["T1"].execution_subject == "client-1"
     assert restored.task_map["T1"].side_effect_state == "not_started"
+
+
+def test_orchestrator_restores_waiting_dag_in_resume_phase():
+    from dataclasses import replace
+
+    planner = ScriptedPlanner(PlanOutput(raw_plan(plan_task("T1"), plan_task("T2", "rag"))))
+    source = MultiAgentOrchestrator(planner=planner)
+    data = input_data()
+    dag = asyncio.run(source.plan(data))
+    waiting = replace(
+        dag.task_map["T1"],
+        status=AgentTaskStatus.WAITING_HUMAN,
+        pending_id="pending-T1",
+        execution_subject="client-1",
+    )
+    snapshot_dag = AgentTaskDAG(dag.run_id, (waiting, dag.task_map["T2"]))
+
+    recovered = MultiAgentOrchestrator(planner=ScriptedPlanner(PlanOutput(raw_plan(plan_task("T1"), plan_task("T2", "rag")))))
+    restored = recovered.restore_state(data, snapshot_dag)
+
+    assert recovered.phase == OrchestrationPhase.WAIT
+    assert recovered.run_state.run_id == "run-1"
+    assert restored.task_map["T1"].status == AgentTaskStatus.WAITING_HUMAN
+    assert restored.task_map["T1"].pending_id == "pending-T1"
 
 
 def test_validate_transitions_to_dispatch_and_returns_validated_dag():
