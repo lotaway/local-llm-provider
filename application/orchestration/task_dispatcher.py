@@ -690,6 +690,7 @@ class AgentTaskDispatcher:
                 *aliases,
             }:
                 raise AgentTaskDispatchError("capability_identity_mismatch", "required capability does not match the Run capability")
+        aliases = bound_capability.get("capability_aliases") or () if bound_capability else ()
         required = {
             str(value)
             for value in (
@@ -698,7 +699,7 @@ class AgentTaskDispatcher:
                 tool_name,
                 task.input.get("permission"),
                 bound_capability.get("name") if bound_capability else None,
-                *(bound_capability.get("capability_aliases") or ()) if bound_capability else (),
+                *aliases,
             )
             if value
         }
