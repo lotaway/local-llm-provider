@@ -18,6 +18,14 @@ class MemoryMessageService:
         self.messages[draft.idempotency_key] = message
         return message
 
+    def get_by_idempotency_key(self, session_id, owner_id, idempotency_key):
+        message = self.messages.get(idempotency_key)
+        if message is None:
+            return None
+        if message.draft.session_id != session_id or message.draft.owner_id != owner_id:
+            return None
+        return message
+
 
 class StubRuntimeState:
     def __init__(self, status, final_result=None):
@@ -131,4 +139,24 @@ def test_memory_extraction_enqueue_failure_does_not_fail_final_message_commit(mo
 
     assert Manager()._persist_final_message(record) is True
     assert record["final_message_id"] == "message-1"
+    assert len(service.messages) == 1
+
+
+
+def test_existing_final_message_is_reconciled_after_run_snapshot_recovery(monkeypatch):
+    service = MemoryMessageService()
+    monkeypatch.setattr(session_routes, "_message_service", lambda: service)
+    manager = RunConversationManager()
+    original = build_record(StubRuntime(RuntimeStatus.COMPLETED, "final answer"))
+
+    assert manager._persist_final_message(original) is True
+    message_id = original["final_message_id"]
+
+    recovered = build_record(runtime_state={
+        "status": "failed",
+        "error_message": "Interrupted by server restart",
+    })
+
+    assert manager._persist_final_message(recovered) is True
+    assert recovered["final_message_id"] == message_id
     assert len(service.messages) == 1
