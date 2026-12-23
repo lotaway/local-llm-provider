@@ -38,7 +38,7 @@ return 0
 _ADJUST_SCRIPT = """
 local fields = {"requests", "tokens", "cost", "tool_calls"}
 for i, key in ipairs(KEYS) do
-    local base = (i - 1) * 4
+    local base = (i - 1) * 5
     for j = 1, 4 do
         local delta = tonumber(ARGV[base + j])
         if delta ~= 0 then
@@ -51,6 +51,7 @@ for i, key in ipairs(KEYS) do
             end
         end
     end
+    redis.call("EXPIRE", key, tonumber(ARGV[base + 5]))
 end
 return 1
 """
@@ -218,6 +219,7 @@ class RedisQuotaLedger:
         args = []
         for _ in reservation.redis_keys:
             args.extend(-release[metric] for metric in _METRICS)
+            args.append(reservation.ttl_seconds)
         self.client.eval(_ADJUST_SCRIPT, len(reservation.redis_keys), *reservation.redis_keys, *args)
 
     def _key(self, scope: QuotaScope, window_id: int) -> str:
