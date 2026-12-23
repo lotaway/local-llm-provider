@@ -246,11 +246,13 @@ def test_runtime_restores_orchestration_pending_snapshot():
 
 def test_runtime_replans_failed_required_task_and_preserves_completed_output():
     class ProviderFailureAgent:
-        def __init__(self):
+        def __init__(self, budget):
             self.calls = 0
+            self.budget = budget
 
         async def execute(self, input_data, context, private_context, stream_callback=None):
             self.calls += 1
+            assert self.budget.reserve()
             return AgentResult(
                 AgentStatus.FAILURE,
                 None,
@@ -259,8 +261,24 @@ def test_runtime_replans_failed_required_task_and_preserves_completed_output():
             )
 
     planner_calls = []
+    llm_budget = LLMCallBudget(
+        type("TokenCounter", (), {
+            "count_messages": lambda self, messages, model_id=None: 5,
+            "count_text": lambda self, value, model_id=None: 4,
+        })(),
+        max_requests=2,
+        max_total_tokens=100,
+        max_concurrency=2,
+        max_output_tokens=10,
+        timeout_seconds=2,
+        allowed_model_ids=["test-model"],
+    )
 
-    def planner(request):
+    async def planner(request):
+        async def invoke():
+            return "plan"
+
+        await llm_budget.execute([{"role": "user", "content": request.original_query}], invoke, "test-model")
         planner_calls.append(request)
         if len(planner_calls) == 1:
             return PlanOutput({"completed": False, "plan": [
@@ -296,8 +314,17 @@ def test_runtime_replans_failed_required_task_and_preserves_completed_output():
 
     runtime = AgentRuntime(None, max_iterations=3)
     runtime.register_agent("qa", FakeAgent("qa", "qa"))
-    llm = FakeAgent("task_llm", "llm-output")
-    rag = ProviderFailureAgent()
+    tool_budget = ToolCallBudget(3)
+
+    class BudgetedAgent(FakeAgent):
+        async def execute(self, input_data, context, private_context, stream_callback=None):
+            assert tool_budget.reserve()
+            return await super().execute(input_data, context, private_context, stream_callback)
+
+    llm = BudgetedAgent("task_llm", "llm-output")
+    rag = ProviderFailureAgent(tool_budget)
+    runtime.llm_budget = llm_budget
+    runtime.tool_call_budget = tool_budget
     runtime.register_agent("task_llm", llm)
     runtime.register_agent("task_rag", rag)
     runtime.initialize({
@@ -343,7 +370,10 @@ def test_runtime_replans_failed_required_task_and_preserves_completed_output():
     assert planner_calls[1].runtime_context["replan_context"]["completed_results"][0]["task_id"] == "T1"
     assert planner_calls[1].runtime_context["replan_context"]["unfinished_tasks"][0]["task_id"] == "T2"
     assert llm.calls == 2
-    assert rag.calls == 2
+    assert rag.calls == 1
+    assert tool_budget.used == 3
+    assert llm_budget.snapshot()["requests"] == 2
+    assert llm_budget.snapshot()["used_tokens"] == 18
     assert any(item["mode"] == "multi_agent_replanning" for item in state.context["orchestration_decisions"])
 
 
