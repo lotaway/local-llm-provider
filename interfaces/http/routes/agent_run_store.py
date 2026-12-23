@@ -532,7 +532,11 @@ class AgentRunStoreMixin:
                 "waiting_human_count": waiting_human,
                 "waiting_client_count": waiting_client,
             })
-            if failed and not waiting_human and not waiting_client and all(
+            if "cancelled" in statuses and all(
+                status in {"succeeded", "failed", "cancelled", "skipped"} for status in statuses
+            ):
+                orchestration["status"] = "cancelled"
+            elif failed and not waiting_human and not waiting_client and all(
                 status in {"succeeded", "failed", "cancelled", "skipped"} for status in statuses
             ):
                 orchestration["status"] = "partial_success" if completed or skipped else "failed"
