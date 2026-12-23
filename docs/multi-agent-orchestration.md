@@ -179,6 +179,8 @@ The following defaults are taken from `.env.example`. Bounds are enforced by the
 | `AGENT_ORCHESTRATION_ALLOWED_AGENTS` | empty | Optional comma-separated Agent names, e.g. `task_llm,task_rag`. Empty means no additional name restriction beyond registered/available/delegable Agents. |
 | `AGENT_ORCHESTRATION_MAX_REPLANS` | `1` | Maximum plan revisions; bounded to 10. |
 | `AGENT_ORCHESTRATION_MAX_VALIDATION_REPAIRS` | `1` | Maximum validation repairs; bounded to 10. |
+| `AGENT_ORCHESTRATION_VERIFICATION_ENABLED` | `false` | Run the registered VerificationAgent for each successful Task output; consumes the shared Run LLM budget. |
+| `AGENT_ORCHESTRATION_MIN_QUALITY` | `0.7` | Minimum VerificationAgent score in [0, 1].
 | `AGENT_ORCHESTRATION_TOTAL_TIMEOUT_SECONDS` | `300` | Total Run orchestration deadline; bounded to 3600 seconds. |
 | `MAX_AGENT_TASK_CONCURRENCY_PER_RUN` | `4` | Scheduler concurrency per Run. |
 | `MAX_AGENT_TASK_CONCURRENCY_GLOBAL` | `32` | Process-wide concurrent Task limit. |
