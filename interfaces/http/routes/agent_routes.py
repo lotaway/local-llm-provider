@@ -810,6 +810,17 @@ class AgentRunManager(AgentRunAcceptanceMixin, AgentRunStoreMixin, AgentRunConve
     async def delete_session_runs(self, session_id: str, owner_id: str) -> list[str]:
         if not session_id or not owner_id:
             raise ValueError("session_id and owner_id are required")
+        if getattr(self, "run_store_backend", "file") == "redis":
+            self._refresh_shared_session_latest()
+            try:
+                from interfaces.http.routes.agent_run_store import SHARED_RUN_STORE_METADATA_ID
+                for run_id, _, snapshot in self.shared_run_store.list():
+                    if run_id != SHARED_RUN_STORE_METADATA_ID and snapshot.get("session_id") == session_id:
+                        self._refresh_shared_run_record(run_id)
+            except HTTPException:
+                raise
+            except Exception as error:
+                raise HTTPException(status_code=503, detail="Shared Session Runs are unavailable") from error
         run_ids = [
             run_id
             for run_id, record in self.runs.items()
