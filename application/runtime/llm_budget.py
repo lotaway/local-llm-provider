@@ -144,13 +144,18 @@ class LLMCallBudget:
             raise ValueError("LLM budget snapshot must be a mapping")
         if self._active_calls:
             raise RuntimeError("Cannot restore an active LLM budget")
-        if snapshot.get("max_requests") != self._max_requests:
+        max_requests = snapshot.get("max_requests")
+        max_total_tokens = snapshot.get("max_total_tokens")
+        max_output_tokens = snapshot.get("max_output_tokens")
+        if any(isinstance(value, bool) or not isinstance(value, int) for value in (max_requests, max_total_tokens, max_output_tokens)):
+            raise ValueError("LLM budget snapshot limits are invalid")
+        if max_requests != self._max_requests:
             raise ValueError("LLM request budget snapshot limit does not match the Run policy")
-        if snapshot.get("max_total_tokens") != self._max_total_tokens:
+        if max_total_tokens != self._max_total_tokens:
             raise ValueError("LLM token budget snapshot limit does not match the Run policy")
         if snapshot.get("max_cost") != self._max_cost:
             raise ValueError("LLM cost budget snapshot limit does not match the Run policy")
-        if snapshot.get("max_output_tokens") != self.max_output_tokens:
+        if max_output_tokens != self.max_output_tokens:
             raise ValueError("LLM output token limit does not match the Run policy")
         if set(snapshot.get("allowed_model_ids") or ()) != set(self._allowed_models):
             raise ValueError("LLM model allowlist does not match the Run policy")
@@ -176,6 +181,8 @@ class LLMCallBudget:
             raise ValueError("LLM budget snapshot in-flight counters are invalid")
         if reserved_tokens != 0 or reserved_cost != 0 or active_calls != 0:
             raise ValueError("LLM budget snapshot contains in-flight calls")
+        if unpriced_calls > requests:
+            raise ValueError("LLM budget snapshot unpriced call count is invalid")
         if isinstance(estimated_cost, bool) or not isinstance(estimated_cost, (int, float)) or not math.isfinite(estimated_cost) or estimated_cost < 0:
             raise ValueError("LLM budget snapshot estimated cost is invalid")
         if self._max_cost is not None and estimated_cost > self._max_cost:
