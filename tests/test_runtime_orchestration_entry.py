@@ -304,7 +304,7 @@ def test_runtime_replans_failed_required_task_and_preserves_completed_output():
     assert planner_calls[1].runtime_context["replan_context"]["completed_results"][0]["task_id"] == "T1"
     assert planner_calls[1].runtime_context["replan_context"]["unfinished_tasks"][0]["task_id"] == "T2"
     assert llm.calls == 2
-    assert rag.calls == 1
+    assert rag.calls == 2
     assert any(item["mode"] == "multi_agent_replanning" for item in state.context["orchestration_decisions"])
 
 
