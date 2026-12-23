@@ -469,6 +469,7 @@
   - 已实现有限输出验证修复：retryable 的 schema/quality 失败可按 max_validation_repairs 重试；失败后再按 max_replans 重规划，预算与 Run deadline 共享。
   - 已通过 RunFinalResultRegistry.finalize_once 保证最终结果幂等；Host 复用 Conversation Service 的 assistant message 持久化路径和 run-scoped idempotency key。
   - 新增 `tests/test_run_final_result_registry.py`：覆盖 finalizer 失败后的重试、并发 finalize_once 只运行一次 finalizer、非 READY 聚合不得提交。
+  - 新增 Host 级回归测试：最终 Conversation 消息首次持久化失败返回 503，随后同一 Idempotency-Key 重放可补写消息且只产生一条 assistant message。
   - 回归测试：`tests/test_runtime_orchestration_entry.py`、`tests/test_runtime_factory_orchestration.py`、`tests/test_agent_host_api.py`、`tests/test_run_final_result_registry.py`
   - TaskResultAggregator 现支持同步/异步 quality_evaluator；验证分数必须是有限的 [0,1] 数值，拒绝 NaN、Infinity、bool、字符串和越界值，防止无效分数绕过阈值。
   - 新增回归测试覆盖异步验证器成功、无效分数拒绝；RuntimeFactory 已通过开关将注册的 VerificationAgent 接入聚合器。
