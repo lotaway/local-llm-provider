@@ -606,6 +606,13 @@ class AgentRuntime:
             "execution_subject": str(getattr(pending, "execution_subject", "")),
             "agent_name": task_view.agent_name,
         }
+        from application.orchestration.planning import serialize_dag
+        self.state.context["orchestration_resume_snapshot"] = {
+            "schema_version": 1,
+            "dag": serialize_dag(dag, int(self.state.context.get("orchestration_plan_version") or 1)),
+            "task_pending_records": await registry.snapshot_run(str(self.state.context.get("run_id") or "")),
+            "task_result_records": await self.orchestration_dispatcher.result_snapshot(),
+        }
         self.state.context["orchestration_waiting_task_ids"] = [item.task_id for item in waiting]
         if str(getattr(task_view.status, "value", task_view.status)) == "waiting_client":
             payload["kind"] = "client_execution_required"
@@ -638,6 +645,38 @@ class AgentRuntime:
         await self.task_observability.flush()
         return True
 
+    async def _restore_orchestration_resume(self, pending=None):
+        if isinstance(self._orchestration_resume, dict):
+            return self._orchestration_resume
+        snapshot = self.state.context.get("orchestration_resume_snapshot")
+        if not isinstance(snapshot, dict) or snapshot.get("schema_version") != 1:
+            return None
+        if self.orchestrator is None or self.orchestration_dispatcher is None:
+            return None
+        from application.orchestration.planning import deserialize_dag
+        run_id = str(self.state.context.get("run_id") or "")
+        dag = deserialize_dag(snapshot.get("dag") or {})
+        if dag.run_id != run_id:
+            raise ValueError("orchestration DAG snapshot belongs to another Run")
+        registry = self.orchestrator._pending_registry
+        await registry.restore_run(run_id, snapshot.get("task_pending_records") or [])
+        await self.orchestration_dispatcher.restore_result_snapshot(snapshot.get("task_result_records") or [])
+        input_data = self._build_orchestration_input(
+            self.state.context.get("original_query") or self.state.context.get("initial_input")
+        )
+        dag = self.orchestrator.restore_state(input_data, dag)
+        active_pending = pending or self.state.context.get("pending_human_tool") or self.state.context.get("pending_client_execution") or {}
+        self._orchestration_resume = {
+            "input_data": input_data,
+            "dag": dag,
+            "waiting_task_id": active_pending.get("orchestration_task_id"),
+            "waiting_pending_id": active_pending.get("pending_id"),
+            "waiting_kind": active_pending.get("kind"),
+            "execution_subject": active_pending.get("execution_subject"),
+            "agent_name": active_pending.get("agent_name"),
+        }
+        return self._orchestration_resume
+
     async def _resume_orchestration_after_human(self, pending: Dict[str, Any], action: str, feedback: str, data: Any) -> RuntimeState:
         return await self._resume_orchestration_pending(
             pending,
@@ -653,7 +692,7 @@ class AgentRuntime:
         )
 
     async def _resume_orchestration_pending(self, pending: Dict[str, Any], decision: str, result: Any) -> RuntimeState:
-        resume = self._orchestration_resume
+        resume = await self._restore_orchestration_resume(pending)
         if not isinstance(resume, dict):
             self.state.status = RuntimeStatus.FAILED
             self.state.error_message = "orchestration_resume_missing"
