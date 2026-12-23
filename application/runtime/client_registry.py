@@ -97,6 +97,14 @@ class RedisClientRegistry:
         value = self.client.eval(_DISCONNECT_SCRIPT, 1, self._key(client_id), now)
         return json.loads(value) if value else None
 
+    def count_online(self) -> int:
+        count = 0
+        for key in self.client.scan_iter(match=f"{self.key_prefix}:client:*"):
+            value = self.client.get(key)
+            if value is not None and json.loads(value).get("status") == "online":
+                count += 1
+        return count
+
     def _key(self, client_id: str) -> str:
         digest = hashlib.sha256(client_id.encode("utf-8")).hexdigest()
         return f"{self.key_prefix}:client:{digest}"
