@@ -834,6 +834,7 @@ class MultiAgentOrchestrator:
                 reasoning=str(record.normalized_plan.get("reasoning") or ""),
                 model_id=record.model_id,
                 policy_version=record.policy_version,
+                decision_reason=record.normalized_plan.get("decision_reason"),
             )
             self._plan_records[-1] = replace(record, normalized_plan=normalized)
         self._dag = combined
@@ -973,6 +974,7 @@ class MultiAgentOrchestrator:
                     model_id=output.model_id,
                     final_answer=output.final_answer,
                     policy_version=policy_version,
+                    decision_reason=output.metadata.get("decision_reason"),
                 )
                 return None
 
@@ -1046,6 +1048,7 @@ class MultiAgentOrchestrator:
                 reasoning=str(raw_plan.get("reasoning") or ""),
                 model_id=output.model_id,
                 policy_version=policy_version,
+                decision_reason=output.metadata.get("decision_reason") or raw_plan.get("decision_reason"),
             )
             self._plan_records.append(PlanRecord(
                 run_id=input_data.run_id,
@@ -1068,6 +1071,7 @@ class MultiAgentOrchestrator:
                 task_count=len(dag.tasks),
                 execution_mode="multi_agent",
                 reason_code="initial_plan_accepted" if version == 1 else "replan_accepted",
+                decision_reason=output.metadata.get("decision_reason") or raw_plan.get("decision_reason"),
                 replan_count=len(self._replan_records),
             )
             return dag
@@ -1149,13 +1153,24 @@ class MultiAgentOrchestrator:
         model_id: str | None = None,
         final_answer: str | None = None,
         policy_version: str = "",
+        decision_reason: str | None = None,
     ) -> PlanRecord:
+        allowed_reasons = {
+            "direct_answer",
+            "clarification_required",
+            "parallel_independent_work",
+            "dependency_required",
+            "replan_unfinished_work",
+        }
+        normalized_decision_reason = (
+            decision_reason if isinstance(decision_reason, str) and decision_reason in allowed_reasons else None
+        )
         record = PlanRecord(
             run_id=input_data.run_id,
             session_id=input_data.session_id,
             version=version,
             raw_plan=raw_plan,
-            normalized_plan={},
+            normalized_plan={"decision_reason": normalized_decision_reason} if normalized_decision_reason else {},
             model_id=model_id,
             attempts=attempts,
             fallback_reason=reason,
@@ -1179,6 +1194,7 @@ class MultiAgentOrchestrator:
             execution_mode="single_agent",
             reason_code=reason_code,
             fallback_reason=reason_code,
+            decision_reason=normalized_decision_reason,
         )
         self._run_deadlines.pop(input_data.run_id, None)
         return record
