@@ -534,7 +534,8 @@
   - 新增 Pending Run 整体取消和活跃 Task deadline 测试：`tests/test_runtime_orchestration_entry.py`
   - 新增 AgentRuntime cleanup timeout 配置点（默认 10 秒），同步 MCP close/stop_all、异步 MCP aclose 和 Skill aclose 均受限时保护；MCP 超时写入 runtime_cleanup_errors 后继续清理其他资源。
   - 新增同步 MCP cleanup 阻塞注入测试，验证超时后 Runtime 仍进入 closed 状态并保留清理错误。
-  - 剩余：补齐 Host shutdown 多 Run 并发 drain、Skill cleanup 超时和外部副作用不确定状态的 Host 级验收。
+  - 新增 Host shutdown 回归测试：同时取消并 drain 多个 background Run，再逐个 await Runtime.aclose，确保所有 Runtime 均关闭且后台任务表清空。
+  - 剩余：补齐 Skill cleanup 超时和外部副作用不确定状态的 Host 级验收。
   - Run cancel、deadline、Host shutdown 和 Runtime cleanup 均传播到 Orchestrator、Scheduler 和所有子任务。
   - 取消流程等待子任务退出并释放 task-scoped Agent、锁、MCP/Skill 资源和回调。
   - 已发生或状态未知的外部副作用必须保留结果记录，不得因协程取消将其标记为未执行。
