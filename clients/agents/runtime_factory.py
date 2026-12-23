@@ -1,6 +1,6 @@
 import logging
 import os
-from typing import List, Dict, Any, Optional
+from typing import List, Dict, Any, Optional, Mapping
 from .agent_runtime import AgentRuntime
 from application.conversation.session_context import SessionContextService
 from constants import DATA_PATH
@@ -377,8 +377,45 @@ class RuntimeFactory:
             runtime.orchestrator = orchestrator
             runtime.orchestration_dispatcher = dispatcher
             policy = runtime.state.context.get("orchestration_policy") or {}
+            verification_enabled = os.getenv(
+                "AGENT_ORCHESTRATION_VERIFICATION_ENABLED", "false"
+            ).strip().lower() in {"1", "true", "yes", "on"}
+            quality_evaluator = None
+            if verification_enabled:
+                verification_agent = runtime.agents.get("verification")
+                if verification_agent is None or not callable(getattr(verification_agent, "execute", None)):
+                    raise RuntimeError("orchestration verification is enabled but VerificationAgent is unavailable")
+
+                async def quality_evaluator(value, task):
+                    verification_context = {
+                        "original_query": str(
+                            runtime.state.context.get("original_query")
+                            or runtime.state.context.get("initial_input")
+                            or ""
+                        ),
+                        "current_task": {
+                            "task_id": task.task_id,
+                            "agent_name": task.agent_name,
+                            "description": str(task.input.get("description") or ""),
+                            "output_schema": dict(task.output_schema),
+                        },
+                    }
+                    result = await verification_agent.execute(value, verification_context, {})
+                    status = getattr(getattr(result, "status", None), "value", getattr(result, "status", None))
+                    reports = verification_context.get("verifications")
+                    if status != "success" or not isinstance(reports, list) or not reports:
+                        return 0.0
+                    report = reports[-1]
+                    if not isinstance(report, Mapping) or report.get("is_valid") is not True or report.get("needs_retry") is True:
+                        return 0.0
+                    return report.get("quality_score")
+
             runtime.orchestration_result_aggregator = TaskResultAggregator(
                 dispatcher.result_loader(),
+                quality_evaluator=quality_evaluator,
+                min_quality=RuntimeFactory._bounded_env_float(
+                    "AGENT_ORCHESTRATION_MIN_QUALITY", 0.7, 1.0
+                ),
                 max_replans=int(policy.get("max_replans", 1)),
             )
             return orchestrator
