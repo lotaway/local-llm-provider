@@ -53,7 +53,7 @@ class AgentRunStoreMixin:
             active_ids.add(run_id)
             version = store.save(run_id, snapshot, versions.get(run_id, 0))
             versions[run_id] = version
-        for run_id in set(versions) - active_ids:
+        for run_id in set(versions) - active_ids - {SHARED_RUN_STORE_METADATA_ID}:
             store.delete(run_id, versions[run_id])
             versions.pop(run_id, None)
         metadata_version = store.save(
