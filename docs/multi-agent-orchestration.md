@@ -140,7 +140,7 @@ After Host restart, the restored Runtime rebinds its Orchestrator, Dispatcher an
 
 ## 4. Pending, recovery and idempotency
 
-A Pending record is bound to `run_id`, `session_id`, `task_id`, `agent_name`, `pending_id` and `execution_id`. A decision or client result must match the active Pending record. Duplicate callbacks are handled idempotently.
+A Pending record is bound to `run_id`, `session_id`, `task_id`, `agent_name`, `pending_id` and `execution_id`. A decision or client result must match the active Pending record. Duplicate callbacks are handled idempotently. With `AGENT_RUN_STORE_BACKEND=redis`, Run acceptance also reserves `(owner_id, session_id, idempotency_key)` atomically with the request fingerprint. A matching concurrent request receives an in-progress conflict; a committed reservation resolves to its accepted Run ID. A different fingerprint for the same scope is rejected. Uncommitted reservations are token-released on acceptance failure and expire after `RUN_IDEMPOTENCY_RESERVATION_LEASE_SECONDS`.
 
 The versioned orchestration recovery snapshot stores:
 
