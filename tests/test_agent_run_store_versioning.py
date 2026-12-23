@@ -517,6 +517,9 @@ def test_orchestration_projection_fails_run_when_all_pending_tasks_expire():
         "runtime": runtime,
     })
 
+    assert response["status"] == "failed"
+    assert response["state"]["status"] == "failed"
+    assert response["state"]["error_message"] == "pending_expired"
     assert response["orchestration"]["status"] == "failed"
     assert response["orchestration"]["failed_count"] == 1
     assert response["tasks"][0]["status"] == "failed"
