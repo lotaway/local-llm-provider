@@ -147,7 +147,6 @@ class AgentRunManager(AgentRunAcceptanceMixin, AgentRunStoreMixin, AgentRunConve
         self.session_latest: Dict[str, str] = {}
         self.tasks: Dict[str, asyncio.Task] = {}
         self.locks: Dict[str, asyncio.Lock] = {}
-        self.session_start_locks: Dict[str, asyncio.Lock] = {}
         self.run_admission_lock = asyncio.Lock()
         self.run_reservations: Dict[str, int] = {}
         self.client_registry: Dict[str, Dict[str, Any]] = {}
