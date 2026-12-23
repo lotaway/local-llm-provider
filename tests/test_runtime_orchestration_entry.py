@@ -1708,14 +1708,15 @@ def test_replan_pending_cancellation_cancels_only_unfinished_work_and_preserves_
 
     async def run():
         waiting = await runtime.execute("goal", start_agent="qa")
+        waiting_status = waiting.status
         pending_before = await runtime.task_pending_registry.list_pending("run-replan-interleaving")
         cancelled = await runtime.cancel("cancel_during_replan_pending")
         pending_after = await runtime.task_pending_registry.list_pending("run-replan-interleaving")
-        return waiting, pending_before, cancelled, pending_after
+        return waiting_status, pending_before, cancelled, pending_after
 
-    waiting, pending_before, cancelled, pending_after = asyncio.run(run())
+    waiting_status, pending_before, cancelled, pending_after = asyncio.run(run())
 
-    assert waiting.status == RuntimeStatus.WAITING_HUMAN
+    assert waiting_status == RuntimeStatus.WAITING_HUMAN
     assert len(pending_before) == 1
     assert cancelled.status == RuntimeStatus.CANCELLED
     assert pending_after == ()
@@ -1732,6 +1733,7 @@ def test_replan_pending_expiry_fails_run_without_restarting_completed_branches()
 
     async def run():
         waiting = await runtime.execute("goal", start_agent="qa")
+        waiting_status = waiting.status
         pending_id = waiting.context["pending_human_tool"]["pending_id"]
         await asyncio.sleep(0.1)
         try:
@@ -1739,11 +1741,11 @@ def test_replan_pending_expiry_fails_run_without_restarting_completed_branches()
         except ValueError:
             pass
         active_pending = await runtime.task_pending_registry.list_pending("run-replan-interleaving")
-        return waiting, active_pending
+        return waiting_status, active_pending
 
-    waiting, active_pending = asyncio.run(run())
+    waiting_status, active_pending = asyncio.run(run())
 
-    assert waiting.status == RuntimeStatus.WAITING_HUMAN
+    assert waiting_status == RuntimeStatus.WAITING_HUMAN
     assert active_pending == ()
     assert runtime.state.status == RuntimeStatus.FAILED
     assert runtime.state.context.get("pending_human_tool") is None
