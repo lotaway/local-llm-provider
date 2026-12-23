@@ -2273,7 +2273,7 @@ def test_host_decision_fails_closed_when_agent_is_unavailable_after_restart(monk
     messages = _stub_session_service(monkeypatch)
     monkeypatch.setenv("AGENT_RUN_STORE_PATH", str(tmp_path / "agent-runs.json"))
     identity = {"client_id": "admin", "token_id": "admin", "role": "admin"}
-    agent, runtime = _decision_runtime()
+    _, runtime = _decision_runtime()
 
     client, manager = _client(monkeypatch, lambda session_id: runtime, messages, identity)
     created = client.post(
