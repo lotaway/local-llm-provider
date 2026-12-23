@@ -78,7 +78,18 @@ class RedisAsyncGlobalLimiter:
 
     async def __aenter__(self):
         token = uuid.uuid4().hex
-        while not await asyncio.to_thread(self.semaphore.acquire, token):
+        while True:
+            acquire_task = asyncio.create_task(asyncio.to_thread(self.semaphore.acquire, token))
+            try:
+                acquired = await asyncio.shield(acquire_task)
+            except asyncio.CancelledError:
+                try:
+                    if await acquire_task:
+                        await asyncio.to_thread(self.semaphore.release, token)
+                finally:
+                    raise
+            if acquired:
+                break
             await asyncio.sleep(self.poll_interval)
         owner = asyncio.current_task()
         heartbeat = asyncio.create_task(self._renew(token, owner))
