@@ -822,6 +822,12 @@ class AgentRunManager(AgentRunAcceptanceMixin, AgentRunStoreMixin, AgentRunConve
     async def delete_session_runs(self, session_id: str, owner_id: str) -> list[str]:
         if not session_id or not owner_id:
             raise ValueError("session_id and owner_id are required")
+        async with self._session_start_lock_for(session_id):
+            return await self._delete_session_runs_locked(session_id, owner_id)
+
+    async def _delete_session_runs_locked(self, session_id: str, owner_id: str) -> list[str]:
+        if not session_id or not owner_id:
+            raise ValueError("session_id and owner_id are required")
         if getattr(self, "run_store_backend", "file") == "redis":
             self._refresh_shared_session_latest()
             try:
