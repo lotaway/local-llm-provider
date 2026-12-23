@@ -630,8 +630,7 @@ class AgentRuntime:
             await self.task_observability.flush()
             return True
         # human waiting: expose as orchestration-scoped pending, preserving original kind.
-        payload["original_pending_kind"] = str(getattr(pending, "kind", "") or payload.get("kind", ""))
-        payload["kind"] = "orchestration_task_waiting"
+        payload["orchestration"] = True
         payload.setdefault("agent", task_view.agent_name)
         payload.setdefault("task", f"orchestration task {task_view.task_id}")
         args = payload.get("arguments") or {"description": payload.get("task", "")}
@@ -689,6 +688,53 @@ class AgentRuntime:
         }
         return self._orchestration_resume
 
+    def _orchestration_pending_registry(self):
+        orchestrator = self.orchestrator
+        registry = getattr(orchestrator, "_pending_registry", None)
+        if registry is not None:
+            return registry
+        for scheduler in (getattr(orchestrator, "_run_schedulers", {}) or {}).values():
+            registry = getattr(scheduler, "_pending_registry", None)
+            if registry is not None:
+                return registry
+        return self.task_pending_registry
+
+    async def _orchestration_pending_payload(self, pending_id: str, client: bool = False):
+        if not pending_id:
+            return None
+        resume = await self._restore_orchestration_resume()
+        if not isinstance(resume, dict):
+            return None
+        registry = self._orchestration_pending_registry()
+        records = await registry.list_pending(str(self.state.context.get("run_id") or ""))
+        record = next(
+            (
+                item for item in records
+                if item.pending_id == pending_id or (client and item.execution_id == pending_id)
+            ),
+            None,
+        )
+        if record is None:
+            return None
+        task = resume["dag"].task_map.get(record.task_id)
+        if task is None or task.agent_name != record.agent_name or task.pending_id != record.pending_id:
+            raise ValueError("orchestration pending task identity mismatch")
+        payload = dict(record.payload)
+        payload.update({
+            "pending_id": record.pending_id,
+            "execution_id": record.execution_id,
+            "run_id": record.run_id,
+            "session_id": str(self.state.context.get("session_id") or self.session_id or ""),
+            "orchestration": True,
+            "orchestration_task_id": record.task_id,
+            "agent_name": record.agent_name,
+            "agent": payload.get("agent") or record.agent_name,
+            "execution_subject": record.execution_subject,
+            "kind": record.kind,
+            "expires_at": record.expires_at,
+        })
+        return payload
+
     async def _resume_orchestration_after_human(self, pending: Dict[str, Any], action: str, feedback: str, data: Any) -> RuntimeState:
         return await self._resume_orchestration_pending(
             pending,
@@ -711,7 +757,11 @@ class AgentRuntime:
             return self.state
         dag = resume.get("dag")
         input_data = resume.get("input_data")
-        pending_id = str(resume.get("waiting_pending_id") or pending.get("pending_id") or "")
+        resume["waiting_task_id"] = pending.get("orchestration_task_id")
+        resume["waiting_pending_id"] = pending.get("pending_id")
+        resume["execution_subject"] = pending.get("execution_subject")
+        resume["agent_name"] = pending.get("agent_name")
+        pending_id = str(resume.get("waiting_pending_id") or "")
         subject = str(resume.get("execution_subject") or "")
         if dag is None or not pending_id or not subject:
             self.state.status = RuntimeStatus.FAILED
@@ -1354,6 +1404,10 @@ class AgentRuntime:
         decision: str = "", pending_id: str = "",
     ) -> RuntimeState:
         pending = self.state.context.get("pending_human_tool", {})
+        if pending_id and str(pending.get("pending_id") or "") != pending_id:
+            orchestration_pending = await self._orchestration_pending_payload(pending_id)
+            if orchestration_pending is not None:
+                pending = orchestration_pending
         action = self._normalize_decision(decision, approved)
         if action not in self.ALLOWED_DECISIONS:
             raise ValueError(f"invalid decision: {action}")
@@ -1367,8 +1421,24 @@ class AgentRuntime:
         if expires_at is not None and float(expires_at) <= time.time():
             raise ValueError("pending has expired")
         self._validate_pending_decision(pending, action)
-        if pending.get("kind") == "orchestration_task_waiting":
+        if pending.get("orchestration") is True:
+            if self._orchestration_resume is None:
+                await self._restore_orchestration_resume(pending)
             self._validate_pending_identity(pending)
+            if action == "authorization_completed":
+                self._assert_authorized(pending)
+                self._validate_auth_resume_effect(pending)
+                self._validate_registered_pending(pending)
+            if (
+                action in {"approve", "confirm_retry"}
+                and pending.get("kind") in {"operation_approval", "tool_approval"}
+                and pending.get("tool_identity_fingerprint")
+            ):
+                self._validate_operation_pending(pending)
+                self._validate_registered_pending(pending)
+            if action == "mark_completed":
+                self._validate_operation_pending(pending)
+                self._validate_registered_pending(pending)
             self._record_decision(pending, action, feedback, data)
             self.state.context.pop("pending_human_tool", None)
             self.state.status = RuntimeStatus.RUNNING
@@ -1763,16 +1833,24 @@ class AgentRuntime:
         exec_id = str(execution_id or "")
         if not exec_id:
             raise ValueError("execution_id is required")
+        if str(pending.get("execution_id") or pending.get("pending_id") or "") != exec_id:
+            orchestration_pending = await self._orchestration_pending_payload(exec_id, client=True)
+            if orchestration_pending is not None:
+                pending = orchestration_pending
         self._assert_client_session(session_id)
         if self._is_duplicate_client_result(exec_id, pending, success, result_data, error):
             return self.state
         self._validate_pending_identity(pending)
         self._assert_client_execution(exec_id, session_id, pending)
-        if self.state.status != RuntimeStatus.WAITING_CLIENT:
+        if self.state.status != RuntimeStatus.WAITING_CLIENT and not (
+            pending.get("orchestration") is True and self.state.status == RuntimeStatus.WAITING_HUMAN
+        ):
             raise Exception("Agent is not waiting for client execution result")
         self._validate_client_result(pending, success, result_data, error)
         self._store_client_result(exec_id, result_data, success, error)
         if pending.get("orchestration") is True:
+            if self._orchestration_resume is None:
+                await self._restore_orchestration_resume(pending)
             self.state.status = RuntimeStatus.RUNNING
             result = await self._resume_orchestration_after_client(pending, success, result_data, error)
             self._save_current_state()

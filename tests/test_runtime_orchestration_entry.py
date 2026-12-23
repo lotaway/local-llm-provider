@@ -461,13 +461,16 @@ def test_runtime_resumes_multiple_independent_human_pending_tasks_one_at_a_time(
     waiting_ids = state.context["orchestration_waiting_task_ids"]
     assert len(waiting_ids) == 2
 
-    state = asyncio.run(runtime.handle_decision(True, "approved", pending_id=first["pending_id"]))
-    assert state.status == RuntimeStatus.WAITING_HUMAN
-    second = state.context["pending_human_tool"]
-    assert second["pending_id"] != first["pending_id"]
-    assert second["orchestration_task_id"] != first["orchestration_task_id"]
+    pending_records = asyncio.run(runtime.task_pending_registry.list_pending("run-multi-pending"))
+    second_record = next(item for item in pending_records if item.pending_id != first["pending_id"])
 
-    state = asyncio.run(runtime.handle_decision(True, "approved", pending_id=second["pending_id"]))
+    state = asyncio.run(runtime.handle_decision(True, "approved", pending_id=second_record.pending_id))
+    assert state.status == RuntimeStatus.WAITING_HUMAN
+    current = state.context["pending_human_tool"]
+    assert current["pending_id"] == first["pending_id"]
+    assert current["orchestration_task_id"] == first["orchestration_task_id"]
+
+    state = asyncio.run(runtime.handle_decision(True, "approved", pending_id=first["pending_id"]))
     assert state.status == RuntimeStatus.COMPLETED
     assert "llm-approved" in state.final_result
     assert "rag-approved" in state.final_result

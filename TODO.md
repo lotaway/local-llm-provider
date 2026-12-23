@@ -467,7 +467,10 @@
 
 ### S9.3 Pending、恢复、失败与动态重规划
 
-- [ ] **AGORCH-020** 将并行 Pending 状态接入 Run 生命周期
+- [~] **AGORCH-020** 将并行 Pending 状态接入 Run 生命周期
+  - 已支持通过 pending_id / execution_id 定位同一 Run 内任意 Pending，不再只能处理当前 UI 投影的第一个 Pending；保留各 Task 的原始 pending kind 和权限验证。
+  - 已增加乱序恢复测试：`tests/test_runtime_orchestration_entry.py`
+  - 剩余：补齐多个 client_execution_required 并存时的并发回传测试，以及 Pending 过期/撤销时的状态投影。
   - 当子 Agent 进入 waiting_human 或 waiting_client 时，保留对应 task_id、pending_id、agent_name 和执行位置。
   - 一个 Task 等待授权或客户端执行时，其他无依赖且已授权的 Task 可按策略继续执行。
   - Run 状态必须表达仍在运行、存在等待任务、全部等待或已终止等情况，避免单个 Pending 错误地冻结或完成整个 DAG。
