@@ -496,7 +496,9 @@
   - 恢复某个仍有效 Pending 前先对同 Run 的所有 Pending 做状态对账；过期 Task 不会被重新执行，其他有效 Pending 保持等待。所有 Pending 均失效时，过期回调会触发 DAG 收敛；存在有效 Pending 时，恢复后继续调度其他 READY 分支。
   - 已保留 completed Pending 的原 decision_id，在 Host 恢复后允许 secondary Pending 通过原 decision/result fingerprint 幂等重放，并恢复已保存的 Task outcome。
   - 新增 Orchestrator 单元测试、Runtime snapshot 恢复测试和 live Runtime 过期对账测试，覆盖过期、中断写入 uncertain、有效 Pending 隔离和 completed Pending replay。
-  - 剩余：补齐 Host 重启后多 Pending 的真实 HTTP 端到端验收，以及全部 Pending 过期时的 Host 级状态持久化/清理验收。
+  - Host Runtime 重建后会重新绑定 Orchestrator/Dispatcher/ResultAggregator，避免恢复的 Runtime 只有状态快照而缺少编排执行服务。
+  - 新增 Host HTTP 端到端测试：两个 Task 同时等待人工决策，先恢复一个并持久化，再重启 Host，恢复另一个；验证已完成 Task 不重跑且最终结果只提交一次。
+  - 剩余：执行新增测试并补齐全部 Pending 过期时的 Host 级状态持久化/清理验收。
   - 当子 Agent 进入 waiting_human 或 waiting_client 时，保留对应 task_id、pending_id、agent_name 和执行位置。
   - 一个 Task 等待授权或客户端执行时，其他无依赖且已授权的 Task 可按策略继续执行。
   - Run 状态必须表达仍在运行、存在等待任务、全部等待或已终止等情况，避免单个 Pending 错误地冻结或完成整个 DAG。
