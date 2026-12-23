@@ -768,3 +768,46 @@ def test_run_store_roundtrip_preserves_bounded_event_history(tmp_path):
 
     assert restored["events"][0]["event_id"] == "event-1"
     assert restored["events"][0]["event_type"] == "task_completed"
+
+
+
+def test_terminal_run_snapshot_preserves_uncommitted_final_result_for_retry():
+    store = Store("unused")
+    store.runs["run-1"] = {
+        "run_id": "run-1",
+        "session_id": "session-1",
+        "client_id": "client-1",
+        "runtime": None,
+        "runtime_state": {
+            "status": "completed",
+            "context": {},
+            "final_result": "final answer",
+        },
+    }
+
+    snapshot = store._build_snapshot(store.runs["run-1"])
+
+    assert snapshot["final_message_id"] is None
+    assert snapshot["runtime_state"]["final_result"] == "final answer"
+    assert snapshot["runtime_state"]["final_result_available"] is True
+
+
+def test_terminal_run_snapshot_drops_uncommitted_final_result_over_message_limit(monkeypatch):
+    monkeypatch.setenv("CONVERSATION_MESSAGE_MAX_BYTES", "4")
+    store = Store("unused")
+    store.runs["run-1"] = {
+        "run_id": "run-1",
+        "session_id": "session-1",
+        "client_id": "client-1",
+        "runtime": None,
+        "runtime_state": {
+            "status": "completed",
+            "context": {},
+            "final_result": "final answer",
+        },
+    }
+
+    snapshot = store._build_snapshot(store.runs["run-1"])
+
+    assert snapshot["runtime_state"]["final_result_available"] is True
+    assert "final_result" not in snapshot["runtime_state"]

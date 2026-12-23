@@ -494,7 +494,10 @@
   - 新增 final-message reconciliation：Run Store 恢复快照缺少 final_message_id 时，先按 Session/owner/run-scoped idempotency key 查询 Conversation，恢复已提交消息引用，避免把已提交消息再次当作未提交。
   - 新增恢复快照丢失 final_message_id 的回归测试，验证消息引用可恢复且不会重复创建消息。
   - 新增 Host 级故障交错测试：Conversation final message 已写入、Run Store 随后保存失败，客户端使用原 Idempotency-Key 重放后恢复成功，且只保留一条 assistant message。
-  - 剩余：补齐 Host shutdown、Conversation 持久化失败和 Run 恢复交错时的端到端故障注入；该修复只恢复消息引用，不把因重启中断的 Run 擅自改判为 completed。
+  - 新增 Host shutdown + Run Store 恢复交错测试：最终 assistant message 已写入，但最终快照和 shutdown 快照均保存失败；新 Host 从旧 running 快照恢复为 interrupted/failed，再使用原 Idempotency-Key 重放时找回已存在的 final_message_id，不创建第二条消息，也不把 Run 错误改判为 completed。
+  - 修复 Conversation append 失败后的恢复数据丢失：当 Run 已 completed 但 final_message_id 尚未提交时，Run Store 在 CONVERSATION_MESSAGE_MAX_BYTES 限制内保留经过脱敏的 final_result；消息提交成功后仍只保留 final_message_id，不重复存储最终正文。
+  - 新增 Host 级测试覆盖 Conversation append 失败、shutdown、Host 重启和幂等重放；另覆盖 append 已提交但确认响应丢失的未知结果，恢复时通过 idempotency key 找回原消息，不重复 append。新增 Run Store 单元测试覆盖未提交结果保留、超限结果丢弃及已提交消息正文不重复存储。
+  - 剩余：补齐 Host shutdown 与正在执行的 Conversation append 同时发生时的并发故障注入；Repository append 提交结果未知已由提交后丢失确认的故障测试覆盖。
   - 所有必需 Task 进入终态后，由现有 TaskResultAggregator 按计划和输出 schema 聚合。
   - 明确部分成功、可选任务失败、必需任务失败、结果冲突和缺失输出的处理策略。
   - 对需要验证的结果调用配置的 Verification Agent 或验证器，并限制验证轮数和预算。

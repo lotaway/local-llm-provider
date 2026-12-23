@@ -125,7 +125,11 @@ class AgentRunStoreMixin:
         except (TypeError, ValueError):
             return redact_persisted_text(str(value))
 
-    def _sanitize_runtime_state(self, state_dict: Dict[str, Any]) -> Dict[str, Any]:
+    def _sanitize_runtime_state(
+        self,
+        state_dict: Dict[str, Any],
+        preserve_final_result: bool = False,
+    ) -> Dict[str, Any]:
         safe = self._json_safe(state_dict)
         if not isinstance(safe, dict):
             return {}
@@ -134,13 +138,20 @@ class AgentRunStoreMixin:
         if isinstance(context, dict):
             for key in ("session_summary", "relevant_memories"):
                 context.pop(key, None)
+        status = str(safe.get("status") or "")
         final_result = safe.pop("final_result", None)
         safe["final_result_available"] = (
             final_result is not None or bool(safe.get("final_result_available"))
         )
+        if (
+            preserve_final_result
+            and status == "completed"
+            and final_result is not None
+            and self._final_result_fits_message_limit(final_result)
+        ):
+            safe["final_result"] = final_result
         safe.pop("history", None)
         context = safe.get("context")
-        status = str(safe.get("status") or "")
         pending = isinstance(context, dict) and bool(
             context.get("pending_human_tool") or context.get("pending_client_execution")
         )
@@ -193,9 +204,38 @@ class AgentRunStoreMixin:
     def _snapshot_runtime_state(self, record: Dict[str, Any]) -> Optional[Dict[str, Any]]:
         runtime = record.get("runtime")
         if runtime is not None:
-            return self._read_runtime_state(runtime)
+            try:
+                return self._sanitize_runtime_state(
+                    runtime.get_state().to_dict(),
+                    preserve_final_result=not bool(record.get("final_message_id")),
+                )
+            except Exception:
+                return None
         state = record.get("runtime_state")
-        return self._sanitize_runtime_state(state) if isinstance(state, dict) else None
+        return (
+            self._sanitize_runtime_state(
+                state,
+                preserve_final_result=not bool(record.get("final_message_id")),
+            )
+            if isinstance(state, dict)
+            else None
+        )
+
+    @staticmethod
+    def _final_result_fits_message_limit(value: Any) -> bool:
+        try:
+            limit = int(os.getenv("CONVERSATION_MESSAGE_MAX_BYTES", "65536"))
+            if limit < 1:
+                return False
+            serialized = json.dumps(
+                value,
+                ensure_ascii=False,
+                sort_keys=True,
+                separators=(",", ":"),
+            )
+            return len(serialized.encode("utf-8")) <= limit
+        except (TypeError, ValueError, OverflowError):
+            return False
 
     def _read_runtime_state(self, runtime: Any) -> Optional[Dict[str, Any]]:
         try:
