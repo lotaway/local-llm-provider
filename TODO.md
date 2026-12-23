@@ -545,17 +545,12 @@
   - 对 Agent 不存在、权限不足、授权撤销和恶意计划建立负向测试。
 - [~] **AGORCH-041** 将多 Agent 资源预算落实到真实调度入口
   - 已将 LLM request/token/cost 与 tool-call 使用量写入版本化 orchestration recovery snapshot；恢复时校验原 Run 的预算上限并恢复已用额度，禁止通过 Host 重启重置预算。
-  - 同时持久化 plan_version、replan_count、validation_repair_count，恢复后继续受原重规划/验证次数限制。
-  - 已完成 per-agent concurrency 限制：新增 `AGENT_ORCHESTRATION_MAX_PARALLEL_PER_AGENT`，同时约束普通调度与 Pending 恢复入口；由 Run policy 注入 Scheduler，并限制在全局 Run 并发以内。RuntimeFactory 配置已贯通 AgentRuntime 的 OrchestrationPolicy；Planner 也复用同一 Run 的 LLM budget 和 model router。
-  - 已补齐 ToolCallBudget 的 Run 生命周期：每次 initialize_run 重置一次，共享预算继续覆盖所有委派 Agent 和后续重规划。
-  - 回归测试：`tests/test_agent_task_dag_scheduler.py`、`tests/test_multi_agent_orchestrator.py`、`tests/test_runtime_factory_orchestration.py`
-  - 剩余：继续核查并补齐 LLM request/token、tool-call、deadline、成本预算在重试/验证/重规划路径上的统一扣减和作用域测试。
-  - 将 max_tasks、max_concurrency、per-agent concurrency、LLM request/token budget、tool-call budget、deadline 和成本上限落实到 Orchestrator / Dispatcher。
-  - 确保重试、验证 Agent 和重规划消耗同一 Run 总预算，不能重置或绕过配额。
-  - 对单用户、单 Session、单 Run 和全局资源分别定义限流作用域。
-  - 达到配额时按任务优先级和依赖关系停止新增派发，并返回可解释的终止/降级结果。
-  - 验证配置默认值、上下限、并发竞争和多 Run 资源隔离。
-- [x] **AGORCH-042** 建立单 Agent 与多 Agent 的策略开关和降级路径 (`tests/test_runtime_factory_orchestration.py`, `tests/test_runtime_orchestration_entry.py`)
+  - 已持久化 plan_version、replan_count、validation_repair_count；恢复后继续受原重规划/验证次数限制。
+  - 已完成 per-agent concurrency 限制：普通调度和 Pending 恢复使用同一 Run policy；Planner 与 Agent 复用同一 Run 的 LLM budget 和 model router。
+  - ToolCallBudget 在 initialize_run 时重置一次，覆盖所有委派 Agent、重试和后续重规划；新增 LLM request/token/cost 与工具预算跨重规划测试。
+  - 现有 admission scope：每个 API client 默认最多 4 个活动 Run、每个 Session 最多 1 个活动 Run、全局默认 64 个活动 Run；Task/LLM 并发全局限制是进程级，Run 内 request/token/cost/tool-call 预算独立。
+  - 回归测试：`tests/test_agent_task_dag_scheduler.py`、`tests/test_multi_agent_orchestrator.py`、`tests/test_runtime_factory_orchestration.py`、`tests/test_run_budget_recovery.py`、`tests/test_llm_call_budget.py`、`tests/test_tool_call_budget.py`、`tests/test_agent_host_api.py`
+  - 剩余：per-user/per-Session request、token、cost、tool-call 配额，以及跨进程共享的 quota/lock backend；当前 global concurrency/active Run 计数只保证单进程。- [x] **AGORCH-042** 建立单 Agent 与多 Agent 的策略开关和降级路径 (`tests/test_runtime_factory_orchestration.py`, `tests/test_runtime_orchestration_entry.py`)
   - 提供服务端配置控制多 Agent 编排启用状态、适用 Agent、最大并发数和预算上限。
   - 支持按 Run / Agent 配置关闭委派；未启用时保持现有顺序执行行为。
   - Orchestrator 初始化失败或计划不可用时按策略回退到单 Agent，权限错误和安全校验失败不得通过回退绕过。
