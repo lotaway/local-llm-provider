@@ -394,7 +394,7 @@ class RuntimeFactory:
         authorized = runtime_context.get("authorized_capabilities")
         bound = next(
             (
-                item for item in runtime_context.get("capabilities", ())
+                item for item in (runtime_context.get("capabilities") or ())
                 if isinstance(item, Mapping) and str(item.get("id") or "") == str(capability_id or "")
             ),
             None,
