@@ -19,7 +19,7 @@ class IdempotencyReservation:
 
 @dataclass(frozen=True)
 class IdempotencyReservationResult:
-    status: Literal["acquired", "in_progress", "existing", "conflict"]
+    status: Literal["acquired", "in_progress", "existing", "conflict", "missing"]
     reservation: IdempotencyReservation | None = None
     run_id: str | None = None
 
@@ -176,10 +176,12 @@ class RedisIdempotencyReservations:
         if status == -1:
             return IdempotencyReservationResult("conflict", run_id=run_id or None)
         if status == 0:
-            return IdempotencyReservationResult("in_progress")
+            return IdempotencyReservationResult("missing")
         if status == 1:
             return IdempotencyReservationResult("existing", run_id=run_id)
-        return IdempotencyReservationResult("in_progress")
+        if status == 2:
+            return IdempotencyReservationResult("in_progress")
+        raise RuntimeError("idempotency lookup returned an invalid status")
 
     def _key(self, owner_id: str, session_id: str, idempotency_key: str) -> str:
         identity = "\0".join((owner_id, session_id, idempotency_key))
