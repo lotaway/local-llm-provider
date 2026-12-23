@@ -671,6 +671,7 @@
   - 已列出验收清单；per-user/per-Session Redis quota 和共享 Run Store、idempotency、Client Registry、active Run admission、global concurrency、resource lock 的组件级多实例测试已实现。完整多实例 Host 测试矩阵仍受 live Runtime/task owner routing 未完成限制，需在 CI/发布环境执行。
   - 新增分层 pytest 验收命令：Planner/Runtime、Pending/Host、Aggregator/Verification、Scheduler/Concurrency、Budget recovery 和全量测试。
   - 新增 Redis 多实例共享状态回归：两个独立 Redis client manager 竞争同一 idempotency key、Client Registry 状态同步、active Run admission owner/global limits、quota ledger 和 global semaphore 共享容量。
+  - 已将 `tests/test_shared_run_store.py`、`tests/test_idempotency_reservation.py`、`tests/test_redis_client_registry.py` 和 `tests/test_distributed_semaphore.py` 纳入 GitHub Actions targeted-tests。
   - 将 multi-Agent orchestration 核心回归套件纳入 GitHub Actions targeted-tests：Planner、Orchestrator、Dispatcher、RuntimeFactory、Runtime entry、failure policy 和 Run budget recovery。
   - 更新 Agent Runtime / Host / RuntimeFactory / Planner / Orchestrator / Dispatcher / Scheduler 的职责和调用时序图。
   - 记录计划 schema、Task 状态机、Run 状态映射、Pending 恢复、重试/重规划和结果聚合协议。
