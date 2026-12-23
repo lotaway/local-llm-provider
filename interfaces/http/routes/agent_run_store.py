@@ -526,6 +526,8 @@ class AgentRunStoreMixin:
             run_status = "waiting_client"
         elif phase == "replan":
             run_status = "replanning"
+        elif failed and all(status in {"succeeded", "failed", "cancelled", "skipped"} for status in statuses):
+            run_status = "partial_success" if completed or skipped else "failed"
         else:
             run_status = "running"
 
