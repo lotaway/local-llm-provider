@@ -91,6 +91,33 @@ def test_runtime_resets_shared_tool_budget_for_each_run():
     assert runtime.tool_call_budget.remaining == 3
 
 
+def test_runtime_filters_delegation_by_server_allowlist_and_agent_availability():
+    runtime = AgentRuntime(None, max_iterations=3)
+    runtime.register_agent("qa", FakeAgent("qa", "qa"))
+    llm = FakeAgent("task_llm", "llm")
+    rag = FakeAgent("task_rag", "rag")
+    unavailable = FakeAgent("task_mcp", "mcp")
+    unavailable.available = False
+    runtime.register_agent("task_llm", llm)
+    runtime.register_agent("task_rag", rag)
+    runtime.register_agent("task_mcp", unavailable)
+    runtime.initialize({
+        "enable_multi_agent_orchestration": True,
+        "orchestration_policy": {
+            "enabled": True,
+            "allowed_agent_names": ["task_llm"],
+        },
+        "session_id": "sess-1",
+    })
+    runtime.initialize_run("run-allowlist", "goal", start_agent="qa", initial_context={"session_id": "sess-1"})
+
+    descriptors = {item.name: item for item in runtime._build_orchestration_input("goal").available_agents}
+
+    assert descriptors["task_llm"].allowed is True
+    assert descriptors["task_rag"].allowed is False
+    assert descriptors["task_mcp"].allowed is False
+
+
 def test_runtime_falls_back_to_normal_path_when_orchestration_disabled():
     class QA:
         name = "qa"

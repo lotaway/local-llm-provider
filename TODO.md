@@ -442,7 +442,10 @@
   - 将用户原始目标、当前轮输入和 ContextSnapshot 明确传递给 Planner，避免多轮执行中任务目标被中间 Agent 输入覆盖。
   - 保留现有 max_iterations、Run timeout、取消、HITL 和 RuntimeStatus 语义。
   - 普通单 Agent 路径保持兼容，不能因为引入 Orchestrator 改变既有简单对话和工具调用行为。
-- [ ] **AGORCH-011** 定义主 Agent 的委派决策策略
+- [~] **AGORCH-011** 定义主 Agent 的委派决策策略
+  - 已完成服务端 Agent allowlist：新增 `AGENT_ORCHESTRATION_ALLOWED_AGENTS`，并与主 Run 授权能力及 Agent available/delegable 状态取交集。
+  - 回归测试：`tests/test_runtime_factory_orchestration.py`、`tests/test_runtime_orchestration_entry.py`
+  - 剩余：补充按请求/Run 配置限制 Agent 的受信任 API 契约，并验证任务可分解性、澄清决策和预期并行收益。
   - 明确由主 Agent / Planner 何时拆分任务、何时直接执行、何时请求澄清。
   - 根据任务可分解性、依赖关系、预期收益、延迟、token 预算和并发配额决定是否并行。
   - 禁止仅因存在多个可用 Agent 就无条件启动多个子 Agent。
