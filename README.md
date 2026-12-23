@@ -37,6 +37,10 @@ local-llm-provider
 ├── HARDWARE.md / RAG_MIGRATION.md / LICENSE  Docs
 ```
 
+## Agent Orchestration
+
+See [Multi-Agent Orchestration](docs/multi-agent-orchestration.md) for the RuntimeFactory/AgentRuntime execution flow, Planner contract, Task and Run states, Pending recovery, authorization boundaries, configuration, API/event schema and operational checks.
+
 ## RAG Architecture
 
 The system uses **MongoDB as Source of Truth** with unified storage for documents and chunks.
