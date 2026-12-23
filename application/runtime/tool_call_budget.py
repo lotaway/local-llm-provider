@@ -1,0 +1,45 @@
+import threading
+
+
+class ToolCallBudget:
+    def __init__(self, max_calls: int = 100):
+        if isinstance(max_calls, bool) or not isinstance(max_calls, int) or not 1 <= max_calls <= 10000:
+            raise ValueError("max_calls must be between 1 and 10000")
+        self._max_calls = max_calls
+        self._used = 0
+        self._lock = threading.Lock()
+
+    @property
+    def max_calls(self) -> int:
+        return self._max_calls
+
+    @property
+    def used(self) -> int:
+        with self._lock:
+            return self._used
+
+    @property
+    def remaining(self) -> int:
+        with self._lock:
+            return max(0, self._max_calls - self._used)
+
+    def reserve(self, count: int = 1) -> bool:
+        if isinstance(count, bool) or not isinstance(count, int) or count < 1:
+            raise ValueError("reservation count must be a positive integer")
+        with self._lock:
+            if self._used + count > self._max_calls:
+                return False
+            self._used += count
+            return True
+
+    def reset(self) -> None:
+        with self._lock:
+            self._used = 0
+
+    def snapshot(self) -> dict[str, int]:
+        with self._lock:
+            return {
+                "max_calls": self._max_calls,
+                "used": self._used,
+                "remaining": max(0, self._max_calls - self._used),
+            }

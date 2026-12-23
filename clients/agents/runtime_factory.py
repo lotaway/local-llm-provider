@@ -276,6 +276,12 @@ class RuntimeFactory:
             "max_repair_attempts": 1,
             "allowed_model_ids": list(runtime.model_router.allowed_model_ids),
         }
+        from application.runtime.tool_call_budget import ToolCallBudget
+        runtime.tool_call_budget = ToolCallBudget(
+            RuntimeFactory._bounded_env_int("MAX_TOOL_CALLS_PER_RUN", 100, 10000)
+        )
+        for agent in runtime.agents.values():
+            setattr(agent, "tool_call_budget", runtime.tool_call_budget)
         runtime.state.context["llm_budget_policy"] = {
             "max_requests": 40,
             "max_total_tokens": 32768,
