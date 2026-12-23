@@ -331,7 +331,7 @@ def test_redis_quota_ledger_shares_limits_across_independent_instances():
         def eval(self, script, key_count, *values):
             keys = values[:key_count]
             args = values[key_count:]
-            if "local fields =" in script:
+            if "local base = (i - 1) * 9" in script:
                 for index, key in enumerate(keys):
                     base = index * 9
                     current = self.hashes.setdefault(key, {})
