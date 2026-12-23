@@ -224,9 +224,15 @@ class AgentRunAcceptanceMixin:
         return None
 
     def _session_start_lock_for(self, session_id: str):
-        from application.runtime.resource_lock import get_global_resource_lock_manager
+        from application.runtime.resource_lock import (
+            ValidatedResourceLockContext,
+            get_global_resource_lock_manager,
+        )
 
-        return get_global_resource_lock_manager().acquire(f"session-start:{session_id}")
+        return ValidatedResourceLockContext(
+            get_global_resource_lock_manager(),
+            f"session-start:{session_id}",
+        )
 
     def _prepare_run_locked(
         self, req: Any, client_id: str,

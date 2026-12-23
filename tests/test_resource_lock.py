@@ -328,3 +328,61 @@ def test_callable_tool_agent_propagates_valid_fencing_token_to_provider():
         assert "_resource_fencing_key" not in context
 
     asyncio.run(run())
+
+
+def test_validated_resource_lock_context_rejects_stale_token_and_releases():
+    from contextlib import asynccontextmanager
+
+    from application.runtime.resource_lock import ValidatedResourceLockContext
+
+    class Manager:
+        def __init__(self):
+            self.released = False
+
+        @asynccontextmanager
+        async def acquire(self, key):
+            try:
+                yield 4
+            finally:
+                self.released = True
+
+        def validate_fencing_token(self, key, token):
+            return False
+
+    manager = Manager()
+
+    async def run():
+        with pytest.raises(RuntimeError, match="fencing token is stale or unsupported"):
+            async with ValidatedResourceLockContext(manager, "run-1"):
+                pass
+
+    asyncio.run(run())
+
+    assert manager.released
+
+
+def test_agent_run_manager_uses_redis_resource_lock_for_mutations(monkeypatch):
+    from contextlib import asynccontextmanager
+
+    from application.runtime import resource_lock
+    from interfaces.http.routes.agent_routes import AgentRunManager
+
+    class Manager:
+        @asynccontextmanager
+        async def acquire(self, key):
+            yield 8
+
+        def validate_fencing_token(self, key, token):
+            return token == 8
+
+    monkeypatch.setenv("RESOURCE_LOCK_BACKEND", "redis")
+    monkeypatch.setattr(resource_lock, "get_global_resource_lock_manager", lambda: Manager())
+    manager = AgentRunManager.__new__(AgentRunManager)
+    manager.run_store_backend = "redis"
+    manager.locks = {}
+
+    async def run():
+        async with manager._lock_for("run-1") as token:
+            assert token == 8
+
+    asyncio.run(run())
