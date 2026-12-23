@@ -203,3 +203,37 @@ def test_scoped_cost_quota_fails_closed_without_model_pricing():
 
     assert invoked is False
     assert ledger.snapshot("user", "user-1") == {}
+
+
+
+def test_quota_settlement_rejects_usage_above_reservation_without_mutating_usage():
+    ledger = InMemoryQuotaLedger(60)
+    scope = QuotaScope("user", "user-overrun", QuotaLimits(tokens=20))
+    reservation = ledger.reserve((scope,), {"tokens": 10})
+
+    with pytest.raises(ValueError, match="exceeds its reservation"):
+        ledger.settle(reservation, {"tokens": 11})
+
+    assert ledger.snapshot("user", "user-overrun")["tokens"] == 10
+
+
+def test_quota_reservation_is_atomic_under_concurrent_threads():
+    import threading
+
+    ledger = InMemoryQuotaLedger(60)
+    scope = QuotaScope("user", "user-concurrent", QuotaLimits(requests=1))
+    barrier = threading.Barrier(8)
+    results = []
+
+    def reserve():
+        barrier.wait()
+        results.append(ledger.reserve((scope,), {"requests": 1}) is not None)
+
+    threads = [threading.Thread(target=reserve) for _ in range(8)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+
+    assert sum(results) == 1
+    assert ledger.snapshot("user", "user-concurrent")["requests"] == 1
