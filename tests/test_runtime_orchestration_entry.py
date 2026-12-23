@@ -748,7 +748,7 @@ def test_runtime_keeps_independent_progress_while_dependency_task_waits_for_huma
     assert rag.calls == ["T2", "T4"]
     assert llm.dependency_results is None
     assert rag.dependency_results == {"T2": "T2-done"}
-    assert runtime.orchestrator.run_state.task_map["T3"].status != AgentTaskStatus.SUCCEEDED
+    assert runtime.orchestrator._dag.task_map["T3"].status != AgentTaskStatus.SUCCEEDED
 
     state = asyncio.run(runtime.handle_decision(True, "approved", pending_id=pending["pending_id"]))
 
