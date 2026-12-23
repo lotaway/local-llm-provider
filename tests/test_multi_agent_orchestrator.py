@@ -13,6 +13,8 @@ from application.orchestration.orchestrator import (
     OrchestrationPolicy,
     ReplanRecord,
 )
+from application.orchestration.planning import build_plan_context
+from domain.runtime.task_dag import AgentTask, AgentTaskDAG
 
 
 def _snapshot(run_id="run-1", session_id="sess-1"):
@@ -47,6 +49,33 @@ def _input(**overrides):
     )
     data.update(overrides)
     return OrchestrationInput(**data)
+
+
+def test_orchestrator_rejects_tool_task_without_registered_capability():
+    data = _input(
+        available_agents=(AgentDescriptor(name="task_mcp", capabilities=("mcp",)),),
+        metadata={
+            "capabilities": [{
+                "id": "mcp.read_file",
+                "kind": "mcp",
+                "name": "read_file",
+                "permission": "file.read",
+            }],
+        },
+    )
+    task = AgentTask(
+        task_id="T1",
+        run_id="run-1",
+        agent_name="task_mcp",
+        input={"description": "read", "tool_name": "read_file", "permission": "file.read"},
+        input_schema={"type": "object"},
+        output_schema={"type": "object"},
+    )
+    dag = AgentTaskDAG(run_id="run-1", tasks=[task])
+    context, planning_policy = build_plan_context(data, data.policy)
+
+    with pytest.raises(Exception, match="registered capability"):
+        MultiAgentOrchestrator._validate_dag(data, dag, context, planning_policy)
 
 
 def test_orchestration_input_validates_identity_and_snapshot_binding():

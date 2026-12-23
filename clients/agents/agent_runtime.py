@@ -542,8 +542,6 @@ class AgentRuntime:
             max_validation_repairs=int(policy_data.get("max_validation_repairs", 1)),
             total_timeout_seconds=float(policy_data.get("total_timeout_seconds", 300.0)),
         )
-        allowed = set(self.state.context.get("authorized_capabilities") or [])
-        allow_all = not allowed or "*" in allowed
         configured_agents = policy_data.get("allowed_agent_names")
         allowed_agents = (
             {name for name in configured_agents if isinstance(name, str) and name.strip()}
@@ -556,11 +554,10 @@ class AgentRuntime:
             if agent is None:
                 continue
             delegable = bool(getattr(agent, "delegable", True)) and bool(getattr(agent, "available", True))
-            allowed_by_capability = allow_all or name in allowed
             allowed_by_policy = allowed_agents is None or name in allowed_agents
             descriptors.append(AgentDescriptor(
                 name=name,
-                allowed=delegable and allowed_by_capability and allowed_by_policy,
+                allowed=delegable and allowed_by_policy,
                 capabilities=(name.replace("task_", ""),),
             ))
         metadata = dict(self.state.context)

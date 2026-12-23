@@ -326,3 +326,141 @@ def test_scheduler_accepts_dispatcher_handler_without_agent_coupling():
     assert execution.completed is True
     assert all(item.status == AgentTaskStatus.SUCCEEDED for item in execution.dag.tasks)
     assert len(agent.calls) == 2
+
+
+def tool_task(**overrides):
+    values = {
+        "task_id": "tool-task",
+        "run_id": "run-1",
+        "agent_name": "task_mcp",
+        "input": {
+            "description": "read file",
+            "tool_name": "read_file",
+            "capability_id": "mcp.read_file",
+            "permission": "file.read",
+        },
+        "input_schema": {
+            "type": "object",
+            "required": ["description"],
+            "properties": {"description": {"type": "string"}},
+        },
+        "output_schema": {"type": "object", "required": ["answer"], "properties": {"answer": {"type": "string"}}},
+    }
+    values.update(overrides)
+    return AgentTask(**values)
+
+
+def tool_dispatcher(agent, authorization_checker=None):
+    capabilities = [{
+        "id": "mcp.read_file",
+        "kind": "mcp",
+        "name": "read_file",
+        "permission": "file.read",
+    }]
+    return AgentTaskDispatcher(
+        "run-1",
+        {"task_mcp": agent},
+        session_id="sess-1",
+        runtime_context=runtime_context(
+            authorized_capabilities=["file.read"],
+            capabilities=capabilities,
+        ),
+        context_snapshot=snapshot(),
+        authorization_checker=authorization_checker,
+    )
+
+
+def test_dispatcher_requires_registered_tool_capability_binding():
+    agent = FakeAgent()
+    dispatcher = tool_dispatcher(agent)
+    invalid = tool_task(input={
+        "description": "read file",
+        "tool_name": "read_file",
+        "permission": "file.read",
+    })
+
+    result = asyncio.run(dispatcher.execute(invalid))
+
+    assert result.task_result.error_code == "capability_not_registered"
+    assert agent.calls == []
+
+
+def test_dispatcher_binds_tool_name_and_permission_to_run_capability():
+    agent = FakeAgent()
+    dispatcher = tool_dispatcher(agent)
+
+    result = asyncio.run(dispatcher.execute(tool_task()))
+
+    assert result.outcome.status == AgentTaskStatus.SUCCEEDED
+    assert len(agent.calls) == 1
+
+
+def test_dispatcher_accepts_registered_capability_alias():
+    agent = FakeAgent()
+    capabilities = [{
+        "id": "mcp.read_file",
+        "kind": "mcp",
+        "name": "read_file",
+        "permission": "file.read",
+        "capability_aliases": ["files.read"],
+    }]
+    dispatcher = AgentTaskDispatcher(
+        "run-1",
+        {"task_mcp": agent},
+        session_id="sess-1",
+        runtime_context=runtime_context(
+            authorized_capabilities=["files.read"],
+            capabilities=capabilities,
+        ),
+        context_snapshot=snapshot(),
+    )
+    item = tool_task(input={
+        "description": "read file",
+        "tool_name": "read_file",
+        "capability_id": "mcp.read_file",
+        "permission": "file.read",
+        "required_capability": "files.read",
+    })
+
+    result = asyncio.run(dispatcher.execute(item))
+
+    assert result.outcome.status == AgentTaskStatus.SUCCEEDED
+    assert len(agent.calls) == 1
+
+
+def test_dispatcher_rejects_required_capability_mismatch():
+    agent = FakeAgent()
+    dispatcher = tool_dispatcher(agent)
+    invalid = tool_task(input={
+        "description": "read file",
+        "tool_name": "read_file",
+        "capability_id": "mcp.read_file",
+        "permission": "file.read",
+        "required_capability": "file.write",
+    })
+
+    result = asyncio.run(dispatcher.execute(invalid))
+
+    assert result.task_result.error_code == "capability_identity_mismatch"
+    assert agent.calls == []
+
+
+def test_dispatcher_rejects_tool_identity_mismatch_and_revoked_permission():
+    agent = FakeAgent()
+    dispatcher = tool_dispatcher(agent)
+    invalid = tool_task(input={
+        "description": "read file",
+        "tool_name": "delete_file",
+        "capability_id": "mcp.read_file",
+        "permission": "file.read",
+    })
+
+    result = asyncio.run(dispatcher.execute(invalid))
+    assert result.task_result.error_code == "capability_identity_mismatch"
+    assert agent.calls == []
+
+    revoked = tool_dispatcher(FakeAgent(), authorization_checker=lambda *_: False)
+    denied = asyncio.run(revoked.execute(tool_task()))
+    assert denied.task_result.error_code == "authorization_denied"
+
+

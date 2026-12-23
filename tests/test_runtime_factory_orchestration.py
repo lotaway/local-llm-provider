@@ -72,6 +72,39 @@ def _input(run_id="run-1", session_id="sess-1"):
     )
 
 
+def test_task_authorization_rechecks_current_permission_and_run_allowlist():
+    from clients.agents.runtime_factory import RuntimeFactory
+
+    class PermissionManager:
+        def __init__(self, result):
+            self.result = result
+
+        def check_permission(self, permission):
+            return self.result
+
+    task = type("Task", (), {
+        "input": {
+            "permission": "file.read",
+            "capability_id": "mcp.read_file",
+            "tool_name": "read_file",
+        }
+    })()
+    context = {
+        "authorized_capabilities": ["file.read"],
+        "capabilities": [{
+            "id": "mcp.read_file",
+            "kind": "mcp",
+            "name": "read_file",
+            "permission": "file.read",
+        }],
+    }
+
+    assert RuntimeFactory._task_authorized(task, context, PermissionManager({"allowed": True}))
+    assert not RuntimeFactory._task_authorized(task, context, PermissionManager({"allowed": False}))
+    assert RuntimeFactory._task_authorized(task, context, PermissionManager({"allowed": False, "needs_human": True}))
+    assert not RuntimeFactory._task_authorized(task, {**context, "authorized_capabilities": []}, PermissionManager({"allowed": True}))
+
+
 def test_runtime_factory_assembles_orchestration_and_can_execute_multi_agent_plan(monkeypatch):
     monkeypatch.setattr(RuntimeFactory, "_ensure_rag", staticmethod(lambda llm, instance=None: FakeRAG()))
     monkeypatch.setattr(RuntimeFactory, "_ensure_permission_manager", staticmethod(lambda pm: FakePermissionManager()))

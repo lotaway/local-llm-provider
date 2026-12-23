@@ -1181,6 +1181,7 @@ class MultiAgentOrchestrator:
             item for item in context.get("capabilities") or ()
             if isinstance(item, Mapping) and item.get("id")
         ]
+        tool_agent_kinds = {"task_mcp": "mcp", "task_figma": "rest", "task_skill": "skill"}
 
         if not dag.tasks or len(dag.tasks) > max_tasks:
             raise PlanValidationError("plan task count is outside the allowed range")
@@ -1199,12 +1200,55 @@ class MultiAgentOrchestrator:
             if task.input.get("execution_location") == "client" and not client_capability_allowed(task.input, context):
                 raise PlanValidationError("client capability is not authorized for this task")
             capability_id = task.input.get("capability_id")
+            expected_kind = tool_agent_kinds.get(task.agent_name)
+            tool_name = task.input.get("tool_name")
+            if (expected_kind is not None or tool_name is not None) and (
+                not isinstance(capability_id, str)
+                or not capability_id
+                or not isinstance(tool_name, str)
+                or not tool_name
+            ):
+                raise PlanValidationError(
+                    "tool-backed task must reference a registered capability and tool name",
+                    code="capability_not_registered",
+                    details={"task_id": task.task_id, "agent_name": task.agent_name},
+                )
             if capability_id:
-                bound = next((item for item in capabilities if item.get("id") == capability_id), None)
+                bound = next((item for item in capabilities if str(item.get("id")) == str(capability_id)), None)
                 if bound is None:
-                    raise PlanValidationError("task capability is not registered")
+                    raise PlanValidationError(
+                        "task capability is not registered",
+                        code="capability_not_registered",
+                        details={"task_id": task.task_id, "capability_id": str(capability_id)},
+                    )
+                if (
+                    (tool_name is not None and bound.get("name") != tool_name)
+                    or (expected_kind is not None and bound.get("kind") != expected_kind)
+                ):
+                    raise PlanValidationError(
+                        "task tool identity does not match the registered capability",
+                        code="capability_identity_mismatch",
+                        details={"task_id": task.task_id, "capability_id": str(capability_id)},
+                    )
                 if task.input.get("permission") != bound.get("permission"):
-                    raise PlanValidationError("task permission does not match the registered capability")
+                    raise PlanValidationError(
+                        "task permission does not match the registered capability",
+                        code="capability_permission_mismatch",
+                        details={"task_id": task.task_id, "capability_id": str(capability_id)},
+                    )
+                required_capability = task.input.get("required_capability")
+                aliases = bound.get("capability_aliases") or ()
+                if required_capability and required_capability not in {
+                    str(capability_id),
+                    bound.get("name"),
+                    bound.get("permission"),
+                    *aliases,
+                }:
+                    raise PlanValidationError(
+                        "task required capability does not match the registered capability",
+                        code="capability_identity_mismatch",
+                        details={"task_id": task.task_id, "capability_id": str(capability_id)},
+                    )
         return dag
 
     @staticmethod
