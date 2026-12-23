@@ -142,7 +142,10 @@ class RedisLeaseResourceLockManager:
             return False
         _, fence_key = self._keys(resource_key)
         current = self.client.get(fence_key)
-        return current is not None and int(current) == fencing_token
+        try:
+            return current is not None and int(current) == fencing_token
+        except (TypeError, ValueError):
+            return False
 
     def _keys(self, resource_key):
         digest = hashlib.sha256(str(resource_key).encode("utf-8")).hexdigest()
