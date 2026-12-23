@@ -38,7 +38,17 @@ def _global_llm_concurrency() -> int:
     return min(max(value, 1), 256)
 
 
-GLOBAL_LLM_LIMITER = AsyncGlobalLimiter(_global_llm_concurrency())
+def _global_limiter(scope: str, limit: int):
+    backend = os.getenv("GLOBAL_CONCURRENCY_BACKEND", "memory").strip().lower()
+    if backend == "redis":
+        from application.runtime.distributed_semaphore import get_redis_global_limiter
+        return get_redis_global_limiter(scope, limit)
+    if backend != "memory":
+        raise RuntimeError("GLOBAL_CONCURRENCY_BACKEND must be memory or redis")
+    return AsyncGlobalLimiter(limit)
+
+
+GLOBAL_LLM_LIMITER = _global_limiter("llm", _global_llm_concurrency())
 
 
 @dataclass(frozen=True, slots=True)
