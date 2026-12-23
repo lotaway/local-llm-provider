@@ -1,5 +1,6 @@
 import asyncio
 import time
+import threading
 import uuid
 
 from fastapi import FastAPI
@@ -2019,6 +2020,95 @@ def test_conversation_commit_acknowledgement_loss_reconciles_after_restart(monke
     assert recovered_record["runtime_state"]["status"] == "completed"
     assert recovered_record["runtime_state"]["final_result"] == "ok"
 
+    replay_client, recovered_manager = _client(
+        monkeypatch,
+        lambda session_id: (_ for _ in ()).throw(AssertionError("replay must not create a new Runtime")),
+        messages,
+        identity,
+        manager=recovered_manager,
+    )
+    replay = replay_client.post("/v1/agents/runs", json=payload)
+
+    assert replay.status_code == 200
+    assert replay.json()["status"] == "completed"
+    assert replay.json()["final_message_id"] == original_message_id
+    assert append_attempts == 1
+    assert len(messages.messages) == 1
+
+
+
+def test_shutdown_during_conversation_append_preserves_idempotent_recovery(monkeypatch, tmp_path):
+    messages = _stub_session_service(monkeypatch)
+    original_append = messages.append
+    append_entered = threading.Event()
+    allow_commit = threading.Event()
+    append_attempts = 0
+
+    def delayed_append(draft):
+        nonlocal append_attempts
+        append_attempts += 1
+        append_entered.set()
+        if not allow_commit.wait(timeout=5):
+            raise TimeoutError("Conversation append was not released")
+        return original_append(draft)
+
+    monkeypatch.setattr(messages, "append", delayed_append)
+    store_path = tmp_path / "agent-runs.json"
+    monkeypatch.setenv("AGENT_RUN_STORE_ENABLED", "true")
+    monkeypatch.setenv("AGENT_RUN_STORE_PATH", str(store_path))
+    identity = {"client_id": "admin", "token_id": "admin", "role": "admin"}
+
+    def runtime_factory(session_id):
+        runtime = AgentRuntime(None, max_iterations=3)
+        runtime.register_agent("qa", CompleteAgent())
+        return runtime
+
+    client, manager = _client(monkeypatch, runtime_factory, messages, identity)
+    save_attempts = 0
+    original_save = manager._save_store
+
+    def fail_after_concurrent_append():
+        nonlocal save_attempts
+        save_attempts += 1
+        if save_attempts == 3:
+            return False
+        return original_save()
+
+    monkeypatch.setattr(manager, "_save_store", fail_after_concurrent_append)
+    payload = {
+        "query": "complete request",
+        "session_id": "shutdown-during-conversation-append",
+        "background": False,
+        "idempotency_key": "shutdown-during-conversation-append-key",
+    }
+    responses = []
+
+    request_thread = threading.Thread(
+        target=lambda: responses.append(client.post("/v1/agents/runs", json=payload))
+    )
+    request_thread.start()
+
+    assert append_entered.wait(timeout=5) is True
+
+    asyncio.run(manager.shutdown())
+
+    with store_path.open("r", encoding="utf-8") as stream:
+        stored_payload = __import__("json").load(stream)
+    stored_state = stored_payload["runs"][0]["runtime_state"]
+    assert stored_state["status"] == "completed"
+    assert stored_state["final_result"] == "ok"
+    assert stored_payload["runs"][0]["final_message_id"] is None
+
+    allow_commit.set()
+    request_thread.join(timeout=5)
+
+    assert request_thread.is_alive() is False
+    assert responses[0].status_code == 503
+    assert append_attempts == 1
+    assert len(messages.messages) == 1
+    original_message_id = next(iter(messages.messages.values())).message_id
+
+    recovered_manager = agent_routes.AgentRunManager()
     replay_client, recovered_manager = _client(
         monkeypatch,
         lambda session_id: (_ for _ in ()).throw(AssertionError("replay must not create a new Runtime")),
