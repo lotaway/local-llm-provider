@@ -648,6 +648,81 @@ def test_recovered_run_projection_marks_expired_pending_without_hiding_active_pe
     assert response["tasks"][1]["status"] == "waiting_human"
 
 
+def test_recovered_run_with_all_expired_pending_tasks_projects_terminal_failure():
+    store = Store("unused")
+    expired_at = time.time() - 1
+    record = store._restore_run_record({
+        "run_id": "run-expired-all",
+        "session_id": "session-expired-all",
+        "schema_version": AGENT_RUN_STORE_SCHEMA_VERSION,
+        "runtime_state_schema_version": AGENT_RUNTIME_STATE_SCHEMA_VERSION,
+        "runtime_state": {
+            "status": "waiting_human",
+            "context": {
+                "pending_human_tool": {
+                    "pending_id": "pending-one",
+                    "expires_at": expired_at,
+                },
+                "task_pending_records": [
+                    {
+                        "task_id": "T1",
+                        "pending_id": "pending-one",
+                        "status": "pending",
+                        "expires_at": expired_at,
+                    },
+                    {
+                        "task_id": "T2",
+                        "pending_id": "pending-two",
+                        "status": "pending",
+                        "expires_at": expired_at,
+                    },
+                ],
+            },
+        },
+        "orchestration": {
+            "status": "waiting_human",
+            "phase": "wait",
+            "task_count": 2,
+            "completed_count": 0,
+            "failed_count": 0,
+            "skipped_count": 0,
+            "waiting_human_count": 2,
+            "waiting_client_count": 0,
+            "replan_count": 0,
+        },
+        "tasks": [
+            {
+                "task_id": "T1",
+                "agent_name": "task_llm",
+                "status": "waiting_human",
+                "progress": 50,
+                "error_summary": "",
+            },
+            {
+                "task_id": "T2",
+                "agent_name": "task_rag",
+                "status": "waiting_human",
+                "progress": 50,
+                "error_summary": "",
+            },
+        ],
+        "response": {"status": "waiting_human"},
+    })
+
+    response = store._response(record)
+
+    assert response["status"] == "failed"
+    assert response["state"]["status"] == "failed"
+    assert response["orchestration"]["status"] == "failed"
+    assert response["orchestration"]["failed_count"] == 2
+    assert response["orchestration"]["waiting_human_count"] == 0
+    assert [task["status"] for task in response["tasks"]] == ["failed", "failed"]
+    assert [task["error_summary"] for task in response["tasks"]] == [
+        "pending_expired",
+        "pending_expired",
+    ]
+
+
 def test_run_store_roundtrip_preserves_bounded_event_history(tmp_path):
     store = Store(tmp_path / "runs.json")
     store.runs["run-1"] = {
