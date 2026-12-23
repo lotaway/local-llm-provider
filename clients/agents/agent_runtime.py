@@ -767,7 +767,7 @@ class AgentRuntime:
         if version == 2:
             self._restore_orchestration_budget_snapshot(snapshot.get("budgets"))
         registry = self._orchestration_pending_registry()
-        await registry.restore_run(run_id, snapshot.get("task_pending_records") or [])
+        restored_pending = await registry.restore_run(run_id, snapshot.get("task_pending_records") or [])
         await self.orchestration_dispatcher.restore_result_snapshot(snapshot.get("task_result_records") or [])
         input_data = self._build_orchestration_input(
             self.state.context.get("original_query")
@@ -788,6 +788,12 @@ class AgentRuntime:
             plan_version=plan_version,
             replan_count=replan_count,
         )
+        dag = await self.orchestrator.reconcile_pending_records(
+            input_data,
+            dag,
+            restored_pending,
+        )
+        self.state.context["task_pending_records"] = await registry.snapshot_run(run_id)
         validation_repair_count = snapshot.get(
             "validation_repair_count",
             self.state.context.get("orchestration_validation_repair_count", 0),
