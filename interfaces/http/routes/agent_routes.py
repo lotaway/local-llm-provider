@@ -1113,6 +1113,8 @@ class AgentRunManager(AgentRunAcceptanceMixin, AgentRunStoreMixin, AgentRunConve
         record = self._get_owned_record(run_id, client_id, client_identity)
         self._assert_session(record, req.session_id)
         async with self._lock_for(run_id):
+            record = self._get_owned_record(run_id, client_id, client_identity)
+            self._assert_session(record, req.session_id)
             runtime = self._require_resumable_runtime(record)
             pending = runtime.state.context.get("pending_client_execution") or {}
             if pending:
@@ -1217,6 +1219,7 @@ class AgentRunManager(AgentRunAcceptanceMixin, AgentRunStoreMixin, AgentRunConve
     ) -> Dict[str, Any]:
         record = self._get_owned_record(run_id, client_id, client_identity)
         async with self._lock_for(run_id):
+            record = self._get_owned_record(run_id, client_id, client_identity)
             await self._cancel_background_task(run_id)
             await self._mark_cancelled(record)
             self._save_store()
