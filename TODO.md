@@ -436,7 +436,11 @@
 
 ### S9.2 AgentRuntime 主执行链路集成
 
-- [ ] **AGORCH-010** 将 Orchestrator 接入 AgentRuntime 执行循环
+- [x] **AGORCH-010** 将 Orchestrator 接入 AgentRuntime 执行循环
+  - 已在 AgentRuntime 首轮入口调用 Orchestrator，根据策略和授权 Agent 集合选择多 Agent 或原有单 Agent 路径。
+  - Planner 输入保留 original_query、当前轮输入和 ContextSnapshot；DAG 执行不再通过 current_agent 顺序切换。
+  - 已覆盖普通路径兼容、Pending/HITL、Run deadline、取消和 RuntimeStatus 终态。
+  - 回归测试：`tests/test_runtime_orchestration_entry.py`、`tests/test_agent_host_api.py`
   - 调整 AgentRuntime._run_loop / 对应执行入口，使主 Agent 能根据当前请求决定走普通 Agent step 或 Orchestrator 路径。
   - 不再把多 Agent 执行表达为简单切换 current_agent 的顺序循环；由 Orchestrator 管理一个 Run 内的多个 Task。
   - 将用户原始目标、当前轮输入和 ContextSnapshot 明确传递给 Planner，避免多轮执行中任务目标被中间 Agent 输入覆盖。
@@ -457,7 +461,11 @@
   - 禁止多个子 Agent 并发修改 RuntimeState.context、Conversation 或同一个可变 private_context。
   - Dispatcher 将 Agent 原始结果规范化为 TaskResult，记录 task_id、agent_name、status、output、引用、错误和执行元数据。
   - Orchestrator 决定哪些结果进入后续任务上下文或最终聚合；不允许子 Agent 自行提交最终 assistant message。
-- [ ] **AGORCH-013** 实现多 Agent 结果聚合与最终提交闭环
+- [~] **AGORCH-013** 实现多 Agent 结果聚合与最终提交闭环
+  - 已集成 TaskResultAggregator：校验 TaskResult 身份、引用、输出 schema、重复引用和可选 quality_evaluator；区分必需/可选任务失败。
+  - 已通过 RunFinalResultRegistry.finalize_once 保证最终结果幂等；Host 复用 Conversation Service 的 assistant message 持久化路径和 run-scoped idempotency key。
+  - 回归测试：`tests/test_runtime_orchestration_entry.py`、`tests/test_agent_host_api.py`
+  - 剩余：接入可配置 Verification Agent/validator 的有限验证轮数，并补齐聚合失败、最终消息写入失败和补偿恢复测试。
   - 所有必需 Task 进入终态后，由现有 TaskResultAggregator 按计划和输出 schema 聚合。
   - 明确部分成功、可选任务失败、必需任务失败、结果冲突和缺失输出的处理策略。
   - 对需要验证的结果调用配置的 Verification Agent 或验证器，并限制验证轮数和预算。
