@@ -24,7 +24,7 @@ if version ~= expected then
     return -(version + 1)
 end
 local next_version = version + 1
-redis.call("SET", KEYS[1], cjson.encode({version = next_version, record = cjson.decode(ARGV[2])}))
+redis.call("SET", KEYS[1], cjson.encode({version = next_version, run_id = ARGV[3], record = cjson.decode(ARGV[2])}))
 return next_version
 """
 
@@ -64,7 +64,7 @@ class RedisRunStore:
         if isinstance(expected_version, bool) or not isinstance(expected_version, int) or expected_version < 0:
             raise ValueError("Run Store expected version must be a non-negative integer")
         payload = json.dumps(record, ensure_ascii=False, separators=(",", ":"), allow_nan=False)
-        result = int(self.client.eval(_SAVE_SCRIPT, 1, self._key(run_id), expected_version, payload))
+        result = int(self.client.eval(_SAVE_SCRIPT, 1, self._key(run_id), expected_version, payload, run_id))
         if result < 1:
             raise RunStoreConflict(run_id, expected_version, -result - 1)
         return result
@@ -90,7 +90,7 @@ class RedisRunStore:
             if version < 1 or not isinstance(record, dict):
                 raise ValueError("Invalid shared Run Store record")
             run_id = key.decode() if isinstance(key, bytes) else str(key)
-            records.append((run_id.rsplit(":run:", 1)[-1], version, record))
+            records.append((str(envelope["run_id"]), version, record))
         return records
 
     def _key(self, run_id: str) -> str:
