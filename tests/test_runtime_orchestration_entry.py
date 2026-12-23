@@ -435,6 +435,7 @@ def test_runtime_resolves_completed_secondary_pending_from_recovery_snapshot():
         assert payload["pending_id"] == "pending-secondary"
         assert payload["orchestration_task_id"] == "T2"
         assert payload["agent_name"] == "task_rag"
+        assert payload["decision_id"] == "decision-secondary"
 
     asyncio.run(run())
 
