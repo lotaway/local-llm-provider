@@ -117,6 +117,9 @@ def test_redis_active_run_admission_shares_owner_and_global_limits_across_instan
     second = RedisActiveRunAdmission(redis, lease_seconds=30)
 
     first_reservation = first.reserve("owner-1", 1, 2)
+    with pytest.raises(ActiveRunLimitExceeded) as owner_error:
+        second.reserve("owner-1", 1, 2)
+    assert owner_error.value.scope == "client"
     second_reservation = second.reserve("owner-2", 1, 2)
 
     with pytest.raises(ActiveRunLimitExceeded) as error:
