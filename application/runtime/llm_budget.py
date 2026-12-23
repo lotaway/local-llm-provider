@@ -204,8 +204,8 @@ class LLMCallBudget:
         self._metrics = []
 
     def set_quota_scopes(self, scopes) -> None:
-        if self._active_calls:
-            raise RuntimeError("Cannot change quota scope while LLM calls are active")
+        if self._active_calls or self._requests or self._used_tokens:
+            raise RuntimeError("Cannot change quota scope after LLM usage has started")
         self._quota_scopes = tuple(scopes or ())
 
     async def execute(self, messages, invoke: Callable, model_id: str):
