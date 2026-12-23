@@ -5,7 +5,9 @@
     "expected_mode": "direct_answer",
     "min_tasks": 0,
     "max_tasks": 0,
-    "min_parallel_width": 0
+    "min_parallel_width": 0,
+    "min_dependencies": 0,
+    "max_dependencies": 0
   },
   {
     "id": "direct_rewrite",
@@ -13,7 +15,9 @@
     "expected_mode": "direct_answer",
     "min_tasks": 0,
     "max_tasks": 0,
-    "min_parallel_width": 0
+    "min_parallel_width": 0,
+    "min_dependencies": 0,
+    "max_dependencies": 0
   },
   {
     "id": "clarify_deployment",
@@ -21,7 +25,9 @@
     "expected_mode": "clarification_required",
     "min_tasks": 0,
     "max_tasks": 0,
-    "min_parallel_width": 0
+    "min_parallel_width": 0,
+    "min_dependencies": 0,
+    "max_dependencies": 0
   },
   {
     "id": "parallel_versions",
@@ -29,7 +35,9 @@
     "expected_mode": "parallel_independent_work",
     "min_tasks": 2,
     "max_tasks": 4,
-    "min_parallel_width": 2
+    "min_parallel_width": 2,
+    "min_dependencies": 0,
+    "max_dependencies": 0
   },
   {
     "id": "parallel_research",
@@ -37,7 +45,9 @@
     "expected_mode": "dependency_required",
     "min_tasks": 3,
     "max_tasks": 5,
-    "min_parallel_width": 2
+    "min_parallel_width": 2,
+    "min_dependencies": 1,
+    "max_dependencies": 16
   },
   {
     "id": "dependency_api",
@@ -45,7 +55,9 @@
     "expected_mode": "dependency_required",
     "min_tasks": 2,
     "max_tasks": 4,
-    "min_parallel_width": 1
+    "min_parallel_width": 1,
+    "min_dependencies": 1,
+    "max_dependencies": 16
   },
   {
     "id": "direct_conversion",
@@ -53,7 +65,9 @@
     "expected_mode": "direct_answer",
     "min_tasks": 0,
     "max_tasks": 0,
-    "min_parallel_width": 0
+    "min_parallel_width": 0,
+    "min_dependencies": 0,
+    "max_dependencies": 0
   },
   {
     "id": "clarify_target",
@@ -61,6 +75,8 @@
     "expected_mode": "clarification_required",
     "min_tasks": 0,
     "max_tasks": 0,
-    "min_parallel_width": 0
+    "min_parallel_width": 0,
+    "min_dependencies": 0,
+    "max_dependencies": 0
   }
 ]
