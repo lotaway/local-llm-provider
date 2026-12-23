@@ -870,7 +870,7 @@ class AgentRunManager(AgentRunAcceptanceMixin, AgentRunStoreMixin, AgentRunConve
                 record.get("owner_id") or record.get("client_id"),
                 record.get("session_id") or runtime.session_id,
             )
-        client_entry = self.client_registry.get(str(record.get("client_id") or ""))
+        client_entry = self._client_registry_get(str(record.get("client_id") or ""))
         if isinstance(client_entry, dict):
             runtime.state.context["client_capabilities"] = list(client_entry.get("capabilities") or [])
         snapshot_ref = runtime.state.context.get("context_snapshot")
@@ -1315,7 +1315,11 @@ class AgentRunManager(AgentRunAcceptanceMixin, AgentRunStoreMixin, AgentRunConve
             "runs_total": len(self.runs),
             "runs_by_status": statuses,
             "active_runs": active,
-            "online_clients": sum(item.get("status") == "online" for item in self.client_registry.values()),
+            "online_clients": (
+                self.shared_client_registry.count_online()
+                if self.shared_client_registry is not None
+                else sum(item.get("status") == "online" for item in self.client_registry.values())
+            ),
             "task_metrics": task_metrics,
         }
 
