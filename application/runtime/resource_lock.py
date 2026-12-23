@@ -137,6 +137,13 @@ class RedisLeaseResourceLockManager:
                 pass
             await asyncio.to_thread(self.client.eval, _RELEASE_SCRIPT, 1, lock_key, token)
 
+    def validate_fencing_token(self, resource_key: str, fencing_token: int) -> bool:
+        if isinstance(fencing_token, bool) or not isinstance(fencing_token, int) or fencing_token < 1:
+            return False
+        _, fence_key = self._keys(resource_key)
+        current = self.client.get(fence_key)
+        return current is not None and int(current) == fencing_token
+
     def _keys(self, resource_key):
         digest = hashlib.sha256(str(resource_key).encode("utf-8")).hexdigest()
         tag = "{" + digest + "}"
