@@ -195,7 +195,12 @@ def test_runtime_factory_and_agent_runtime_execute_orchestration_end_to_end(monk
         initial_context={"session_id": "sess-e2e"},
     )
 
-    state = asyncio.run(runtime.execute("compare two sources", start_agent="qa"))
+    async def execute():
+        state = await runtime.execute("compare two sources", start_agent="qa")
+        results = await runtime.orchestration_dispatcher.result_snapshot()
+        return state, results
+
+    state, results = asyncio.run(execute())
 
     assert state.status == RuntimeStatus.COMPLETED
     assert state.final_result == "llm-answer\n\nrag-answer"
@@ -205,7 +210,7 @@ def test_runtime_factory_and_agent_runtime_execute_orchestration_end_to_end(monk
     assert planning.calls == 1
     assert len(task_llm.calls) == 1
     assert len(task_rag.calls) == 1
-    assert len(asyncio.run(runtime.orchestration_dispatcher.result_snapshot())) == 2
+    assert len(results) == 2
 
 
 def test_runtime_factory_assembles_orchestration_and_can_execute_multi_agent_plan(monkeypatch):
