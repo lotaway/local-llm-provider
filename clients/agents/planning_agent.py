@@ -85,7 +85,12 @@ Return only JSON:
     def _handle_response(self, llm_res: Dict[str, str], context: Dict[str, Any]) -> AgentResult:
         plan_data = self._parse_json_response(llm_res["response"])
         if self._is_completed(plan_data):
-            return AgentResult(AgentStatus.COMPLETE, plan_data["final_answer"], thought_process=llm_res["thought"])
+            return AgentResult(
+                AgentStatus.COMPLETE,
+                plan_data["final_answer"],
+                thought_process=llm_res["thought"],
+                metadata={"clarification_required": plan_data.get("clarification_required") is True},
+            )
         run_id = str(context.get("run_id") or "")
         if not run_id:
             raise PlanValidationError("run_id is required")
