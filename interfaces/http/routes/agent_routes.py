@@ -62,6 +62,22 @@ def _quota_bytes(value: Any, name: str, default: int) -> None:
         raise ValueError(f"{name.lower()}_exceeded")
 
 
+class OrchestrationRequestPolicy(BaseModel):
+    mode: Literal["auto", "single_agent"] = "auto"
+    allowed_agents: list[str] = Field(default_factory=list, max_length=5)
+    max_tasks: Optional[int] = Field(default=None, ge=1, le=128)
+    max_parallel_tasks: Optional[int] = Field(default=None, ge=1, le=64)
+    max_parallel_tasks_per_agent: Optional[int] = Field(default=None, ge=1, le=64)
+
+    @model_validator(mode="after")
+    def validate_agent_names(self):
+        if any(not name or len(name) > 128 for name in self.allowed_agents):
+            raise ValueError("orchestration_agent_name_invalid")
+        if len(set(self.allowed_agents)) != len(self.allowed_agents):
+            raise ValueError("orchestration_agent_names_must_be_unique")
+        return self
+
+
 class RunRequest(BaseModel):
     query: Any = None
     messages: Optional[list] = None
@@ -72,6 +88,7 @@ class RunRequest(BaseModel):
     context: Dict[str, Any] = Field(default_factory=dict)
     client_capabilities: list[str] = Field(default_factory=list, max_length=64)
     context_policy: ContextPolicyRequest = Field(default_factory=ContextPolicyRequest)
+    orchestration_policy: OrchestrationRequestPolicy = Field(default_factory=OrchestrationRequestPolicy)
     background: bool = True
 
     @model_validator(mode="after")
