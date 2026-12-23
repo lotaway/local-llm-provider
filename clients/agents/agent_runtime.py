@@ -641,13 +641,14 @@ class AgentRuntime:
         self.state.context["orchestration_waiting_task_ids"] = waiting_task_ids
         self.state.context["orchestration_pending_tasks"] = pending_tasks
         self.state.context["orchestration_resume_snapshot"] = {
-            "schema_version": 1,
-            "dag": serialize_dag(
-                dag,
-                int(self.state.context.get("orchestration_plan_version") or 1),
-            ),
+            "schema_version": 2,
+            "dag": serialize_dag(dag, len(self.orchestrator.plan_records) or 1),
+            "plan_version": len(self.orchestrator.plan_records) or 1,
+            "replan_count": len(self.orchestrator.replan_records),
+            "validation_repair_count": int(self.state.context.get("orchestration_validation_repair_count") or 0),
             "task_pending_records": await registry.snapshot_run(run_id),
             "task_result_records": await self.orchestration_dispatcher.result_snapshot(),
+            "budgets": self._orchestration_budget_snapshot(),
             "remaining_timeout_seconds": self._remaining_orchestration_timeout(input_data),
         }
         self.state.context["task_pending_records"] = await registry.snapshot_run(run_id)
@@ -689,6 +690,88 @@ class AgentRuntime:
         )
         self._save_current_state()
         return True
+
+    def _orchestration_budget_snapshot(self):
+        return {
+            "llm": self.llm_budget.snapshot() if self.llm_budget is not None else None,
+            "tool": self.tool_call_budget.snapshot() if self.tool_call_budget is not None else None,
+        }
+
+    def _restore_orchestration_budget_snapshot(self, snapshot):
+        if not isinstance(snapshot, dict):
+            raise ValueError("orchestration budget snapshot is invalid")
+        llm_snapshot = snapshot.get("llm")
+        tool_snapshot = snapshot.get("tool")
+        if llm_snapshot is not None:
+            if self.llm_budget is None:
+                raise ValueError("Run LLM budget is unavailable during recovery")
+            self.llm_budget.restore(llm_snapshot)
+        if tool_snapshot is not None:
+            if self.tool_call_budget is None:
+                raise ValueError("Run tool budget is unavailable during recovery")
+            self.tool_call_budget.restore(tool_snapshot)
+
+    def _remaining_orchestration_timeout(self, input_data):
+        loop = asyncio.get_running_loop()
+        deadline = self.orchestrator._run_deadlines.get(input_data.run_id)
+        if deadline is None:
+            return input_data.policy.total_timeout_seconds
+        return max(0.0, deadline - loop.time())
+
+    async def _restore_orchestration_resume(self, pending=None):
+        if isinstance(self._orchestration_resume, dict):
+            return self._orchestration_resume
+        snapshot = self.state.context.get("orchestration_resume_snapshot")
+        if not isinstance(snapshot, dict):
+            return None
+        version = snapshot.get("schema_version")
+        if version not in {1, 2}:
+            raise ValueError("orchestration recovery snapshot version is unsupported")
+        if version == 1 and (self.llm_budget is not None or self.tool_call_budget is not None):
+            raise ValueError("legacy orchestration snapshot does not contain Run budget usage")
+        if self.orchestrator is None or self.orchestration_dispatcher is None:
+            return None
+        from application.orchestration.planning import deserialize_dag
+        run_id = str(self.state.context.get("run_id") or "")
+        dag = deserialize_dag(snapshot.get("dag") or {})
+        if dag.run_id != run_id:
+            raise ValueError("orchestration DAG snapshot belongs to another Run")
+        if version == 2:
+            self._restore_orchestration_budget_snapshot(snapshot.get("budgets"))
+        registry = self._orchestration_pending_registry()
+        await registry.restore_run(run_id, snapshot.get("task_pending_records") or [])
+        await self.orchestration_dispatcher.restore_result_snapshot(snapshot.get("task_result_records") or [])
+        input_data = self._build_orchestration_input(
+            self.state.context.get("original_query")
+            or self.state.context.get("initial_input")
+            or self.state.context.get("current_input")
+        )
+        plan_version = snapshot.get("plan_version", 1)
+        replan_count = snapshot.get("replan_count", 0)
+        dag = self.orchestrator.restore_state(
+            input_data,
+            dag,
+            plan_version=plan_version,
+            replan_count=replan_count,
+        )
+        self.state.context["orchestration_plan_version"] = plan_version
+        self.state.context["orchestration_replan_count"] = replan_count
+        self.state.context["orchestration_validation_repair_count"] = snapshot.get("validation_repair_count", 0)
+        remaining_timeout = snapshot.get("remaining_timeout_seconds", input_data.policy.total_timeout_seconds)
+        if isinstance(remaining_timeout, bool) or not isinstance(remaining_timeout, (int, float)) or remaining_timeout < 0:
+            raise ValueError("orchestration recovery deadline is invalid")
+        self.orchestrator._run_deadlines[run_id] = asyncio.get_running_loop().time() + float(remaining_timeout)
+        active_pending = pending or self.state.context.get("pending_human_tool") or self.state.context.get("pending_client_execution") or {}
+        self._orchestration_resume = {
+            "input_data": input_data,
+            "dag": dag,
+            "waiting_task_id": active_pending.get("orchestration_task_id"),
+            "waiting_pending_id": active_pending.get("pending_id"),
+            "waiting_kind": active_pending.get("kind"),
+            "execution_subject": active_pending.get("execution_subject"),
+            "agent_name": active_pending.get("agent_name"),
+        }
+        return self._orchestration_resume
 
     def _orchestration_pending_registry(self):
         orchestrator = self.orchestrator
@@ -855,10 +938,14 @@ class AgentRuntime:
             from application.orchestration.planning import serialize_dag
             registry = orchestrator._pending_registry
             self.state.context["orchestration_resume_snapshot"] = {
-                "schema_version": 1,
-                "dag": serialize_dag(execution.dag, int(self.state.context.get("orchestration_plan_version") or 1)),
+                "schema_version": 2,
+                "dag": serialize_dag(execution.dag, len(orchestrator.plan_records) or 1),
+                "plan_version": len(orchestrator.plan_records) or 1,
+                "replan_count": len(orchestrator.replan_records),
+                "validation_repair_count": int(self.state.context.get("orchestration_validation_repair_count") or 0),
                 "task_pending_records": await registry.snapshot_run(str(self.state.context.get("run_id") or "")),
                 "task_result_records": await dispatcher.result_snapshot(),
+                "budgets": self._orchestration_budget_snapshot(),
                 "remaining_timeout_seconds": self._remaining_orchestration_timeout(input_data),
             }
             return await self._continue_orchestration_dag(input_data, execution.dag)
@@ -889,7 +976,7 @@ class AgentRuntime:
                 await self.task_observability.flush()
             return self.state
         replan_count = len(orchestrator.replan_records)
-        validation_repair_count = 0
+        validation_repair_count = int(self.state.context.get("orchestration_validation_repair_count") or 0)
         try:
             while True:
                 run_state = orchestrator.run_state
@@ -988,6 +1075,7 @@ class AgentRuntime:
                     )
                     execution = await orchestrator.dispatch(input_data, repaired)
                     validation_repair_count += 1
+                    self.state.context["orchestration_validation_repair_count"] = validation_repair_count
                     continue
 
                 if report.can_replan and replan_count < policy.max_replans:
@@ -1007,6 +1095,8 @@ class AgentRuntime:
                     )
                     execution = await orchestrator.dispatch(input_data, replanned)
                     replan_count += 1
+                    self.state.context["orchestration_replan_count"] = replan_count
+                    self.state.context["orchestration_plan_version"] = len(orchestrator.plan_records)
                     continue
 
                 orchestrator.fail(
@@ -1134,6 +1224,8 @@ class AgentRuntime:
         self._record_orchestration_decision("multi_agent_candidate", "policy_allows", allowed_agents=list(input_data.allowed_agent_names))
         try:
             dag = await orchestrator.plan(input_data)
+            self.state.context["orchestration_plan_version"] = len(orchestrator.plan_records)
+            self.state.context["orchestration_replan_count"] = len(orchestrator.replan_records)
         except Exception as error:
             if getattr(error, "code", None) in {"cancelled", "deadline_exceeded"}:
                 await asyncio.sleep(0)
