@@ -286,6 +286,8 @@ class AgentRunStoreMixin:
             self.session_latest = data.get("session_latest") or {}
             self._restore_run_records(data.get("runs") or [])
         except Exception as error:
+            if getattr(self, "run_store_backend", "file") == "redis":
+                raise RuntimeError("Shared Run Store could not be loaded") from error
             logger.error("Failed to load agent run store", extra={"error_type": type(error).__name__})
 
     def _load_redis_store(self) -> None:
