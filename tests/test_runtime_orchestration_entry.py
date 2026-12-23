@@ -308,6 +308,97 @@ def test_runtime_replans_failed_required_task_and_preserves_completed_output():
     assert any(item["mode"] == "multi_agent_replanning" for item in state.context["orchestration_decisions"])
 
 
+def test_runtime_retries_output_validation_failure_within_repair_budget():
+    class RepairAgent:
+        def __init__(self):
+            self.calls = 0
+
+        async def execute(self, input_data, context, private_context, stream_callback=None):
+            self.calls += 1
+            value = {"invalid": True} if self.calls == 1 else {"answer": "validated"}
+            return AgentResult(AgentStatus.SUCCESS, value)
+
+    planner_calls = []
+    llm = RepairAgent()
+    rag = FakeAgent("rag-output")
+
+    def planner(request):
+        planner_calls.append(request)
+        return PlanOutput({"completed": False, "plan": [
+            {
+                "task_id": "T1",
+                "description": "structured answer",
+                "agent_type": "llm",
+                "dependencies": [],
+                "retry_policy": {"max_attempts": 2, "backoff_seconds": 0, "max_backoff_seconds": 0},
+                "timeout_seconds": 60,
+                "output_schema": {
+                    "type": "object",
+                    "properties": {"answer": {"type": "string"}},
+                    "required": ["answer"],
+                    "additionalProperties": False,
+                },
+            },
+            {
+                "task_id": "T2",
+                "description": "supporting answer",
+                "agent_type": "rag",
+                "dependencies": [],
+                "timeout_seconds": 60,
+                "output_schema": {"type": "string"},
+            },
+        ]})
+
+    runtime = AgentRuntime(None, max_iterations=3)
+    runtime.register_agent("qa", FakeAgent("qa", "qa"))
+    runtime.register_agent("task_llm", llm)
+    runtime.register_agent("task_rag", rag)
+    runtime.initialize({
+        "enable_multi_agent_orchestration": True,
+        "orchestration_policy": {
+            "enabled": True,
+            "max_tasks": 4,
+            "max_parallel_tasks": 2,
+            "max_validation_repairs": 1,
+            "max_replans": 1,
+            "total_timeout_seconds": 300,
+            "require_parallel_benefit": False,
+        },
+        "session_id": "sess-validation",
+    })
+    runtime.initialize_run("run-validation", "validate outputs", start_agent="qa", initial_context={"session_id": "sess-validation"})
+    dispatcher = AgentTaskDispatcher(
+        "run-validation",
+        {"task_llm": llm, "task_rag": rag},
+        session_id="sess-validation",
+        runtime_context=dict(runtime.state.context),
+    )
+    runtime.orchestrator = MultiAgentOrchestrator(
+        OrchestrationPolicy(
+            max_tasks=4,
+            max_parallel_tasks=2,
+            max_validation_repairs=1,
+            max_replans=1,
+            total_timeout_seconds=300,
+            require_parallel_benefit=False,
+        ),
+        planner=planner,
+        dispatcher=dispatcher,
+        pending_registry=runtime.task_pending_registry,
+        session_id="sess-validation",
+    )
+    runtime.orchestration_dispatcher = dispatcher
+    runtime.orchestration_result_aggregator = TaskResultAggregator(dispatcher.result_loader(), max_replans=1)
+
+    state = asyncio.run(runtime.execute("validate outputs", start_agent="qa"))
+
+    assert state.status == RuntimeStatus.COMPLETED
+    assert llm.calls == 2
+    assert rag.calls == 1
+    assert len(planner_calls) == 1
+    assert any(item["mode"] == "multi_agent_validation_repair" for item in state.context["orchestration_decisions"])
+
+
 def test_runtime_falls_back_to_normal_path_when_orchestration_disabled():
     class QA:
         name = "qa"
