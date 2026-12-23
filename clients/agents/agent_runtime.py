@@ -65,6 +65,7 @@ class AgentRuntime:
         self.evolution_dispatcher = evolution_dispatcher
         self.session_context_service = session_context_service
         self.llm_budget = None
+        self.tool_call_budget = None
         self.model_router = None
         from application.runtime.task_pending import TaskPendingRegistry
         self.task_pending_registry = TaskPendingRegistry()
@@ -282,6 +283,8 @@ class AgentRuntime:
         context = self._validated_initial_context(initial_context)
         if self.llm_budget:
             self.llm_budget.reset()
+        if self.tool_call_budget:
+            self.tool_call_budget.reset()
         context["run_id"] = run_id
         assembled = self._assemble_session_context(current_input, context)
         environment = {
