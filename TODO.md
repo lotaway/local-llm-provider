@@ -610,7 +610,8 @@
   - 新增可选 Redis LeaseLockManager：Session acceptance lock 与 MCP/REST/Skill resource lock 共用带独立资源键的租约，包含 owner token、TTL 自动续租、token-safe release 和递增 fencing token；配置 `RESOURCE_LOCK_BACKEND=redis` 启用，默认仍为 memory。当前 provider 尚未消费 fencing token，不能据此宣称外部副作用已具备 stale-worker rejection。
   - 已实现并接入 Redis active Run lease：通过 Redis ZSET/Lua 原子执行 per-client/global 并发上限校验、租约过期清理、续租和释放；Host 创建时保留租约，活动期间持续续租，终态释放，Host 启动时恢复 waiting Run 的租约。配置 `RUN_ADMISSION_BACKEND=redis` 启用，要求持久化 Run Store。
   - 已新增 RedisRunStore per-Run Redis snapshot backend，使用 Lua CAS version 防止 stale snapshot writer 覆盖新版本；每条 Run 独立 key，session_latest 通过独立 metadata record 保存；配置 `AGENT_RUN_STORE_BACKEND=redis`、`AGENT_RUN_STORE_REDIS_PREFIX`，共用 `REDIS_URL`。Host 的 JSON file backend 保持默认兼容。
-  - 当前 Redis Run Store 已接入 AgentRunStoreMixin 的加载/保存流程，但仅完成 per-Run CAS 持久化；live Runtime/task ownership、跨实例读取刷新、session/idempotency 原子 reservation、client registry、global concurrency 尚未共享，Host 继续拒绝多 Worker。
+  - 已接入 Redis idempotency reservation：以 owner_id/session_id/idempotency_key 为 scope，Lua 原子预留 fingerprint；重复请求区分 in-progress、已接受 Run 和 fingerprint mismatch，成功接受后绑定 run_id，失败时 token-safe release；共享 Run Store lookup 可从 Redis 恢复匹配的 Run。配置 `RUN_IDEMPOTENCY_REDIS_PREFIX`、`RUN_IDEMPOTENCY_RESERVATION_LEASE_SECONDS`。
+  - 当前 Redis Run Store 已接入 AgentRunStoreMixin 的加载/保存流程，支持 per-Run CAS 和共享 idempotency reservation；live Runtime/task ownership、跨实例运行状态刷新、client registry、global concurrency 尚未共享，Host 继续拒绝多 Worker。
 
 - [x] **AGORCH-042** 建立单 Agent 与多 Agent 的策略开关和降级路径 (`tests/test_runtime_factory_orchestration.py`, `tests/test_runtime_orchestration_entry.py`)
   - 提供服务端配置控制多 Agent 编排启用状态、适用 Agent、最大并发数和预算上限。
