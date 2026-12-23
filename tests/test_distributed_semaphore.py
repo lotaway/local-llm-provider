@@ -129,3 +129,23 @@ def test_async_global_limiter_cancellation_does_not_leak_a_waiting_lease():
         assert client.values["global:task"] == {}
 
     asyncio.run(run())
+
+
+def test_task_and_llm_global_limiters_select_redis_backend(monkeypatch):
+    from application.runtime import distributed_semaphore
+    from application.runtime.llm_budget import _global_limiter
+    from application.runtime.task_dag_scheduler import _global_task_limiter
+
+    selected = []
+    monkeypatch.setenv("GLOBAL_CONCURRENCY_BACKEND", "redis")
+    monkeypatch.setenv("MAX_AGENT_TASK_CONCURRENCY_GLOBAL", "11")
+    monkeypatch.setenv("MAX_LLM_CONCURRENCY_GLOBAL", "7")
+    monkeypatch.setattr(
+        distributed_semaphore,
+        "get_redis_global_limiter",
+        lambda scope, limit: selected.append((scope, limit)) or (scope, limit),
+    )
+
+    assert _global_limiter("llm", 7) == ("llm", 7)
+    assert _global_task_limiter() == ("task", 11)
+    assert selected == [("llm", 7), ("task", 11)]
