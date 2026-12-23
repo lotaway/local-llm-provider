@@ -691,3 +691,115 @@ def test_runtime_resumes_multiple_client_pending_tasks_independently():
     assert "first" in completed.final_result
     assert "second" in completed.final_result
 
+
+def test_runtime_cancel_propagates_to_orchestration_pending_tasks():
+    class WaitingAgent(FakeAgent):
+        async def execute(self, input_data, context, private_context, stream_callback=None):
+            return AgentResult(
+                AgentStatus.NEEDS_CLIENT_EXECUTION,
+                {"kind": "client_execution_required", "task": self.name},
+                "client execution is required",
+            )
+
+    runtime = AgentRuntime(None, max_iterations=3, session_id="sess-cancel")
+    runtime.register_agent("qa", FakeAgent("qa", "qa"))
+    runtime.register_agent("task_llm", WaitingAgent("task_llm", ""))
+    runtime.register_agent("task_rag", FakeAgent("task_rag", "rag"))
+    runtime.initialize({
+        "enable_multi_agent_orchestration": True,
+        "orchestration_policy": {"enabled": True, "require_parallel_benefit": True},
+        "session_id": "sess-cancel",
+    })
+    runtime.initialize_run(
+        "run-cancel",
+        "cancel this run",
+        start_agent="qa",
+        initial_context={"session_id": "sess-cancel", "owner_id": "owner-1", "client_id": "client-1"},
+    )
+    dispatcher = AgentTaskDispatcher(
+        "run-cancel",
+        {"task_llm": runtime.agents["task_llm"], "task_rag": runtime.agents["task_rag"]},
+        session_id="sess-cancel",
+        runtime_context=dict(runtime.state.context),
+        private_contexts=runtime.state.private_contexts,
+    )
+    runtime.orchestrator = MultiAgentOrchestrator(
+        OrchestrationPolicy(),
+        planner=lambda req: PlanOutput({"completed": False, "plan": [
+            {"task_id": "T1", "description": "client", "agent_type": "llm", "dependencies": [], "timeout_seconds": 60, "output_schema": {"type": "string"}},
+            {"task_id": "T2", "description": "rag", "agent_type": "rag", "dependencies": [], "timeout_seconds": 60, "output_schema": {"type": "string"}},
+        ]}),
+        dispatcher=dispatcher,
+        pending_registry=runtime.task_pending_registry,
+        session_id="sess-cancel",
+    )
+    runtime.orchestration_dispatcher = dispatcher
+    runtime.orchestration_result_aggregator = TaskResultAggregator(dispatcher.result_loader())
+
+    waiting = asyncio.run(runtime.execute("cancel this run", start_agent="qa"))
+    assert waiting.status == RuntimeStatus.WAITING_CLIENT
+
+    cancelled = asyncio.run(runtime.cancel())
+
+    assert cancelled.status == RuntimeStatus.CANCELLED
+    assert cancelled.context["pending_tasks"] == []
+    assert asyncio.run(runtime.task_pending_registry.list_pending("run-cancel")) == ()
+
+
+def test_runtime_orchestration_deadline_cancels_active_tasks():
+    class HangingAgent:
+        def __init__(self):
+            self.calls = 0
+
+        async def execute(self, input_data, context, private_context, stream_callback=None):
+            self.calls += 1
+            await asyncio.Event().wait()
+
+    runtime = AgentRuntime(None, max_iterations=3)
+    runtime.register_agent("qa", FakeAgent("qa", "qa"))
+    hanging = HangingAgent()
+    runtime.register_agent("task_llm", hanging)
+    runtime.register_agent("task_rag", FakeAgent("task_rag", "rag"))
+    runtime.initialize({
+        "enable_multi_agent_orchestration": True,
+        "orchestration_policy": {
+            "enabled": True,
+            "max_tasks": 4,
+            "max_parallel_tasks": 2,
+            "total_timeout_seconds": 0.05,
+            "require_parallel_benefit": False,
+        },
+        "session_id": "sess-timeout",
+    })
+    runtime.initialize_run("run-timeout", "deadline test", start_agent="qa", initial_context={"session_id": "sess-timeout"})
+    dispatcher = AgentTaskDispatcher(
+        "run-timeout",
+        {"task_llm": hanging, "task_rag": runtime.agents["task_rag"]},
+        session_id="sess-timeout",
+        runtime_context=dict(runtime.state.context),
+    )
+    runtime.orchestrator = MultiAgentOrchestrator(
+        OrchestrationPolicy(
+            max_tasks=4,
+            max_parallel_tasks=2,
+            total_timeout_seconds=0.05,
+            require_parallel_benefit=False,
+        ),
+        planner=lambda request: PlanOutput({"completed": False, "plan": [
+            {"task_id": "T1", "description": "hang", "agent_type": "llm", "dependencies": [], "timeout_seconds": 60, "output_schema": {"type": "string"}},
+            {"task_id": "T2", "description": "other", "agent_type": "rag", "dependencies": [], "timeout_seconds": 60, "output_schema": {"type": "string"}},
+        ]}),
+        dispatcher=dispatcher,
+        pending_registry=runtime.task_pending_registry,
+        session_id="sess-timeout",
+    )
+    runtime.orchestration_dispatcher = dispatcher
+    runtime.orchestration_result_aggregator = TaskResultAggregator(dispatcher.result_loader())
+
+    state = asyncio.run(runtime.execute("deadline test", start_agent="qa"))
+
+    assert state.status == RuntimeStatus.FAILED
+    assert state.error_message == "orchestration_deadline_exceeded"
+    assert hanging.calls == 1
+
+
