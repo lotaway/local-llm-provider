@@ -93,15 +93,15 @@ class RedisAsyncGlobalLimiter:
             await asyncio.sleep(self.poll_interval)
         owner = asyncio.current_task()
         heartbeat = asyncio.create_task(self._renew(token, owner))
-        self._state.set((token, heartbeat))
+        self._state.set((self._state.get() or ()) + ((token, heartbeat),))
         return self
 
     async def __aexit__(self, exc_type, exc_value, traceback):
-        state = self._state.get()
-        if state is None:
+        state = self._state.get() or ()
+        if not state:
             return
-        token, heartbeat = state
-        self._state.set(None)
+        token, heartbeat = state[-1]
+        self._state.set(state[:-1])
         heartbeat.cancel()
         await asyncio.gather(heartbeat, return_exceptions=True)
         await asyncio.to_thread(self.semaphore.release, token)
