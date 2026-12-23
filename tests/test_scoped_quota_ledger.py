@@ -173,3 +173,33 @@ def test_redis_quota_ledger_uses_atomic_multi_scope_scripts_and_hashed_subjects(
     assert "private-session-id" not in redis.calls[0][2][1]
     assert "HINCRBYFLOAT" in redis.calls[0][0]
     assert "HINCRBYFLOAT" in redis.calls[1][0]
+
+
+
+def test_scoped_cost_quota_fails_closed_without_model_pricing():
+    ledger = InMemoryQuotaLedger(60)
+    scope = QuotaScope("user", "user-1", QuotaLimits(cost=0.1))
+    budget = LLMCallBudget(
+        FixedTokenCounter(),
+        max_requests=4,
+        max_total_tokens=100,
+        max_concurrency=1,
+        max_output_tokens=10,
+        quota_ledger=ledger,
+    )
+    budget.set_quota_scopes((scope,))
+    invoked = False
+
+    async def invoke():
+        nonlocal invoked
+        invoked = True
+        return "12345"
+
+    async def run():
+        with pytest.raises(LLMBudgetExceededError, match="requires model token pricing"):
+            await budget.execute([{"role": "user", "content": "hello"}], invoke, "unpriced-model")
+
+    asyncio.run(run())
+
+    assert invoked is False
+    assert ledger.snapshot("user", "user-1") == {}
