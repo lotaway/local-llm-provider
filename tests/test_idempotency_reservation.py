@@ -109,6 +109,7 @@ from contextlib import asynccontextmanager
 from types import SimpleNamespace
 
 import pytest
+from fastapi import HTTPException
 
 from application.runtime.idempotency_reservation import IdempotencyReservation
 from interfaces.http.routes.agent_run_acceptance import AgentRunAcceptanceMixin
@@ -145,6 +146,7 @@ class ReservationHarness(AgentRunAcceptanceMixin):
 class ReservationManager:
     def __init__(self, result):
         self.result = result
+        self.committed = []
 
     def reserve(self, owner_id, session_id, key, fingerprint):
         return self.result
@@ -161,7 +163,6 @@ class ReservationManager:
 async def test_run_acceptance_commits_idempotency_reservation_after_run_creation():
     reservation = IdempotencyReservation("owner-1", "session-1", "request-1", "fingerprint-1", "token-1", 0)
     harness = ReservationHarness(SimpleNamespace(status="acquired", reservation=reservation))
-    harness.idempotency_reservations.committed = []
 
     request = SimpleNamespace(
         session_id="session-1",
@@ -190,7 +191,7 @@ async def test_run_acceptance_rejects_duplicate_in_progress_reservation():
         start_agent="qa",
     )
 
-    with pytest.raises(Exception) as error:
+    with pytest.raises(HTTPException) as error:
         await harness.start_run(request, client_id="owner-1")
 
     assert getattr(error.value, "status_code", None) == 409
