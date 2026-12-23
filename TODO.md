@@ -603,7 +603,11 @@
   - 回归测试：`tests/test_agent_task_dag_scheduler.py`、`tests/test_multi_agent_orchestrator.py`、`tests/test_runtime_factory_orchestration.py`、`tests/test_run_budget_recovery.py`、`tests/test_llm_call_budget.py`、`tests/test_tool_call_budget.py`、`tests/test_agent_host_api.py`
   - 新增并行 Pending 恢复并发测试：同一 Agent 的多个 Pending Task 同时获批时仍受 per-Agent semaphore 限制，且不依赖全局并发限制来掩盖问题。
   - 修复 DAG ready-batch 选择偏差：当批次上限较小时，不再让同一 Agent 的排队任务占满整个批次并阻塞其他 Agent；新增吞吐公平性回归测试。
-  - 剩余：per-user/per-Session request、token、cost、tool-call 配额，以及跨进程共享的 quota/lock backend；当前 global concurrency/active Run 计数只保证单进程。
+  - 新增 per-user/per-Session request、token、cost、tool-call 配额，按固定窗口累计；LLM request 先预留 prompt+max output token 和估算 cost，成功后按实际 usage 结算，失败时保留 request 与 prompt token 用量。
+  - 新增 InMemoryQuotaLedger 与 RedisQuotaLedger；Redis Lua 在单次原子操作中同时校验 user 和 Session scope，避免多进程并发超额；Redis 后端不可用时 fail closed。
+  - Runtime 初始化和 Host 恢复均按 owner_id/session_id 绑定同一 quota scopes；Planner、委派 Agent 和 ToolCallBudget 共享对应 ledger。
+  - 新增 quota 原子性、settlement、失败请求、LLM/ToolCall 接入、Redis Lua 调用及 Runtime scope 回归测试。
+  - 剩余：跨进程共享 active Run admission、Session start lock 和 MCP/REST/Skill resource lock；当前 global concurrency/active Run/resource lock 仍只保证单进程，Host 继续拒绝多 Worker。
 
 - [x] **AGORCH-042** 建立单 Agent 与多 Agent 的策略开关和降级路径 (`tests/test_runtime_factory_orchestration.py`, `tests/test_runtime_orchestration_entry.py`)
   - 提供服务端配置控制多 Agent 编排启用状态、适用 Agent、最大并发数和预算上限。
