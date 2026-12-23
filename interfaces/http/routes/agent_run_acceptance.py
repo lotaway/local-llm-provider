@@ -194,15 +194,14 @@ class AgentRunAcceptanceMixin:
         if getattr(self, "run_store_backend", "file") == "redis":
             try:
                 from interfaces.http.routes.agent_run_store import SHARED_RUN_STORE_METADATA_ID
-                for run_id, version, snapshot in self.shared_run_store.list():
+                for run_id, _, _ in self.shared_run_store.list():
                     if run_id == SHARED_RUN_STORE_METADATA_ID or run_id in self.runs:
                         continue
-                    record = self._restore_run_record(snapshot)
-                    if record is None:
-                        continue
-                    self.runs[run_id] = record
-                    self._store_versions[run_id] = version
-                    records.append(record)
+                    record = self._refresh_shared_run_record(run_id)
+                    if record is not None:
+                        records.append(record)
+            except HTTPException:
+                raise
             except Exception as error:
                 raise HTTPException(status_code=503, detail="Shared Run Store lookup is unavailable") from error
         for record in records:
