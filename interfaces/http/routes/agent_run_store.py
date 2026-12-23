@@ -341,16 +341,15 @@ class AgentRunStoreMixin:
         version, snapshot = stored
         if version <= self._store_versions.get(run_id, 0):
             return local
-        if local is not None:
-            response = local.get("stored_response") or {}
-            runtime_state = local.get("runtime_state") or {}
-            status = str(response.get("status") or runtime_state.get("status") or "")
-            active_task = getattr(self, "tasks", {}).get(run_id)
-            if status == "running" or (active_task is not None and not active_task.done()):
-                raise HTTPException(
-                    status_code=409,
-                    detail="Run state is owned by another worker and cannot be refreshed safely",
-                )
+        response = (local or {}).get("stored_response") or snapshot.get("stored_response") or {}
+        runtime_state = (local or {}).get("runtime_state") or snapshot.get("runtime_state") or {}
+        status = str(response.get("status") or runtime_state.get("status") or "")
+        active_task = (getattr(self, "tasks", None) or {}).get(run_id)
+        if status == "running" or (active_task is not None and not active_task.done()):
+            raise HTTPException(
+                status_code=409,
+                detail="Run state is owned by another worker and cannot be refreshed safely",
+            )
         try:
             restored = self._restore_run_record(snapshot)
             if restored is None:
