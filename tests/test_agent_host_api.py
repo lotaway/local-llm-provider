@@ -116,6 +116,119 @@ def _client(monkeypatch, runtime_factory, message_service=None, identity=None):
     return IdempotentTestClient(app), manager
 
 
+def _orchestrated_runtime(session_id, prefix):
+    class PlanningAgent:
+        async def execute(self, input_data, context, private_context, stream_callback=None):
+            return AgentResult(AgentStatus.SUCCESS, {
+                "completed": False,
+                "plan": [
+                    {
+                        "task_id": "T1",
+                        "description": "language result",
+                        "agent_type": "llm",
+                        "dependencies": [],
+                        "timeout_seconds": 60,
+                        "output_schema": {"type": "string"},
+                    },
+                    {
+                        "task_id": "T2",
+                        "description": "retrieval result",
+                        "agent_type": "rag",
+                        "dependencies": [],
+                        "timeout_seconds": 60,
+                        "output_schema": {"type": "string"},
+                    },
+                ],
+            })
+
+    class TaskAgent:
+        def __init__(self, answer):
+            self.answer = answer
+
+        async def execute(self, input_data, context, private_context, stream_callback=None):
+            return AgentResult(AgentStatus.SUCCESS, self.answer)
+
+    class PermissionManager:
+        def check_permission(self, permission):
+            return {"allowed": True, "needs_human": False}
+
+    runtime = AgentRuntime(None, max_iterations=5, session_id=session_id)
+    runtime.register_agent("qa", CompleteAgent())
+    runtime.register_agent("planning", PlanningAgent())
+    runtime.register_agent("task_llm", TaskAgent(f"{prefix}-llm"))
+    runtime.register_agent("task_rag", TaskAgent(f"{prefix}-rag"))
+    runtime.state.context.update({
+        "authorized_capabilities": [],
+        "capabilities": [],
+        "planning_hints": {"capabilities": []},
+        "planning_policy": {"max_tasks": 4},
+        "orchestration_policy": {
+            "enabled": True,
+            "max_tasks": 4,
+            "max_parallel_tasks": 2,
+            "max_replans": 1,
+            "max_validation_repairs": 1,
+            "total_timeout_seconds": 300,
+            "require_parallel_benefit": False,
+        },
+        "runtime_environment_version": "1",
+    })
+    RuntimeFactory._setup_orchestration(runtime, None, PermissionManager())
+    runtime.initialize()
+    return runtime
+
+
+def test_orchestrated_host_run_writes_one_final_message_and_isolates_session_runs(monkeypatch):
+    messages = _stub_session_service(monkeypatch)
+    runtimes = []
+
+    def create_runtime(session_id):
+        runtime = _orchestrated_runtime(session_id, f"run-{len(runtimes) + 1}")
+        runtimes.append(runtime)
+        return runtime
+
+    client, _ = _client(
+        monkeypatch,
+        create_runtime,
+        messages,
+        {"client_id": "admin", "token_id": "admin", "role": "admin"},
+    )
+
+    first = client.post(
+        "/v1/agents/runs",
+        json={"query": "compare sources one", "session_id": "shared-session", "background": False, "idempotency_key": "orchestrated-one"},
+    ).json()
+    runtimes[0].state.context["private_contexts"] = {"task_llm": {"private_marker": "first-run"}}
+
+    second = client.post(
+        "/v1/agents/runs",
+        json={"query": "compare sources two", "session_id": "shared-session", "background": False, "idempotency_key": "orchestrated-two"},
+    ).json()
+
+    assert first["status"] == "completed"
+    assert second["status"] == "completed"
+    assert first["final_message_id"]
+    assert second["final_message_id"]
+    assert first["run_id"] != second["run_id"]
+    assert runtimes[0].task_pending_registry is not runtimes[1].task_pending_registry
+    assert runtimes[0].orchestration_dispatcher is not runtimes[1].orchestration_dispatcher
+    assert runtimes[1].state.context["run_id"] == second["run_id"]
+    assert "private_contexts" not in runtimes[1].state.context
+
+    for run, prefix in ((first, "run-1"), (second, "run-2")):
+        key = f"run:{run['run_id']}:assistant:final:v1"
+        message = messages.messages[("shared-session", "admin", key)]
+        assert message.role.value == "assistant"
+        assert message.content == f"{prefix}-llm\n\n{prefix}-rag"
+        assistant_messages = [
+            item for (session_id, owner_id, message_key), item in messages.messages.items()
+            if session_id == "shared-session"
+            and owner_id == "admin"
+            and message_key.startswith(f"run:{run['run_id']}:assistant:")
+        ]
+        assert len(assistant_messages) == 1
+
+
 def test_run_status_and_session_status(monkeypatch):
     messages = _stub_session_service(monkeypatch)
     client, _ = _client(monkeypatch, lambda session_id: _runtime(CompleteAgent()), messages, {"client_id": "admin", "token_id": "admin", "role": "admin"})
