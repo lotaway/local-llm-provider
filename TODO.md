@@ -448,7 +448,7 @@
   - 禁止仅因存在多个可用 Agent 就无条件启动多个子 Agent。
   - 允许用户请求、服务端策略或 Agent 配置限制可用 Agent、最大子任务数和最大并行度。
   - 将委派决策原因写入可审计的结构化事件，不向普通用户暴露内部 Prompt 或敏感策略。
-- [ ] **AGORCH-012** 建立子 Agent 输入与结果回传协议
+- [x] **AGORCH-012** 建立子 Agent 输入与结果回传协议 (`tests/test_agent_task_dispatcher.py`, `tests/test_agent_task_context.py`, `tests/test_orchestration_security.py`)
   - 每个子 Agent 仅接收完成任务所需的输入、只读共享快照和最小必要的任务背景。
   - 将 task_context、private_context、上游 TaskResult 引用和输出 schema 作为明确的类型化数据传递。
   - 禁止多个子 Agent 并发修改 RuntimeState.context、Conversation 或同一个可变 private_context。
