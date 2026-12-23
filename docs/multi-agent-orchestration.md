@@ -283,6 +283,8 @@ Metadata is filtered through a safe-key allowlist. Error codes are normalized; r
 
 ## 9. Observability and troubleshooting
 
+Runtime cleanup bounds each MCP/Skill close operation to 10 seconds by default. A timeout is recorded in `runtime_cleanup_errors`; cleanup continues for the remaining resources and the Runtime is marked closed.
+
 Monitor Run and Task status, phase, task count, replan count, retries, queue wait, execution duration, token usage, estimated cost, tool name and sanitized error code. The event schema intentionally limits metadata to safe operational fields.
 
 | Symptom | Check |
