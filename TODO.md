@@ -521,7 +521,8 @@
   - 已通过 TaskFailurePolicy 区分 retry/skip/block/partial-success/replan；Orchestrator.replan 保留成功结果，只生成未完成必需任务，并检查剩余任务数、超时和尝试预算。
   - 已新增 Runtime 入口级重规划测试，覆盖 Provider 故障重试耗尽后重新规划，验证已成功任务不重复执行。
   - 回归测试：`tests/test_task_failure_policy.py`、`tests/test_multi_agent_orchestrator.py`、`tests/test_runtime_orchestration_entry.py`
-  - 剩余：补齐重规划期间再次 Pending、超时、取消和恢复后的预算连续性测试。
+  - 新增 Runtime 集成测试：Provider 故障触发重规划，新计划中的 Task 再次进入 Human Pending；批准后恢复该 Task，不重跑已成功分支，也不重置 LLM request / ToolCall 预算。
+  - 剩余：补齐重规划期间再次 Pending 的 Host 重启恢复、超时和取消交错测试。
   - 区分可重试错误、不可重试错误、权限拒绝、用户拒绝、客户端离线、Provider 故障和外部副作用结果未知。
   - 根据 Task 必需性和 DAG 依赖关系决定 retry、skip、block、cancel、partial-success 或 replan。
   - 重规划必须基于当前未完成任务、已完成 TaskResult 和剩余预算，不得重复执行已确认成功的副作用任务。
