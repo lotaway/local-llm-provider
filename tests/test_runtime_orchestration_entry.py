@@ -75,6 +75,22 @@ def test_runtime_builds_policy_with_per_agent_concurrency_limit():
     assert policy.max_parallel_tasks_per_agent == 1
 
 
+def test_runtime_resets_shared_tool_budget_for_each_run():
+    from application.runtime.tool_call_budget import ToolCallBudget
+
+    runtime = AgentRuntime(None, max_iterations=3)
+    runtime.register_agent("qa", FakeAgent("qa", "qa"))
+    runtime.tool_call_budget = ToolCallBudget(3)
+    runtime.tool_call_budget.reserve(2)
+    runtime.initialize()
+    runtime.initialize_run("run-budget-1", "first", start_agent="qa")
+    assert runtime.tool_call_budget.remaining == 3
+
+    runtime.tool_call_budget.reserve(3)
+    runtime.initialize_run("run-budget-2", "second", start_agent="qa")
+    assert runtime.tool_call_budget.remaining == 3
+
+
 def test_runtime_falls_back_to_normal_path_when_orchestration_disabled():
     class QA:
         name = "qa"
