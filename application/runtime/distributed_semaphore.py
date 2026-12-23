@@ -117,9 +117,11 @@ def get_redis_global_limiter(scope: str, limit: int) -> RedisAsyncGlobalLimiter:
     global _REDIS_CLIENT
     if not scope or not scope.replace("_", "").isalnum():
         raise ValueError("distributed concurrency scope is invalid")
-    key = (scope, limit)
-    if key in _REDIS_LIMITERS:
-        return _REDIS_LIMITERS[key]
+    if scope in _REDIS_LIMITERS:
+        limiter = _REDIS_LIMITERS[scope]
+        if limiter.semaphore.limit != limit:
+            raise RuntimeError("Redis global concurrency limit changed after limiter initialization")
+        return limiter
     import redis
 
     if _REDIS_CLIENT is None:
@@ -146,5 +148,5 @@ def get_redis_global_limiter(scope: str, limit: int) -> RedisAsyncGlobalLimiter:
         lease_seconds,
     )
     limiter = RedisAsyncGlobalLimiter(semaphore)
-    _REDIS_LIMITERS[key] = limiter
+    _REDIS_LIMITERS[scope] = limiter
     return limiter
