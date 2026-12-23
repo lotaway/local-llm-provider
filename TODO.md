@@ -576,12 +576,12 @@
   - 验证 task_context/private_context 隔离和 ContextSnapshot 一致性。
   - 验证 Run 状态、Task 状态、Pending 和 Conversation 结果之间的一致性。
   - 验证多轮 Session 连续对话不会将前一 Run 的临时 Task 状态或 Agent 私有上下文带入新 Run。
-- [~] **AGORCH-052** 增加 Pending、故障恢复和失败注入端到端测试
+- [x] **AGORCH-052** 增加 Pending、故障恢复和失败注入端到端测试
   - 已覆盖多个 waiting_human / waiting_client Task 独立恢复、一个 Task 等待期间其他独立分支继续执行、依赖下游保持阻塞。
-  - 已覆盖 Run 取消、Task deadline、Pending 重复回调、Host 重启恢复、Run 幂等、客户端离线、外部副作用 uncertain 和最终消息去重。
-  - 新增 partial-progress 集成测试：T1 等待人工批准时，T2/T4 完成，依赖 T1 的 T3 保持阻塞；批准后只恢复 T1/T3，不重跑已完成任务。
-  - 新增 ResourceLockManager 在 Provider 异常和 Task cancellation 后释放锁的回归测试。
-  - 剩余：补齐真实 MCP/Provider 断连到 Host Run 恢复的端到端注入，以及恢复失败后的资源清理验证。
+  - 已覆盖 Run 取消、Task deadline、Pending 重复回调、Host 重启恢复、Run 幂等、客户端离线、Provider timeout/retry/replan、外部副作用 uncertain 和最终消息去重。
+  - partial-progress 集成测试验证：T1 等待人工批准时，T2/T4 完成，依赖 T1 的 T3 保持阻塞；批准后只恢复 T1/T3，不重跑已完成任务。
+  - ResourceLockManager 在 Provider 异常和 Task cancellation 后释放锁；Host 恢复失败会持久化失败状态并清理 Runtime 资源。
+  - 回归测试：`tests/test_runtime_orchestration_entry.py`、`tests/test_agent_host_api.py`、`tests/test_task_failure_policy.py`、`tests/test_resource_lock_manager.py`、`tests/test_agent_task_dag_scheduler.py`
   - 覆盖两个或更多 Task 同时 waiting_human / waiting_client，并分别恢复正确 Task。
   - 覆盖一个 Task 等待期间其他独立 Task 完成，以及依赖该 Task 的下游任务保持阻塞。
   - 覆盖 Run 取消、Task 超时、Provider 断连、MCP 失败、客户端离线、进程重启和恢复。
