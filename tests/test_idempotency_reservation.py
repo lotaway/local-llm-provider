@@ -95,3 +95,11 @@ def test_committed_reservation_cannot_be_released():
 
     assert not manager.release(result.reservation)
     assert manager.reserve("owner-1", "session-1", "request-1", "fingerprint-1").run_id == "run-1"
+
+
+def test_lookup_distinguishes_missing_reservation_from_in_progress():
+    manager = RedisIdempotencyReservations(FakeRedis())
+
+    result = manager.lookup("owner-1", "session-1", "request-1", "fingerprint-1")
+
+    assert result.status == "missing"
