@@ -213,3 +213,27 @@ def _bounded_env_float(name, default, maximum):
     if not 0 < value <= maximum:
         value = float(default)
     return value
+
+
+class ValidatedResourceLockContext:
+    def __init__(self, manager, resource_key: str):
+        self.manager = manager
+        self.resource_key = resource_key
+        self.context = None
+
+    async def __aenter__(self):
+        self.context = self.manager.acquire(self.resource_key)
+        fencing_token = await self.context.__aenter__()
+        if fencing_token is not None:
+            validator = getattr(self.manager, "validate_fencing_token", None)
+            if not callable(validator) or not await asyncio.to_thread(
+                validator, self.resource_key, fencing_token
+            ):
+                await self.context.__aexit__(RuntimeError, RuntimeError("Resource fencing token is stale"), None)
+                raise RuntimeError("Resource fencing token is stale or unsupported")
+        return fencing_token
+
+    async def __aexit__(self, exc_type, exc_value, traceback):
+        if self.context is None:
+            return
+        return await self.context.__aexit__(exc_type, exc_value, traceback)
