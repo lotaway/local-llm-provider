@@ -495,6 +495,8 @@
   - 新增恢复快照丢失 final_message_id 的回归测试，验证消息引用可恢复且不会重复创建消息。
   - 新增 Host 级故障交错测试：Conversation final message 已写入、Run Store 随后保存失败，客户端使用原 Idempotency-Key 重放后恢复成功，且只保留一条 assistant message。
   - 新增 Host shutdown + Run Store 恢复交错测试：最终 assistant message 已写入，但最终快照和 shutdown 快照均保存失败；新 Host 从旧 running 快照恢复为 interrupted/failed，再使用原 Idempotency-Key 重放时找回已存在的 final_message_id，不创建第二条消息，也不把 Run 错误改判为 completed。
+  - 修复 Conversation append 失败后的恢复数据丢失：当 Run 已 completed 但 final_message_id 尚未提交时，Run Store 在 CONVERSATION_MESSAGE_MAX_BYTES 限制内保留经过脱敏的 final_result；消息提交成功后仍只保留 final_message_id，不重复存储最终正文。
+  - 新增 Host 级测试覆盖 Conversation append 失败、shutdown、Host 重启和幂等重放；新增 Run Store 单元测试覆盖未提交结果保留、超限结果丢弃及已提交消息正文不重复存储。
   - 剩余：补齐 Conversation repository 自身写入超时/提交结果未知，以及 Host shutdown 与正在执行的 Conversation append 同时发生时的故障注入。
   - 所有必需 Task 进入终态后，由现有 TaskResultAggregator 按计划和输出 schema 聚合。
   - 明确部分成功、可选任务失败、必需任务失败、结果冲突和缺失输出的处理策略。
