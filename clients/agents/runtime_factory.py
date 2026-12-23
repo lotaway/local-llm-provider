@@ -1,6 +1,6 @@
 import logging
 import os
-from typing import List, Dict, Any, Optional
+from typing import List, Dict, Any, Optional, Mapping
 from .agent_runtime import AgentRuntime
 from application.conversation.session_context import SessionContextService
 from constants import DATA_PATH
