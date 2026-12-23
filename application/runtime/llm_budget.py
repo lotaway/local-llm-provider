@@ -126,6 +126,9 @@ class LLMCallBudget:
             "max_requests": self._max_requests,
             "max_total_tokens": self._max_total_tokens,
             "max_cost": self._max_cost,
+            "max_output_tokens": self.max_output_tokens,
+            "allowed_model_ids": sorted(self._allowed_models),
+            "cost_per_1k_tokens": dict(self._cost_per_1k) if self._cost_per_1k is not None else None,
             "requests": self._requests,
             "used_tokens": self._used_tokens,
             "reserved_tokens": self._reserved_tokens,
@@ -147,6 +150,14 @@ class LLMCallBudget:
             raise ValueError("LLM token budget snapshot limit does not match the Run policy")
         if snapshot.get("max_cost") != self._max_cost:
             raise ValueError("LLM cost budget snapshot limit does not match the Run policy")
+        if snapshot.get("max_output_tokens") != self.max_output_tokens:
+            raise ValueError("LLM output token limit does not match the Run policy")
+        if set(snapshot.get("allowed_model_ids") or ()) != set(self._allowed_models):
+            raise ValueError("LLM model allowlist does not match the Run policy")
+        snapshot_rates = snapshot.get("cost_per_1k_tokens")
+        current_rates = dict(self._cost_per_1k) if self._cost_per_1k is not None else None
+        if snapshot_rates != current_rates:
+            raise ValueError("LLM cost rates do not match the Run policy")
         requests = snapshot.get("requests")
         used_tokens = snapshot.get("used_tokens")
         reserved_tokens = snapshot.get("reserved_tokens", 0)
