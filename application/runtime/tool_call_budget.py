@@ -49,6 +49,8 @@ class ToolCallBudget:
             raise ValueError("tool budget snapshot must be a mapping")
         max_calls = snapshot.get("max_calls")
         used = snapshot.get("used")
+        if isinstance(max_calls, bool) or not isinstance(max_calls, int):
+            raise ValueError("tool budget snapshot limit is invalid")
         remaining = snapshot.get("remaining")
         if max_calls != self._max_calls:
             raise ValueError("tool budget snapshot limit does not match the Run policy")
