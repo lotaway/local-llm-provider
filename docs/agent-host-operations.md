@@ -20,6 +20,8 @@ Do not assume Redis or PostgreSQL ContextStorage makes the Host multi-instance s
 
 Conversation history is append-only. Session Summary and Long-term Memory are derived context; they never replace the original Conversation messages. MCP registries, transports, subprocesses, live clients, and asyncio tasks are recreated and are never restored from serialized state.
 
+When a Run is completed but its final assistant message has not been committed, the Run Store retains the sanitized final result only when it fits within `CONVERSATION_MESSAGE_MAX_BYTES`. This allows a recovered Host to retry the Conversation append using the stable Run idempotency key. Once `final_message_id` is present, the final payload is omitted from the Run snapshot; if the Conversation append committed but the Run Store write failed, recovery reconciles the existing message by its idempotency key instead of creating a duplicate.
+
 ## Configuration
 
 All new settings and defaults are listed in `.env.example`. Important groups:
