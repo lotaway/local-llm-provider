@@ -6,6 +6,7 @@ from application.conversation.context_snapshot import ContextSnapshot
 from application.orchestration.orchestrator import AgentDescriptor, OrchestrationInput, OrchestrationPolicy
 from application.orchestration.planning import PlanOutput
 from clients.agents.agent_base import AgentResult, AgentStatus
+from clients.agents.agent_runtime import AgentRuntime
 from clients.agents.runtime_factory import RuntimeFactory
 
 
@@ -358,7 +359,7 @@ def test_runtime_factory_orchestration_policy_is_disabled_by_default(monkeypatch
     from clients.agents.agent_runtime import AgentRuntime
 
     monkeypatch.delenv("AGENT_MULTI_AGENT_ORCHESTRATION_ENABLED", raising=False)
-    runtime = AgentRuntime(FakeLLM())
+    runtime = AgentRuntime(FakeLLM(), max_iterations=10)
     RuntimeFactory._setup_orchestration_policy(runtime)
 
     assert runtime.state.context["enable_multi_agent_orchestration"] is False
@@ -380,7 +381,7 @@ def test_runtime_factory_orchestration_policy_reads_bounded_environment(monkeypa
     monkeypatch.setenv("AGENT_ORCHESTRATION_MAX_REPLANS", "20")
     monkeypatch.setenv("AGENT_ORCHESTRATION_MAX_VALIDATION_REPAIRS", "20")
     monkeypatch.setenv("AGENT_ORCHESTRATION_TOTAL_TIMEOUT_SECONDS", "5000")
-    runtime = AgentRuntime(FakeLLM())
+    runtime = AgentRuntime(FakeLLM(), max_iterations=10)
     RuntimeFactory._setup_orchestration_policy(runtime)
 
     policy = runtime.state.context["orchestration_policy"]

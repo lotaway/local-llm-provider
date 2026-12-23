@@ -57,6 +57,7 @@ class AgentTask:
     created_at: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
     started_at: datetime | None = None
     finished_at: datetime | None = None
+    required: bool = True
 
     def __post_init__(self):
         self._freeze_collections()
@@ -100,6 +101,8 @@ class AgentTask:
             raise ValueError("side_effect_state is invalid")
         if self.model_id is not None and (not isinstance(self.model_id, str) or not self.model_id.strip()):
             raise ValueError("model_id must be non-empty when provided")
+        if not isinstance(self.required, bool):
+            raise ValueError("required must be a boolean")
         if not self.input_schema:
             raise ValueError("input_schema is required")
 
@@ -127,7 +130,10 @@ class AgentTask:
             pending_id=self.pending_id if status in {AgentTaskStatus.WAITING_HUMAN, AgentTaskStatus.WAITING_CLIENT} else None,
             execution_subject=self.execution_subject if status in {AgentTaskStatus.WAITING_HUMAN, AgentTaskStatus.WAITING_CLIENT} else None,
             retry_count=retry_count,
-            started_at=self.started_at or (now if status == AgentTaskStatus.RUNNING else None),
+            started_at=self.started_at or (
+                self.created_at if status == AgentTaskStatus.FAILED else
+                now if status == AgentTaskStatus.RUNNING else None
+            ),
             finished_at=now if status in {AgentTaskStatus.SUCCEEDED, AgentTaskStatus.FAILED, AgentTaskStatus.CANCELLED, AgentTaskStatus.SKIPPED} else None,
         )
 

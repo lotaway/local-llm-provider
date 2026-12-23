@@ -16,7 +16,10 @@ SCHEMA_TYPES = {"object", "array", "string", "number", "integer", "boolean", "nu
 
 
 class PlanValidationError(ValueError):
-    pass
+    def __init__(self, message: str, *, code: str | None = None, details: Mapping[str, Any] | None = None):
+        super().__init__(message)
+        self.code = code
+        self.details = dict(details or {})
 
 
 class AgentPlanValidator:
@@ -97,6 +100,7 @@ class AgentPlanValidator:
             input_schema=self._input_schema(agent_type),
             output_schema=self._output_schema(item["output_schema"]),
             model_id=model_id,
+            required=item.get("required", True),
         )
 
     @staticmethod

@@ -100,7 +100,7 @@ def test_client_result_resumes_and_is_idempotent(monkeypatch):
     first = client.post(f"/v1/agents/runs/{created['run_id']}/client-results", json=body)
     second = client.post(f"/v1/agents/runs/{created['run_id']}/client-results", json=body)
     assert first.status_code == 200
-    assert second.status_code == 200
+    assert second.status_code == 200, second.text
     assert first.json()["status"] in {"completed", "running", "waiting_human", "waiting_client"}
     assert second.json()["status"] == first.json()["status"]
 
@@ -118,7 +118,7 @@ def test_client_result_rejects_session_and_execution_mismatch(monkeypatch):
         json={"session_id": "s1", "execution_id": "wrong", "success": True, "data": {}},
     )
     assert bad_session.status_code == 409
-    assert bad_exec.status_code == 409
+    assert bad_exec.status_code == 409, bad_exec.text
 
 
 def test_client_error_result_resumes_with_failure_path(monkeypatch):
