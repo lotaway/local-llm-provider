@@ -24,9 +24,38 @@ class AgentRunAcceptanceMixin:
         ensure_memory_worker = getattr(self, "_ensure_memory_extraction_worker", None)
         if callable(ensure_memory_worker):
             ensure_memory_worker()
-        reservation = await self._reserve_run_slot(client_id or "anonymous")
+        idempotency_reservation = None
+        reservation = None
         retained_reservation = False
         try:
+            idempotency_manager = getattr(self, "idempotency_reservations", None)
+            if idempotency_manager is not None and req.idempotency_key:
+                fingerprint = str(req._idempotency_fingerprint or "")
+                if not fingerprint:
+                    raise HTTPException(status_code=400, detail="Idempotency fingerprint is required")
+                try:
+                    result = await asyncio.to_thread(
+                        idempotency_manager.reserve,
+                        client_id or "anonymous",
+                        session_id,
+                        req.idempotency_key,
+                        fingerprint,
+                    )
+                except Exception as error:
+                    raise HTTPException(status_code=503, detail="Idempotency reservation is unavailable") from error
+                if result.status == "conflict":
+                    raise HTTPException(status_code=409, detail="Idempotency payload mismatch")
+                if result.status == "existing":
+                    existing = self.get_run_by_idempotency_key(
+                        session_id, client_id, req.idempotency_key, fingerprint
+                    )
+                    if existing is None:
+                        raise HTTPException(status_code=503, detail="Accepted Run is unavailable")
+                    return existing
+                if result.status == "in_progress":
+                    raise HTTPException(status_code=409, detail="Idempotent request is being accepted")
+                idempotency_reservation = result.reservation
+            reservation = await self._reserve_run_slot(client_id or "anonymous")
             async with self._session_start_lock_for(session_id):
                 self._resolve_session_id(session_id, client_id)
                 from application.runtime.active_run_admission import ActiveRunReservation
@@ -38,14 +67,35 @@ class AgentRunAcceptanceMixin:
                     before_start,
                     reservation if isinstance(reservation, ActiveRunReservation) else None,
                 )
+                if idempotency_reservation is not None:
+                    committed = await asyncio.to_thread(
+                        idempotency_manager.commit,
+                        idempotency_reservation,
+                        str(record["run_id"]),
+                    )
+                    if not committed:
+                        logger.warning(
+                            "Run accepted but idempotency reservation commit was not confirmed",
+                            extra={"run_id": str(record["run_id"])},
+                        )
+                    else:
+                        idempotency_reservation = None
                 if isinstance(reservation, ActiveRunReservation):
                     self._start_active_run_lease(record, reservation)
                     retained_reservation = True
         except RunStoreAcceptanceError as error:
             raise HTTPException(status_code=503, detail="Run state persistence is unavailable") from error
         finally:
-            if not retained_reservation:
+            if reservation is not None and not retained_reservation:
                 await self._release_run_slot(reservation)
+            if idempotency_reservation is not None:
+                try:
+                    await asyncio.to_thread(idempotency_manager.release, idempotency_reservation)
+                except Exception as error:
+                    logger.warning(
+                        "Failed to release idempotency reservation",
+                        extra={"error_type": type(error).__name__},
+                    )
         logger.info(
             "agent_run_accepted",
             extra={
@@ -57,7 +107,6 @@ class AgentRunAcceptanceMixin:
         if req.background:
             return self._start_background(record, query, req.start_agent, context)
         return await self._execute_foreground(record, query, req.start_agent, context)
-
 
     async def _reserve_run_slot(self, owner_id: str):
         from application.runtime.active_run_admission import (
@@ -141,7 +190,22 @@ class AgentRunAcceptanceMixin:
     def get_run_by_idempotency_key(
         self, session_id: str, client_id: str, key: str, fingerprint: str
     ) -> Optional[Dict[str, Any]]:
-        for record in self.runs.values():
+        records = list(self.runs.values())
+        if getattr(self, "run_store_backend", "file") == "redis":
+            try:
+                from interfaces.http.routes.agent_run_store import SHARED_RUN_STORE_METADATA_ID
+                for run_id, version, snapshot in self.shared_run_store.list():
+                    if run_id == SHARED_RUN_STORE_METADATA_ID or run_id in self.runs:
+                        continue
+                    record = self._restore_run_record(snapshot)
+                    if record is None:
+                        continue
+                    self.runs[run_id] = record
+                    self._store_versions[run_id] = version
+                    records.append(record)
+            except Exception as error:
+                raise HTTPException(status_code=503, detail="Shared Run Store lookup is unavailable") from error
+        for record in records:
             if record.get("session_id") != session_id or record.get("idempotency_key") != key:
                 continue
             self._assert_owner(record, client_id)

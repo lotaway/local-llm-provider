@@ -172,9 +172,21 @@ class AgentRunManager(AgentRunAcceptanceMixin, AgentRunStoreMixin, AgentRunConve
             or bool(self.store_path)
         )
         self._store_versions: Dict[str, int] = {}
+        self.idempotency_reservations = None
         if self.run_store_backend == "redis":
             from application.runtime.shared_run_store import get_shared_run_store
+            from application.runtime.idempotency_reservation import RedisIdempotencyReservations
             self.shared_run_store = get_shared_run_store()
+            try:
+                idempotency_lease = int(os.getenv("RUN_IDEMPOTENCY_RESERVATION_LEASE_SECONDS", "900"))
+            except (TypeError, ValueError):
+                idempotency_lease = 900
+            idempotency_lease = min(max(idempotency_lease, 30), 86400)
+            self.idempotency_reservations = RedisIdempotencyReservations(
+                self.shared_run_store.client,
+                os.getenv("RUN_IDEMPOTENCY_REDIS_PREFIX", "agent_idempotency:").strip() or "agent_idempotency:",
+                idempotency_lease,
+            )
         from application.runtime.active_run_admission import RedisActiveRunAdmission
         if isinstance(self.active_run_admission, RedisActiveRunAdmission) and not self.store_enabled:
             raise RuntimeError("Redis active Run admission requires a durable Run Store")
