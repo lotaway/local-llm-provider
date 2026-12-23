@@ -600,7 +600,7 @@
   - 已完成 per-agent concurrency 限制：普通调度和 Pending 恢复使用同一 Run policy；Planner 与 Agent 复用同一 Run 的 LLM budget 和 model router。
   - ToolCallBudget 在 initialize_run 时重置一次，覆盖所有委派 Agent、重试和后续重规划；新增 LLM request/token/cost 与工具预算跨重规划测试。
   - 现有 admission scope：每个 API client 默认最多 4 个活动 Run、每个 Session 最多 1 个活动 Run、全局默认 64 个活动 Run；Task/LLM 并发全局限制是进程级，Run 内 request/token/cost/tool-call 预算独立。
-  - 回归测试：`tests/test_agent_task_dag_scheduler.py`、`tests/test_multi_agent_orchestrator.py`、`tests/test_runtime_factory_orchestration.py`、`tests/test_run_budget_recovery.py`、`tests/test_llm_call_budget.py`、`tests/test_tool_call_budget.py`、`tests/test_agent_host_api.py`
+  - 回归测试：`tests/test_agent_task_dag_scheduler.py`、`tests/test_multi_agent_orchestrator.py`、`tests/test_runtime_factory_orchestration.py`、`tests/test_run_budget_recovery.py`、`tests/test_llm_call_budget.py`、`tests/test_tool_call_budget.py`、`tests/test_scoped_quota_ledger.py`、`tests/test_agent_host_api.py`
   - 新增并行 Pending 恢复并发测试：同一 Agent 的多个 Pending Task 同时获批时仍受 per-Agent semaphore 限制，且不依赖全局并发限制来掩盖问题。
   - 修复 DAG ready-batch 选择偏差：当批次上限较小时，不再让同一 Agent 的排队任务占满整个批次并阻塞其他 Agent；新增吞吐公平性回归测试。
   - 新增 per-user/per-Session request、token、cost、tool-call 配额，按固定窗口累计；LLM request 先预留 prompt+max output token 和估算 cost，成功后按实际 usage 结算，失败时保留 request 与 prompt token 用量。
