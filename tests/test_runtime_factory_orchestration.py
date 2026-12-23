@@ -105,6 +105,109 @@ def test_task_authorization_rechecks_current_permission_and_run_allowlist():
     assert not RuntimeFactory._task_authorized(task, {**context, "authorized_capabilities": []}, PermissionManager({"allowed": True}))
 
 
+def test_runtime_factory_and_agent_runtime_execute_orchestration_end_to_end(monkeypatch):
+    class PlanningAgent:
+        llm_budget = None
+        model_router = None
+
+        def __init__(self):
+            self.calls = 0
+
+        async def execute(self, input_data, context, private_context, stream_callback=None):
+            self.calls += 1
+            return AgentResult(AgentStatus.SUCCESS, {
+                "completed": False,
+                "plan": [
+                    {
+                        "task_id": "T1",
+                        "description": "independent language task",
+                        "agent_type": "llm",
+                        "dependencies": [],
+                        "timeout_seconds": 60,
+                        "output_schema": {"type": "string"},
+                    },
+                    {
+                        "task_id": "T2",
+                        "description": "independent retrieval task",
+                        "agent_type": "rag",
+                        "dependencies": [],
+                        "timeout_seconds": 60,
+                        "output_schema": {"type": "string"},
+                    },
+                ],
+            })
+
+    planning = PlanningAgent()
+    task_llm = FakeAgent("llm-answer")
+    task_rag = FakeAgent("rag-answer")
+
+    monkeypatch.setattr(RuntimeFactory, "_ensure_rag", staticmethod(lambda llm, instance=None: FakeRAG()))
+    monkeypatch.setattr(RuntimeFactory, "_ensure_permission_manager", staticmethod(lambda pm: FakePermissionManager()))
+    monkeypatch.setattr(
+        RuntimeFactory,
+        "_build_runtime_instance",
+        staticmethod(lambda llm, max_iters, storage, session_id, rag, session_context_service: AgentRuntime(
+            llm,
+            max_iterations=max_iters,
+            context_storage=storage,
+            session_id=session_id,
+        )),
+    )
+
+    def register_agents(runtime, llm, rag, permission_manager):
+        runtime.register_agent("qa", FakeAgent("qa-answer"))
+        runtime.register_agent("planning", planning)
+        runtime.register_agent("task_llm", task_llm)
+        runtime.register_agent("task_rag", task_rag)
+
+    monkeypatch.setattr(RuntimeFactory, "_register_agents", staticmethod(register_agents))
+    monkeypatch.setattr(
+        RuntimeFactory,
+        "_setup_llm_runtime",
+        staticmethod(lambda runtime, llm, rag, model_registry=None, model_costs=None, max_cost_usd=None, trace_collector=None: setattr(runtime, "model_router", type("Router", (), {"allowed_model_ids": ()})())),
+    )
+
+    def setup_context(runtime, permission_manager):
+        runtime.state.context.update({
+            "authorized_capabilities": [],
+            "capabilities": [],
+            "planning_hints": {"capabilities": []},
+            "planning_policy": {"max_tasks": 4},
+            "orchestration_policy": {
+                "enabled": True,
+                "max_tasks": 4,
+                "max_parallel_tasks": 2,
+                "max_replans": 1,
+                "max_validation_repairs": 1,
+                "total_timeout_seconds": 300,
+                "require_parallel_benefit": False,
+            },
+            "runtime_environment_version": "1",
+        })
+
+    monkeypatch.setattr(RuntimeFactory, "_setup_context", staticmethod(setup_context))
+
+    runtime = RuntimeFactory.create_with_all_agents(FakeLLM(), session_id="sess-e2e")
+    runtime.initialize_run(
+        "run-e2e",
+        "compare two sources",
+        start_agent="qa",
+        initial_context={"session_id": "sess-e2e"},
+    )
+
+    state = asyncio.run(runtime.execute("compare two sources", start_agent="qa"))
+
+    assert state.status == RuntimeStatus.COMPLETED
+    assert state.final_result == "llm-answer\n\nrag-answer"
+    assert state.final_meta["orchestrated"] is True
+    assert state.final_meta["task_count"] == 2
+    assert runtime.orchestrator.phase.value == "complete"
+    assert planning.calls == 1
+    assert len(task_llm.calls) == 1
+    assert len(task_rag.calls) == 1
+    assert len(asyncio.run(runtime.orchestration_dispatcher.result_snapshot())) == 2
+
+
 def test_runtime_factory_assembles_orchestration_and_can_execute_multi_agent_plan(monkeypatch):
     monkeypatch.setattr(RuntimeFactory, "_ensure_rag", staticmethod(lambda llm, instance=None: FakeRAG()))
     monkeypatch.setattr(RuntimeFactory, "_ensure_permission_manager", staticmethod(lambda pm: FakePermissionManager()))
