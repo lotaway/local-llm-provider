@@ -485,7 +485,29 @@ class AgentRunStoreMixin:
                 "tasks": list(record.get("tasks") or []),
             }
 
-        statuses = [str(getattr(task.status, "value", task.status)) for task in run_state.tasks]
+        state = runtime.get_state()
+        pending_records = state.context.get("task_pending_records") or []
+        pending_by_id = {
+            str(item.get("pending_id")): item
+            for item in pending_records
+            if isinstance(item, dict) and item.get("pending_id")
+        }
+        statuses = []
+        projected_statuses = {}
+        for task in run_state.tasks:
+            status = str(getattr(task.status, "value", task.status))
+            pending = pending_by_id.get(str(getattr(task, "pending_id", "") or ""))
+            if pending is not None and status in {"waiting_human", "waiting_client"}:
+                pending_status = str(pending.get("status") or "pending")
+                expires_at = pending.get("expires_at")
+                if pending_status == "pending" and isinstance(expires_at, (int, float)) and not isinstance(expires_at, bool) and expires_at <= time.time():
+                    pending_status = "expired"
+                if pending_status == "expired":
+                    status = "failed"
+                elif pending_status == "cancelled":
+                    status = "cancelled"
+            statuses.append(status)
+            projected_statuses[str(task.task_id)] = status
         completed = sum(status == "succeeded" for status in statuses)
         failed = sum(status == "failed" for status in statuses)
         skipped = sum(status == "skipped" for status in statuses)
@@ -521,10 +543,12 @@ class AgentRunStoreMixin:
         allowed_statuses = set(progress_by_status)
         tasks = []
         for task in run_state.tasks:
-            status = str(getattr(task.status, "value", task.status))
+            status = projected_statuses.get(str(task.task_id), str(getattr(task.status, "value", task.status)))
             if status not in allowed_statuses:
                 status = "unknown"
-            error = str(getattr(task, "error_code", "") or "").split(":", 1)[0].strip()
+            pending = pending_by_id.get(str(getattr(task, "pending_id", "") or ""))
+            error_code = "pending_expired" if status == "failed" and pending is not None and pending.get("status") == "expired" else ""
+            error = error_code or str(getattr(task, "error_code", "") or "").split(":", 1)[0].strip()
             if not error or len(error) > 80 or not all(char.isalnum() or char in "._-" for char in error):
                 error = "task_failed" if getattr(task, "error_code", None) else ""
             started_at = getattr(task, "started_at", None)
