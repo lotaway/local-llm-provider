@@ -599,7 +599,7 @@
   - 已持久化 plan_version、replan_count、validation_repair_count；恢复后继续受原重规划/验证次数限制。
   - 已完成 per-agent concurrency 限制：普通调度和 Pending 恢复使用同一 Run policy；Planner 与 Agent 复用同一 Run 的 LLM budget 和 model router。
   - ToolCallBudget 在 initialize_run 时重置一次，覆盖所有委派 Agent、重试和后续重规划；新增 LLM request/token/cost 与工具预算跨重规划测试。
-  - 现有 admission scope：每个 API client 默认最多 4 个活动 Run、每个 Session 最多 1 个活动 Run、全局默认 64 个活动 Run；Task/LLM 并发全局限制是进程级，Run 内 request/token/cost/tool-call 预算独立。
+  - 现有 admission scope：每个 API client 默认最多 4 个活动 Run、每个 Session 最多 1 个活动 Run、全局默认 64 个活动 Run；Task/LLM 全局并发默认进程级，可通过 `GLOBAL_CONCURRENCY_BACKEND=redis` 共享；Run 内 request/token/cost/tool-call 预算独立。
   - 回归测试：`tests/test_agent_task_dag_scheduler.py`、`tests/test_multi_agent_orchestrator.py`、`tests/test_runtime_factory_orchestration.py`、`tests/test_run_budget_recovery.py`、`tests/test_llm_call_budget.py`、`tests/test_tool_call_budget.py`、`tests/test_scoped_quota_ledger.py`、`tests/test_agent_host_api.py`
   - 新增并行 Pending 恢复并发测试：同一 Agent 的多个 Pending Task 同时获批时仍受 per-Agent semaphore 限制，且不依赖全局并发限制来掩盖问题。
   - 修复 DAG ready-batch 选择偏差：当批次上限较小时，不再让同一 Agent 的排队任务占满整个批次并阻塞其他 Agent；新增吞吐公平性回归测试。
@@ -612,7 +612,8 @@
   - 已新增 RedisRunStore per-Run Redis snapshot backend，使用 Lua CAS version 防止 stale snapshot writer 覆盖新版本；每条 Run 独立 key，session_latest 通过独立 metadata record 保存；配置 `AGENT_RUN_STORE_BACKEND=redis`、`AGENT_RUN_STORE_REDIS_PREFIX`，共用 `REDIS_URL`。Host 的 JSON file backend 保持默认兼容。
   - 已接入 Redis idempotency reservation：以 owner_id/session_id/idempotency_key 为 scope，Lua 原子预留 fingerprint；重复请求区分 in-progress、已接受 Run 和 fingerprint mismatch，成功接受后绑定 run_id，失败时 token-safe release；共享 Run Store lookup 可从 Redis 恢复匹配的 Run。配置 `RUN_IDEMPOTENCY_REDIS_PREFIX`、`RUN_IDEMPOTENCY_RESERVATION_LEASE_SECONDS`。
   - 已新增 Redis Client Registry backend：registration、capabilities、heartbeat、disconnect、online/expiry 状态使用 Redis 共享；heartbeat 与过期转 offline 由 Lua 原子执行，过期客户端必须重新注册。配置 `RUN_CLIENT_REGISTRY_REDIS_PREFIX`。
-  - 当前 Redis Run Store、idempotency reservation 和 Client Registry 已接入；live Runtime/task ownership、跨实例运行状态刷新、global Task/LLM concurrency 尚未共享，Host 继续拒绝多 Worker。
+  - 已新增 Redis lease-based global semaphore，接入 `MAX_AGENT_TASK_CONCURRENCY_GLOBAL` 与 `MAX_LLM_CONCURRENCY_GLOBAL`；通过 Lua 原子 acquire、renew、release，活动期间续租，配置 `GLOBAL_CONCURRENCY_BACKEND=redis`、`GLOBAL_CONCURRENCY_REDIS_PREFIX`、`GLOBAL_CONCURRENCY_LEASE_SECONDS`，默认仍为 memory。
+  - 当前 Redis Run Store、idempotency reservation、Client Registry 和 Task/LLM global concurrency 已有共享后端；live Runtime/task ownership、跨实例运行状态刷新仍未共享，Host 继续拒绝多 Worker。
 
 - [x] **AGORCH-042** 建立单 Agent 与多 Agent 的策略开关和降级路径 (`tests/test_runtime_factory_orchestration.py`, `tests/test_runtime_orchestration_entry.py`)
   - 提供服务端配置控制多 Agent 编排启用状态、适用 Agent、最大并发数和预算上限。
