@@ -178,6 +178,53 @@ def _orchestrated_runtime(session_id, prefix):
     return runtime
 
 
+def test_final_message_persistence_failure_recovers_on_idempotent_replay(monkeypatch):
+    messages = _stub_session_service(monkeypatch)
+    original_append = messages.append
+    attempts = 0
+
+    def flaky_append(draft):
+        nonlocal attempts
+        attempts += 1
+        if attempts == 1:
+            raise RuntimeError("temporary Conversation persistence failure")
+        return original_append(draft)
+
+    monkeypatch.setattr(messages, "append", flaky_append)
+
+    def runtime_factory(session_id):
+        runtime = AgentRuntime(None, max_iterations=3)
+        runtime.register_agent("qa", CompleteAgent())
+        return runtime
+
+    client, manager = _client(
+        monkeypatch,
+        runtime_factory,
+        messages,
+        {"client_id": "admin", "token_id": "admin", "role": "admin"},
+    )
+    payload = {
+        "query": "complete request",
+        "session_id": "final-message-recovery",
+        "background": False,
+        "idempotency_key": "final-message-recovery-key",
+    }
+
+    first = client.post("/v1/agents/runs", json=payload)
+
+    assert first.status_code == 503
+    record = next(iter(manager.runs.values()))
+    assert record["state"].status == RuntimeStatus.COMPLETED
+    assert "final_message_id" not in record
+
+    replay = client.post("/v1/agents/runs", json=payload)
+
+    assert replay.status_code == 200
+    assert replay.json()["final_message_id"]
+    assert attempts == 2
+    assert len(messages.messages) == 1
+
+
 def test_orchestrated_host_run_writes_one_final_message_and_isolates_session_runs(monkeypatch):
     messages = _stub_session_service(monkeypatch)
     runtimes = []
