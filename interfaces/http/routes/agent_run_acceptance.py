@@ -112,12 +112,10 @@ class AgentRunAcceptanceMixin:
             return self._response(record)
         return None
 
-    def _session_start_lock_for(self, session_id: str) -> asyncio.Lock:
-        lock = self.session_start_locks.get(session_id)
-        if lock is None:
-            lock = asyncio.Lock()
-            self.session_start_locks[session_id] = lock
-        return lock
+    def _session_start_lock_for(self, session_id: str):
+        from application.runtime.resource_lock import get_global_resource_lock_manager
+
+        return get_global_resource_lock_manager().acquire(f"session-start:{session_id}")
 
     def _prepare_run_locked(
         self, req: Any, client_id: str,
