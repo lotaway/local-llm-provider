@@ -329,6 +329,9 @@ class RuntimeFactory:
         from clients.agents.planning_agent import PlanningAgent
 
         planning_agent = runtime.agents.get("planning") or PlanningAgent(llm_model)
+        planning_agent.llm_budget = runtime.llm_budget
+        planning_agent.model_router = runtime.model_router
+        runtime.orchestration_planning_agent = planning_agent
 
         async def planner(request):
             context = dict(request.runtime_context)
