@@ -237,3 +237,87 @@ def test_quota_reservation_is_atomic_under_concurrent_threads():
 
     assert sum(results) == 1
     assert ledger.snapshot("user", "user-concurrent")["requests"] == 1
+
+
+
+def test_user_and_session_quotas_are_shared_across_independent_run_budgets():
+    ledger = InMemoryQuotaLedger(60)
+    scopes = (
+        QuotaScope("user", "shared-user", QuotaLimits(requests=2, tokens=30, tool_calls=2)),
+        QuotaScope("session", "shared-session", QuotaLimits(requests=2, tokens=30, tool_calls=2)),
+    )
+    first_llm = LLMCallBudget(
+        FixedTokenCounter(),
+        max_requests=4,
+        max_total_tokens=100,
+        max_concurrency=1,
+        max_output_tokens=10,
+        quota_ledger=ledger,
+    )
+    second_llm = LLMCallBudget(
+        FixedTokenCounter(),
+        max_requests=4,
+        max_total_tokens=100,
+        max_concurrency=1,
+        max_output_tokens=10,
+        quota_ledger=ledger,
+    )
+    first_tool = ToolCallBudget(10, quota_ledger=ledger)
+    second_tool = ToolCallBudget(10, quota_ledger=ledger)
+    for budget in (first_llm, second_llm, first_tool, second_tool):
+        budget.set_quota_scopes(scopes)
+
+    async def invoke():
+        return "12345"
+
+    async def run():
+        await first_llm.execute([{"role": "user", "content": "hello"}], invoke, "model")
+        await second_llm.execute([{"role": "user", "content": "hello"}], invoke, "model")
+
+    asyncio.run(run())
+
+    assert first_tool.reserve() is True
+    assert second_tool.reserve() is True
+    assert first_tool.reserve() is False
+    assert second_tool.reserve() is False
+    assert ledger.snapshot("user", "shared-user")["requests"] == 2
+    assert ledger.snapshot("user", "shared-user")["tokens"] == 20
+    assert ledger.snapshot("user", "shared-user")["tool_calls"] == 2
+    assert ledger.snapshot("session", "shared-session") == ledger.snapshot("user", "shared-user")
+
+
+def test_concurrent_runs_cannot_overbook_shared_user_request_quota():
+    ledger = InMemoryQuotaLedger(60)
+    scope = QuotaScope("user", "concurrent-user", QuotaLimits(requests=1, tokens=20))
+    budgets = [
+        LLMCallBudget(
+            FixedTokenCounter(),
+            max_requests=4,
+            max_total_tokens=100,
+            max_concurrency=1,
+            max_output_tokens=10,
+            quota_ledger=ledger,
+        )
+        for _ in range(12)
+    ]
+    for budget in budgets:
+        budget.set_quota_scopes((scope,))
+
+    async def invoke():
+        await asyncio.sleep(0.001)
+        return "12345"
+
+    async def execute(budget):
+        try:
+            await budget.execute([{"role": "user", "content": "hello"}], invoke, "model")
+            return True
+        except LLMBudgetExceededError:
+            return False
+
+    async def run():
+        return await asyncio.gather(*(execute(budget) for budget in budgets))
+
+    results = asyncio.run(run())
+
+    assert sum(results) == 1
+    assert ledger.snapshot("user", "concurrent-user")["requests"] == 1
