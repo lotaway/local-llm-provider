@@ -95,6 +95,7 @@ class TaskDAGScheduler:
         pending_registry=None,
         observability=None,
         session_id="",
+        max_concurrency_per_agent: int | None = None,
     ):
         if max_concurrency is None:
             try:
@@ -105,6 +106,16 @@ class TaskDAGScheduler:
         if isinstance(max_concurrency, bool) or not isinstance(max_concurrency, int) or not 1 <= max_concurrency <= 64:
             raise ValueError("max_concurrency must be between 1 and 64")
         self._max_concurrency = max_concurrency
+        if max_concurrency_per_agent is None:
+            try:
+                max_concurrency_per_agent = int(os.getenv("AGENT_ORCHESTRATION_MAX_PARALLEL_PER_AGENT", "2"))
+            except (TypeError, ValueError):
+                max_concurrency_per_agent = 2
+            max_concurrency_per_agent = min(max(max_concurrency_per_agent, 1), 64)
+        if isinstance(max_concurrency_per_agent, bool) or not isinstance(max_concurrency_per_agent, int) or not 1 <= max_concurrency_per_agent <= 64:
+            raise ValueError("max_concurrency_per_agent must be between 1 and 64")
+        self._max_concurrency_per_agent = max_concurrency_per_agent
+        self._agent_semaphores = {}
         self._global_semaphore = global_semaphore or GLOBAL_TASK_LIMITER
         self._resource_available = resource_available
         if pending_registry is None:
@@ -228,8 +239,15 @@ class TaskDAGScheduler:
                 )
         return {task_id: task.result() for task_id, task in running.items()}
 
+    def _agent_semaphore(self, task):
+        semaphore = self._agent_semaphores.get(task.agent_name)
+        if semaphore is None:
+            semaphore = asyncio.Semaphore(self._max_concurrency_per_agent)
+            self._agent_semaphores[task.agent_name] = semaphore
+        return semaphore
+
     async def _execute_task(self, task, handler, semaphore):
-        async with semaphore:
+        async with semaphore, self._agent_semaphore(task):
             current = task
             await self._emit("task_started", current)
             if current.input.get("tool_name"):
@@ -490,10 +508,11 @@ class TaskDAGScheduler:
 
     async def _invoke_resume_handler(self, task, pending, decision, handler, result):
         async with asyncio.timeout(task.timeout_seconds):
-            if self._global_semaphore is None:
-                return await handler(task, pending, decision, result)
-            async with self._global_semaphore:
-                return await handler(task, pending, decision, result)
+            async with self._agent_semaphore(task):
+                if self._global_semaphore is None:
+                    return await handler(task, pending, decision, result)
+                async with self._global_semaphore:
+                    return await handler(task, pending, decision, result)
 
     @staticmethod
     def _can_retry(task):
