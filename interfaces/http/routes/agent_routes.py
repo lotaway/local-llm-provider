@@ -153,6 +153,7 @@ class AgentRunManager(AgentRunAcceptanceMixin, AgentRunStoreMixin, AgentRunConve
         self.active_run_admission = get_active_run_admission()
         self.active_run_lease_tasks: Dict[str, asyncio.Task] = {}
         self.client_registry: Dict[str, Dict[str, Any]] = {}
+        self.shared_client_registry = None
         self._shared_context_storage = None
         self.session_context_service = None
         self._memory_context_service = None
@@ -177,6 +178,11 @@ class AgentRunManager(AgentRunAcceptanceMixin, AgentRunStoreMixin, AgentRunConve
             from application.runtime.shared_run_store import get_shared_run_store
             from application.runtime.idempotency_reservation import RedisIdempotencyReservations
             self.shared_run_store = get_shared_run_store()
+            from application.runtime.client_registry import RedisClientRegistry
+            self.shared_client_registry = RedisClientRegistry(
+                self.shared_run_store.client,
+                os.getenv("RUN_CLIENT_REGISTRY_REDIS_PREFIX", "agent_client_registry:").strip() or "agent_client_registry:",
+            )
             try:
                 idempotency_lease = int(os.getenv("RUN_IDEMPOTENCY_RESERVATION_LEASE_SECONDS", "900"))
             except (TypeError, ValueError):
