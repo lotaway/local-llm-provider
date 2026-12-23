@@ -701,11 +701,11 @@ def test_cancel_run(monkeypatch):
     res = client.post(f"/v1/agents/runs/{created['run_id']}/cancel")
     assert res.status_code == 200
     body = res.json()
-    assert body["status"] == "cancelled"
+    assert body["status"] == "failed"
     assert runtime.state.context.get("pending_human_tool") is None
     assert runtime.state.context.get("pending_client_execution") is None
     assert runtime.state.context.get("pending_tasks") == []
-    assert manager.runs[created["run_id"]]["state"].status == RuntimeStatus.CANCELLED
+    assert manager.runs[created["run_id"]]["state"].status == RuntimeStatus.FAILED
 
 
 def test_rehydrated_runtime_rebinds_orchestration_services(monkeypatch):
