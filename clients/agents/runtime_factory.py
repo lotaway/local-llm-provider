@@ -321,7 +321,7 @@ class RuntimeFactory:
             "max_parallel_tasks_per_agent": max_parallel_tasks_per_agent,
             "allowed_agent_names": allowed_agent_names or None,
             "max_replans": RuntimeFactory._bounded_env_int("AGENT_ORCHESTRATION_MAX_REPLANS", 1, 10),
-            "max_validation_repairs": 1,
+            "max_validation_repairs": RuntimeFactory._bounded_env_int("AGENT_ORCHESTRATION_MAX_VALIDATION_REPAIRS", 1, 10),
             "total_timeout_seconds": RuntimeFactory._bounded_env_float(
                 "AGENT_ORCHESTRATION_TOTAL_TIMEOUT_SECONDS", 300.0, 3600.0
             ),
@@ -376,7 +376,11 @@ class RuntimeFactory:
             )
             runtime.orchestrator = orchestrator
             runtime.orchestration_dispatcher = dispatcher
-            runtime.orchestration_result_aggregator = TaskResultAggregator(dispatcher.result_loader())
+            policy = runtime.state.context.get("orchestration_policy") or {}
+            runtime.orchestration_result_aggregator = TaskResultAggregator(
+                dispatcher.result_loader(),
+                max_replans=int(policy.get("max_replans", 1)),
+            )
             return orchestrator
 
         runtime._orchestration_binder = bind
