@@ -506,10 +506,10 @@ class AgentRunStoreMixin:
                 expires_at = pending.get("expires_at")
                 if pending_status == "pending" and isinstance(expires_at, (int, float)) and not isinstance(expires_at, bool) and expires_at <= time.time():
                     pending_status = "expired"
-                if pending_status == "expired":
+                if pending_status in {"expired", "claimed"}:
                     task["status"] = "failed"
                     task["progress"] = 100
-                    task["error_summary"] = "pending_expired"
+                    task["error_summary"] = "pending_interrupted" if pending_status == "claimed" else "pending_expired"
                 elif pending_status == "cancelled":
                     task["status"] = "cancelled"
                     task["progress"] = 100
@@ -554,7 +554,7 @@ class AgentRunStoreMixin:
                 expires_at = pending.get("expires_at")
                 if pending_status == "pending" and isinstance(expires_at, (int, float)) and not isinstance(expires_at, bool) and expires_at <= time.time():
                     pending_status = "expired"
-                if pending_status == "expired":
+                if pending_status in {"expired", "claimed"}:
                     status = "failed"
                 elif pending_status == "cancelled":
                     status = "cancelled"
@@ -601,7 +601,13 @@ class AgentRunStoreMixin:
             if status not in allowed_statuses:
                 status = "unknown"
             pending = pending_by_id.get(str(getattr(task, "pending_id", "") or ""))
-            error_code = "pending_expired" if status == "failed" and pending is not None and pending.get("status") == "expired" else ""
+            error_code = (
+                "pending_interrupted"
+                if status == "failed" and pending is not None and pending.get("status") == "claimed"
+                else "pending_expired"
+                if status == "failed" and pending is not None and pending.get("status") == "expired"
+                else ""
+            )
             error = error_code or str(getattr(task, "error_code", "") or "").split(":", 1)[0].strip()
             if not error or len(error) > 80 or not all(char.isalnum() or char in "._-" for char in error):
                 error = "task_failed" if getattr(task, "error_code", None) else ""
