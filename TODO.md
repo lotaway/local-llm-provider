@@ -456,6 +456,7 @@
   - Runtime 将 Planner 的直接答案/澄清问题作为本次 Run 的 final_result 返回，不再丢弃 Planner completion 后继续执行 QA。
   - 新增 PlanOutput normalization 与 Runtime 入口测试，覆盖直接回答、澄清问题和不进入 QA fallback。
   - 新增 Host HTTP 契约测试：Planner clarification 作为唯一 assistant final message 写入 Conversation，Run 返回 completed，QA 不会重复执行。
+  - 新增 PlanningAgent 直接回答/澄清输出元数据测试，验证 completed 与 clarification_required 语义不丢失。
   - 剩余：补齐真实 Planner LLM 输出的可分解性/并行收益评估和真实模型回归样本。
   - 明确由主 Agent / Planner 何时拆分任务、何时直接执行、何时请求澄清。
   - 根据任务可分解性、依赖关系、预期收益、延迟、token 预算和并发配额决定是否并行。
