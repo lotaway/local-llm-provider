@@ -118,6 +118,93 @@ def test_runtime_filters_delegation_by_server_allowlist_and_agent_availability()
     assert descriptors["task_mcp"].allowed is False
 
 
+def test_runtime_restores_orchestration_pending_snapshot():
+    from dataclasses import replace
+
+    from application.orchestration.orchestrator import OrchestrationPolicy
+    from application.orchestration.planning import PlanOutput, serialize_dag
+    from application.orchestration.task_dispatcher import AgentTaskDispatcher
+    from domain.runtime.task_dag import AgentTaskDAG, AgentTaskStatus
+
+    plan = PlanOutput({"completed": False, "plan": [
+        {"task_id": "T1", "description": "llm", "agent_type": "llm", "dependencies": [], "timeout_seconds": 60, "output_schema": {"type": "string"}},
+        {"task_id": "T2", "description": "rag", "agent_type": "rag", "dependencies": [], "timeout_seconds": 60, "output_schema": {"type": "string"}},
+    ]})
+
+    def create_runtime():
+        runtime = AgentRuntime(None, max_iterations=3)
+        runtime.register_agent("qa", FakeAgent("qa", "qa"))
+        runtime.register_agent("task_llm", FakeAgent("task_llm", "llm"))
+        runtime.register_agent("task_rag", FakeAgent("task_rag", "rag"))
+        runtime.initialize({
+            "enable_multi_agent_orchestration": True,
+            "orchestration_policy": {"enabled": True, "require_parallel_benefit": False},
+            "session_id": "sess-restore",
+        })
+        runtime.initialize_run("run-restore", "goal", start_agent="qa", initial_context={"session_id": "sess-restore"})
+        dispatcher = AgentTaskDispatcher(
+            "run-restore",
+            {"task_llm": runtime.agents["task_llm"], "task_rag": runtime.agents["task_rag"]},
+            session_id="sess-restore",
+            runtime_context=dict(runtime.state.context),
+        )
+        runtime.orchestration_dispatcher = dispatcher
+        runtime.orchestrator = MultiAgentOrchestrator(
+            OrchestrationPolicy(require_parallel_benefit=False),
+            planner=lambda request: plan,
+            dispatcher=dispatcher,
+            pending_registry=runtime.task_pending_registry,
+            session_id="sess-restore",
+        )
+        return runtime, dispatcher
+
+    async def run():
+        source, source_dispatcher = create_runtime()
+        input_data = source._build_orchestration_input("goal")
+        dag = await source.orchestrator.plan(input_data)
+        waiting = replace(
+            dag.task_map["T1"],
+            status=AgentTaskStatus.WAITING_HUMAN,
+            pending_id="pending-restore",
+            execution_subject="client-restore",
+        )
+        dag = AgentTaskDAG(dag.run_id, (waiting, dag.task_map["T2"]))
+        await source.task_pending_registry.register(
+            "run-restore",
+            "T1",
+            "task_llm",
+            "pending-restore",
+            "client-restore",
+            "operation_approval",
+            {"tool": "read", "effect": "read"},
+        )
+        source.state.context["orchestration_resume_snapshot"] = {
+            "schema_version": 1,
+            "dag": serialize_dag(dag, 1),
+            "task_pending_records": await source.task_pending_registry.snapshot_run("run-restore"),
+            "task_result_records": await source_dispatcher.result_snapshot(),
+            "remaining_timeout_seconds": 42,
+        }
+        source.state.context["pending_human_tool"] = {
+            "pending_id": "pending-restore",
+            "orchestration_task_id": "T1",
+            "execution_subject": "client-restore",
+            "agent_name": "task_llm",
+            "kind": "orchestration_task_waiting",
+        }
+
+        recovered, _ = create_runtime()
+        recovered.state.context.update(source.state.context)
+        resume = await recovered._restore_orchestration_resume()
+
+        assert resume["dag"].task_map["T1"].status == AgentTaskStatus.WAITING_HUMAN
+        assert resume["waiting_pending_id"] == "pending-restore"
+        assert (await recovered.task_pending_registry.get("pending-restore")).task_id == "T1"
+        assert recovered.orchestrator._run_deadlines["run-restore"] > asyncio.get_running_loop().time()
+
+    asyncio.run(run())
+
+
 def test_runtime_falls_back_to_normal_path_when_orchestration_disabled():
     class QA:
         name = "qa"
