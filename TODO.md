@@ -660,7 +660,7 @@
   - 已覆盖 max_tasks、Run/Agent/global concurrency、Run LLM request/token/cost、ToolCallBudget、deadline、重试和重规划次数限制。
   - 新增 LLM budget enforcement 测试：provider 失败仍消耗 request quota，token/cost reservation 在调用前执行，模型 allowlist 不能绕过。
   - 已实现 per-user/per-Session request/token/cost/tool-call 固定窗口配额，支持 Redis Lua 原子多 scope 预留；新增跨 Run 独立预算共享同一用户/Session 配额，以及 12 个并发 Run 竞争单一 request quota 的回归测试。
-  - 剩余：provider 侧 fencing token 校验、共享 Run Store 与 client registry 集成后的多实例安全测试。
+  - 剩余：第三方 Provider 在实际副作用边界原子校验 fencing token；Run Store、idempotency、Client Registry、active Run admission、quota、global concurrency 和 resource lock 已补独立多实例共享状态测试，但 live Runtime/task owner routing 仍需完整多实例 Host 验收。
   - 验证 Planner 不能调用 allowlist 之外的 Agent 或扩大工具权限。
   - 验证子 Agent 无法读取其他 Task 的 private_context 或未授权结果。
   - 验证任务数量、并发度、LLM token、工具调用和总 deadline 在重试/重规划后仍受限。
@@ -668,8 +668,9 @@
   - 验证超限、权限拒绝和安全校验失败不会被单 Agent 降级路径绕过。
 - [~] **AGORCH-054** 完成多 Agent 编排文档与运行验收
   - 已新增 `docs/multi-agent-orchestration.md` 并链接到 README，记录职责/时序、Plan schema、Task/Run 状态、Pending 恢复、重试/重规划、权限、API/event schema、配置和故障排查。
-  - 已列出验收清单，并明确 per-user/per-Session 与跨进程 quota 尚未实现；完整测试矩阵仍需在 CI/发布环境执行。
+  - 已列出验收清单；per-user/per-Session Redis quota 和共享 Run Store、idempotency、Client Registry、active Run admission、global concurrency、resource lock 的组件级多实例测试已实现。完整多实例 Host 测试矩阵仍受 live Runtime/task owner routing 未完成限制，需在 CI/发布环境执行。
   - 新增分层 pytest 验收命令：Planner/Runtime、Pending/Host、Aggregator/Verification、Scheduler/Concurrency、Budget recovery 和全量测试。
+  - 新增 Redis 多实例共享状态回归：两个独立 Redis client manager 竞争同一 idempotency key、Client Registry 状态同步、active Run admission owner/global limits、quota ledger 和 global semaphore 共享容量。
   - 将 multi-Agent orchestration 核心回归套件纳入 GitHub Actions targeted-tests：Planner、Orchestrator、Dispatcher、RuntimeFactory、Runtime entry、failure policy 和 Run budget recovery。
   - 更新 Agent Runtime / Host / RuntimeFactory / Planner / Orchestrator / Dispatcher / Scheduler 的职责和调用时序图。
   - 记录计划 schema、Task 状态机、Run 状态映射、Pending 恢复、重试/重规划和结果聚合协议。
