@@ -34,7 +34,7 @@ All new settings and defaults are listed in `.env.example`. Important groups:
 - Scoped quotas: `MAX_LLM_REQUESTS_PER_USER`, `MAX_LLM_TOKENS_PER_USER`, `MAX_LLM_COST_USD_PER_USER`, `MAX_TOOL_CALLS_PER_USER` and their `_PER_SESSION` counterparts. Quotas use a fixed window controlled by `RUN_QUOTA_WINDOW_SECONDS`; cost limits default to 0 (disabled) and require configured model token pricing.
 - Tools and background work: `MAX_TOOL_CALLS_PER_RUN`, `MAX_AGENT_TASK_CONCURRENCY_PER_RUN`, `MAX_AGENT_TASK_CONCURRENCY_GLOBAL`, `MAX_BACKGROUND_TASK_CONCURRENCY`, `MAX_BACKGROUND_TASK_QUEUE_SIZE`.
 - MCP: `MCP_REQUEST_TIMEOUT_SECONDS`, `MCP_MAX_RESPONSE_CHARS`.
-- Run Store: `AGENT_RUN_STORE_BACKEND=file|redis`, `AGENT_RUN_STORE_REDIS_PREFIX`, `AGENT_RUN_STORE_ENABLED`, `AGENT_RUN_STORE_PATH`; Redis mode uses the shared `REDIS_URL` and per-Run optimistic CAS versions.
+- Run Store and idempotency: `AGENT_RUN_STORE_BACKEND=file|redis`, `AGENT_RUN_STORE_REDIS_PREFIX`, `AGENT_RUN_STORE_ENABLED`, `AGENT_RUN_STORE_PATH`, `RUN_IDEMPOTENCY_REDIS_PREFIX`, `RUN_IDEMPOTENCY_RESERVATION_LEASE_SECONDS`; Redis mode uses the shared `REDIS_URL`, per-Run optimistic CAS versions and atomic owner/Session/key idempotency reservations.
 - Persistence: `CONVERSATION_STORE_TIMEOUT_SECONDS`, `CONTEXT_STORAGE_BACKEND`, `CONTEXT_STORAGE_TIMEOUT_SECONDS`, retry and pool settings.
 - Retention: `CONVERSATION_RETENTION_DAYS`, Redis ContextStorage TTL, legal hold and deletion job settings.
 
