@@ -1909,3 +1909,64 @@ def test_shutdown_and_recovery_reconcile_final_message_without_marking_run_compl
     assert replay.json()["final_message_id"] == original_message_id
     assert recovered_manager.runs[recovered_record["run_id"]]["final_message_id"] == original_message_id
     assert len(messages.messages) == 1
+
+
+
+def test_conversation_append_failure_preserves_final_result_for_host_recovery(monkeypatch, tmp_path):
+    messages = _stub_session_service(monkeypatch)
+    original_append = messages.append
+    append_attempts = 0
+
+    def fail_first_append(draft):
+        nonlocal append_attempts
+        append_attempts += 1
+        if append_attempts == 1:
+            raise RuntimeError("temporary Conversation write failure")
+        return original_append(draft)
+
+    monkeypatch.setattr(messages, "append", fail_first_append)
+    store_path = tmp_path / "agent-runs.json"
+    monkeypatch.setenv("AGENT_RUN_STORE_ENABLED", "true")
+    monkeypatch.setenv("AGENT_RUN_STORE_PATH", str(store_path))
+    identity = {"client_id": "admin", "token_id": "admin", "role": "admin"}
+
+    def runtime_factory(session_id):
+        runtime = AgentRuntime(None, max_iterations=3)
+        runtime.register_agent("qa", CompleteAgent())
+        return runtime
+
+    client, manager = _client(monkeypatch, runtime_factory, messages, identity)
+    payload = {
+        "query": "complete request",
+        "session_id": "conversation-append-recovery",
+        "background": False,
+        "idempotency_key": "conversation-append-recovery-key",
+    }
+
+    first = client.post("/v1/agents/runs", json=payload)
+
+    assert first.status_code == 503
+    assert append_attempts == 1
+    assert len(messages.messages) == 0
+
+    asyncio.run(manager.shutdown())
+
+    recovered_manager = agent_routes.AgentRunManager()
+    recovered_record = next(iter(recovered_manager.runs.values()))
+    assert recovered_record["runtime_state"]["status"] == "completed"
+    assert recovered_record["runtime_state"]["final_result"] == "ok"
+
+    replay_client, recovered_manager = _client(
+        monkeypatch,
+        lambda session_id: (_ for _ in ()).throw(AssertionError("replay must not create a new Runtime")),
+        messages,
+        identity,
+        manager=recovered_manager,
+    )
+    replay = replay_client.post("/v1/agents/runs", json=payload)
+
+    assert replay.status_code == 200
+    assert replay.json()["status"] == "completed"
+    assert replay.json()["final_message_id"]
+    assert append_attempts == 2
+    assert len(messages.messages) == 1
