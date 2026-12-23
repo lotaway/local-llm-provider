@@ -45,6 +45,8 @@ RUNTIME_ENVIRONMENT_CONTEXT_KEYS = (
 
 
 class AgentRuntime:
+    RESOURCE_CLEANUP_TIMEOUT_SECONDS = 10
+
     def __init__(
         self,
         llm_model,
@@ -230,15 +232,17 @@ class AgentRuntime:
             if registry is not None:
                 aclose = getattr(registry, "aclose", None)
                 if callable(aclose):
-                    async with asyncio.timeout(10):
+                    async with asyncio.timeout(self.RESOURCE_CLEANUP_TIMEOUT_SECONDS):
                         await aclose()
                 else:
                     close = getattr(registry, "close", None) or getattr(registry, "clear", None)
                     if callable(close):
-                        await asyncio.to_thread(close)
+                        async with asyncio.timeout(self.RESOURCE_CLEANUP_TIMEOUT_SECONDS):
+                            await asyncio.to_thread(close)
                     else:
                         from utils.mcp_loader import stop_all
-                        await asyncio.to_thread(stop_all, registry)
+                        async with asyncio.timeout(self.RESOURCE_CLEANUP_TIMEOUT_SECONDS):
+                            await asyncio.to_thread(stop_all, registry)
         except Exception as error:
             self.state.context.setdefault("runtime_cleanup_errors", []).append({
                 "resource": "mcp_registry",
@@ -247,7 +251,7 @@ class AgentRuntime:
             self.logger.error("Failed to close MCP runtime resources")
         try:
             if self.skill_registry is not None:
-                async with asyncio.timeout(10):
+                async with asyncio.timeout(self.RESOURCE_CLEANUP_TIMEOUT_SECONDS):
                     await self.skill_registry.aclose()
         except Exception as error:
             self.state.context.setdefault("runtime_cleanup_errors", []).append({
