@@ -1,10 +1,14 @@
 import asyncio
 import math
+import logging
 import os
 import time
 import threading
 from dataclasses import dataclass
 from typing import Callable
+
+
+logger = logging.getLogger(__name__)
 
 
 class LLMBudgetExceededError(RuntimeError):
@@ -248,11 +252,13 @@ class LLMCallBudget:
             if self._quota_ledger is not None and self._quota_scopes:
                 if any(scope.limits.cost > 0 for scope in self._quota_scopes) and not self._has_pricing(model_id):
                     raise LLMBudgetExceededError("Scoped LLM cost quota requires model token pricing")
-                quota_reservation = await asyncio.to_thread(
-                    self._quota_ledger.reserve,
-                    self._quota_scopes,
-                    {"requests": 1, "tokens": tokens, "cost": estimated_cost},
-                )
+                try:
+                    quota_reservation = self._quota_ledger.reserve(
+                        self._quota_scopes,
+                        {"requests": 1, "tokens": tokens, "cost": estimated_cost},
+                    )
+                except Exception as error:
+                    raise LLMBudgetExceededError("Scoped quota backend is unavailable") from error
                 if quota_reservation is None:
                     raise LLMBudgetExceededError("User or Session LLM quota exhausted")
             else:
@@ -300,11 +306,13 @@ class LLMCallBudget:
             self._active_calls -= 1
             self._append_metric(model_id, prompt_tokens, completion_tokens, started, "success", None, cost if priced else None)
         if quota_reservation is not None:
-            await asyncio.to_thread(
-                self._quota_ledger.settle,
-                quota_reservation,
-                {"requests": 1, "tokens": total, "cost": cost},
-            )
+            try:
+                self._quota_ledger.settle(
+                    quota_reservation,
+                    {"requests": 1, "tokens": total, "cost": cost},
+                )
+            except Exception:
+                logger.exception("Failed to settle scoped LLM quota; reserved usage remains charged")
 
     async def _release(
         self,
@@ -321,11 +329,13 @@ class LLMCallBudget:
             self._active_calls -= 1
             self._append_metric(model_id, prompt_tokens, 0, started, "failed", type(error).__name__, None)
         if quota_reservation is not None:
-            await asyncio.to_thread(
-                self._quota_ledger.settle,
-                quota_reservation,
-                {"requests": 1, "tokens": prompt_tokens, "cost": self._cost(prompt_tokens, model_id)},
-            )
+            try:
+                self._quota_ledger.settle(
+                    quota_reservation,
+                    {"requests": 1, "tokens": prompt_tokens, "cost": self._cost(prompt_tokens, model_id)},
+                )
+            except Exception:
+                logger.exception("Failed to release unused scoped LLM quota; reserved usage remains charged")
 
     def _append_metric(self, model_id, prompt, completion, started, status, error, cost):
         from application.runtime.task_observability import TASK_TRACE_CONTEXT
