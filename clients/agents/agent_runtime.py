@@ -486,6 +486,9 @@ class AgentRuntime:
     def _orchestration_enabled(self) -> bool:
         if self.orchestrator is None:
             return False
+        request_policy = self.state.context.get("orchestration_request_policy")
+        if isinstance(request_policy, dict) and request_policy.get("mode") == "single_agent":
+            return False
         policy = self.state.context.get("orchestration_policy")
         if isinstance(policy, dict):
             return bool(policy.get("enabled"))
