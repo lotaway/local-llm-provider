@@ -1,5 +1,6 @@
 import asyncio
 from datetime import datetime, timezone
+from types import SimpleNamespace
 
 from application.conversation.context_snapshot import ContextSnapshot
 from application.orchestration.orchestrator import AgentDescriptor, OrchestrationInput, OrchestrationPolicy
@@ -263,6 +264,94 @@ def test_runtime_factory_assembles_orchestration_and_can_execute_multi_agent_pla
     assert report.outputs["T2"] == "rag-answer"
     assert runtime.agents["task_llm"].calls
     assert runtime.agents["task_rag"].calls
+
+
+def test_runtime_factory_can_enable_shared_budget_verification_agent(monkeypatch):
+    monkeypatch.setenv("AGENT_ORCHESTRATION_VERIFICATION_ENABLED", "true")
+    monkeypatch.setenv("AGENT_ORCHESTRATION_MIN_QUALITY", "0.8")
+    verification_calls = []
+
+    class Verification:
+        async def execute(self, input_data, context, private_context, stream_callback=None):
+            verification_calls.append((input_data, dict(context)))
+            context.setdefault("verifications", []).append({
+                "is_valid": True,
+                "needs_retry": False,
+                "quality_score": 0.92,
+            })
+            return AgentResult(AgentStatus.SUCCESS, input_data)
+
+    monkeypatch.setattr(RuntimeFactory, "_ensure_rag", staticmethod(lambda llm, instance=None: FakeRAG()))
+    monkeypatch.setattr(RuntimeFactory, "_ensure_permission_manager", staticmethod(lambda pm: FakePermissionManager()))
+    monkeypatch.setattr(
+        RuntimeFactory,
+        "_build_runtime_instance",
+        staticmethod(lambda llm, max_iters, storage, session_id, rag, session_context_service: AgentRuntime(llm, max_iterations=max_iters, context_storage=storage, session_id=session_id)),
+    )
+
+    def register_agents(runtime, llm, rag, permission_manager):
+        runtime.register_agent("qa", FakeAgent("qa"))
+        runtime.register_agent("planning", FakeAgent("plan"))
+        runtime.register_agent("task_llm", FakeAgent("task"))
+        runtime.register_agent("task_rag", FakeAgent("rag"))
+        runtime.register_agent("verification", Verification())
+
+    monkeypatch.setattr(RuntimeFactory, "_register_agents", staticmethod(register_agents))
+    monkeypatch.setattr(
+        RuntimeFactory,
+        "_setup_llm_runtime",
+        staticmethod(lambda runtime, llm, rag, model_registry=None, model_costs=None, max_cost_usd=None, trace_collector=None: setattr(runtime, "model_router", object())),
+    )
+    monkeypatch.setattr(
+        RuntimeFactory,
+        "_setup_context",
+        staticmethod(lambda runtime, perm: runtime.state.context.update({
+            "orchestration_policy": {
+                "enabled": True,
+                "max_tasks": 4,
+                "max_parallel_tasks": 2,
+                "max_parallel_tasks_per_agent": 1,
+                "max_replans": 1,
+            },
+            "planning_policy": {"max_tasks": 4},
+            "capabilities": [],
+            "authorized_capabilities": [],
+        })),
+    )
+
+    runtime = RuntimeFactory.create_with_all_agents(FakeLLM(), session_id="sess-verify")
+    runtime.initialize_run("run-verify", "answer this", start_agent="qa", initial_context={"session_id": "sess-verify"})
+    evaluator = runtime.orchestration_result_aggregator._quality_evaluator
+    task = SimpleNamespace(
+        task_id="T1",
+        agent_name="task_llm",
+        input={"description": "answer this"},
+        output_schema={"type": "string"},
+    )
+
+    score = asyncio.run(evaluator("verified answer", task))
+
+    assert score == 0.92
+    assert len(verification_calls) == 1
+    assert verification_calls[0][1]["original_query"] == "answer this"
+    assert runtime.orchestration_result_aggregator._min_quality == 0.8
+
+
+def test_runtime_factory_verification_is_disabled_by_default(monkeypatch):
+    monkeypatch.delenv("AGENT_ORCHESTRATION_VERIFICATION_ENABLED", raising=False)
+    monkeypatch.setattr(RuntimeFactory, "_ensure_rag", staticmethod(lambda llm, instance=None: FakeRAG()))
+    monkeypatch.setattr(RuntimeFactory, "_ensure_permission_manager", staticmethod(lambda pm: FakePermissionManager()))
+    monkeypatch.setattr(RuntimeFactory, "_setup_context", staticmethod(lambda runtime, perm: runtime.state.context.update({
+        "orchestration_policy": {"enabled": True, "max_tasks": 4, "max_parallel_tasks": 2},
+        "planning_policy": {"max_tasks": 4},
+        "capabilities": [],
+        "authorized_capabilities": [],
+    })))
+
+    runtime = RuntimeFactory.create_with_all_agents(FakeLLM(), session_id="sess-no-verify")
+    runtime.initialize_run("run-no-verify", "answer this", start_agent="qa", initial_context={"session_id": "sess-no-verify"})
+
+    assert runtime.orchestration_result_aggregator._quality_evaluator is None
 
 
 def test_runtime_factory_orchestration_policy_is_disabled_by_default(monkeypatch):
