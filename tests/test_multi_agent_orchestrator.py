@@ -67,6 +67,9 @@ def test_policy_rejects_invalid_limits():
     with pytest.raises(ValueError, match="min_tasks_for_orchestration"):
         OrchestrationPolicy(min_tasks_for_orchestration=1)
 
+    with pytest.raises(ValueError, match="max_parallel_tasks_per_agent"):
+        OrchestrationPolicy(max_parallel_tasks_per_agent=65)
+
 
 def test_phase_transitions_follow_lifecycle_contract():
     orch = MultiAgentOrchestrator()
