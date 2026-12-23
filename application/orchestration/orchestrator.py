@@ -954,7 +954,11 @@ class MultiAgentOrchestrator:
                     raw_plan,
                     output.fallback_reason,
                 ))
-                if not policy.allow_single_agent_fallback:
+                planner_completion = output.fallback_reason in {
+                    "planner_completed",
+                    "planner_clarification",
+                }
+                if not planner_completion and not policy.allow_single_agent_fallback:
                     raise OrchestrationError(
                         output.fallback_reason,
                         phase=self._phase,
