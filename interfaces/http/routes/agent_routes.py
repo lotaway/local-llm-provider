@@ -149,6 +149,9 @@ class AgentRunManager(AgentRunAcceptanceMixin, AgentRunStoreMixin, AgentRunConve
         self.locks: Dict[str, asyncio.Lock] = {}
         self.run_admission_lock = asyncio.Lock()
         self.run_reservations: Dict[str, int] = {}
+        from application.runtime.active_run_admission import get_active_run_admission
+        self.active_run_admission = get_active_run_admission()
+        self.active_run_lease_tasks: Dict[str, asyncio.Task] = {}
         self.client_registry: Dict[str, Dict[str, Any]] = {}
         self._shared_context_storage = None
         self.session_context_service = None
@@ -161,8 +164,133 @@ class AgentRunManager(AgentRunAcceptanceMixin, AgentRunStoreMixin, AgentRunConve
         self._store_lock = threading.RLock()
         self.store_path = os.getenv("AGENT_RUN_STORE_PATH", "").strip()
         self.store_enabled = os.getenv("AGENT_RUN_STORE_ENABLED", "").lower() in {"1","true","yes"} or bool(self.store_path)
+        from application.runtime.active_run_admission import RedisActiveRunAdmission
+        if isinstance(self.active_run_admission, RedisActiveRunAdmission) and not self.store_enabled:
+            raise RuntimeError("Redis active Run admission requires a durable Run Store")
         if self.store_enabled:
             self._load_store()
+
+    async def startup(self) -> None:
+        from application.runtime.active_run_admission import (
+            ActiveRunLimitExceeded,
+            ActiveRunReservation,
+            RedisActiveRunAdmission,
+        )
+
+        if not isinstance(self.active_run_admission, RedisActiveRunAdmission):
+            return
+        for record in list(self.runs.values()):
+            if self._record_status(record) not in {"running", "waiting_human", "waiting_client"}:
+                continue
+            saved = record.get("active_run_reservation")
+            reservation = None
+            if isinstance(saved, dict):
+                try:
+                    reservation = ActiveRunReservation(
+                        owner_id=str(saved["owner_id"]),
+                        token=str(saved["token"]),
+                        expires_at=float(saved["expires_at"]),
+                        lease_seconds=int(saved["lease_seconds"]),
+                        owner_key=str(saved["owner_key"]),
+                        global_key=str(saved["global_key"]),
+                    )
+                except (KeyError, TypeError, ValueError):
+                    reservation = None
+            if reservation is None or not await asyncio.to_thread(
+                self.active_run_admission.renew,
+                reservation,
+            ):
+                try:
+                    reservation = await asyncio.to_thread(
+                        self.active_run_admission.reserve,
+                        str(record.get("client_id") or "anonymous"),
+                        self._active_run_limit("MAX_ACTIVE_RUNS_PER_CLIENT", 4, 256),
+                        self._active_run_limit("MAX_ACTIVE_RUNS_GLOBAL", 64, 4096),
+                    )
+                except ActiveRunLimitExceeded as error:
+                    raise RuntimeError("Recovered active Runs exceed shared admission limits") from error
+            record["active_run_reservation"] = self._serialize_active_run_reservation(reservation)
+            self._start_active_run_lease(record, reservation)
+        self._save_store()
+
+    @staticmethod
+    def _active_run_limit(name: str, default: int, maximum: int) -> int:
+        try:
+            value = int(os.getenv(name, str(default)))
+        except (TypeError, ValueError):
+            value = default
+        return min(max(value, 1), maximum)
+
+    @staticmethod
+    def _serialize_active_run_reservation(reservation) -> Dict[str, Any]:
+        return {
+            "owner_id": reservation.owner_id,
+            "token": reservation.token,
+            "expires_at": reservation.expires_at,
+            "lease_seconds": reservation.lease_seconds,
+            "owner_key": reservation.owner_key,
+            "global_key": reservation.global_key,
+        }
+
+    def _start_active_run_lease(self, record: Dict[str, Any], reservation) -> None:
+        run_id = str(record.get("run_id") or "")
+        existing = self.active_run_lease_tasks.get(run_id)
+        if existing is not None and not existing.done():
+            return
+
+        async def renew():
+            interval = max(1, reservation.lease_seconds / 3)
+            while True:
+                await asyncio.sleep(interval)
+                try:
+                    renewed = await asyncio.to_thread(
+                        self.active_run_admission.renew,
+                        reservation,
+                    )
+                except Exception:
+                    renewed = False
+                if not renewed:
+                    logger.error("Active Run admission lease was lost", extra={"run_id": run_id})
+                    await self._cancel_background_task(run_id)
+                    await self._mark_cancelled(record)
+                    await self._cleanup_runtime_mcp_if_terminal(record)
+                    self._persist_final_message(record)
+                    self._save_store()
+                    return
+
+        self.active_run_lease_tasks[run_id] = asyncio.create_task(renew())
+
+    async def _release_active_run_lease(self, record: Dict[str, Any]) -> None:
+        reservation_data = record.pop("active_run_reservation", None)
+        run_id = str(record.get("run_id") or "")
+        task = self.active_run_lease_tasks.pop(run_id, None)
+        if task is not None and task is not asyncio.current_task() and not task.done():
+            task.cancel()
+            try:
+                await task
+            except asyncio.CancelledError:
+                pass
+        if not isinstance(reservation_data, dict):
+            return
+        from application.runtime.active_run_admission import ActiveRunReservation, RedisActiveRunAdmission
+
+        if not isinstance(self.active_run_admission, RedisActiveRunAdmission):
+            return
+        try:
+            reservation = ActiveRunReservation(
+                owner_id=str(reservation_data["owner_id"]),
+                token=str(reservation_data["token"]),
+                expires_at=float(reservation_data["expires_at"]),
+                lease_seconds=int(reservation_data["lease_seconds"]),
+                owner_key=str(reservation_data["owner_key"]),
+                global_key=str(reservation_data["global_key"]),
+            )
+            await asyncio.to_thread(self.active_run_admission.release, reservation)
+        except Exception as error:
+            logger.error(
+                "Failed to release active Run admission lease",
+                extra={"run_id": run_id, "error_type": type(error).__name__},
+            )
 
     def create_runtime(self, session_id: str) -> AgentRuntime:
         model = self._load_model()
@@ -540,6 +668,7 @@ class AgentRunManager(AgentRunAcceptanceMixin, AgentRunStoreMixin, AgentRunConve
         state,
         client_id: str = "",
         owner_id: str = "",
+        active_run_reservation: Optional[Dict[str, Any]] = None,
     ) -> Dict[str, Any]:
         return {
             "run_id": run_id,
@@ -548,6 +677,7 @@ class AgentRunManager(AgentRunAcceptanceMixin, AgentRunStoreMixin, AgentRunConve
             "state": state,
             "client_id": client_id,
             "owner_id": owner_id or client_id,
+            "active_run_reservation": active_run_reservation,
             "decisions": [],
             "client_results": [],
             "events": [],
@@ -1019,6 +1149,7 @@ class AgentRunManager(AgentRunAcceptanceMixin, AgentRunStoreMixin, AgentRunConve
         status = self._record_status(record)
         if status in {"completed", "failed", "max_iterations", "cancelled"}:
             await self._acleanup_runtime_mcp(record)
+            await self._release_active_run_lease(record)
 
     async def cancel_run(
         self, run_id: str, client_id: str = "",
@@ -1045,6 +1176,7 @@ class AgentRunManager(AgentRunAcceptanceMixin, AgentRunStoreMixin, AgentRunConve
         runtime = record.get("runtime")
         if runtime is None:
             self._mark_stored_cancelled(record)
+            await self._release_active_run_lease(record)
             return
         cancel = getattr(runtime, "cancel", None)
         if callable(cancel):
@@ -1060,6 +1192,7 @@ class AgentRunManager(AgentRunAcceptanceMixin, AgentRunStoreMixin, AgentRunConve
             state.status = RuntimeStatus.FAILED
             state.error_message = "Run cancelled"
         await self._acleanup_runtime_mcp(record)
+        await self._release_active_run_lease(record)
 
     @staticmethod
     def _mark_stored_cancelled(record: Dict[str, Any]) -> None:
@@ -1168,6 +1301,15 @@ class AgentRunManager(AgentRunAcceptanceMixin, AgentRunStoreMixin, AgentRunConve
                 pass
         for record in list(self.runs.values()):
             await self._acleanup_runtime_mcp(record)
+        for task in list(self.active_run_lease_tasks.values()):
+            if not task.done():
+                task.cancel()
+        for task in list(self.active_run_lease_tasks.values()):
+            try:
+                await task
+            except asyncio.CancelledError:
+                pass
+        self.active_run_lease_tasks.clear()
         self.tasks.clear()
         if self._memory_worker_task is not None and not self._memory_worker_task.done():
             self._memory_worker_task.cancel()

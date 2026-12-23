@@ -214,6 +214,9 @@ The following defaults are taken from `.env.example`. Bounds are enforced by the
 | `MAX_LLM_CONCURRENCY_GLOBAL` | `16` | Process-wide concurrent LLM request limit. |
 | `MAX_LLM_OUTPUT_TOKENS` | `2048` | Maximum completion-token reservation per request. |
 | `RUN_QUOTA_BACKEND` | `memory` | `memory` for one process or `redis` for shared user/Session quota accounting. |
+| `RUN_ADMISSION_BACKEND` | `memory` | `memory` for process-local active Run limits or `redis` for atomic shared leases. Redis mode requires the durable Run Store. |
+| `RUN_ADMISSION_REDIS_PREFIX` | `agent_active_run:` | Redis key prefix for active Run lease sets. |
+| `ACTIVE_RUN_LEASE_SECONDS` | `300` | Active Run lease TTL; Host renews it until terminal status. |
 | `REDIS_URL` | — | Required when `RUN_QUOTA_BACKEND=redis`; the Redis Python package must be installed. |
 | `RUN_QUOTA_WINDOW_SECONDS` | `86400` | Fixed quota window in seconds, bounded to 60–604800. |
 | `RUN_QUOTA_REDIS_PREFIX` | `agent_quota:` | Redis key prefix for hashed user and Session quota keys. |
@@ -231,7 +234,7 @@ An optional `max_cost_usd` argument can set a per-Run cost ceiling when creating
 
 **Quota scope:** Run-local request/token/cost/tool-call budgets remain the first enforcement layer. A second fixed-window ledger applies cumulative user and Session quotas across Runs. The default `RUN_QUOTA_BACKEND=memory` is process-local; set `RUN_QUOTA_BACKEND=redis` and `REDIS_URL` to use the atomic Redis Lua backend across application processes. The Redis backend uses the project's declared Python `redis` dependency and fails closed when configuration, connection, or quota reservation fails. Session acceptance and MCP/REST/Skill resource locks can independently use the Redis lease manager by setting `RESOURCE_LOCK_BACKEND=redis`, sharing the same `REDIS_URL`; each lease has a renewable TTL and monotonically increasing fencing token. The fencing token is available to the caller, but current external providers do not enforce it, so stale-worker rejection at the provider boundary remains future work. User and Session subjects are SHA-256 hashed in Redis keys. LLM calls reserve one request, prompt plus maximum output tokens, and estimated cost before provider invocation, then settle to actual usage; failed calls retain request and prompt-token usage. Cost limits require configured per-model token pricing and reject unpriced models. Tool calls are charged when reserved, including failed attempts. Fixed windows are aligned to Unix time and expire shortly after the window boundary.
 
-**Remaining distributed coordination:** active-Run admission, Session start locks, global task/LLM concurrency and MCP/REST/Skill resource locks are still process-local. Redis quota accounting does not make those controls distributed; the Host continues to reject multiple workers until the separate lease/admission implementation is complete.
+**Remaining distributed coordination:** Redis can share active Run admission leases, Session acceptance locks and capability resource locks when their respective backends are configured. The JSON Run Store, idempotency reservations, client registrations, Run locks and global task/LLM concurrency remain process-local. Redis leases do not make the Host multi-worker safe; the Host continues to reject multiple workers until those shared state and concurrency layers are implemented.
 
 ### Per-Run request constraints
 

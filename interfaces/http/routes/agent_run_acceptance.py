@@ -25,16 +25,27 @@ class AgentRunAcceptanceMixin:
         if callable(ensure_memory_worker):
             ensure_memory_worker()
         reservation = await self._reserve_run_slot(client_id or "anonymous")
+        retained_reservation = False
         try:
             async with self._session_start_lock_for(session_id):
                 self._resolve_session_id(session_id, client_id)
+                from application.runtime.active_run_admission import ActiveRunReservation
                 record, query, context = self._prepare_run_locked(
-                    req, client_id, client_identity, session_id, before_start
+                    req,
+                    client_id,
+                    client_identity,
+                    session_id,
+                    before_start,
+                    reservation if isinstance(reservation, ActiveRunReservation) else None,
                 )
+                if isinstance(reservation, ActiveRunReservation):
+                    self._start_active_run_lease(record, reservation)
+                    retained_reservation = True
         except RunStoreAcceptanceError as error:
             raise HTTPException(status_code=503, detail="Run state persistence is unavailable") from error
         finally:
-            await self._release_run_slot(reservation)
+            if not retained_reservation:
+                await self._release_run_slot(reservation)
         logger.info(
             "agent_run_accepted",
             extra={
@@ -48,7 +59,33 @@ class AgentRunAcceptanceMixin:
         return await self._execute_foreground(record, query, req.start_agent, context)
 
 
-    async def _reserve_run_slot(self, owner_id: str) -> str:
+    async def _reserve_run_slot(self, owner_id: str):
+        from application.runtime.active_run_admission import (
+            ActiveRunLimitExceeded,
+            RedisActiveRunAdmission,
+        )
+
+        if isinstance(self.active_run_admission, RedisActiveRunAdmission):
+            try:
+                return await asyncio.to_thread(
+                    self.active_run_admission.reserve,
+                    owner_id,
+                    self._active_run_limit("MAX_ACTIVE_RUNS_PER_CLIENT", 4, 256),
+                    self._active_run_limit("MAX_ACTIVE_RUNS_GLOBAL", 64, 4096),
+                )
+            except ActiveRunLimitExceeded as error:
+                detail = (
+                    "active_run_client_limit_exceeded"
+                    if error.scope == "client"
+                    else "active_run_global_limit_exceeded"
+                )
+                raise HTTPException(status_code=429, detail=detail) from error
+            except Exception as error:
+                raise HTTPException(
+                    status_code=503,
+                    detail="active_run_admission_unavailable",
+                ) from error
+
         lock = getattr(self, "run_admission_lock", None)
         if lock is None:
             self.run_admission_lock = asyncio.Lock()
@@ -82,7 +119,14 @@ class AgentRunAcceptanceMixin:
             self.run_reservations = reservations
             return owner_id
 
-    async def _release_run_slot(self, owner_id: str) -> None:
+    async def _release_run_slot(self, owner_id) -> None:
+        from application.runtime.active_run_admission import ActiveRunReservation, RedisActiveRunAdmission
+
+        if isinstance(owner_id, ActiveRunReservation):
+            if isinstance(self.active_run_admission, RedisActiveRunAdmission):
+                await asyncio.to_thread(self.active_run_admission.release, owner_id)
+            return
+
         lock = getattr(self, "run_admission_lock", None)
         if lock is None:
             return
@@ -121,6 +165,7 @@ class AgentRunAcceptanceMixin:
         self, req: Any, client_id: str,
         client_identity: Optional[Dict[str, Any]], session_id: str,
         before_start: Optional[Callable[[str, str], None]],
+        active_run_reservation=None,
     ) -> tuple[Dict[str, Any], Any, Dict[str, Any]]:
         run_id = str(uuid.uuid4())
         query = req.query if req.query is not None else (req.messages or "")
@@ -141,6 +186,11 @@ class AgentRunAcceptanceMixin:
             runtime.get_state(),
             client_id=client_id,
             owner_id=str(context.get("owner_id") or client_id),
+            active_run_reservation=(
+                self._serialize_active_run_reservation(active_run_reservation)
+                if active_run_reservation is not None
+                else None
+            ),
         )
         previous_run_id = self.session_latest.get(session_id)
         self._register_run_record(record, req, session_id)

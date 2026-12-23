@@ -168,3 +168,119 @@ def test_host_recovery_restores_user_and_session_quota_scopes():
     assert runtime.llm_budget.scopes == runtime.tool_call_budget.scopes
     assert runtime.llm_budget.scopes[0].subject == "owner-recovery-quota"
     assert runtime.llm_budget.scopes[1].subject == "session-recovery-quota"
+
+
+
+def test_host_uses_redis_active_run_admission_when_configured():
+    from application.runtime.active_run_admission import RedisActiveRunAdmission, ActiveRunReservation
+
+    class RedisStub:
+        def __init__(self):
+            self.calls = []
+
+        def eval(self, script, key_count, *values):
+            self.calls.append((script, key_count, values))
+            return 0 if "ZCARD" in script else 1
+
+    manager = object.__new__(AgentRunManager)
+    manager.active_run_admission = RedisActiveRunAdmission(RedisStub(), lease_seconds=30)
+    manager.run_admission_lock = asyncio.Lock()
+    manager.runs = {}
+    manager.run_reservations = {}
+
+    async def run():
+        reservation = await manager._reserve_run_slot("owner-1")
+        assert isinstance(reservation, ActiveRunReservation)
+        await manager._release_run_slot(reservation)
+        return reservation
+
+    reservation = asyncio.run(run())
+
+    assert reservation.owner_id == "owner-1"
+
+
+def test_host_startup_renews_persisted_active_run_admission_lease():
+    from application.runtime.active_run_admission import ActiveRunReservation, RedisActiveRunAdmission
+
+    class RedisStub:
+        def __init__(self):
+            self.calls = []
+
+        def eval(self, script, key_count, *values):
+            self.calls.append((script, key_count, values))
+            return 1
+
+    redis = RedisStub()
+    admission = RedisActiveRunAdmission(redis, lease_seconds=30)
+    reservation = admission.reserve("owner-1", 2, 8)
+    manager = object.__new__(AgentRunManager)
+    manager.active_run_admission = admission
+    manager.active_run_lease_tasks = {}
+    manager.runs = {
+        "run-1": {
+            "run_id": "run-1",
+            "client_id": "owner-1",
+            "stored_response": {"status": "waiting_human"},
+            "active_run_reservation": {
+                "owner_id": reservation.owner_id,
+                "token": reservation.token,
+                "expires_at": reservation.expires_at,
+                "lease_seconds": reservation.lease_seconds,
+                "owner_key": reservation.owner_key,
+                "global_key": reservation.global_key,
+            },
+        }
+    }
+    manager._save_store = lambda: True
+
+    async def run():
+        await manager.startup()
+        task = manager.active_run_lease_tasks["run-1"]
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+
+    asyncio.run(run())
+
+    assert any("ZSCORE" in call[0] for call in redis.calls)
+
+
+def test_terminal_run_releases_persisted_active_run_lease():
+    from application.runtime.active_run_admission import RedisActiveRunAdmission
+
+    class RedisStub:
+        def __init__(self):
+            self.calls = []
+
+        def eval(self, script, key_count, *values):
+            self.calls.append((script, key_count, values))
+            return 1
+
+    redis = RedisStub()
+    admission = RedisActiveRunAdmission(redis, lease_seconds=30)
+    reservation = admission.reserve("owner-1", 2, 8)
+    manager = object.__new__(AgentRunManager)
+    manager.active_run_admission = admission
+    manager.active_run_lease_tasks = {}
+    manager._acleanup_runtime_mcp = lambda record: _noop()
+    record = {
+        "run_id": "run-1",
+        "stored_response": {"status": "completed"},
+        "active_run_reservation": {
+            "owner_id": reservation.owner_id,
+            "token": reservation.token,
+            "expires_at": reservation.expires_at,
+            "lease_seconds": reservation.lease_seconds,
+            "owner_key": reservation.owner_key,
+            "global_key": reservation.global_key,
+        },
+    }
+
+    asyncio.run(manager._cleanup_runtime_mcp_if_terminal(record))
+
+    assert "active_run_reservation" not in record
+    assert any("ZREM" in call[0] for call in redis.calls)
+
+
+async def _noop():
+    return None

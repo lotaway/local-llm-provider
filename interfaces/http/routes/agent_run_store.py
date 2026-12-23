@@ -189,6 +189,7 @@ class AgentRunStoreMixin:
             "session_id": record.get("session_id"),
             "client_id": record.get("client_id", ""),
             "owner_id": record.get("owner_id") or record.get("client_id", ""),
+            "active_run_reservation": self._json_safe(record.get("active_run_reservation")),
             "idempotency_key": record.get("idempotency_key"),
             "idempotency_fingerprint": record.get("idempotency_fingerprint"),
             "final_message_id": record.get("final_message_id"),
@@ -341,6 +342,11 @@ class AgentRunStoreMixin:
             "session_id": session_id,
             "client_id": str(item.get("client_id") or ""),
             "owner_id": str(item.get("owner_id") or item.get("client_id") or ""),
+            "active_run_reservation": (
+                self._json_safe(item.get("active_run_reservation"))
+                if isinstance(item.get("active_run_reservation"), dict)
+                else None
+            ),
             "idempotency_key": item.get("idempotency_key"),
             "idempotency_fingerprint": item.get("idempotency_fingerprint"),
             "final_message_id": item.get("final_message_id"),

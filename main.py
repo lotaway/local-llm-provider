@@ -261,6 +261,8 @@ async def lifespan(app: FastAPI):
     await init_molt_scheduler()
     init_tts_service()
     await init_container_runtime()
+    from interfaces.http.routes.agent_routes import manager as agent_manager
+    await agent_manager.startup()
 
     yield
     await shutdown_runtime()
