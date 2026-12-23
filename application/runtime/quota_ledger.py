@@ -64,12 +64,26 @@ class QuotaLimits:
     cost: float = 0
     tool_calls: float = 0
 
+    def __post_init__(self):
+        for metric in _METRICS:
+            value = getattr(self, metric)
+            if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) or value < 0:
+                raise ValueError(f"{metric} quota limit must be finite and non-negative")
+
 
 @dataclass(frozen=True)
 class QuotaScope:
     scope_type: str
     subject: str
     limits: QuotaLimits
+
+    def __post_init__(self):
+        if self.scope_type not in {"user", "session"}:
+            raise ValueError("quota scope type must be user or session")
+        if not isinstance(self.subject, str) or not self.subject.strip():
+            raise ValueError("quota scope subject must be non-empty")
+        if not isinstance(self.limits, QuotaLimits):
+            raise TypeError("quota scope limits must be QuotaLimits")
 
 
 @dataclass(frozen=True)
@@ -84,7 +98,10 @@ class QuotaReservation:
 def _normalize_usage(usage: Mapping[str, Any]) -> dict[str, float]:
     normalized = {}
     for metric in _METRICS:
-        value = float(usage.get(metric, 0) or 0)
+        raw = usage.get(metric, 0) or 0
+        if isinstance(raw, bool):
+            raise ValueError(f"{metric} usage must be finite and non-negative")
+        value = float(raw)
         if not math.isfinite(value) or value < 0:
             raise ValueError(f"{metric} usage must be finite and non-negative")
         normalized[metric] = value
