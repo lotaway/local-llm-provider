@@ -1601,7 +1601,10 @@ class AgentRuntime:
         decision: str = "", pending_id: str = "",
     ) -> RuntimeState:
         pending = self.state.context.get("pending_human_tool", {})
-        if pending_id and str(pending.get("pending_id") or "") != pending_id:
+        if pending_id and (
+            str(pending.get("pending_id") or "") != pending_id
+            or pending.get("orchestration") is True
+        ):
             orchestration_pending = await self._orchestration_pending_payload(pending_id)
             if orchestration_pending is not None:
                 pending = orchestration_pending
@@ -2035,7 +2038,10 @@ class AgentRuntime:
         exec_id = str(execution_id or "")
         if not exec_id:
             raise ValueError("execution_id is required")
-        if str(pending.get("execution_id") or pending.get("pending_id") or "") != exec_id:
+        if (
+            str(pending.get("execution_id") or pending.get("pending_id") or "") != exec_id
+            or pending.get("orchestration") is True
+        ):
             orchestration_pending = await self._orchestration_pending_payload(exec_id, client=True)
             if orchestration_pending is not None:
                 pending = orchestration_pending
