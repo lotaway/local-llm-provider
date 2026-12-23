@@ -1,4 +1,8 @@
 import asyncio
+import hashlib
+import logging
+import os
+import uuid
 from contextlib import asynccontextmanager
 from threading import Lock
 
@@ -35,8 +39,157 @@ class ResourceLockManager:
                 self._locks.pop(key, None)
 
 
+_RENEW_SCRIPT = """
+if redis.call("GET", KEYS[1]) == ARGV[1] then
+    return redis.call("PEXPIRE", KEYS[1], ARGV[2])
+end
+return 0
+"""
+_RELEASE_SCRIPT = """
+if redis.call("GET", KEYS[1]) == ARGV[1] then
+    return redis.call("DEL", KEYS[1])
+end
+return 0
+"""
+
+
+class RedisLeaseResourceLockManager:
+    def __init__(
+        self,
+        client,
+        key_prefix="agent_resource_lock:",
+        lease_seconds=120,
+        wait_timeout_seconds=300,
+        poll_interval_seconds=0.05,
+    ):
+        if lease_seconds < 3:
+            raise ValueError("lease_seconds must be at least 3")
+        if wait_timeout_seconds <= 0 or poll_interval_seconds <= 0:
+            raise ValueError("lock wait and polling intervals must be positive")
+        self.client = client
+        self.key_prefix = key_prefix
+        self.lease_ms = int(lease_seconds * 1000)
+        self.wait_timeout_seconds = wait_timeout_seconds
+        self.poll_interval_seconds = poll_interval_seconds
+
+    def available(self, resource_key: str) -> bool:
+        lock_key, _ = self._keys(resource_key)
+        return not bool(self.client.exists(lock_key))
+
+    @asynccontextmanager
+    async def acquire(self, resource_key: str):
+        lock_key, fence_key = self._keys(resource_key)
+        token = uuid.uuid4().hex
+        deadline = asyncio.get_running_loop().time() + self.wait_timeout_seconds
+        while True:
+            acquired = await asyncio.to_thread(
+                self.client.set,
+                lock_key,
+                token,
+                nx=True,
+                px=self.lease_ms,
+            )
+            if acquired:
+                break
+            if asyncio.get_running_loop().time() >= deadline:
+                raise TimeoutError("Timed out waiting for distributed resource lock")
+            await asyncio.sleep(self.poll_interval_seconds)
+
+        try:
+            fencing_token = await asyncio.to_thread(self.client.incr, fence_key)
+        except BaseException:
+            await asyncio.to_thread(self.client.eval, _RELEASE_SCRIPT, 1, lock_key, token)
+            raise
+
+        lost = asyncio.Event()
+        owner_task = asyncio.current_task()
+
+        async def renew():
+            interval = max(1, self.lease_ms / 3000)
+            while True:
+                await asyncio.sleep(interval)
+                try:
+                    renewed = await asyncio.to_thread(
+                        self.client.eval,
+                        _RENEW_SCRIPT,
+                        1,
+                        lock_key,
+                        token,
+                        self.lease_ms,
+                    )
+                except Exception:
+                    renewed = 0
+                if not renewed:
+                    lost.set()
+                    if owner_task is not None:
+                        owner_task.cancel()
+                    return
+
+        heartbeat = asyncio.create_task(renew())
+        try:
+            yield fencing_token
+            if lost.is_set():
+                raise RuntimeError("Distributed resource lock lease was lost")
+        finally:
+            heartbeat.cancel()
+            try:
+                await heartbeat
+            except asyncio.CancelledError:
+                pass
+            await asyncio.to_thread(self.client.eval, _RELEASE_SCRIPT, 1, lock_key, token)
+
+    def _keys(self, resource_key):
+        digest = hashlib.sha256(str(resource_key).encode("utf-8")).hexdigest()
+        tag = "{" + digest + "}"
+        return (
+            f"{self.key_prefix}{tag}:lock",
+            f"{self.key_prefix}{tag}:fence",
+        )
+
+
 _GLOBAL_RESOURCE_LOCK_MANAGER = ResourceLockManager()
+_GLOBAL_RESOURCE_LOCK_BACKEND = None
 
 
 def get_global_resource_lock_manager():
+    global _GLOBAL_RESOURCE_LOCK_MANAGER, _GLOBAL_RESOURCE_LOCK_BACKEND
+    backend = os.getenv("RESOURCE_LOCK_BACKEND", "memory").strip().lower()
+    if backend == "memory":
+        return _GLOBAL_RESOURCE_LOCK_MANAGER
+    if backend != "redis":
+        raise ValueError("RESOURCE_LOCK_BACKEND must be memory or redis")
+    if isinstance(_GLOBAL_RESOURCE_LOCK_MANAGER, RedisLeaseResourceLockManager):
+        return _GLOBAL_RESOURCE_LOCK_MANAGER
+    redis_url = os.getenv("REDIS_URL", "").strip()
+    if not redis_url:
+        raise RuntimeError("REDIS_URL is required when RESOURCE_LOCK_BACKEND=redis")
+    import redis
+
+    client = redis.Redis.from_url(
+        redis_url,
+        decode_responses=True,
+        socket_connect_timeout=2,
+        socket_timeout=2,
+    )
+    client.ping()
+    lease_seconds = _bounded_env_float("RESOURCE_LOCK_LEASE_SECONDS", 120, 3600)
+    wait_timeout = _bounded_env_float("RESOURCE_LOCK_WAIT_TIMEOUT_SECONDS", 300, 3600)
+    prefix = os.getenv("RESOURCE_LOCK_REDIS_PREFIX", "agent_resource_lock:").strip()
+    _GLOBAL_RESOURCE_LOCK_MANAGER = RedisLeaseResourceLockManager(
+        client,
+        key_prefix=prefix or "agent_resource_lock:",
+        lease_seconds=lease_seconds,
+        wait_timeout_seconds=wait_timeout,
+    )
+    _GLOBAL_RESOURCE_LOCK_BACKEND = backend
     return _GLOBAL_RESOURCE_LOCK_MANAGER
+
+
+def _bounded_env_float(name, default, maximum):
+    try:
+        value = float(os.getenv(name, str(default)))
+    except (TypeError, ValueError):
+        value = float(default)
+    if not 0 < value <= maximum:
+        value = float(default)
+    return value
