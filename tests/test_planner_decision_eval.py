@@ -64,11 +64,12 @@ def test_dependency_case_requires_dependency_edges():
 
     result = evaluate_response(
         case,
-        _plan("dependency_required", [[], ["T1"]]),
+        _plan("dependency_required", [[], [], ["T1", "T2"]]),
     )
 
     assert result["passed"] is True
-    assert result["dependency_count"] == 1
+    assert result["parallel_width"] == 2
+    assert result["dependency_count"] == 2
 
 
 def test_dependency_case_rejects_plan_without_dependencies():
@@ -76,7 +77,7 @@ def test_dependency_case_rejects_plan_without_dependencies():
 
     result = evaluate_response(
         case,
-        _plan("dependency_required", [[], []]),
+        _plan("dependency_required", [[], [], []]),
     )
 
     assert result["passed"] is False
