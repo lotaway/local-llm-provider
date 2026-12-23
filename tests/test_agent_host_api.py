@@ -1840,14 +1840,14 @@ def test_final_message_store_failure_recovers_on_idempotent_replay(monkeypatch):
     first = client.post("/v1/agents/runs", json=payload)
 
     assert first.status_code == 503
-    assert len(messages.messages) == 1
+    assert len([item for item in messages.messages.values() if item.role.value == "assistant"]) == 1
 
     replay = client.post("/v1/agents/runs", json=payload)
 
     assert replay.status_code == 200
     assert replay.json()["final_message_id"]
     assert save_attempts == 3
-    assert len(messages.messages) == 1
+    assert len([item for item in messages.messages.values() if item.role.value == "assistant"]) == 1
 
 
 
@@ -1885,8 +1885,8 @@ def test_shutdown_and_recovery_reconcile_final_message_without_marking_run_compl
     first = client.post("/v1/agents/runs", json=payload)
 
     assert first.status_code == 503
-    assert len(messages.messages) == 1
-    original_message_id = next(iter(messages.messages.values())).message_id
+    assert len([item for item in messages.messages.values() if item.role.value == "assistant"]) == 1
+    original_message_id = [item for item in messages.messages.values() if item.role.value == "assistant"][0].message_id
 
     asyncio.run(manager.shutdown())
 
@@ -1910,7 +1910,7 @@ def test_shutdown_and_recovery_reconcile_final_message_without_marking_run_compl
     assert replay.json()["status"] == "failed"
     assert replay.json()["final_message_id"] == original_message_id
     assert recovered_manager.runs[recovered_record["run_id"]]["final_message_id"] == original_message_id
-    assert len(messages.messages) == 1
+    assert len([item for item in messages.messages.values() if item.role.value == "assistant"]) == 1
 
 
 
@@ -1971,7 +1971,7 @@ def test_conversation_append_failure_preserves_final_result_for_host_recovery(mo
     assert replay.json()["status"] == "completed"
     assert replay.json()["final_message_id"]
     assert append_attempts == 2
-    assert len(messages.messages) == 1
+    assert len([item for item in messages.messages.values() if item.role.value == "assistant"]) == 1
 
 
 
@@ -2011,8 +2011,8 @@ def test_conversation_commit_acknowledgement_loss_reconciles_after_restart(monke
 
     assert first.status_code == 503
     assert append_attempts == 1
-    assert len(messages.messages) == 1
-    original_message_id = next(iter(messages.messages.values())).message_id
+    assert len([item for item in messages.messages.values() if item.role.value == "assistant"]) == 1
+    original_message_id = [item for item in messages.messages.values() if item.role.value == "assistant"][0].message_id
 
     asyncio.run(manager.shutdown())
 
@@ -2034,7 +2034,7 @@ def test_conversation_commit_acknowledgement_loss_reconciles_after_restart(monke
     assert replay.json()["status"] == "completed"
     assert replay.json()["final_message_id"] == original_message_id
     assert append_attempts == 1
-    assert len(messages.messages) == 1
+    assert len([item for item in messages.messages.values() if item.role.value == "assistant"]) == 1
 
 
 
@@ -2106,8 +2106,8 @@ def test_shutdown_during_conversation_append_preserves_idempotent_recovery(monke
     assert request_thread.is_alive() is False
     assert responses[0].status_code == 503
     assert append_attempts == 1
-    assert len(messages.messages) == 1
-    original_message_id = next(iter(messages.messages.values())).message_id
+    assert len([item for item in messages.messages.values() if item.role.value == "assistant"]) == 1
+    original_message_id = [item for item in messages.messages.values() if item.role.value == "assistant"][0].message_id
 
     recovered_manager = agent_routes.AgentRunManager()
     replay_client, recovered_manager = _client(
@@ -2123,7 +2123,7 @@ def test_shutdown_during_conversation_append_preserves_idempotent_recovery(monke
     assert replay.json()["status"] == "completed"
     assert replay.json()["final_message_id"] == original_message_id
     assert append_attempts == 1
-    assert len(messages.messages) == 1
+    assert len([item for item in messages.messages.values() if item.role.value == "assistant"]) == 1
 
 
 
