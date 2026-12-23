@@ -585,6 +585,7 @@
   - 现有 admission scope：每个 API client 默认最多 4 个活动 Run、每个 Session 最多 1 个活动 Run、全局默认 64 个活动 Run；Task/LLM 并发全局限制是进程级，Run 内 request/token/cost/tool-call 预算独立。
   - 回归测试：`tests/test_agent_task_dag_scheduler.py`、`tests/test_multi_agent_orchestrator.py`、`tests/test_runtime_factory_orchestration.py`、`tests/test_run_budget_recovery.py`、`tests/test_llm_call_budget.py`、`tests/test_tool_call_budget.py`、`tests/test_agent_host_api.py`
   - 新增并行 Pending 恢复并发测试：同一 Agent 的多个 Pending Task 同时获批时仍受 per-Agent semaphore 限制，且不依赖全局并发限制来掩盖问题。
+  - 修复 DAG ready-batch 选择偏差：当批次上限较小时，不再让同一 Agent 的排队任务占满整个批次并阻塞其他 Agent；新增吞吐公平性回归测试。
   - 剩余：per-user/per-Session request、token、cost、tool-call 配额，以及跨进程共享的 quota/lock backend；当前 global concurrency/active Run 计数只保证单进程。
 
 - [x] **AGORCH-042** 建立单 Agent 与多 Agent 的策略开关和降级路径 (`tests/test_runtime_factory_orchestration.py`, `tests/test_runtime_orchestration_entry.py`)
