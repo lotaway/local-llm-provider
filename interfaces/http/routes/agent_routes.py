@@ -163,7 +163,18 @@ class AgentRunManager(AgentRunAcceptanceMixin, AgentRunStoreMixin, AgentRunConve
         self._memory_worker_task = None
         self._store_lock = threading.RLock()
         self.store_path = os.getenv("AGENT_RUN_STORE_PATH", "").strip()
-        self.store_enabled = os.getenv("AGENT_RUN_STORE_ENABLED", "").lower() in {"1","true","yes"} or bool(self.store_path)
+        self.run_store_backend = os.getenv("AGENT_RUN_STORE_BACKEND", "file").strip().lower()
+        if self.run_store_backend not in {"file", "redis"}:
+            raise RuntimeError("AGENT_RUN_STORE_BACKEND must be file or redis")
+        self.store_enabled = (
+            self.run_store_backend == "redis"
+            or os.getenv("AGENT_RUN_STORE_ENABLED", "").lower() in {"1","true","yes"}
+            or bool(self.store_path)
+        )
+        self._store_versions: Dict[str, int] = {}
+        if self.run_store_backend == "redis":
+            from application.runtime.shared_run_store import get_shared_run_store
+            self.shared_run_store = get_shared_run_store()
         from application.runtime.active_run_admission import RedisActiveRunAdmission
         if isinstance(self.active_run_admission, RedisActiveRunAdmission) and not self.store_enabled:
             raise RuntimeError("Redis active Run admission requires a durable Run Store")
