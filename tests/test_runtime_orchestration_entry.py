@@ -438,6 +438,23 @@ def test_runtime_retries_output_validation_failure_within_repair_budget():
     assert any(item["mode"] == "multi_agent_validation_repair" for item in state.context["orchestration_decisions"])
 
 
+def test_runtime_tool_permissions_do_not_disable_delegable_agents():
+    runtime = AgentRuntime(None, max_iterations=2)
+    runtime.register_agent("task_mcp", FakeAgent("mcp"))
+    runtime.initialize({"orchestration_policy": {"enabled": True}})
+    runtime.initialize_run(
+        "run-capability-agent",
+        "read a file",
+        start_agent="qa",
+        initial_context={"authorized_capabilities": ["file.read"]},
+    )
+
+    input_data = runtime._build_orchestration_input("read a file")
+    descriptor = next(item for item in input_data.available_agents if item.name == "task_mcp")
+
+    assert descriptor.allowed is True
+
+
 def test_runtime_falls_back_to_normal_path_when_orchestration_disabled():
     class QA:
         name = "qa"
