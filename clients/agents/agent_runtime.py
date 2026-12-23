@@ -530,19 +530,46 @@ class AgentRuntime:
         policy_data = self.state.context.get("orchestration_policy") or {}
         if not isinstance(policy_data, dict):
             policy_data = {}
+        request_policy = self.state.context.get("orchestration_request_policy") or {}
+        if not isinstance(request_policy, dict):
+            request_policy = {}
+        if request_policy.get("mode") == "single_agent":
+            policy_data = {**policy_data, "enabled": False}
+        for field_name in ("max_tasks", "max_parallel_tasks", "max_parallel_tasks_per_agent"):
+            requested = request_policy.get(field_name)
+            configured = policy_data.get(field_name)
+            if isinstance(requested, int) and not isinstance(requested, bool):
+                policy_data[field_name] = min(requested, configured) if isinstance(configured, int) else requested
         policy = OrchestrationPolicy(
             enabled=bool(policy_data.get("enabled", True)),
             allow_single_agent_fallback=bool(policy_data.get("allow_single_agent_fallback", True)),
             require_parallel_benefit=bool(policy_data.get("require_parallel_benefit", True)),
             min_tasks_for_orchestration=int(policy_data.get("min_tasks_for_orchestration", 2)),
             max_tasks=int(policy_data.get("max_tasks", 16)),
-            max_parallel_tasks=int(policy_data.get("max_parallel_tasks", 4)),
-            max_parallel_tasks_per_agent=int(policy_data.get("max_parallel_tasks_per_agent", 2)),
+            max_parallel_tasks=min(
+                int(policy_data.get("max_parallel_tasks", 4)),
+                int(policy_data.get("max_tasks", 16)),
+            ),
+            max_parallel_tasks_per_agent=min(
+                int(policy_data.get("max_parallel_tasks_per_agent", 2)),
+                int(policy_data.get("max_parallel_tasks", 4)),
+                int(policy_data.get("max_tasks", 16)),
+            ),
             max_replans=int(policy_data.get("max_replans", 1)),
             max_validation_repairs=int(policy_data.get("max_validation_repairs", 1)),
             total_timeout_seconds=float(policy_data.get("total_timeout_seconds", 300.0)),
         )
         configured_agents = policy_data.get("allowed_agent_names")
+        requested_agents = request_policy.get("allowed_agents")
+        if isinstance(requested_agents, (list, tuple)) and requested_agents:
+            requested_set = {name for name in requested_agents if isinstance(name, str) and name.strip()}
+            configured_set = (
+                {name for name in configured_agents if isinstance(name, str) and name.strip()}
+                if isinstance(configured_agents, (list, tuple, set))
+                else requested_set
+            )
+            policy_data["allowed_agent_names"] = tuple(configured_set.intersection(requested_set))
+        
         allowed_agents = (
             {name for name in configured_agents if isinstance(name, str) and name.strip()}
             if isinstance(configured_agents, (list, tuple, set))
