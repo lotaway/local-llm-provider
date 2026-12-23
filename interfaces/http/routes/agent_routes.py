@@ -731,7 +731,19 @@ class AgentRunManager(AgentRunAcceptanceMixin, AgentRunStoreMixin, AgentRunConve
         stored = record.get("stored_response") or {}
         return str(stored.get("status") or "")
 
-    def _lock_for(self, run_id: str) -> asyncio.Lock:
+    def _lock_for(self, run_id: str):
+        if (
+            getattr(self, "run_store_backend", "file") == "redis"
+            and os.getenv("RESOURCE_LOCK_BACKEND", "memory").strip().lower() == "redis"
+        ):
+            from application.runtime.resource_lock import (
+                ValidatedResourceLockContext,
+                get_global_resource_lock_manager,
+            )
+            return ValidatedResourceLockContext(
+                get_global_resource_lock_manager(),
+                f"agent-run:{run_id}",
+            )
         lock = self.locks.get(run_id)
         if lock is None:
             lock = asyncio.Lock()
@@ -974,6 +986,8 @@ class AgentRunManager(AgentRunAcceptanceMixin, AgentRunStoreMixin, AgentRunConve
         record = self._get_owned_record(run_id, client_id, client_identity)
         self._assert_session(record, req.session_id)
         async with self._lock_for(run_id):
+            record = self._get_owned_record(run_id, client_id, client_identity)
+            self._assert_session(record, req.session_id)
             runtime = self._require_resumable_runtime(record)
             if req.decision not in {"reject", "cancel", "mark_completed"}:
                 self._refresh_runtime_client_context(runtime, client_id, client_identity)
