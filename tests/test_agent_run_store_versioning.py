@@ -921,3 +921,37 @@ def test_shared_session_latest_refreshes_only_newer_metadata():
 
     assert store.session_latest == {"session-1": "run-2"}
     assert store._store_versions["__agent_run_store_metadata__"] == 3
+
+
+def test_session_run_deletion_uses_session_acceptance_lock():
+    import asyncio
+    from contextlib import asynccontextmanager
+
+    from interfaces.http.routes.agent_routes import AgentRunManager
+
+    manager = AgentRunManager.__new__(AgentRunManager)
+    events = []
+
+    @asynccontextmanager
+    async def session_lock(session_id):
+        events.append(("enter", session_id))
+        try:
+            yield None
+        finally:
+            events.append(("exit", session_id))
+
+    async def delete_locked(session_id, owner_id):
+        events.append(("delete", session_id, owner_id))
+        return ["run-1"]
+
+    manager._session_start_lock_for = session_lock
+    manager._delete_session_runs_locked = delete_locked
+
+    result = asyncio.run(manager.delete_session_runs("session-1", "owner-1"))
+
+    assert result == ["run-1"]
+    assert events == [
+        ("enter", "session-1"),
+        ("delete", "session-1", "owner-1"),
+        ("exit", "session-1"),
+    ]
