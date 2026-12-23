@@ -345,10 +345,9 @@ def normalize_plan_output(value: Any, request: PlanRequest) -> PlanOutput:
             clarification_required = metadata.get("clarification_required") is True
             decision_reason = _validated_decision_reason(metadata.get("decision_reason"))
             normalized_metadata = dict(metadata)
-            if decision_reason is not None:
-                normalized_metadata["decision_reason"] = decision_reason
-            else:
-                normalized_metadata.pop("decision_reason", None)
+            normalized_metadata["decision_reason"] = decision_reason or (
+                "clarification_required" if clarification_required else "direct_answer"
+            )
             return PlanOutput(
                 data={},
                 model_id=model_id,
@@ -366,7 +365,11 @@ def normalize_plan_output(value: Any, request: PlanRequest) -> PlanOutput:
             return PlanOutput(
                 data=_clone(value),
                 model_id=model_id,
-                metadata={"decision_reason": decision_reason} if decision_reason else {},
+                metadata={
+                    "decision_reason": decision_reason or (
+                        "clarification_required" if clarification_required else "direct_answer"
+                    )
+                },
                 fallback_reason="planner_clarification" if clarification_required else "planner_completed",
                 final_answer=_extract_final_answer(value),
             )
