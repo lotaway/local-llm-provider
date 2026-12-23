@@ -1046,6 +1046,7 @@ class MultiAgentOrchestrator:
                 reasoning=str(raw_plan.get("reasoning") or ""),
                 model_id=output.model_id,
                 policy_version=policy_version,
+                decision_reason=output.metadata.get("decision_reason"),
             )
             self._plan_records.append(PlanRecord(
                 run_id=input_data.run_id,
