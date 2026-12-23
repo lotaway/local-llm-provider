@@ -195,3 +195,21 @@ async def test_run_acceptance_rejects_duplicate_in_progress_reservation():
 
     assert getattr(error.value, "status_code", None) == 409
     assert not harness.prepared
+
+
+def test_idempotency_reservations_are_shared_across_manager_instances():
+    client = FakeRedis()
+    first = RedisIdempotencyReservations(client)
+    second = RedisIdempotencyReservations(client)
+
+    acquired = first.reserve("owner-1", "session-1", "request-1", "fingerprint-1")
+    duplicate = second.reserve("owner-1", "session-1", "request-1", "fingerprint-1")
+
+    assert acquired.status == "acquired"
+    assert duplicate.status == "in_progress"
+    assert acquired.reservation is not None
+    assert first.commit(acquired.reservation, "run-1")
+    resolved = second.reserve("owner-1", "session-1", "request-1", "fingerprint-1")
+
+    assert resolved.status == "existing"
+    assert resolved.run_id == "run-1"
