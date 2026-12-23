@@ -13,6 +13,10 @@ class FakeRedis:
     def set(self, key, value):
         self.values[key] = value
 
+    def scan_iter(self, match):
+        prefix = match.removesuffix("*")
+        return [key for key in self.values if key.startswith(prefix)]
+
     def eval(self, script, numkeys, key, *args):
         current = self.values.get(key)
         entry = json.loads(current) if current is not None else None
@@ -180,3 +184,13 @@ def test_client_registry_mixin_marks_expired_shared_client_offline(monkeypatch):
 
     assert error.value.status_code == 409
     assert registry.shared_client_registry.get("client-1")["status"] == "offline"
+
+
+def test_client_registry_counts_shared_online_clients():
+    client = FakeRedis()
+    registry = RedisClientRegistry(client)
+    registry.set("client-1", {"status": "online"})
+    registry.set("client-2", {"status": "offline"})
+    registry.set("client-3", {"status": "online"})
+
+    assert registry.count_online() == 2
