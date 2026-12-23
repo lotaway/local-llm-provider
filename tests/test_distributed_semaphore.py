@@ -1,4 +1,5 @@
 import asyncio
+import time
 
 from application.runtime.distributed_semaphore import RedisAsyncGlobalLimiter, RedisLeaseSemaphore
 
@@ -9,20 +10,21 @@ class FakeRedis:
 
     def eval(self, script, numkeys, key, *args):
         if "ZREMRANGEBYSCORE" in script:
-            now, limit, lease_until, token = args
+            limit, lease_seconds, token = args
+            now = time.time()
             current = self.values.setdefault(key, {})
-            current = {member: score for member, score in current.items() if score > float(now)}
+            current = {member: score for member, score in current.items() if score > now}
             self.values[key] = current
             if len(current) >= int(limit):
                 return 0
-            current[token] = float(lease_until)
+            current[token] = now + float(lease_seconds)
             return 1
         if "ZSCORE" in script:
-            token, lease_until = args
+            token, lease_seconds = args
             current = self.values.get(key, {})
             if token not in current:
                 return 0
-            current[token] = float(lease_until)
+            current[token] = time.time() + float(lease_seconds)
             return 1
         token = args[0]
         current = self.values.get(key, {})
