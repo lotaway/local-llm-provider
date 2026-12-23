@@ -905,6 +905,7 @@ class AgentRuntime:
             "execution_subject": record.execution_subject,
             "kind": record.kind,
             "expires_at": record.expires_at,
+            "decision_id": record.decision_id,
         })
         return payload
 
@@ -1010,7 +1011,7 @@ class AgentRuntime:
                     pending_id=pending_id,
                     subject=subject,
                     decision=decision,
-                    decision_id=str(uuid.uuid4()),
+                    decision_id=str(pending.get("decision_id") or uuid.uuid4()),
                     handler=lambda task, registered_pending, action, payload: dispatcher.resume(
                         task,
                         registered_pending,
