@@ -3,6 +3,8 @@ import time
 
 import pytest
 
+from fastapi import HTTPException
+
 from interfaces.http.routes.agent_run_store import (
     AGENT_RUN_STORE_SCHEMA_VERSION,
     AGENT_RUN_STORE_SERIALIZATION_VERSION,
@@ -811,3 +813,111 @@ def test_terminal_run_snapshot_drops_uncommitted_final_result_over_message_limit
 
     assert snapshot["runtime_state"]["final_result_available"] is True
     assert "final_result" not in snapshot["runtime_state"]
+
+
+class SharedStore:
+    def __init__(self, records=None):
+        self.records = records or {}
+
+    def get(self, run_id):
+        return self.records.get(run_id)
+
+
+def _redis_store(store, records):
+    store.run_store_backend = "redis"
+    store._store_versions = {}
+    store.shared_run_store = SharedStore(records)
+
+
+def test_shared_run_refresh_loads_newer_waiting_snapshot():
+    store = Store("unused")
+    snapshot = store._snapshot_record({
+        "run_id": "run-1",
+        "session_id": "session-1",
+        "client_id": "client-1",
+        "runtime": None,
+        "runtime_state": {
+            "status": "waiting_client",
+            "context": {
+                "pending_client_execution": {"execution_id": "exec-1"},
+            },
+        },
+        "stored_response": {
+            "run_id": "run-1",
+            "session_id": "session-1",
+            "status": "waiting_client",
+        },
+    })
+    _redis_store(store, {"run-1": (2, snapshot)})
+
+    restored = store._refresh_shared_run_record("run-1")
+
+    assert restored["stored_response"]["status"] == "waiting_client"
+    assert restored["runtime_state"]["context"]["pending_client_execution"]["execution_id"] == "exec-1"
+    assert store._store_versions["run-1"] == 2
+
+
+def test_shared_run_refresh_rejects_remote_running_run():
+    store = Store("unused")
+    snapshot = {
+        "run_id": "run-1",
+        "session_id": "session-1",
+        "stored_response": {
+            "run_id": "run-1",
+            "session_id": "session-1",
+            "status": "running",
+        },
+        "runtime_state": {"status": "running", "context": {}},
+    }
+    _redis_store(store, {"run-1": (1, snapshot)})
+
+    with pytest.raises(HTTPException) as error:
+        store._refresh_shared_run_record("run-1")
+
+    assert error.value.status_code == 409
+
+
+def test_shared_run_refresh_rejects_stale_update_over_local_active_run():
+    store = Store("unused")
+    store.runs["run-1"] = {
+        "run_id": "run-1",
+        "session_id": "session-1",
+        "stored_response": {"run_id": "run-1", "session_id": "session-1", "status": "running"},
+        "runtime_state": {"status": "running", "context": {}},
+    }
+    snapshot = {
+        "run_id": "run-1",
+        "session_id": "session-1",
+        "stored_response": {
+            "run_id": "run-1",
+            "session_id": "session-1",
+            "status": "running",
+        },
+        "runtime_state": {"status": "running", "context": {}},
+    }
+    _redis_store(store, {"run-1": (2, snapshot)})
+    store._store_versions["run-1"] = 1
+
+    with pytest.raises(HTTPException) as error:
+        store._refresh_shared_run_record("run-1")
+
+    assert error.value.status_code == 409
+
+
+def test_shared_session_latest_refreshes_only_newer_metadata():
+    store = Store("unused")
+    _redis_store(store, {
+        "__agent_run_store_metadata__": (
+            3,
+            {
+                "schema_version": AGENT_RUN_STORE_SCHEMA_VERSION,
+                "serialization_version": AGENT_RUN_STORE_SERIALIZATION_VERSION,
+                "session_latest": {"session-1": "run-2"},
+            },
+        )
+    })
+
+    store._refresh_shared_session_latest()
+
+    assert store.session_latest == {"session-1": "run-2"}
+    assert store._store_versions["__agent_run_store_metadata__"] == 3

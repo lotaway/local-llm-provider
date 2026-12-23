@@ -597,8 +597,12 @@ class AgentRunManager(AgentRunAcceptanceMixin, AgentRunStoreMixin, AgentRunConve
     def _resolve_session_id(self, session_id: Optional[str], client_id: str) -> str:
         if session_id is not None and not str(session_id).strip():
             raise HTTPException(status_code=400, detail="session_id must be omitted or non-empty")
+        if getattr(self, "run_store_backend", "file") == "redis":
+            self._refresh_shared_session_latest()
         sid = str(session_id).strip() if session_id else str(uuid.uuid4())
         latest = self.session_latest.get(sid)
+        if latest and latest not in self.runs:
+            self._refresh_shared_run_record(latest)
         if latest and latest in self.runs:
             prev = self.runs[latest]
             self._assert_session_owner_for_start(prev, client_id)
@@ -751,7 +755,7 @@ class AgentRunManager(AgentRunAcceptanceMixin, AgentRunStoreMixin, AgentRunConve
         self, run_id: str, client_id: str = "",
         client_identity: Optional[Dict[str, Any]] = None,
     ) -> Dict[str, Any]:
-        record = self.runs.get(run_id)
+        record = self._refresh_shared_run_record(run_id)
         if not record:
             raise HTTPException(status_code=404, detail="Run not found")
         self._assert_owner(record, client_id, client_identity)
@@ -769,7 +773,7 @@ class AgentRunManager(AgentRunAcceptanceMixin, AgentRunStoreMixin, AgentRunConve
         self, run_id: str, client_id: str = "",
         client_identity: Optional[Dict[str, Any]] = None,
     ) -> Dict[str, Any]:
-        record = self.runs.get(run_id)
+        record = self._refresh_shared_run_record(run_id)
         if not record:
             raise HTTPException(status_code=404, detail="Run not found")
         self._assert_owner(record, client_id, client_identity)
@@ -793,10 +797,12 @@ class AgentRunManager(AgentRunAcceptanceMixin, AgentRunStoreMixin, AgentRunConve
         self, session_id: str, client_id: str = "",
         client_identity: Optional[Dict[str, Any]] = None,
     ) -> Dict[str, Any]:
+        if getattr(self, "run_store_backend", "file") == "redis":
+            self._refresh_shared_session_latest()
         run_id = self.session_latest.get(session_id)
         if not run_id:
             raise HTTPException(status_code=404, detail="Session not found")
-        record = self.runs.get(run_id)
+        record = self._refresh_shared_run_record(run_id)
         if record:
             self._assert_owner(record, client_id, client_identity)
         return self.get_run(run_id, client_id=client_id, client_identity=client_identity)
@@ -804,6 +810,17 @@ class AgentRunManager(AgentRunAcceptanceMixin, AgentRunStoreMixin, AgentRunConve
     async def delete_session_runs(self, session_id: str, owner_id: str) -> list[str]:
         if not session_id or not owner_id:
             raise ValueError("session_id and owner_id are required")
+        if getattr(self, "run_store_backend", "file") == "redis":
+            self._refresh_shared_session_latest()
+            try:
+                from interfaces.http.routes.agent_run_store import SHARED_RUN_STORE_METADATA_ID
+                for run_id, _, snapshot in self.shared_run_store.list():
+                    if run_id != SHARED_RUN_STORE_METADATA_ID and snapshot.get("session_id") == session_id:
+                        self._refresh_shared_run_record(run_id)
+            except HTTPException:
+                raise
+            except Exception as error:
+                raise HTTPException(status_code=503, detail="Shared Session Runs are unavailable") from error
         run_ids = [
             run_id
             for run_id, record in self.runs.items()
@@ -1038,7 +1055,7 @@ class AgentRunManager(AgentRunAcceptanceMixin, AgentRunStoreMixin, AgentRunConve
         self, run_id: str, client_id: str,
         client_identity: Optional[Dict[str, Any]] = None,
     ) -> Dict[str, Any]:
-        record = self.runs.get(run_id)
+        record = self._refresh_shared_run_record(run_id)
         if record is None:
             raise HTTPException(status_code=404, detail="Run not found")
         self._assert_owner(record, client_id, client_identity)

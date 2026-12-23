@@ -306,6 +306,60 @@ class AgentRunStoreMixin:
             self._store_versions[run_id] = version
         self._restore_run_records(records)
 
+    def _refresh_shared_session_latest(self) -> None:
+        if getattr(self, "run_store_backend", "file") != "redis":
+            return
+        try:
+            metadata = self.shared_run_store.get(SHARED_RUN_STORE_METADATA_ID)
+        except Exception as error:
+            raise HTTPException(status_code=503, detail="Shared Session index is unavailable") from error
+        if metadata is None:
+            return
+        version, payload = metadata
+        if version <= self._store_versions.get(SHARED_RUN_STORE_METADATA_ID, 0):
+            return
+        try:
+            migrated = self._migrate_store_payload(payload)
+            session_latest = migrated.get("session_latest") or {}
+            if not isinstance(session_latest, dict):
+                raise ValueError("Shared Session index is invalid")
+        except Exception as error:
+            raise HTTPException(status_code=503, detail="Shared Session index is invalid") from error
+        self.session_latest = session_latest
+        self._store_versions[SHARED_RUN_STORE_METADATA_ID] = version
+
+    def _refresh_shared_run_record(self, run_id: str) -> Optional[Dict[str, Any]]:
+        local = self.runs.get(run_id)
+        if getattr(self, "run_store_backend", "file") != "redis":
+            return local
+        try:
+            stored = self.shared_run_store.get(run_id)
+        except Exception as error:
+            raise HTTPException(status_code=503, detail="Shared Run state is unavailable") from error
+        if stored is None:
+            return local
+        version, snapshot = stored
+        if version <= self._store_versions.get(run_id, 0):
+            return local
+        response = snapshot.get("stored_response") or (local or {}).get("stored_response") or {}
+        runtime_state = snapshot.get("runtime_state") or (local or {}).get("runtime_state") or {}
+        status = str(response.get("status") or runtime_state.get("status") or "")
+        active_task = (getattr(self, "tasks", None) or {}).get(run_id)
+        if status == "running" or (active_task is not None and not active_task.done()):
+            raise HTTPException(
+                status_code=409,
+                detail="Run state is owned by another worker and cannot be refreshed safely",
+            )
+        try:
+            restored = self._restore_run_record(snapshot)
+            if restored is None:
+                raise ValueError("Shared Run snapshot is invalid")
+        except Exception as error:
+            raise HTTPException(status_code=503, detail="Shared Run snapshot is invalid") from error
+        self.runs[run_id] = restored
+        self._store_versions[run_id] = version
+        return restored
+
     @staticmethod
     def _migrate_store_payload(data: Dict[str, Any]) -> Dict[str, Any]:
         if not isinstance(data, dict):
