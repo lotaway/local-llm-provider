@@ -122,6 +122,8 @@ def test_runtime_restores_orchestration_pending_snapshot():
     from dataclasses import replace
 
     from application.orchestration.orchestrator import OrchestrationPolicy
+    from application.runtime.llm_budget import LLMCallBudget
+    from application.runtime.tool_call_budget import ToolCallBudget
     from application.orchestration.planning import PlanOutput, serialize_dag
     from application.orchestration.task_dispatcher import AgentTaskDispatcher
     from domain.runtime.task_dag import AgentTaskDAG, AgentTaskStatus
@@ -131,8 +133,24 @@ def test_runtime_restores_orchestration_pending_snapshot():
         {"task_id": "T2", "description": "rag", "agent_type": "rag", "dependencies": [], "timeout_seconds": 60, "output_schema": {"type": "string"}},
     ]})
 
+    class TokenCounter:
+        def count_messages(self, messages, model_id=None):
+            return 5
+
+        def count_text(self, value, model_id=None):
+            return 4
+
     def create_runtime():
         runtime = AgentRuntime(None, max_iterations=3)
+        runtime.llm_budget = LLMCallBudget(
+            TokenCounter(),
+            max_requests=10,
+            max_total_tokens=1000,
+            max_concurrency=2,
+            max_output_tokens=10,
+            timeout_seconds=2,
+        )
+        runtime.tool_call_budget = ToolCallBudget(10)
         runtime.register_agent("qa", FakeAgent("qa", "qa"))
         runtime.register_agent("task_llm", FakeAgent("task_llm", "llm"))
         runtime.register_agent("task_rag", FakeAgent("task_rag", "rag"))
@@ -160,6 +178,12 @@ def test_runtime_restores_orchestration_pending_snapshot():
 
     async def run():
         source, source_dispatcher = create_runtime()
+
+        async def invoke():
+            return "reply"
+
+        await source.llm_budget.execute([{"role": "user", "content": "prompt"}], invoke, "model")
+        assert source.tool_call_budget.reserve(3)
         input_data = source._build_orchestration_input("goal")
         dag = await source.orchestrator.plan(input_data)
         waiting = replace(
@@ -179,10 +203,17 @@ def test_runtime_restores_orchestration_pending_snapshot():
             {"tool": "read", "effect": "read"},
         )
         source.state.context["orchestration_resume_snapshot"] = {
-            "schema_version": 1,
+            "schema_version": 2,
             "dag": serialize_dag(dag, 1),
+            "plan_version": 1,
+            "replan_count": 0,
+            "validation_repair_count": 0,
             "task_pending_records": await source.task_pending_registry.snapshot_run("run-restore"),
             "task_result_records": await source_dispatcher.result_snapshot(),
+            "budgets": {
+                "llm": source.llm_budget.snapshot(),
+                "tool": source.tool_call_budget.snapshot(),
+            },
             "remaining_timeout_seconds": 42,
         }
         source.state.context["pending_human_tool"] = {
@@ -201,6 +232,9 @@ def test_runtime_restores_orchestration_pending_snapshot():
         assert resume["waiting_pending_id"] == "pending-restore"
         assert (await recovered.task_pending_registry.get("pending-restore")).task_id == "T1"
         assert recovered.orchestrator._run_deadlines["run-restore"] > asyncio.get_running_loop().time()
+        assert recovered.llm_budget.snapshot()["requests"] == 1
+        assert recovered.llm_budget.snapshot()["used_tokens"] == 9
+        assert recovered.tool_call_budget.used == 3
 
     asyncio.run(run())
 
