@@ -272,6 +272,20 @@ def test_dispatcher_rejects_client_execution_without_capability():
     assert agent.calls == []
 
 
+def test_dispatcher_result_snapshot_restores_successful_outputs():
+    original = dispatcher_for(FakeAgent())
+    result = asyncio.run(original.execute(task()))
+    snapshot = asyncio.run(original.result_snapshot())
+
+    recovered = dispatcher_for(FakeAgent())
+    asyncio.run(recovered.restore_result_snapshot(snapshot))
+    output = asyncio.run(recovered.result_store.load(result.outcome.result_ref))
+
+    assert output is not None
+    assert output.value == {"answer": "done"}
+    assert output.task_id == "a"
+
+
 def test_dispatcher_result_store_rejects_terminal_result_replacement():
     store = TaskResultStore()
     dispatcher = AgentTaskDispatcher(

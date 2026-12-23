@@ -473,7 +473,11 @@
   - Run 状态必须表达仍在运行、存在等待任务、全部等待或已终止等情况，避免单个 Pending 错误地冻结或完成整个 DAG。
   - Host decision / client-result 回调只恢复对应 Task，再由 Scheduler 继续推进可执行任务。
   - 多个 Pending 同时存在时，逐一验证授权、幂等、过期、取消和跨 Task 隔离。
-- [ ] **AGORCH-021** 实现 Orchestrator 的暂停与恢复
+- [~] **AGORCH-021** 实现 Orchestrator 的暂停与恢复
+  - 已增加版本化 DAG、Pending 记录和成功 TaskResult 输出快照；恢复时重新构造 Orchestrator/Dispatcher，并将中断中的 claimed 写操作按 uncertain 处理。
+  - 恢复时延续原 Run 的剩余 deadline，不重新获得完整超时额度。
+  - 回归测试：`tests/test_agent_task_pending.py`、`tests/test_agent_task_dispatcher.py`、`tests/test_orchestration_planning.py`
+  - 剩余：补齐 AgentRuntime/Host 进程重启后的端到端恢复测试和 snapshot schema 故障注入。
   - Run 进入 waiting_human / waiting_client、服务关闭或达到可恢复检查点时，持久化 DAG、plan_version、Task 状态、TaskResult 引用、Pending 关联和必要的恢复元数据。
   - 恢复时重建 Orchestrator、Dispatcher 和 Agent 执行环境，不序列化或复用旧 Python Agent、MCP transport、client/process 等运行时对象。
   - 只恢复允许恢复的 Task；对 running 状态的外部副作用先检查幂等执行记录或不确定状态，不得直接盲目重放。

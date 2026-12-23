@@ -84,6 +84,51 @@ def test_scheduler_registers_multiple_waiting_tasks_and_resumes_only_target_task
     assert resumed.dag.task_map["c"].status == AgentTaskStatus.PENDING
 
 
+def test_pending_registry_snapshot_restores_records_and_fails_closed_for_claimed_writes():
+    async def run():
+        source = TaskPendingRegistry()
+        await source.register(
+            "run-1", "a", "task_mcp", "p-a", "client-1",
+            "operation_approval", {"tool": "write", "effect": "non_idempotent_write"},
+        )
+        await source.register(
+            "run-1", "b", "task_mcp", "p-b", "client-1",
+            "operation_approval", {"tool": "read", "effect": "read"},
+        )
+        await source.claim_decision("run-1", "a", "task_mcp", "p-a", "client-1", "approve", "decision-a")
+        snapshot = await source.snapshot_run("run-1")
+
+        restored = TaskPendingRegistry()
+        records = await restored.restore_run("run-1", snapshot)
+
+        assert len(records) == 2
+        assert (await restored.get("p-b")).status == "pending"
+        interrupted = await restored.get("p-a")
+        assert interrupted.status == "expired"
+        assert interrupted.task_outcome["error"] == "claimed_action_interrupted"
+        assert interrupted.task_outcome["side_effect_state"] == "uncertain"
+
+    asyncio.run(run())
+
+
+def test_pending_registry_snapshot_rejects_foreign_run():
+    async def run():
+        registry = TaskPendingRegistry()
+        with pytest.raises(TaskPendingError, match="another Run"):
+            await registry.restore_run("run-1", [{
+                "run_id": "run-2",
+                "task_id": "a",
+                "agent_name": "task_mcp",
+                "pending_id": "p-a",
+                "execution_subject": "client-1",
+                "kind": "operation_approval",
+                "payload": {},
+                "expires_at": time.time() + 60,
+            }])
+
+    asyncio.run(run())
+
+
 def test_registry_decisions_are_idempotent_and_bound_to_execution_subject():
     async def run():
         registry = TaskPendingRegistry()

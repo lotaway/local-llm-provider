@@ -16,8 +16,11 @@ from application.orchestration.planning import (
     PlanOutput,
     PlanRequest,
     normalize_plan_output,
+    serialize_dag,
+    deserialize_dag,
 )
 from clients.agents.agent_base import AgentResult, AgentStatus
+from domain.runtime.task_dag import AgentTaskDAG, AgentTaskStatus
 
 
 def snapshot():
@@ -243,6 +246,54 @@ def test_plan_redacts_sensitive_tool_arguments_in_records():
     assert record.raw_plan["plan"][0]["arguments"]["api_key"] == "[REDACTED]"
     assert record.normalized_plan["tasks"][0]["input"]["arguments"]["api_key"] == "[REDACTED]"
     assert record.attempts[0].raw_plan["plan"][0]["arguments"]["api_key"] == "[REDACTED]"
+
+
+def test_dag_snapshot_roundtrip_preserves_pending_and_side_effect_state():
+    from dataclasses import replace
+    from domain.runtime.task_dag import AgentTaskDAG, AgentTaskStatus
+
+    planner = ScriptedPlanner(PlanOutput(raw_plan(plan_task("T1"), plan_task("T2", "rag"))))
+    orchestrator = MultiAgentOrchestrator(planner=planner)
+    dag = asyncio.run(orchestrator.plan(input_data()))
+    pending = replace(
+        dag.task_map["T1"],
+        status=AgentTaskStatus.WAITING_HUMAN,
+        pending_id="pending-T1",
+        execution_subject="client-1",
+        side_effect_state="not_started",
+    )
+    updated = AgentTaskDAG(dag.run_id, (pending, dag.task_map["T2"]))
+
+    restored = deserialize_dag(serialize_dag(updated, 3))
+
+    assert restored.task_map["T1"].status == AgentTaskStatus.WAITING_HUMAN
+    assert restored.task_map["T1"].pending_id == "pending-T1"
+    assert restored.task_map["T1"].execution_subject == "client-1"
+    assert restored.task_map["T1"].side_effect_state == "not_started"
+
+
+def test_orchestrator_restores_waiting_dag_in_resume_phase():
+    from dataclasses import replace
+
+    planner = ScriptedPlanner(PlanOutput(raw_plan(plan_task("T1"), plan_task("T2", "rag"))))
+    source = MultiAgentOrchestrator(planner=planner)
+    data = input_data()
+    dag = asyncio.run(source.plan(data))
+    waiting = replace(
+        dag.task_map["T1"],
+        status=AgentTaskStatus.WAITING_HUMAN,
+        pending_id="pending-T1",
+        execution_subject="client-1",
+    )
+    snapshot_dag = AgentTaskDAG(dag.run_id, (waiting, dag.task_map["T2"]))
+
+    recovered = MultiAgentOrchestrator(planner=ScriptedPlanner(PlanOutput(raw_plan(plan_task("T1"), plan_task("T2", "rag")))))
+    restored = recovered.restore_state(data, snapshot_dag)
+
+    assert recovered.phase == OrchestrationPhase.WAIT
+    assert recovered.run_state.run_id == "run-1"
+    assert restored.task_map["T1"].status == AgentTaskStatus.WAITING_HUMAN
+    assert restored.task_map["T1"].pending_id == "pending-T1"
 
 
 def test_validate_transitions_to_dispatch_and_returns_validated_dag():

@@ -4,7 +4,7 @@ import asyncio
 import inspect
 import json
 from contextlib import AsyncExitStack
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field, replace, replace
 from datetime import datetime, timezone
 from enum import Enum
 from types import MappingProxyType
@@ -1326,6 +1326,50 @@ class MultiAgentOrchestrator:
         self.transition_to(OrchestrationPhase.AGGREGATE)
         self._sync_run_state(input_data, execution.dag)
         return execution
+
+    def restore_state(
+        self,
+        input_data: OrchestrationInput,
+        dag: AgentTaskDAG,
+        phase: OrchestrationPhase = OrchestrationPhase.WAIT,
+    ) -> AgentTaskDAG:
+        if phase not in {OrchestrationPhase.WAIT, OrchestrationPhase.RESUME}:
+            raise ValueError("restored orchestration phase must be waiting or resuming")
+        if not isinstance(dag, AgentTaskDAG) or dag.run_id != input_data.run_id:
+            raise ValueError("restored DAG belongs to another Run")
+        policy = self._policy_for(input_data)
+        context, planning_policy = build_plan_context(input_data, policy)
+        validated = self._validate_dag(input_data, dag, context, planning_policy)
+        now = datetime.now(timezone.utc)
+        recovered = []
+        for task in validated.tasks:
+            if task.status == AgentTaskStatus.RUNNING:
+                task_input = task.input if isinstance(task.input, Mapping) else {}
+                effect = str(task_input.get("effect") or "")
+                has_external_operation = bool(task_input.get("tool_name"))
+                side_effect_state = (
+                    "uncertain"
+                    if effect in {"idempotent_write", "non_idempotent_write"}
+                    or (has_external_operation and effect != "read")
+                    or task.side_effect_state in {"committed", "uncertain"}
+                    else "none"
+                )
+                task = replace(
+                    task,
+                    status=AgentTaskStatus.FAILED,
+                    error="interrupted_execution_recovery",
+                    finished_at=now,
+                    side_effect_state=side_effect_state,
+                )
+            recovered.append(task)
+        restored = AgentTaskDAG(validated.run_id, tuple(recovered))
+        self._dag = restored
+        self._execution = TaskDAGExecution(restored)
+        self._phase = phase
+        self._phase_history.append(phase)
+        self._sync_run_state(input_data, restored)
+        return restored
+
 
     async def resume(
         self,
