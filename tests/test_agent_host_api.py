@@ -1509,10 +1509,12 @@ def test_cancel_recovered_run_cancels_pending_task_projection():
     assert response["orchestration"]["status"] == "cancelled"
     assert response["orchestration"]["waiting_human_count"] == 0
     assert [task["status"] for task in response["tasks"]] == ["cancelled", "cancelled"]
+    assert response["tasks"][1]["error_summary"] == "side_effect_uncertain"
     assert [item["status"] for item in record["runtime_state"]["context"]["task_pending_records"]] == [
         "cancelled",
         "cancelled",
     ]
+    assert record["runtime_state"]["context"]["task_pending_records"][1]["task_outcome"]["side_effect_state"] == "uncertain"
     assert record["runtime_state"]["context"]["orchestration_pending_tasks"] == []
     assert record["runtime_state"]["context"]["orchestration_waiting_task_ids"] == []
 
