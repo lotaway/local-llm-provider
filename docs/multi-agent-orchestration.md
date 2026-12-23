@@ -217,7 +217,7 @@ The following defaults are taken from `.env.example`. Bounds are enforced by the
 | `AGENT_RUN_STORE_ENABLED` | `true` | Persist Run state and recovery checkpoints. |
 | `AGENT_RUN_STORE_PATH` | `./data/agent_runs.json` | Local Run Store path. |
 
-Task output aggregation supports an optional synchronous or asynchronous `quality_evaluator(value, task)` callback. Its score must be a finite numeric value in the inclusive range [0, 1]; invalid values fail validation. The current RuntimeFactory does not yet expose a configurable Verification Agent binding, so deployments that need semantic verification must inject an evaluator at the TaskResultAggregator construction boundary.
+Task output aggregation supports an optional synchronous or asynchronous `quality_evaluator(value, task)` callback. Its score must be a finite numeric value in the inclusive range [0, 1]; invalid values fail validation. RuntimeFactory registers the `VerificationAgent` and connects it to the aggregator when `AGENT_ORCHESTRATION_VERIFICATION_ENABLED=true`. The feature is disabled by default; `AGENT_ORCHESTRATION_MIN_QUALITY` defaults to `0.7`. Verification calls share the Run LLM request/token/cost budget. Enabling verification without an available VerificationAgent fails Runtime assembly rather than silently skipping validation. Custom deployments may still inject a `quality_evaluator` at the TaskResultAggregator construction boundary.
 
 An optional `max_cost_usd` argument can set a per-Run cost ceiling when creating a Runtime; model rates are supplied through the RuntimeFactory model-cost configuration.
 
