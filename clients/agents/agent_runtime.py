@@ -889,6 +889,7 @@ class AgentRuntime:
                 await self.task_observability.flush()
             return self.state
         replan_count = len(orchestrator.replan_records)
+        validation_repair_count = 0
         try:
             while True:
                 run_state = orchestrator.run_state
@@ -972,6 +973,23 @@ class AgentRuntime:
                     return self.state
 
                 policy = orchestrator._policy_for(input_data)
+                if report.retryable_task_ids and validation_repair_count < policy.max_validation_repairs:
+                    self._record_orchestration_decision(
+                        "multi_agent_validation_repair",
+                        "task_output_validation_failed",
+                        task_ids=list(report.retryable_task_ids),
+                        repair_count=validation_repair_count + 1,
+                    )
+                    repaired = await orchestrator.prepare_validation_retry(
+                        input_data,
+                        execution.dag,
+                        report.retryable_task_ids,
+                        report.failures,
+                    )
+                    execution = await orchestrator.dispatch(input_data, repaired)
+                    validation_repair_count += 1
+                    continue
+
                 if report.can_replan and replan_count < policy.max_replans:
                     reason = "required task failures: " + ", ".join(sorted(report.failures))
                     self._record_orchestration_decision(

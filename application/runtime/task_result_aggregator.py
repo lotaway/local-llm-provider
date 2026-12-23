@@ -228,17 +228,17 @@ class TaskResultAggregator:
     @staticmethod
     def _retryable_tasks(dag, failures):
         tasks = dag.task_map
-        return tuple(
-            task_id for task_id, reason in failures.items()
-            if task_id in tasks
-            and (
-                tasks[task_id].retry_count < tasks[task_id].retry_policy.max_attempts
-                if tasks[task_id].status == AgentTaskStatus.FAILED
-                else tasks[task_id].retry_count + 1 < tasks[task_id].retry_policy.max_attempts
-            )
-            and reason != "duplicate_result_reference"
-            and tasks[task_id].side_effect_state == "none"
-        )
+        retryable = []
+        for task_id, reason in failures.items():
+            task = tasks.get(task_id)
+            if task is None or task.side_effect_state != "none" or reason == "duplicate_result_reference":
+                continue
+            if task.status == AgentTaskStatus.FAILED:
+                if TaskFailurePolicy.assess(task, error=task.error or reason).retryable:
+                    retryable.append(task_id)
+            elif task.status == AgentTaskStatus.SUCCEEDED and task.retry_count + 1 < task.retry_policy.max_attempts:
+                retryable.append(task_id)
+        return tuple(retryable)
 
     @staticmethod
     def _all_terminal(dag):

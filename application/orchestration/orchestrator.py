@@ -1327,6 +1327,28 @@ class MultiAgentOrchestrator:
         self._sync_run_state(input_data, execution.dag)
         return execution
 
+    async def prepare_validation_retry(
+        self,
+        input_data: OrchestrationInput,
+        dag: AgentTaskDAG,
+        task_ids: Sequence[str],
+        failures: Mapping[str, str],
+    ) -> AgentTaskDAG:
+        self._ensure_not_terminal()
+        if self._phase != OrchestrationPhase.AGGREGATE:
+            raise OrchestrationError(
+                f"cannot repair validation from phase: {self._phase.value}",
+                phase=self._phase,
+                code="invalid_validation_repair_phase",
+            )
+        if not task_ids:
+            raise ValueError("validation repair requires at least one Task")
+        scheduler = self._scheduler_for(input_data, self._policy_for(input_data))
+        repaired = scheduler.retry_validation_failures(dag, task_ids, failures)
+        self.transition_to(OrchestrationPhase.REPLAN)
+        self.transition_to(OrchestrationPhase.VALIDATE)
+        return await self.validate(input_data, repaired)
+
     def restore_state(
         self,
         input_data: OrchestrationInput,
