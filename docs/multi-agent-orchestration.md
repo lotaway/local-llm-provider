@@ -199,6 +199,26 @@ An optional `max_cost_usd` argument can set a per-Run cost ceiling when creating
 
 **Scope limitation:** global concurrency and active-Run limits are process-wide, not distributed quotas. Active-Run admission is enforced per API client and per Session, but per-user and per-Session request/token/tool-call quotas are not implemented yet. Do not interpret the global concurrency semaphores as global spend or token budgets.
 
+### Per-Run request constraints
+
+The Run creation request may include an `orchestration_policy` object:
+
+```json
+{
+  "mode": "auto",
+  "allowed_agents": ["task_llm", "task_rag"],
+  "max_tasks": 8,
+  "max_parallel_tasks": 3,
+  "max_parallel_tasks_per_agent": 1
+}
+```
+
+- `mode=auto` keeps the server-selected orchestration behavior; `mode=single_agent` opts this Run out of orchestration.
+- `allowed_agents` can only narrow the server allowlist. It cannot add an unregistered, unavailable, non-delegable or server-disallowed Agent.
+- Numeric limits can only lower the server-configured limits. They cannot increase task count or concurrency.
+- The request cannot enable orchestration when the server feature switch is disabled.
+- Omitted fields inherit the server policy. Invalid names, duplicate Agent names and out-of-range limits are rejected by request validation.
+
 ### Example: enable a canary Agent set
 
 ```dotenv

@@ -418,6 +418,39 @@ def test_authorization_completed_keeps_pending_when_not_authorized(monkeypatch):
     assert run["pending"]["pending_id"] == pending_id
 
 
+def test_run_request_accepts_bounded_orchestration_policy():
+    request = agent_routes.RunRequest.model_validate({
+        "query": "compare two sources",
+        "orchestration_policy": {
+            "mode": "auto",
+            "allowed_agents": ["task_llm", "task_rag"],
+            "max_tasks": 8,
+            "max_parallel_tasks": 3,
+            "max_parallel_tasks_per_agent": 1,
+        },
+    })
+
+    assert request.orchestration_policy.mode == "auto"
+    assert request.orchestration_policy.allowed_agents == ["task_llm", "task_rag"]
+    assert request.orchestration_policy.max_tasks == 8
+
+
+def test_run_request_rejects_invalid_orchestration_agent_policy():
+    import pytest
+
+    with pytest.raises(ValueError, match="orchestration_agent_names_must_be_unique"):
+        agent_routes.RunRequest.model_validate({
+            "query": "compare two sources",
+            "orchestration_policy": {"allowed_agents": ["task_llm", "task_llm"]},
+        })
+
+    with pytest.raises(ValueError):
+        agent_routes.RunRequest.model_validate({
+            "query": "compare two sources",
+            "orchestration_policy": {"max_parallel_tasks": 65},
+        })
+
+
 def test_client_active_run_admission_limit_applies_across_sessions(monkeypatch):
     monkeypatch.setenv("MAX_ACTIVE_RUNS_PER_CLIENT", "1")
     monkeypatch.setenv("MAX_ACTIVE_RUNS_GLOBAL", "10")

@@ -91,6 +91,75 @@ def test_runtime_resets_shared_tool_budget_for_each_run():
     assert runtime.tool_call_budget.remaining == 3
 
 
+def test_run_request_policy_clamps_limits_and_intersects_agent_allowlist():
+    runtime = AgentRuntime(None, max_iterations=3)
+    runtime.register_agent("qa", FakeAgent("qa", "qa"))
+    runtime.register_agent("task_llm", FakeAgent("task_llm", "llm"))
+    runtime.register_agent("task_rag", FakeAgent("task_rag", "rag"))
+    runtime.initialize({
+        "enable_multi_agent_orchestration": True,
+        "orchestration_policy": {
+            "enabled": True,
+            "max_tasks": 8,
+            "max_parallel_tasks": 3,
+            "max_parallel_tasks_per_agent": 2,
+            "allowed_agent_names": ["task_llm", "task_rag"],
+        },
+        "orchestration_request_policy": {
+            "mode": "auto",
+            "allowed_agents": ["task_rag"],
+            "max_tasks": 4,
+            "max_parallel_tasks": 8,
+            "max_parallel_tasks_per_agent": 1,
+        },
+        "session_id": "sess-policy",
+    })
+    runtime.initialize_run("run-request-policy", "goal", start_agent="qa", initial_context={"session_id": "sess-policy"})
+
+    orchestration_input = runtime._build_orchestration_input("goal")
+    descriptors = {item.name: item for item in orchestration_input.available_agents}
+
+    assert orchestration_input.policy.max_tasks == 4
+    assert orchestration_input.policy.max_parallel_tasks == 3
+    assert orchestration_input.policy.max_parallel_tasks_per_agent == 1
+    assert descriptors["task_llm"].allowed is False
+    assert descriptors["task_rag"].allowed is True
+
+
+def test_run_request_policy_cannot_enable_server_disabled_orchestration():
+    runtime = AgentRuntime(None, max_iterations=3)
+    runtime.register_agent("qa", FakeAgent("qa", "qa"))
+    runtime.register_agent("task_llm", FakeAgent("task_llm", "llm"))
+    runtime.register_agent("task_rag", FakeAgent("task_rag", "rag"))
+    runtime.initialize({
+        "enable_multi_agent_orchestration": False,
+        "orchestration_policy": {"enabled": False},
+        "orchestration_request_policy": {"mode": "auto", "max_tasks": 12},
+        "session_id": "sess-disabled",
+    })
+    runtime.initialize_run("run-disabled", "goal", start_agent="qa", initial_context={"session_id": "sess-disabled"})
+
+    assert runtime._build_orchestration_input("goal").policy.enabled is False
+    assert runtime._orchestration_enabled() is False
+
+
+def test_run_request_policy_can_select_single_agent_without_overriding_server_default():
+    runtime = AgentRuntime(None, max_iterations=3)
+    runtime.register_agent("qa", FakeAgent("qa", "qa"))
+    runtime.register_agent("task_llm", FakeAgent("task_llm", "llm"))
+    runtime.register_agent("task_rag", FakeAgent("task_rag", "rag"))
+    runtime.initialize({
+        "enable_multi_agent_orchestration": True,
+        "orchestration_policy": {"enabled": True},
+        "orchestration_request_policy": {"mode": "single_agent"},
+        "session_id": "sess-single",
+    })
+    runtime.initialize_run("run-single", "goal", start_agent="qa", initial_context={"session_id": "sess-single"})
+
+    assert runtime._build_orchestration_input("goal").policy.enabled is False
+    assert runtime._orchestration_enabled() is False
+
+
 def test_runtime_filters_delegation_by_server_allowlist_and_agent_availability():
     runtime = AgentRuntime(None, max_iterations=3)
     runtime.register_agent("qa", FakeAgent("qa", "qa"))
