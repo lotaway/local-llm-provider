@@ -1,6 +1,10 @@
 import json
 
+import pytest
+from fastapi import HTTPException
+
 from application.runtime.client_registry import RedisClientRegistry
+from interfaces.http.routes.agent_client_registry import ClientRegistrationRequest, ClientRegistryMixin
 
 
 class FakeRedis:
@@ -123,12 +127,6 @@ def test_client_registry_disconnect_is_atomic_and_persisted():
 
     assert entry["status"] == "offline"
     assert registry.get("client-1")["updated_at"] == 110
-
-
-from fastapi import HTTPException
-import pytest
-
-from interfaces.http.routes.agent_client_registry import ClientRegistrationRequest, ClientRegistryMixin
 
 
 class ClientRegistryHarness(ClientRegistryMixin):
