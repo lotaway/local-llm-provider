@@ -349,6 +349,50 @@ def test_concurrent_resumes_share_global_semaphore():
     assert asyncio.run(run()) == 1
 
 
+def test_parallel_pending_resumes_respect_per_agent_concurrency_limit():
+    async def run():
+        registry = TaskPendingRegistry()
+        scheduler = TaskDAGScheduler(
+            max_concurrency=2,
+            max_concurrency_per_agent=1,
+            global_semaphore=asyncio.Semaphore(2),
+            pending_registry=registry,
+        )
+
+        async def initial(item):
+            return waiting(item.task_id)
+
+        result = await scheduler.execute(
+            AgentTaskDAG("run-1", (task("a"), task("b"))),
+            initial,
+        )
+        active = 0
+        peak = 0
+
+        async def resume_handler(item, pending, decision, result_data):
+            nonlocal active, peak
+            active += 1
+            peak = max(peak, active)
+            await asyncio.sleep(0.02)
+            active -= 1
+            return TaskExecutionOutcome(
+                AgentTaskStatus.SUCCEEDED,
+                result_ref=f"result://{item.task_id}",
+            )
+
+        resumed = await asyncio.gather(
+            scheduler.resume_pending(result.dag, "pending-a", "client-1", "approve", "decision-a", resume_handler),
+            scheduler.resume_pending(result.dag, "pending-b", "client-1", "approve", "decision-b", resume_handler),
+        )
+        return peak, resumed
+
+    peak, resumed = asyncio.run(run())
+
+    assert peak == 1
+    assert len(resumed) == 2
+    assert all(item.dag.task_map[task_id].status == AgentTaskStatus.SUCCEEDED for item, task_id in zip(resumed, ("a", "b")))
+
+
 def test_registry_expires_pending_records_during_listing_and_lookup():
     async def run():
         registry = TaskPendingRegistry()
