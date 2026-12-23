@@ -1953,6 +1953,14 @@ def test_conversation_append_failure_preserves_final_result_for_host_recovery(mo
 
     asyncio.run(manager.shutdown())
 
+    with store_path.open("r", encoding="utf-8") as stream:
+        stored_payload = json.load(stream)
+    stored_state = stored_payload["runs"][0]["runtime_state"]
+    assert stored_state["status"] == "completed", stored_state
+    assert stored_state["final_result"] == "ok"
+    assert not stored_state["context"].get("pending_human_tool")
+    assert not stored_state["context"].get("pending_client_execution")
+
     recovered_manager = agent_routes.AgentRunManager()
     recovered_record = next(iter(recovered_manager.runs.values()))
     assert recovered_record["runtime_state"]["status"] == "completed"
