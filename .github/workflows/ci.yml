@@ -102,6 +102,7 @@ jobs:
             tests/test_multi_agent_orchestrator.py \
             tests/test_orchestration_planning.py \
             tests/test_planning_agent.py \
+            tests/test_planner_decision_eval.py \
             tests/test_runtime_factory_orchestration.py \
             tests/test_runtime_orchestration_entry.py \
             tests/test_task_failure_policy.py \

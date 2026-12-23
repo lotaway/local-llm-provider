@@ -335,3 +335,14 @@ Monitor Run and Task status, phase, task count, replan count, retries, queue wai
 - [x] Cancellation, authorization failures and uncertain side effects do not trigger unsafe fallback/retry.
 - [ ] Per-user and per-Session resource quotas and distributed cross-process quota enforcement.
 - [ ] Execute the complete orchestration test matrix in CI and record the release verification result.
+
+
+## 10. Planner real-model decision evaluation
+
+Run the decision regression corpus against any OpenAI-compatible model endpoint. The harness reuses `PlanningAgent.SYSTEM_PROMPT`, validates generated plans with `AgentPlanValidator`, checks the expected decision class and dependency topology, and writes each raw model response plus its evaluation to JSONL.
+
+```bash
+python scripts/planner_decision_eval.py --base-url http://127.0.0.1:8000/v1 --model <model-id>
+```
+
+Set `OPENAI_BASE_URL` and `OPENAI_API_KEY` to use environment configuration. Override the corpus or output path with `--cases` and `--output`. The default corpus covers direct answers, clarification, independent parallel work, and dependency-driven plans. A passing harness run is required before recording real-model regression samples as accepted; fixture-based unit tests do not count as real-model evaluation.
