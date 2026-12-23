@@ -53,6 +53,28 @@ def test_runtime_uses_orchestrator_when_explicitly_enabled():
     assert any(d["mode"] == "multi_agent_completed" for d in state.context["orchestration_decisions"])
 
 
+def test_runtime_builds_policy_with_per_agent_concurrency_limit():
+    runtime = AgentRuntime(None, max_iterations=3)
+    runtime.register_agent("qa", FakeAgent("qa", "qa"))
+    runtime.register_agent("task_llm", FakeAgent("task_llm", "llm"))
+    runtime.register_agent("task_rag", FakeAgent("task_rag", "rag"))
+    runtime.initialize({
+        "enable_multi_agent_orchestration": True,
+        "orchestration_policy": {
+            "enabled": True,
+            "max_parallel_tasks": 4,
+            "max_parallel_tasks_per_agent": 1,
+        },
+        "session_id": "sess-1",
+    })
+    runtime.initialize_run("run-policy", "goal", start_agent="qa", initial_context={"session_id": "sess-1"})
+
+    policy = runtime._build_orchestration_input("goal").policy
+
+    assert policy.max_parallel_tasks == 4
+    assert policy.max_parallel_tasks_per_agent == 1
+
+
 def test_runtime_falls_back_to_normal_path_when_orchestration_disabled():
     class QA:
         name = "qa"
