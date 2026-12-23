@@ -229,7 +229,7 @@ Task output aggregation supports an optional synchronous or asynchronous `qualit
 
 An optional `max_cost_usd` argument can set a per-Run cost ceiling when creating a Runtime; model rates are supplied through the RuntimeFactory model-cost configuration.
 
-**Quota scope:** Run-local request/token/cost/tool-call budgets remain the first enforcement layer. A second fixed-window ledger applies cumulative user and Session quotas across Runs. The default `RUN_QUOTA_BACKEND=memory` is process-local; set `RUN_QUOTA_BACKEND=redis` and `REDIS_URL` to use the atomic Redis Lua backend across application processes. The Redis backend requires the optional Python `redis` package and fails closed when configuration, connection, or quota reservation fails. User and Session subjects are SHA-256 hashed in Redis keys. LLM calls reserve one request, prompt plus maximum output tokens, and estimated cost before provider invocation, then settle to actual usage; failed calls retain request and prompt-token usage. Cost limits require configured per-model token pricing and reject unpriced models. Tool calls are charged when reserved, including failed attempts. Fixed windows are aligned to Unix time and expire shortly after the window boundary.
+**Quota scope:** Run-local request/token/cost/tool-call budgets remain the first enforcement layer. A second fixed-window ledger applies cumulative user and Session quotas across Runs. The default `RUN_QUOTA_BACKEND=memory` is process-local; set `RUN_QUOTA_BACKEND=redis` and `REDIS_URL` to use the atomic Redis Lua backend across application processes. The Redis backend uses the project's declared Python `redis` dependency and fails closed when configuration, connection, or quota reservation fails. User and Session subjects are SHA-256 hashed in Redis keys. LLM calls reserve one request, prompt plus maximum output tokens, and estimated cost before provider invocation, then settle to actual usage; failed calls retain request and prompt-token usage. Cost limits require configured per-model token pricing and reject unpriced models. Tool calls are charged when reserved, including failed attempts. Fixed windows are aligned to Unix time and expire shortly after the window boundary.
 
 **Remaining distributed coordination:** active-Run admission, Session start locks, global task/LLM concurrency and MCP/REST/Skill resource locks are still process-local. Redis quota accounting does not make those controls distributed; the Host continues to reject multiple workers until the separate lease/admission implementation is complete.
 
@@ -312,7 +312,7 @@ python -m pytest -q tests/test_orchestration_planning.py tests/test_planning_age
 python -m pytest -q tests/test_agent_task_pending.py tests/test_agent_run_store_versioning.py tests/test_agent_host_api.py
 python -m pytest -q tests/test_agent_result_aggregator.py tests/test_runtime_factory_orchestration.py
 python -m pytest -q tests/test_multi_agent_orchestrator.py tests/test_agent_task_dag_scheduler.py
-python -m pytest -q tests/test_llm_call_budget.py tests/test_tool_call_budget.py tests/test_run_budget_recovery.py
+python -m pytest -q tests/test_llm_call_budget.py tests/test_tool_call_budget.py tests/test_run_budget_recovery.py tests/test_scoped_quota_ledger.py tests/test_agent_run_quotas.py
 python -m pytest -q
 ```
 
