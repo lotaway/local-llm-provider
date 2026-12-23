@@ -418,6 +418,32 @@ def test_authorization_completed_keeps_pending_when_not_authorized(monkeypatch):
     assert run["pending"]["pending_id"] == pending_id
 
 
+def test_client_active_run_admission_limit_applies_across_sessions(monkeypatch):
+    monkeypatch.setenv("MAX_ACTIVE_RUNS_PER_CLIENT", "1")
+    monkeypatch.setenv("MAX_ACTIVE_RUNS_GLOBAL", "10")
+    messages = _stub_session_service(monkeypatch)
+    client, _ = _client(
+        monkeypatch,
+        lambda session_id: _runtime(WaitAgent()),
+        messages,
+        {"client_id": "client-one", "token_id": "token-one", "role": "admin"},
+    )
+
+    first = client.post(
+        "/v1/agents/runs",
+        json={"query": "wait one", "session_id": "session-one", "background": False},
+    )
+    second = client.post(
+        "/v1/agents/runs",
+        json={"query": "wait two", "session_id": "session-two", "background": False},
+    )
+
+    assert first.status_code == 200
+    assert first.json()["status"] == "waiting_human"
+    assert second.status_code == 429
+    assert second.json()["detail"] == "active_run_client_limit_exceeded"
+
+
 def test_session_rejects_second_active_run(monkeypatch):
     runtime = _runtime(WaitAgent())
     client, _ = _client(monkeypatch, lambda session_id: runtime)

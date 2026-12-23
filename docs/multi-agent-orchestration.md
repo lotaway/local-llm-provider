@@ -182,7 +182,9 @@ The following defaults are taken from `.env.example`. Bounds are enforced by the
 | `AGENT_ORCHESTRATION_TOTAL_TIMEOUT_SECONDS` | `300` | Total Run orchestration deadline; bounded to 3600 seconds. |
 | `MAX_AGENT_TASK_CONCURRENCY_PER_RUN` | `4` | Scheduler concurrency per Run. |
 | `MAX_AGENT_TASK_CONCURRENCY_GLOBAL` | `32` | Process-wide concurrent Task limit. |
+| `MAX_ACTIVE_RUNS_PER_CLIENT` | `4` | Active Run limit per API client identity. |
 | `MAX_ACTIVE_RUNS_GLOBAL` | `64` | Process-wide active Run limit. |
+| Session admission | `1` active Run | Host rejects a second active Run in the same Session; completed Runs can be followed by a new Run. |
 | `MAX_TOOL_CALLS_PER_RUN` | `100` | Shared tool-call budget across all Agents and replans in a Run; bounded to 10000. |
 | `MAX_LLM_REQUESTS_PER_RUN` | `40` | Shared LLM request budget for the Run, including Planner calls. |
 | `MAX_LLM_TOKENS_PER_RUN` | `32768` | Prompt plus completion token budget per Run. |
@@ -195,7 +197,7 @@ The following defaults are taken from `.env.example`. Bounds are enforced by the
 
 An optional `max_cost_usd` argument can set a per-Run cost ceiling when creating a Runtime; model rates are supplied through the RuntimeFactory model-cost configuration.
 
-**Scope limitation:** global concurrency and active-Run limits are process-wide, not distributed quotas. Per-user and per-Session request/token/tool-call quotas are not implemented yet. Do not interpret the global concurrency semaphores as global spend or token budgets.
+**Scope limitation:** global concurrency and active-Run limits are process-wide, not distributed quotas. Active-Run admission is enforced per API client and per Session, but per-user and per-Session request/token/tool-call quotas are not implemented yet. Do not interpret the global concurrency semaphores as global spend or token budgets.
 
 ### Example: enable a canary Agent set
 
