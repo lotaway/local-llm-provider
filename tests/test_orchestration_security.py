@@ -143,6 +143,12 @@ def test_dispatcher_rejects_dependency_result_ref_from_another_run_or_task():
                 quality_score=1.0,
             )
 
+        async def save_task_result(self, task_result):
+            return task_result
+
+        async def save_output(self, output):
+            return output
+
     agent = CapturingAgent()
     dispatcher = AgentTaskDispatcher(
         "run-1",
