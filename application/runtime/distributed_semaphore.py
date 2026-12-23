@@ -3,20 +3,20 @@ from __future__ import annotations
 import asyncio
 import contextvars
 import os
-import time
 import uuid
 from typing import Any
 
 
 _ACQUIRE_SCRIPT = """
-local now = tonumber(ARGV[1])
-local limit = tonumber(ARGV[2])
-local lease_until = tonumber(ARGV[3])
+local redis_time = redis.call("TIME")
+local now = tonumber(redis_time[1]) + tonumber(redis_time[2]) / 1000000
+local limit = tonumber(ARGV[1])
+local lease_until = now + tonumber(ARGV[2])
 redis.call("ZREMRANGEBYSCORE", KEYS[1], "-inf", now)
 if redis.call("ZCARD", KEYS[1]) >= limit then
     return 0
 end
-redis.call("ZADD", KEYS[1], lease_until, ARGV[4])
+redis.call("ZADD", KEYS[1], lease_until, ARGV[3])
 return 1
 """
 
@@ -25,7 +25,9 @@ local score = redis.call("ZSCORE", KEYS[1], ARGV[1])
 if not score then
     return 0
 end
-redis.call("ZADD", KEYS[1], tonumber(ARGV[2]), ARGV[1])
+local redis_time = redis.call("TIME")
+local now = tonumber(redis_time[1]) + tonumber(redis_time[2]) / 1000000
+redis.call("ZADD", KEYS[1], now + tonumber(ARGV[2]), ARGV[1])
 return 1
 """
 
@@ -46,14 +48,12 @@ class RedisLeaseSemaphore:
         self.lease_seconds = lease_seconds
 
     def acquire(self, token: str) -> bool:
-        now = time.time()
         return bool(self.client.eval(
             _ACQUIRE_SCRIPT,
             1,
             self.key,
-            now,
             self.limit,
-            now + self.lease_seconds,
+            self.lease_seconds,
             token,
         ))
 
@@ -63,7 +63,7 @@ class RedisLeaseSemaphore:
             1,
             self.key,
             token,
-            time.time() + self.lease_seconds,
+            self.lease_seconds,
         ))
 
     def release(self, token: str) -> bool:
