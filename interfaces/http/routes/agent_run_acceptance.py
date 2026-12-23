@@ -194,12 +194,16 @@ class AgentRunAcceptanceMixin:
         if getattr(self, "run_store_backend", "file") == "redis":
             try:
                 from interfaces.http.routes.agent_run_store import SHARED_RUN_STORE_METADATA_ID
+                for local in records:
+                    if local.get("session_id") == session_id and local.get("idempotency_key") == key:
+                        self._refresh_shared_run_record(str(local.get("run_id") or ""))
                 for run_id, _, _ in self.shared_run_store.list():
                     if run_id == SHARED_RUN_STORE_METADATA_ID or run_id in self.runs:
                         continue
                     record = self._refresh_shared_run_record(run_id)
                     if record is not None:
                         records.append(record)
+                records = list(self.runs.values())
             except HTTPException:
                 raise
             except Exception as error:
