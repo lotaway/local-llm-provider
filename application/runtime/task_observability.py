@@ -17,7 +17,8 @@ SAFE_METADATA_KEYS = frozenset({
     "model_id", "tool_name", "error_code", "attempt", "dependency_count",
     "prompt_tokens", "completion_tokens", "total_tokens", "estimated_cost",
     "effect", "side_effect_state", "retry_count", "phase", "plan_version",
-    "task_count", "replan_count", "run_status",
+    "task_count", "replan_count", "run_status", "execution_mode", "reason_code",
+    "fallback_reason",
 })
 
 
