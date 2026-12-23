@@ -119,3 +119,64 @@ def test_client_registry_disconnect_is_atomic_and_persisted():
 
     assert entry["status"] == "offline"
     assert registry.get("client-1")["updated_at"] == 110
+
+
+from fastapi import HTTPException
+import pytest
+
+from interfaces.http.routes.agent_client_registry import ClientRegistrationRequest, ClientRegistryMixin
+
+
+class ClientRegistryHarness(ClientRegistryMixin):
+    def __init__(self, client):
+        self.client_registry = {}
+        self.shared_client_registry = RedisClientRegistry(client)
+
+
+def test_client_registry_mixin_uses_shared_registration_for_capability_checks():
+    registry = ClientRegistryHarness(FakeRedis())
+    identity = {"role": "client", "authorized_capabilities": ["shell", "filesystem"]}
+
+    entry = registry.register_client(
+        "client-1",
+        identity,
+        ClientRegistrationRequest(capabilities=["shell"]),
+    )
+
+    assert entry["status"] == "online"
+    assert registry.get_client_registration("client-1", identity)["registration"]["capabilities"] == ["shell"]
+    assert registry._allowed_client_capabilities("client-1", identity) == ["shell"]
+
+
+def test_client_registry_mixin_heartbeat_and_disconnect_are_shared():
+    registry = ClientRegistryHarness(FakeRedis())
+    identity = {"role": "client", "authorized_capabilities": ["shell"]}
+    registry.register_client("client-1", identity, ClientRegistrationRequest(capabilities=["shell"]))
+
+    heartbeat = registry.heartbeat_client("client-1")
+    disconnected = registry.disconnect_client("client-1")
+
+    assert heartbeat["last_seen_at"] >= heartbeat["registered_at"]
+    assert disconnected["status"] == "offline"
+    with pytest.raises(HTTPException) as error:
+        registry._assert_client_online("client-1", identity)
+    assert error.value.status_code == 409
+
+
+def test_client_registry_mixin_marks_expired_shared_client_offline(monkeypatch):
+    registry = ClientRegistryHarness(FakeRedis())
+    registry.shared_client_registry.set("client-1", {
+        "client_id": "client-1",
+        "status": "online",
+        "capabilities": ["shell"],
+        "last_seen_at": 100,
+        "updated_at": 100,
+    })
+    monkeypatch.setenv("CLIENT_HEARTBEAT_TIMEOUT_SECONDS", "10")
+    monkeypatch.setattr("interfaces.http.routes.agent_client_registry.time.time", lambda: 120)
+
+    with pytest.raises(HTTPException) as error:
+        registry._assert_client_online("client-1", {"role": "client"})
+
+    assert error.value.status_code == 409
+    assert registry.shared_client_registry.get("client-1")["status"] == "offline"
