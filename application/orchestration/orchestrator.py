@@ -1467,6 +1467,66 @@ class MultiAgentOrchestrator:
         return restored
 
 
+    async def reconcile_pending_records(
+        self,
+        input_data: OrchestrationInput,
+        dag: AgentTaskDAG,
+        pending_records: Sequence[Any],
+    ) -> AgentTaskDAG:
+        if not isinstance(dag, AgentTaskDAG) or dag.run_id != input_data.run_id:
+            raise ValueError("pending reconciliation DAG belongs to another Run")
+        pending_by_id = {
+            record.pending_id: record
+            for record in pending_records
+            if getattr(record, "pending_id", None)
+        }
+        updated_tasks = []
+        changed = []
+        for task in dag.tasks:
+            pending = pending_by_id.get(task.pending_id)
+            if pending is None or task.status not in {
+                AgentTaskStatus.WAITING_HUMAN,
+                AgentTaskStatus.WAITING_CLIENT,
+            }:
+                updated_tasks.append(task)
+                continue
+            if pending.status == "cancelled":
+                updated = task.transition(AgentTaskStatus.CANCELLED)
+                event_type = "task_cancelled"
+                error_code = None
+            elif pending.status == "expired":
+                outcome = pending.task_outcome or {}
+                interrupted = outcome.get("error") == "claimed_action_interrupted"
+                side_effect_state = outcome.get("side_effect_state") or task.side_effect_state
+                error_code = "pending_interrupted" if interrupted else "pending_expired"
+                updated = task.transition(
+                    AgentTaskStatus.FAILED,
+                    error=error_code,
+                    side_effect_state=side_effect_state,
+                )
+                event_type = "task_failed"
+            else:
+                updated_tasks.append(task)
+                continue
+            updated_tasks.append(updated)
+            changed.append((event_type, updated, error_code))
+        if not changed:
+            return dag
+        reconciled = AgentTaskDAG(dag.run_id, tuple(updated_tasks))
+        self._dag = reconciled
+        self._execution = TaskDAGExecution(reconciled)
+        self._sync_run_state(input_data, reconciled)
+        for event_type, task, error_code in changed:
+            if self._observability is not None:
+                await self._observability.emit(
+                    event_type,
+                    task,
+                    input_data.session_id,
+                    error_code=error_code,
+                    side_effect_state=task.side_effect_state,
+                )
+        return reconciled
+
     async def resume(
         self,
         input_data: OrchestrationInput,
