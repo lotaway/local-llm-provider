@@ -62,7 +62,10 @@ class TaskFailurePolicy:
         "dependency_result_invalid",
         "dependency_result_too_large",
     })
-    _INFRASTRUCTURE_ERRORS = frozenset({"dependency_result_store_unavailable"})
+    _INFRASTRUCTURE_ERRORS = frozenset({
+        "dependency_result_store_unavailable",
+        "verification_budget_exhausted",
+    })
 
     @classmethod
     def assess(cls, task: AgentTask, error: str | None = None) -> TaskFailureAssessment:
