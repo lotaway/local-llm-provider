@@ -497,7 +497,11 @@
   - 重规划必须基于当前未完成任务、已完成 TaskResult 和剩余预算，不得重复执行已确认成功的副作用任务。
   - 新计划必须重新执行 schema、Agent allowlist、权限、预算、DAG 环检测和任务数量校验。
   - 限制重试次数、重规划次数、总执行时间和总预算，并记录每次变更的原因及前后计划版本。
-- [ ] **AGORCH-023** 统一 Run 取消、超时和资源清理
+- [~] **AGORCH-023** 统一 Run 取消、超时和资源清理
+  - 新增 AgentRuntime.cancel()，取消整个 Orchestrator Run，而非只取消触发取消操作的单个 Pending Task；同时清空全部 Pending 投影。
+  - Host/Runtime cleanup 继续通过 cancel_execution、cancel_run 和 aclose 传播取消；Run deadline 在调度、恢复和重规划聚合阶段持续生效。
+  - 新增 Pending Run 整体取消和活跃 Task deadline 测试：`tests/test_runtime_orchestration_entry.py`
+  - 剩余：验证 Host shutdown 与 MCP/Skill 异步清理超时、外部副作用不确定状态和多任务 drain 的端到端行为。
   - Run cancel、deadline、Host shutdown 和 Runtime cleanup 均传播到 Orchestrator、Scheduler 和所有子任务。
   - 取消流程等待子任务退出并释放 task-scoped Agent、锁、MCP/Skill 资源和回调。
   - 已发生或状态未知的外部副作用必须保留结果记录，不得因协程取消将其标记为未执行。
