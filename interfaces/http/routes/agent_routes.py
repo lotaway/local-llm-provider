@@ -773,7 +773,7 @@ class AgentRunManager(AgentRunAcceptanceMixin, AgentRunStoreMixin, AgentRunConve
         self, run_id: str, client_id: str = "",
         client_identity: Optional[Dict[str, Any]] = None,
     ) -> Dict[str, Any]:
-        record = self.runs.get(run_id)
+        record = self._refresh_shared_run_record(run_id)
         if not record:
             raise HTTPException(status_code=404, detail="Run not found")
         self._assert_owner(record, client_id, client_identity)
@@ -802,7 +802,7 @@ class AgentRunManager(AgentRunAcceptanceMixin, AgentRunStoreMixin, AgentRunConve
         run_id = self.session_latest.get(session_id)
         if not run_id:
             raise HTTPException(status_code=404, detail="Session not found")
-        record = self.runs.get(run_id)
+        record = self._refresh_shared_run_record(run_id)
         if record:
             self._assert_owner(record, client_id, client_identity)
         return self.get_run(run_id, client_id=client_id, client_identity=client_identity)
