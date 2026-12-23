@@ -161,6 +161,8 @@ class LLMCallBudget:
         ):
             if isinstance(value, bool) or not isinstance(value, int) or not 0 <= value <= maximum:
                 raise ValueError(f"LLM budget snapshot {name} is invalid")
+        if any(isinstance(value, bool) for value in (reserved_tokens, reserved_cost, active_calls)):
+            raise ValueError("LLM budget snapshot in-flight counters are invalid")
         if reserved_tokens != 0 or reserved_cost != 0 or active_calls != 0:
             raise ValueError("LLM budget snapshot contains in-flight calls")
         if isinstance(estimated_cost, bool) or not isinstance(estimated_cost, (int, float)) or not math.isfinite(estimated_cost) or estimated_cost < 0:
