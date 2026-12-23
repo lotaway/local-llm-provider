@@ -1,4 +1,5 @@
 import asyncio
+import json
 import time
 import threading
 import uuid
@@ -2093,7 +2094,7 @@ def test_shutdown_during_conversation_append_preserves_idempotent_recovery(monke
     asyncio.run(manager.shutdown())
 
     with store_path.open("r", encoding="utf-8") as stream:
-        stored_payload = __import__("json").load(stream)
+        stored_payload = json.load(stream)
     stored_state = stored_payload["runs"][0]["runtime_state"]
     assert stored_state["status"] == "completed"
     assert stored_state["final_result"] == "ok"
