@@ -42,6 +42,16 @@ flowchart TD
 
 The Planner chooses one of three outcomes: direct completion, clarification, or a validated multi-Task plan. For a directly answerable request it returns `completed=true`, `clarification_required=false` and `final_answer`. If a critical input is missing, it returns `completed=true`, `clarification_required=true` and one concise question in `final_answer`; the Runtime surfaces that question as the Run's final assistant response instead of discarding it and falling through to QA. A multi-Task plan is reserved for genuinely decomposable work with meaningful parallel benefit.
 
+A clarification outcome is returned without creating a DAG:
+
+```json
+{
+  "completed": true,
+  "clarification_required": true,
+  "final_answer": "Which deployment environment should I target?"
+}
+```
+
 A Task entry uses the following fields:
 
 | Field | Meaning |
