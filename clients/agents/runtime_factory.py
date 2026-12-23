@@ -404,6 +404,7 @@ class RuntimeFactory:
             str(capability_id),
             bound.get("name"),
             bound.get("permission"),
+            *(bound.get("capability_aliases") or ()),
         }:
             return False
         candidates = {
@@ -414,6 +415,7 @@ class RuntimeFactory:
                 tool_name,
                 required_capability,
                 bound.get("name") if bound else None,
+                *(bound.get("capability_aliases") or ()) if bound else (),
             )
             if value
         }
