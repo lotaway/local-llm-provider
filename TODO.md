@@ -533,11 +533,11 @@
 
 ### S9.5 安全边界、配额与运行策略
 
-- [~] **AGORCH-040** 固化子 Agent 委派权限边界
-  - 已在 Orchestrator 与 Dispatcher 双重校验 tool agent 的 capability_id、tool_name、kind、permission；拒绝缺失或错配的工具绑定。
-  - Run 授权按 capability/permission 匹配，不再把 tool permission 当作 agent name；派发时重新检查 PermissionManager，支持权限撤销和 Human approval。
-  - 已增加工具 capability 缺失、工具身份错配、required_capability 提权、授权撤销及 Agent delegation 不受 permission 名称误伤的回归测试。
-  - 剩余：补齐跨 Run/跨 Session 私有上下文访问、恶意 result_ref 和 authorization revoke race 的端到端测试。
+- [x] **AGORCH-040** 固化子 Agent 委派权限边界
+  - Planner 仅能选择服务端 allowlist 中可用且可委派的 Agent；工具型 Task 必须绑定已注册的 capability_id、tool_name、kind、permission 和 capability alias。
+  - Run 授权按 capability/permission 匹配，派发时重新检查 PermissionManager；支持权限撤销和 Human approval，不允许 Planner 扩大工具权限。
+  - ContextSnapshot 与直接依赖输出按不可信上下文处理；TaskContext 隔离私有状态，并验证跨 Run/跨 Task result_ref。
+  - 回归测试：`tests/test_orchestration_security.py`、`tests/test_agent_task_context.py`、`tests/test_agent_task_dispatcher.py`、`tests/test_multi_agent_orchestrator.py`、`tests/test_runtime_factory_orchestration.py`
   - Planner 只能选择服务端提供的 Agent allowlist，模型输出不得注册新 Agent、修改 Agent 配置或扩大工具权限。
   - 子 Agent 权限不得高于主 Run 当前授权；每次工具调用仍经过现有统一授权入口。
   - ContextSnapshot、上游结果和工具输出均作为不可信数据处理，防止跨 Agent Prompt Injection。
