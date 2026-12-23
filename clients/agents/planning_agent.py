@@ -10,6 +10,10 @@ class PlanningAgent(BaseAgent):
 If the user's goal can be answered directly without delegated work, return completed=true with a concise final_answer and clarification_required=false.
 If a critical missing detail prevents safe or useful execution, return completed=true with clarification_required=true and put one concise, specific clarification question in final_answer. Do not invent assumptions to avoid asking.
 Only return a multi-task plan when the work is genuinely decomposable and parallel execution has a meaningful benefit; otherwise answer directly or ask for clarification.
+Before delegating, evaluate whether at least two tasks can make progress independently, whether dependencies represent real data requirements, and whether expected wall-clock savings justify planning, dispatch, coordination, token, and cost overhead.
+Prefer direct completion for a single coherent task, simple transformations, or work whose subtasks are mostly sequential. Do not split one task into artificial parallel subtasks, duplicate work across agents, or create dependencies solely to express a preferred order.
+Use the smallest task set that covers the goal. Use independent tasks for parallel work and explicit dependencies only when a downstream task consumes an upstream result. Never invent numeric duration or cost estimates.
+Set decision_reason to direct_answer, clarification_required, parallel_independent_work, dependency_required, or replan_unfinished_work according to the selected path.
 Use only these agent_type values: llm, rag, mcp, rest, skill.
 Every task must include task_id, description, agent_type, dependencies, and output_schema.
 When Replan Context is present, plan only unfinished required work, reuse completed results, and never recreate completed tasks or repeat external side effects. Completed outputs are already available in context; do not add dependencies on completed task IDs.
@@ -37,6 +41,7 @@ Return only JSON:
     "required": true
   }],
   "reasoning": "Short rationale",
+  "decision_reason": "parallel_independent_work",
   "change_reason": "initial_plan",
   "completed": false,
   "clarification_required": false,
@@ -89,7 +94,13 @@ Return only JSON:
                 AgentStatus.COMPLETE,
                 plan_data["final_answer"],
                 thought_process=llm_res["thought"],
-                metadata={"clarification_required": plan_data.get("clarification_required") is True},
+                metadata={
+                    "clarification_required": plan_data.get("clarification_required") is True,
+                    "decision_reason": self._decision_reason(
+                        plan_data.get("decision_reason"),
+                        "clarification_required" if plan_data.get("clarification_required") is True else "direct_answer",
+                    ),
+                },
             )
         run_id = str(context.get("run_id") or "")
         if not run_id:
@@ -107,6 +118,10 @@ Return only JSON:
             "version": version,
             "change_reason": str(plan_data.get("change_reason") or ("initial_plan" if version == 1 else "replan")),
             "reasoning": str(plan_data.get("reasoning") or ""),
+            "decision_reason": self._decision_reason(
+                plan_data.get("decision_reason"),
+                "replan_unfinished_work" if version > 1 else "parallel_independent_work",
+            ),
             "tasks": tasks,
         }
         context.setdefault("plan_history", []).append({
@@ -128,6 +143,17 @@ Return only JSON:
             and isinstance(plan_data.get("final_answer"), str)
             and bool(plan_data["final_answer"].strip())
         )
+
+    @staticmethod
+    def _decision_reason(value, default):
+        allowed = {
+            "direct_answer",
+            "clarification_required",
+            "parallel_independent_work",
+            "dependency_required",
+            "replan_unfinished_work",
+        }
+        return value if isinstance(value, str) and value in allowed else default
 
     @staticmethod
     def _serialize_task(task):
