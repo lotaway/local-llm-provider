@@ -702,13 +702,13 @@ class AgentRuntime:
             raise ValueError("orchestration budget snapshot is invalid")
         llm_snapshot = snapshot.get("llm")
         tool_snapshot = snapshot.get("tool")
+        if (llm_snapshot is None) != (self.llm_budget is None):
+            raise ValueError("Run LLM budget configuration changed during recovery")
+        if (tool_snapshot is None) != (self.tool_call_budget is None):
+            raise ValueError("Run tool budget configuration changed during recovery")
         if llm_snapshot is not None:
-            if self.llm_budget is None:
-                raise ValueError("Run LLM budget is unavailable during recovery")
             self.llm_budget.restore(llm_snapshot)
         if tool_snapshot is not None:
-            if self.tool_call_budget is None:
-                raise ValueError("Run tool budget is unavailable during recovery")
             self.tool_call_budget.restore(tool_snapshot)
 
     def _remaining_orchestration_timeout(self, input_data):
@@ -754,9 +754,12 @@ class AgentRuntime:
             plan_version=plan_version,
             replan_count=replan_count,
         )
+        validation_repair_count = snapshot.get("validation_repair_count", 0)
+        if isinstance(validation_repair_count, bool) or not isinstance(validation_repair_count, int) or not 0 <= validation_repair_count <= input_data.policy.max_validation_repairs:
+            raise ValueError("restored validation repair count is invalid")
         self.state.context["orchestration_plan_version"] = plan_version
         self.state.context["orchestration_replan_count"] = replan_count
-        self.state.context["orchestration_validation_repair_count"] = snapshot.get("validation_repair_count", 0)
+        self.state.context["orchestration_validation_repair_count"] = validation_repair_count
         remaining_timeout = snapshot.get("remaining_timeout_seconds", input_data.policy.total_timeout_seconds)
         if isinstance(remaining_timeout, bool) or not isinstance(remaining_timeout, (int, float)) or remaining_timeout < 0:
             raise ValueError("orchestration recovery deadline is invalid")
