@@ -870,7 +870,9 @@ class AgentRuntime:
                 ),
                 None,
             )
-            if expired is not None and expired.get("status") in {"expired", "cancelled"}:
+            if expired is not None and expired.get("status") == "completed":
+                record = await registry.get(str(expired.get("pending_id") or ""))
+            elif expired is not None and expired.get("status") in {"expired", "cancelled"}:
                 if not records and not any(
                     str(getattr(task.status, "value", task.status)) in {"waiting_human", "waiting_client"}
                     for task in resume["dag"].tasks
@@ -885,7 +887,8 @@ class AgentRuntime:
                     }:
                         return None
                 raise ValueError("pending has expired" if expired.get("status") == "expired" else "pending was cancelled")
-            return None
+            else:
+                return None
         task = resume["dag"].task_map.get(record.task_id)
         if task is None or task.agent_name != record.agent_name or task.pending_id != record.pending_id:
             raise ValueError("orchestration pending task identity mismatch")
