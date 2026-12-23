@@ -189,6 +189,7 @@ def test_plan_uses_planner_single_agent_completion_as_fallback():
     assert record.fallback_reason == "planner_completed"
     assert record.final_answer == "one step is enough"
     assert record.model_id == "planner-v1"
+    assert record.to_metadata()["decision_reason"] == "direct_answer"
 
 
 def test_normalize_plan_output_preserves_planner_clarification_decision():
