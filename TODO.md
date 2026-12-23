@@ -449,7 +449,10 @@
 - [~] **AGORCH-011** 定义主 Agent 的委派决策策略
   - 已完成服务端 Agent allowlist：新增 `AGENT_ORCHESTRATION_ALLOWED_AGENTS`，并与主 Run 授权能力及 Agent available/delegable 状态取交集。
   - 回归测试：`tests/test_runtime_factory_orchestration.py`、`tests/test_runtime_orchestration_entry.py`
-  - 剩余：补充按请求/Run 配置限制 Agent 的受信任 API 契约，并验证任务可分解性、澄清决策和预期并行收益。
+  - 已增加受信任的 `orchestration_policy` 请求字段：允许请求选择 auto/single_agent、缩小 Agent allowlist、降低 max_tasks 和并发上限；请求值只能收紧服务端策略，不能开启服务端关闭的编排或扩大服务端额度。
+  - Agent allowlist 与服务端 allowlist 取交集；Agent 仍须 registered、available、delegable。请求上下文中伪造的策略字段会先被清理，再由经过 schema 校验的顶层字段写入。
+  - 新增 RunRequest schema 与 AgentRuntime 策略合并测试，覆盖额度 clamp、allowlist intersection、单 Agent 请求覆盖及服务端禁用不可被请求开启。
+  - 剩余：验证任务可分解性、澄清决策和预期并行收益，并增加端到端 HTTP 请求到 Runtime 的契约测试。
   - 明确由主 Agent / Planner 何时拆分任务、何时直接执行、何时请求澄清。
   - 根据任务可分解性、依赖关系、预期收益、延迟、token 预算和并发配额决定是否并行。
   - 禁止仅因存在多个可用 Agent 就无条件启动多个子 Agent。
