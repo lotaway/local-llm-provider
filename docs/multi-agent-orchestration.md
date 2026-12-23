@@ -122,6 +122,10 @@ The Host projects orchestration phase and Task states to these public statuses:
 
 The AgentRuntime lifecycle also exposes `max_iterations` for the legacy single-Agent path.
 
+### Pending expiry projection
+
+Run status projection evaluates each orchestration Task against its Pending record. An expired Pending is exposed as a failed Task with the safe error summary `pending_expired`; a claimed Pending interrupted by Host recovery is exposed as `pending_interrupted`; a cancelled Pending is exposed as cancelled. Other active Pending Tasks remain waiting and are not hidden by an expired sibling. The projection is derived from the persisted Pending snapshot and expiry timestamp, so it also remains accurate before a recovered Runtime is rehydrated. This is a read projection; it does not itself execute DAG failure policy or resume unrelated ready Tasks.
+
 ## 4. Pending, recovery and idempotency
 
 A Pending record is bound to `run_id`, `session_id`, `task_id`, `agent_name`, `pending_id` and `execution_id`. A decision or client result must match the active Pending record. Duplicate callbacks are handled idempotently.
