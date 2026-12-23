@@ -388,21 +388,39 @@ class RuntimeFactory:
 
     @staticmethod
     def _task_authorized(task, runtime_context, permission_manager):
-        if permission_manager is None:
-            return True
         permission = task.input.get("permission")
-        if not isinstance(permission, str) or not permission.strip():
-            return True
+        capability_id = task.input.get("capability_id")
+        tool_name = task.input.get("tool_name")
         authorized = runtime_context.get("authorized_capabilities")
-        if authorized is None:
-            check = permission_manager.check_permission(permission)
-            return bool(check.get("allowed", False))
-        if not isinstance(authorized, (list, tuple, set)):
-            return False
-        authorized_set = set(authorized)
-        if "*" in authorized_set:
+        bound = next(
+            (
+                item for item in runtime_context.get("capabilities", ())
+                if isinstance(item, Mapping) and str(item.get("id") or "") == str(capability_id or "")
+            ),
+            None,
+        )
+        candidates = {
+            str(value)
+            for value in (
+                permission,
+                capability_id,
+                tool_name,
+                bound.get("name") if bound else None,
+            )
+            if value
+        }
+        if authorized is not None:
+            if not isinstance(authorized, (list, tuple, set)):
+                return False
+            authorized_set = {str(item) for item in authorized}
+            if "*" not in authorized_set and not candidates.intersection(authorized_set):
+                return False
+        if not isinstance(permission, str) or not permission.strip() or permission_manager is None:
             return True
-        return permission in authorized_set
+        check = permission_manager.check_permission(permission)
+        if isinstance(check, Mapping):
+            return bool(check.get("allowed", False) or check.get("needs_human", False))
+        return bool(check)
 
     @staticmethod
     def _build_capabilities(skills, mcp_agent, perm, rest_agent=None, authorized_capabilities=None) -> List[Dict]:
