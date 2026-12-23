@@ -46,7 +46,7 @@ def evaluate_response(case: Mapping[str, Any], response: str) -> dict[str, Any]:
     decision_reason = payload.get("decision_reason")
     task_count = 0
     parallel_width = 0
-    validation_error = None
+    dependency_count = 0
 
     if payload.get("completed") is True:
         if not isinstance(payload.get("final_answer"), str) or not payload["final_answer"].strip():
@@ -62,6 +62,7 @@ def evaluate_response(case: Mapping[str, Any], response: str) -> dict[str, Any]:
         }
         dag = AgentPlanValidator(PLANNING_POLICY).validate(payload, context, context["run_id"])
         task_count = len(dag.tasks)
+        dependency_count = sum(len(task.get("dependencies") or ()) for task in payload["plan"])
         parallel_width = _plan_width(payload["plan"])
         actual_mode = decision_reason or "missing_decision_reason"
     else:
@@ -74,6 +75,8 @@ def evaluate_response(case: Mapping[str, Any], response: str) -> dict[str, Any]:
         task_count >= int(case.get("min_tasks", 0)),
         task_count <= int(case.get("max_tasks", PLANNING_POLICY["max_tasks"])),
         parallel_width >= int(case.get("min_parallel_width", 0)),
+        dependency_count >= int(case.get("min_dependencies", 0)),
+        dependency_count <= int(case.get("max_dependencies", PLANNING_POLICY["max_dependencies"])),
     ]
     return {
         "case_id": case["id"],
@@ -82,8 +85,8 @@ def evaluate_response(case: Mapping[str, Any], response: str) -> dict[str, Any]:
         "decision_reason": decision_reason,
         "task_count": task_count,
         "parallel_width": parallel_width,
+        "dependency_count": dependency_count,
         "passed": all(checks),
-        "validation_error": validation_error,
     }
 
 
@@ -143,6 +146,7 @@ def run_evaluation(base_url: str, model: str, api_key: str, cases: list[Mapping[
                 "decision_reason": None,
                 "task_count": 0,
                 "parallel_width": 0,
+                "dependency_count": 0,
                 "passed": False,
                 "validation_error": f"{type(error).__name__}: {error}",
             }
