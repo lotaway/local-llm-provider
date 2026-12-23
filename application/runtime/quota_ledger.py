@@ -160,9 +160,7 @@ class InMemoryQuotaLedger:
         release = {}
         for metric in _METRICS:
             difference = float(reserved.get(metric, 0)) - actual[metric]
-            if difference < -1e-9:
-                raise ValueError(f"settled {metric} usage exceeds its reservation")
-            release[metric] = max(0, difference)
+            release[metric] = difference
         return release
 
 
