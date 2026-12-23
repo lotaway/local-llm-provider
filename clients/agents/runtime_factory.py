@@ -407,6 +407,7 @@ class RuntimeFactory:
             *(bound.get("capability_aliases") or ()),
         }:
             return False
+        aliases = bound.get("capability_aliases") or () if bound else ()
         candidates = {
             str(value)
             for value in (
@@ -415,7 +416,7 @@ class RuntimeFactory:
                 tool_name,
                 required_capability,
                 bound.get("name") if bound else None,
-                *(bound.get("capability_aliases") or ()) if bound else (),
+                *aliases,
             )
             if value
         }
