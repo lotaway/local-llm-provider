@@ -1458,6 +1458,67 @@ def test_host_shutdown_drains_all_background_runs_and_closes_each_runtime():
     assert manager.tasks == {}
 
 
+def test_cancel_recovered_run_cancels_pending_task_projection():
+    import asyncio
+
+    manager = agent_routes.AgentRunManager()
+    manager.store_enabled = False
+    record = {
+        "run_id": "run-cancel-recovered",
+        "session_id": "session-cancel-recovered",
+        "client_id": "client-cancel",
+        "owner_id": "client-cancel",
+        "runtime": None,
+        "runtime_state": {
+            "status": "waiting_human",
+            "context": {
+                "pending_human_tool": {"pending_id": "pending-one"},
+                "task_pending_records": [
+                    {"task_id": "T1", "pending_id": "pending-one", "status": "pending"},
+                    {"task_id": "T2", "pending_id": "pending-two", "status": "claimed"},
+                ],
+                "orchestration_pending_tasks": [{"pending_id": "pending-one"}],
+                "orchestration_waiting_task_ids": ["T1", "T2"],
+            },
+        },
+        "stored_response": {
+            "status": "waiting_human",
+            "state": {"status": "waiting_human"},
+        },
+        "orchestration": {
+            "status": "waiting_human",
+            "task_count": 2,
+            "completed_count": 0,
+            "failed_count": 0,
+            "waiting_human_count": 2,
+            "waiting_client_count": 0,
+        },
+        "tasks": [
+            {"task_id": "T1", "status": "waiting_human", "progress": 50},
+            {"task_id": "T2", "status": "running", "progress": 50},
+        ],
+    }
+    manager.runs[record["run_id"]] = record
+
+    response = asyncio.run(manager.cancel_run(
+        record["run_id"],
+        client_id="client-cancel",
+    ))
+
+    assert response["status"] == "failed"
+    assert response["orchestration"]["status"] == "cancelled"
+    assert response["orchestration"]["waiting_human_count"] == 0
+    assert [task["status"] for task in response["tasks"]] == ["cancelled", "cancelled"]
+    assert response["tasks"][1]["error_summary"] == "side_effect_uncertain"
+    assert [item["status"] for item in record["runtime_state"]["context"]["task_pending_records"]] == [
+        "cancelled",
+        "cancelled",
+    ]
+    assert record["runtime_state"]["context"]["task_pending_records"][1]["task_outcome"]["side_effect_state"] == "uncertain"
+    assert record["runtime_state"]["context"]["orchestration_pending_tasks"] == []
+    assert record["runtime_state"]["context"]["orchestration_waiting_task_ids"] == []
+
+
 def test_background_cancel_does_not_raise(monkeypatch):
     import asyncio as _asyncio
     class SlowAgent:
