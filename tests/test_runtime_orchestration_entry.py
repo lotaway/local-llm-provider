@@ -501,3 +501,90 @@ def test_runtime_bridges_structured_orchestration_events_to_stream_objects():
     assert received[0]["type"] == "plan_created"
     assert received[0]["run_id"] == "run-1"
     assert received[0]["metadata"]["task_count"] == 2
+
+
+def test_runtime_resumes_multiple_client_pending_tasks_independently():
+    class ClientAgent(FakeAgent):
+        async def execute(self, input_data, context, private_context, stream_callback=None):
+            client_result = context.get("last_client_execution")
+            if isinstance(client_result, dict):
+                return AgentResult(
+                    AgentStatus.SUCCESS,
+                    f"{self.name}:{client_result.get('data')}",
+                    metadata={"quality_score": 1.0},
+                )
+            return AgentResult(
+                AgentStatus.NEEDS_CLIENT_EXECUTION,
+                {"kind": "client_execution_required", "task": self.name},
+                "client execution is required",
+            )
+
+    runtime = AgentRuntime(None, max_iterations=3, session_id="sess-multi-pending")
+    runtime.register_agent("qa", FakeAgent("qa", "qa"))
+    runtime.register_agent("task_llm", ClientAgent("task_llm", ""))
+    runtime.register_agent("task_rag", ClientAgent("task_rag", ""))
+    runtime.initialize({
+        "enable_multi_agent_orchestration": True,
+        "orchestration_policy": {"enabled": True, "require_parallel_benefit": True},
+        "session_id": "sess-multi-pending",
+    })
+    runtime.initialize_run(
+        "run-multi-pending",
+        "complete two client tasks",
+        start_agent="qa",
+        initial_context={
+            "session_id": "sess-multi-pending",
+            "owner_id": "owner-1",
+            "client_id": "client-1",
+        },
+    )
+    dispatcher = AgentTaskDispatcher(
+        "run-multi-pending",
+        {
+            "task_llm": runtime.agents["task_llm"],
+            "task_rag": runtime.agents["task_rag"],
+        },
+        session_id="sess-multi-pending",
+        runtime_context=dict(runtime.state.context),
+        private_contexts=runtime.state.private_contexts,
+    )
+    runtime.orchestrator = MultiAgentOrchestrator(
+        OrchestrationPolicy(require_parallel_benefit=True),
+        planner=lambda req: PlanOutput({"completed": False, "plan": [
+            {"task_id": "T1", "description": "client llm", "agent_type": "llm", "dependencies": [], "timeout_seconds": 60, "output_schema": {"type": "string"}},
+            {"task_id": "T2", "description": "client rag", "agent_type": "rag", "dependencies": [], "timeout_seconds": 60, "output_schema": {"type": "string"}},
+        ]}),
+        dispatcher=dispatcher,
+        pending_registry=runtime.task_pending_registry,
+        session_id="sess-multi-pending",
+    )
+    runtime.orchestration_dispatcher = dispatcher
+    runtime.orchestration_result_aggregator = TaskResultAggregator(dispatcher.result_loader())
+
+    state = asyncio.run(runtime.execute("complete two client tasks", start_agent="qa"))
+
+    assert state.status == RuntimeStatus.WAITING_CLIENT
+    pending = list(state.context["pending_tasks"])
+    assert len(pending) == 2
+
+    first = asyncio.run(runtime.handle_client_result(
+        {"value": "first"},
+        success=True,
+        execution_id=pending[0]["execution_id"],
+        session_id="sess-multi-pending",
+    ))
+    assert first.status == RuntimeStatus.WAITING_CLIENT
+    assert len(first.context["pending_tasks"]) == 1
+
+    second_pending = first.context["pending_tasks"][0]
+    completed = asyncio.run(runtime.handle_client_result(
+        {"value": "second"},
+        success=True,
+        execution_id=second_pending["execution_id"],
+        session_id="sess-multi-pending",
+    ))
+
+    assert completed.status == RuntimeStatus.COMPLETED
+    assert "first" in completed.final_result
+    assert "second" in completed.final_result
+
