@@ -473,7 +473,7 @@ def test_orchestration_projection_marks_only_expired_pending_tasks_failed():
     })
 
     assert response["orchestration"]["status"] == "waiting_human"
-    assert response["orchestration"]["failed_count"] == 1
+    assert response["orchestration"]["failed_count"] == 2
     assert response["orchestration"]["waiting_human_count"] == 1
     assert response["tasks"][0]["status"] == "failed"
     assert response["tasks"][0]["error_summary"] == "pending_expired"
@@ -606,17 +606,27 @@ def test_recovered_run_projection_marks_expired_pending_without_hiding_active_pe
                         "status": "pending",
                         "expires_at": time.time() + 60,
                     },
+                    {
+                        "task_id": "task-interrupted",
+                        "pending_id": "pending-interrupted",
+                        "status": "expired",
+                        "expires_at": time.time() + 60,
+                        "task_outcome": {
+                            "error": "claimed_action_interrupted",
+                            "side_effect_state": "uncertain",
+                        },
+                    },
                 ],
             },
         },
         "orchestration": {
             "status": "waiting_human",
             "phase": "wait",
-            "task_count": 2,
+            "task_count": 3,
             "completed_count": 0,
             "failed_count": 0,
             "skipped_count": 0,
-            "waiting_human_count": 2,
+            "waiting_human_count": 3,
             "waiting_client_count": 0,
             "replan_count": 0,
         },
@@ -631,6 +641,13 @@ def test_recovered_run_projection_marks_expired_pending_without_hiding_active_pe
             {
                 "task_id": "task-active",
                 "agent_name": "task_rag",
+                "status": "waiting_human",
+                "progress": 50,
+                "error_summary": "",
+            },
+            {
+                "task_id": "task-interrupted",
+                "agent_name": "task_mcp",
                 "status": "waiting_human",
                 "progress": 50,
                 "error_summary": "",

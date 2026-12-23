@@ -506,10 +506,15 @@ class AgentRunStoreMixin:
                 expires_at = pending.get("expires_at")
                 if pending_status == "pending" and isinstance(expires_at, (int, float)) and not isinstance(expires_at, bool) and expires_at <= time.time():
                     pending_status = "expired"
+                outcome = pending.get("task_outcome") or {}
+                interrupted = (
+                    pending_status == "claimed"
+                    or isinstance(outcome, dict) and outcome.get("error") == "claimed_action_interrupted"
+                )
                 if pending_status in {"expired", "claimed"}:
                     task["status"] = "failed"
                     task["progress"] = 100
-                    task["error_summary"] = "pending_interrupted" if pending_status == "claimed" else "pending_expired"
+                    task["error_summary"] = "pending_interrupted" if interrupted else "pending_expired"
                 elif pending_status == "cancelled":
                     task["status"] = "cancelled"
                     task["progress"] = 100
@@ -611,9 +616,16 @@ class AgentRunStoreMixin:
                     and pending.get("expires_at") <= time.time()
                 )
             ) if pending is not None else False
+            pending_outcome = pending.get("task_outcome") or {} if pending is not None else {}
+            task_error = str(getattr(task, "error_code", "") or "")
+            interrupted = (
+                pending_status == "claimed"
+                or task_error == "pending_interrupted"
+                or isinstance(pending_outcome, dict) and pending_outcome.get("error") == "claimed_action_interrupted"
+            )
             error_code = (
                 "pending_interrupted"
-                if status == "failed" and pending_status == "claimed"
+                if status == "failed" and interrupted
                 else "pending_expired"
                 if status == "failed" and pending_expired
                 else ""
