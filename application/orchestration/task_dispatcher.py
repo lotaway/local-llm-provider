@@ -276,16 +276,26 @@ class TaskResultStore:
         for item in snapshot:
             if not isinstance(item, Mapping) or item.get("run_id") != run_id:
                 raise ValueError("task output recovery snapshot belongs to another Run")
+            value = redact_persisted_data(_clone(item.get("value")))
+            try:
+                encoded = json.dumps(value, ensure_ascii=False, allow_nan=False)
+            except (TypeError, ValueError) as error:
+                raise ValueError("task output recovery snapshot is not safely serializable") from error
+            if len(encoded.encode("utf-8")) > 262144:
+                raise ValueError("task output recovery snapshot exceeds the size limit")
+            retry_count = item.get("retry_count", 0)
+            if isinstance(retry_count, bool) or not isinstance(retry_count, int) or retry_count < 0:
+                raise ValueError("task output recovery retry count is invalid")
             restored.append((
                 ResolvedTaskOutput(
                     run_id=run_id,
                     task_id=_require_text(item.get("task_id"), "task_id"),
                     result_ref=_require_text(item.get("result_ref"), "result_ref"),
-                    value=_clone(item.get("value")),
+                    value=value,
                     quality_score=item.get("quality_score"),
                 ),
                 _require_text(item.get("agent_name"), "agent_name"),
-                item.get("retry_count", 0),
+                retry_count,
             ))
         async with self._lock:
             for output, agent_name, retry_count in restored:
