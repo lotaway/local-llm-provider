@@ -153,7 +153,7 @@ The versioned orchestration recovery snapshot stores:
 
 On recovery, the runtime restores the original budget limits and usage before resuming. A changed budget policy or a snapshot that cannot prove existing usage fails closed instead of granting a fresh allowance. A restored Run does not receive a new full deadline or replan allowance.
 
-The current Run Store example uses a local JSON file. Treat this as a single-process persistence arrangement; multiple worker processes require a shared, transactional Run Store and shared quota/lock backend before they can safely coordinate the same Runs.
+The Run Store supports a local JSON file or a Redis backend with per-Run atomic compare-and-set versions. Redis prevents stale snapshot writes from silently overwriting a newer version, but it does not synchronize live Runtime/task ownership, idempotency reservations, Client Registry or global concurrency. The Host therefore continues to reject multiple worker processes; selecting Redis Run Store is not a multi-worker enablement switch.
 
 ## 5. Retry, failure and side-effect policy
 

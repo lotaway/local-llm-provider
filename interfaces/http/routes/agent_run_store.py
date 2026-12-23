@@ -20,6 +20,7 @@ logger = logging.getLogger(__name__)
 AGENT_RUN_STORE_SCHEMA_VERSION = 2
 AGENT_RUN_STORE_SERIALIZATION_VERSION = 1
 AGENT_RUNTIME_STATE_SCHEMA_VERSION = 1
+SHARED_RUN_STORE_METADATA_ID = "__agent_run_store_metadata__"
 
 
 class AgentRunStoreMixin:
@@ -33,11 +34,38 @@ class AgentRunStoreMixin:
             return False
         try:
             with self._store_lock:
-                self._write_store_payload(self._build_store_payload())
+                payload = self._build_store_payload()
+                if getattr(self, "run_store_backend", "file") == "redis":
+                    self._save_redis_store_payload(payload)
+                else:
+                    self._write_store_payload(payload)
             return True
         except Exception as error:
             logger.error("Failed to persist agent runs", extra={"error_type": type(error).__name__})
             return False
+
+    def _save_redis_store_payload(self, payload: Dict[str, Any]) -> None:
+        store = self.shared_run_store
+        versions = self._store_versions
+        active_ids = set()
+        for snapshot in payload["runs"]:
+            run_id = str(snapshot["run_id"])
+            active_ids.add(run_id)
+            version = store.save(run_id, snapshot, versions.get(run_id, 0))
+            versions[run_id] = version
+        for run_id in set(versions) - active_ids - {SHARED_RUN_STORE_METADATA_ID}:
+            store.delete(run_id, versions[run_id])
+            versions.pop(run_id, None)
+        metadata_version = store.save(
+            SHARED_RUN_STORE_METADATA_ID,
+            {
+                "schema_version": payload["schema_version"],
+                "serialization_version": payload["serialization_version"],
+                "session_latest": payload["session_latest"],
+            },
+            versions.get(SHARED_RUN_STORE_METADATA_ID, 0),
+        )
+        versions[SHARED_RUN_STORE_METADATA_ID] = metadata_version
 
     def _build_store_payload(self) -> Dict[str, Any]:
         payload = {
@@ -245,17 +273,38 @@ class AgentRunStoreMixin:
             return None
 
     def _load_store(self) -> None:
-        path = self._store_file()
-        if not os.path.exists(path):
-            return
         try:
+            if getattr(self, "run_store_backend", "file") == "redis":
+                self._load_redis_store()
+                return
+            path = self._store_file()
+            if not os.path.exists(path):
+                return
             with open(path, "r", encoding="utf-8") as stream:
                 data = json.load(stream)
             data = self._migrate_store_payload(data)
             self.session_latest = data.get("session_latest") or {}
             self._restore_run_records(data.get("runs") or [])
         except Exception as error:
+            if getattr(self, "run_store_backend", "file") == "redis":
+                raise RuntimeError("Shared Run Store could not be loaded") from error
             logger.error("Failed to load agent run store", extra={"error_type": type(error).__name__})
+
+    def _load_redis_store(self) -> None:
+        store = self.shared_run_store
+        metadata = store.get(SHARED_RUN_STORE_METADATA_ID)
+        if metadata is not None:
+            version, payload = metadata
+            self._store_versions[SHARED_RUN_STORE_METADATA_ID] = version
+            migrated = self._migrate_store_payload(payload)
+            self.session_latest = migrated.get("session_latest") or {}
+        records = []
+        for run_id, version, snapshot in store.list():
+            if run_id == SHARED_RUN_STORE_METADATA_ID:
+                continue
+            records.append(snapshot)
+            self._store_versions[run_id] = version
+        self._restore_run_records(records)
 
     @staticmethod
     def _migrate_store_payload(data: Dict[str, Any]) -> Dict[str, Any]:

@@ -96,3 +96,28 @@ class RedisRunStore:
     def _key(self, run_id: str) -> str:
         digest = hashlib.sha256(run_id.encode("utf-8")).hexdigest()
         return f"{self.key_prefix}:run:{digest}"
+
+
+_SHARED_RUN_STORE = None
+
+
+def get_shared_run_store() -> RedisRunStore:
+    global _SHARED_RUN_STORE
+    if _SHARED_RUN_STORE is not None:
+        return _SHARED_RUN_STORE
+    import os
+    import redis
+
+    redis_url = os.getenv("REDIS_URL", "").strip()
+    if not redis_url:
+        raise RuntimeError("REDIS_URL is required when AGENT_RUN_STORE_BACKEND=redis")
+    client = redis.Redis.from_url(
+        redis_url,
+        decode_responses=True,
+        socket_connect_timeout=2,
+        socket_timeout=2,
+    )
+    client.ping()
+    prefix = os.getenv("AGENT_RUN_STORE_REDIS_PREFIX", "agent_run_store:").strip()
+    _SHARED_RUN_STORE = RedisRunStore(client, prefix or "agent_run_store:")
+    return _SHARED_RUN_STORE
