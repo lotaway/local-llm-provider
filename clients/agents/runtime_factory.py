@@ -399,12 +399,20 @@ class RuntimeFactory:
             ),
             None,
         )
+        required_capability = task.input.get("required_capability")
+        if required_capability and bound and required_capability not in {
+            str(capability_id),
+            bound.get("name"),
+            bound.get("permission"),
+        }:
+            return False
         candidates = {
             str(value)
             for value in (
                 permission,
                 capability_id,
                 tool_name,
+                required_capability,
                 bound.get("name") if bound else None,
             )
             if value
