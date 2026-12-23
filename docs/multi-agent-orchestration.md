@@ -213,6 +213,14 @@ The following defaults are taken from `.env.example`. Bounds are enforced by the
 | `MAX_LLM_CONCURRENCY_PER_RUN` | `4` | Concurrent LLM requests per Run. |
 | `MAX_LLM_CONCURRENCY_GLOBAL` | `16` | Process-wide concurrent LLM request limit. |
 | `MAX_LLM_OUTPUT_TOKENS` | `2048` | Maximum completion-token reservation per request. |
+| `RUN_QUOTA_BACKEND` | `memory` | `memory` for one process or `redis` for shared user/Session quota accounting. |
+| `REDIS_URL` | — | Required when `RUN_QUOTA_BACKEND=redis`; the Redis Python package must be installed. |
+| `RUN_QUOTA_WINDOW_SECONDS` | `86400` | Fixed quota window in seconds, bounded to 60–604800. |
+| `RUN_QUOTA_REDIS_PREFIX` | `agent_quota:` | Redis key prefix for hashed user and Session quota keys. |
+| `MAX_LLM_REQUESTS_PER_USER` / `MAX_LLM_REQUESTS_PER_SESSION` | `160` / `40` | Fixed-window LLM request caps. |
+| `MAX_LLM_TOKENS_PER_USER` / `MAX_LLM_TOKENS_PER_SESSION` | `131072` / `32768` | Fixed-window prompt plus completion token caps. |
+| `MAX_LLM_COST_USD_PER_USER` / `MAX_LLM_COST_USD_PER_SESSION` | `0` / `0` | Estimated USD spend caps; zero disables the cap and non-zero requires model pricing. |
+| `MAX_TOOL_CALLS_PER_USER` / `MAX_TOOL_CALLS_PER_SESSION` | `400` / `100` | Fixed-window tool-call attempt caps. |
 | `LLM_CALL_TIMEOUT_SECONDS` | `120` | Per-request LLM timeout. |
 | `AGENT_RUN_STORE_ENABLED` | `true` | Persist Run state and recovery checkpoints. |
 | `AGENT_RUN_STORE_PATH` | `./data/agent_runs.json` | Local Run Store path. |
@@ -221,7 +229,9 @@ Task output aggregation supports an optional synchronous or asynchronous `qualit
 
 An optional `max_cost_usd` argument can set a per-Run cost ceiling when creating a Runtime; model rates are supplied through the RuntimeFactory model-cost configuration.
 
-**Scope limitation:** global concurrency and active-Run limits are process-wide, not distributed quotas. Active-Run admission is enforced per API client and per Session, but per-user and per-Session request/token/tool-call quotas are not implemented yet. Do not interpret the global concurrency semaphores as global spend or token budgets.
+**Quota scope:** Run-local request/token/cost/tool-call budgets remain the first enforcement layer. A second fixed-window ledger applies cumulative user and Session quotas across Runs. The default `RUN_QUOTA_BACKEND=memory` is process-local; set `RUN_QUOTA_BACKEND=redis` and `REDIS_URL` to use the atomic Redis Lua backend across application processes. The Redis backend requires the optional Python `redis` package and fails closed when configuration, connection, or quota reservation fails. User and Session subjects are SHA-256 hashed in Redis keys. LLM calls reserve one request, prompt plus maximum output tokens, and estimated cost before provider invocation, then settle to actual usage; failed calls retain request and prompt-token usage. Cost limits require configured per-model token pricing and reject unpriced models. Tool calls are charged when reserved, including failed attempts. Fixed windows are aligned to Unix time and expire shortly after the window boundary.
+
+**Remaining distributed coordination:** active-Run admission, Session start locks, global task/LLM concurrency and MCP/REST/Skill resource locks are still process-local. Redis quota accounting does not make those controls distributed; the Host continues to reject multiple workers until the separate lease/admission implementation is complete.
 
 ### Per-Run request constraints
 
@@ -333,7 +343,8 @@ Monitor Run and Task status, phase, task count, replan count, retries, queue wai
 - [x] Recovery preserves Run budgets, plan/replan counters and remaining deadline.
 - [x] One Run produces one final result and one final assistant Conversation message.
 - [x] Cancellation, authorization failures and uncertain side effects do not trigger unsafe fallback/retry.
-- [ ] Per-user and per-Session resource quotas and distributed cross-process quota enforcement.
+- [x] Per-user and per-Session LLM request/token/cost and tool-call quotas with in-memory and atomic Redis backends.
+- [ ] Distributed active-Run admission, Session start locks, global concurrency and capability resource locks.
 - [ ] Execute the complete orchestration test matrix in CI and record the release verification result.
 
 
