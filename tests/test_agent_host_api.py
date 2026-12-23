@@ -910,6 +910,234 @@ def test_orchestrated_multiple_pending_tasks_resume_after_host_restart(monkeypat
     assert runtimes[-1].test_agents["rag"].calls == 1
 
 
+def test_host_restart_preserves_replan_pending_and_run_budgets(monkeypatch, tmp_path):
+    from application.orchestration.orchestrator import MultiAgentOrchestrator, OrchestrationPolicy
+    from application.orchestration.planning import PlanOutput
+    from application.orchestration.task_dispatcher import AgentTaskDispatcher
+    from application.runtime.llm_budget import LLMCallBudget
+    from application.runtime.tool_call_budget import ToolCallBudget
+    import asyncio
+
+    messages = _stub_session_service(monkeypatch)
+    monkeypatch.setenv("AGENT_RUN_STORE_PATH", str(tmp_path / "replan-pending-runs.json"))
+    planner_calls = []
+    runtimes = []
+
+    class ReplanWaitAgent:
+        name = "task_llm"
+
+        def __init__(self, tool_budget):
+            self.tool_budget = tool_budget
+            self.calls = []
+
+        async def execute(self, input_data, context, private_context, stream_callback=None):
+            task_id = context["task_execution_request"]["task_id"]
+            self.calls.append((task_id, bool(context.get("human_decision"))))
+            assert self.tool_budget.reserve()
+            if task_id == "T3" and not context.get("human_decision"):
+                return AgentResult(
+                    AgentStatus.NEEDS_HUMAN,
+                    {
+                        "kind": "tool_approval",
+                        "tool": "task_llm.approve",
+                        "task": "approve replacement task",
+                        "arguments": {},
+                        "effect": "read",
+                    },
+                )
+            return AgentResult(AgentStatus.SUCCESS, f"{task_id}-output")
+
+    class ProviderFailureAgent:
+        name = "task_rag"
+
+        def __init__(self, tool_budget):
+            self.tool_budget = tool_budget
+
+        async def execute(self, input_data, context, private_context, stream_callback=None):
+            assert self.tool_budget.reserve()
+            return AgentResult(
+                AgentStatus.FAILURE,
+                None,
+                "provider timed out",
+                metadata={"error_code": "provider_timeout"},
+            )
+
+    def factory(session_id):
+        runtime = AgentRuntime(None, max_iterations=5, session_id=session_id)
+        token_counter = type("TokenCounter", (), {
+            "count_messages": lambda self, messages, model_id=None: 5,
+            "count_text": lambda self, value, model_id=None: 4,
+        })()
+        llm_budget = LLMCallBudget(
+            token_counter,
+            max_requests=2,
+            max_total_tokens=100,
+            max_concurrency=2,
+            max_output_tokens=10,
+            timeout_seconds=2,
+            allowed_model_ids=["test-model"],
+        )
+        tool_budget = ToolCallBudget(4)
+        runtime.llm_budget = llm_budget
+        runtime.tool_call_budget = tool_budget
+        llm = ReplanWaitAgent(tool_budget)
+        rag = ProviderFailureAgent(tool_budget)
+        runtime.register_agent("qa", CompleteAgent())
+        runtime.register_agent("task_llm", llm)
+        runtime.register_agent("task_rag", rag)
+        runtime.initialize({
+            "enable_multi_agent_orchestration": True,
+            "orchestration_policy": {
+                "enabled": True,
+                "max_tasks": 4,
+                "max_parallel_tasks": 2,
+                "max_replans": 1,
+                "total_timeout_seconds": 600,
+                "require_parallel_benefit": False,
+            },
+            "session_id": session_id,
+        })
+
+        async def planner(request):
+            async def invoke():
+                return "plan"
+
+            await llm_budget.execute(
+                [{"role": "user", "content": request.original_query}],
+                invoke,
+                "test-model",
+            )
+            planner_calls.append(request)
+            if len(planner_calls) == 1:
+                return PlanOutput({"completed": False, "plan": [
+                    {
+                        "task_id": "T1",
+                        "description": "completed branch",
+                        "agent_type": "llm",
+                        "dependencies": [],
+                        "retry_policy": {"max_attempts": 1, "backoff_seconds": 0, "max_backoff_seconds": 0},
+                        "timeout_seconds": 60,
+                        "output_schema": {"type": "string"},
+                    },
+                    {
+                        "task_id": "T2",
+                        "description": "provider failure branch",
+                        "agent_type": "rag",
+                        "dependencies": [],
+                        "retry_policy": {"max_attempts": 1, "backoff_seconds": 0, "max_backoff_seconds": 0},
+                        "timeout_seconds": 60,
+                        "output_schema": {"type": "string"},
+                    },
+                ]})
+            return PlanOutput({"completed": False, "plan": [
+                {
+                    "task_id": "T3",
+                    "description": "replacement branch requiring approval",
+                    "agent_type": "llm",
+                    "dependencies": [],
+                    "timeout_seconds": 60,
+                    "output_schema": {"type": "string"},
+                },
+            ]})
+
+        def bind():
+            run_id = str(runtime.state.context.get("run_id") or "")
+            if not run_id:
+                return
+            dispatcher = AgentTaskDispatcher(
+                run_id,
+                {"task_llm": llm, "task_rag": rag},
+                session_id=session_id,
+                runtime_context=dict(runtime.state.context),
+                llm_budget=llm_budget,
+            )
+            runtime.orchestrator = MultiAgentOrchestrator(
+                OrchestrationPolicy(
+                    max_tasks=4,
+                    max_parallel_tasks=2,
+                    max_replans=1,
+                    total_timeout_seconds=600,
+                    require_parallel_benefit=False,
+                ),
+                planner=planner,
+                dispatcher=dispatcher,
+                pending_registry=runtime.task_pending_registry,
+                observability=runtime.task_observability,
+                session_id=session_id,
+            )
+            runtime.orchestration_dispatcher = dispatcher
+            runtime.orchestration_result_aggregator = TaskResultAggregator(dispatcher.result_loader())
+
+        runtime._orchestration_binder = bind
+        runtime.test_budgets = {"llm": llm_budget, "tool": tool_budget}
+        runtime.test_agents = {"llm": llm, "rag": rag}
+        runtimes.append(runtime)
+        return runtime
+
+    manager = agent_routes.AgentRunManager()
+    monkeypatch.setattr(manager, "create_runtime", factory)
+    monkeypatch.setattr(agent_routes, "manager", manager)
+    app = FastAPI()
+
+    @app.middleware("http")
+    async def inject_admin_identity(request, call_next):
+        request.state.client_identity = {"client_id": "admin", "token_id": "admin", "role": "admin"}
+        return await call_next(request)
+
+    app.include_router(agent_routes.router)
+    client = TestClient(app)
+    created = client.post(
+        "/v1/agents/runs",
+        json={
+            "query": "complete one branch and recover the replacement",
+            "session_id": "replan-pending-restart",
+            "background": False,
+            "idempotency_key": "replan-pending-restart-key",
+        },
+    )
+
+    assert created.status_code == 200
+    assert created.json()["status"] == "waiting_human"
+    run_id = created.json()["run_id"]
+    pending_id = manager.runs[run_id]["runtime"].state.context["pending_human_tool"]["pending_id"]
+    assert len(planner_calls) == 2
+    assert len(manager.runs[run_id]["runtime"].orchestrator.replan_records) == 1
+    assert manager.runs[run_id]["runtime"].llm_budget.snapshot()["requests"] == 2
+    assert manager.runs[run_id]["runtime"].tool_call_budget.used == 3
+
+    manager2 = agent_routes.AgentRunManager()
+    monkeypatch.setattr(manager2, "create_runtime", factory)
+    monkeypatch.setattr(agent_routes, "manager", manager2)
+    app2 = FastAPI()
+
+    @app2.middleware("http")
+    async def inject_admin_identity_after_restart(request, call_next):
+        request.state.client_identity = {"client_id": "admin", "token_id": "admin", "role": "admin"}
+        return await call_next(request)
+
+    app2.include_router(agent_routes.router)
+    client2 = TestClient(app2)
+    recovered = client2.get(f"/v1/agents/runs/{run_id}")
+
+    assert recovered.status_code == 200
+    assert recovered.json()["status"] == "waiting_human"
+    resumed = client2.post(
+        f"/v1/agents/runs/{run_id}/decisions",
+        json={
+            "session_id": "replan-pending-restart",
+            "pending_id": pending_id,
+            "decision": "approve",
+        },
+    )
+
+    assert resumed.status_code == 200
+    assert resumed.json()["status"] == "completed"
+    assert len(planner_calls) == 2
+    assert runtimes[-1].llm_budget.snapshot()["requests"] == 2
+    assert runtimes[-1].tool_call_budget.used == 4
+    assert runtimes[-1].test_agents["llm"].calls == [("T3", True)]
+
+
 def test_waiting_run_can_be_rehydrated_after_restart(monkeypatch, tmp_path):
     _stub_session_service(monkeypatch)
     store = tmp_path / "runs.json"
