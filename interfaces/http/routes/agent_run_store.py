@@ -480,10 +480,53 @@ class AgentRunStoreMixin:
         orchestrator = getattr(runtime, "orchestrator", None) if runtime is not None else None
         run_state = getattr(orchestrator, "run_state", None)
         if run_state is None:
-            return {
-                "orchestration": record.get("orchestration"),
-                "tasks": list(record.get("tasks") or []),
+            tasks = [dict(item) for item in record.get("tasks") or [] if isinstance(item, dict)]
+            runtime_state = record.get("runtime_state") or {}
+            context = runtime_state.get("context") if isinstance(runtime_state, dict) else {}
+            pending_records = context.get("task_pending_records") if isinstance(context, dict) else []
+            pending_by_task = {
+                str(item.get("task_id")): item
+                for item in pending_records or []
+                if isinstance(item, dict) and item.get("task_id")
             }
+            for task in tasks:
+                pending = pending_by_task.get(str(task.get("task_id") or ""))
+                if pending is None or task.get("status") not in {"waiting_human", "waiting_client"}:
+                    continue
+                pending_status = str(pending.get("status") or "pending")
+                expires_at = pending.get("expires_at")
+                if pending_status == "pending" and isinstance(expires_at, (int, float)) and not isinstance(expires_at, bool) and expires_at <= time.time():
+                    pending_status = "expired"
+                if pending_status == "expired":
+                    task["status"] = "failed"
+                    task["progress"] = 100
+                    task["error_summary"] = "pending_expired"
+                elif pending_status == "cancelled":
+                    task["status"] = "cancelled"
+                    task["progress"] = 100
+                    task["error_summary"] = ""
+            orchestration = dict(record.get("orchestration") or {})
+            statuses = [str(task.get("status") or "") for task in tasks]
+            waiting_human = sum(status == "waiting_human" for status in statuses)
+            waiting_client = sum(status == "waiting_client" for status in statuses)
+            failed = sum(status == "failed" for status in statuses)
+            completed = sum(status == "succeeded" for status in statuses)
+            skipped = sum(status == "skipped" for status in statuses)
+            orchestration.update({
+                "failed_count": failed,
+                "completed_count": completed,
+                "waiting_human_count": waiting_human,
+                "waiting_client_count": waiting_client,
+            })
+            if failed and not waiting_human and not waiting_client and all(
+                status in {"succeeded", "failed", "cancelled", "skipped"} for status in statuses
+            ):
+                orchestration["status"] = "partial_success" if completed or skipped else "failed"
+            elif waiting_human:
+                orchestration["status"] = "waiting_human"
+            elif waiting_client:
+                orchestration["status"] = "waiting_client"
+            return {"orchestration": orchestration, "tasks": tasks}
 
         state = runtime.get_state()
         pending_records = state.context.get("task_pending_records") or []
