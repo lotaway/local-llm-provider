@@ -731,6 +731,17 @@ class AgentRunManager(AgentRunAcceptanceMixin, AgentRunStoreMixin, AgentRunConve
                     status_code=409,
                     detail="Run Conversation context snapshot is unavailable",
                 ) from error
+        try:
+            refresh_binding = getattr(runtime, "_refresh_orchestration_binding", None)
+            if callable(refresh_binding):
+                refresh_binding()
+        except Exception as error:
+            runtime.close()
+            self._mark_recovery_failed(record, f"Orchestration Runtime reconstruction failed ({type(error).__name__})")
+            raise HTTPException(
+                status_code=409,
+                detail="Run orchestration recovery could not be initialized",
+            ) from error
         record["runtime"] = runtime
         self._bind_runtime_persistence(runtime)
         return runtime
