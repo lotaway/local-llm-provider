@@ -518,7 +518,11 @@ class AgentRunStoreMixin:
                 elif pending_status == "cancelled":
                     task["status"] = "cancelled"
                     task["progress"] = 100
-                    task["error_summary"] = ""
+                    task["error_summary"] = (
+                        "side_effect_uncertain"
+                        if isinstance(outcome, dict) and outcome.get("error") == "claimed_action_interrupted"
+                        else ""
+                    )
             orchestration = dict(record.get("orchestration") or {})
             statuses = [str(task.get("status") or "") for task in tasks]
             waiting_human = sum(status == "waiting_human" for status in statuses)
