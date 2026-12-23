@@ -486,13 +486,10 @@ class AgentRuntime:
     def _orchestration_enabled(self) -> bool:
         if self.orchestrator is None:
             return False
-        flag = self.state.context.get("enable_multi_agent_orchestration")
-        if flag is True:
-            return True
         policy = self.state.context.get("orchestration_policy")
         if isinstance(policy, dict):
             return bool(policy.get("enabled"))
-        return False
+        return self.state.context.get("enable_multi_agent_orchestration") is True
 
     def _build_orchestration_input(self, current_input: Any = None):
         from application.conversation.context_snapshot import ContextSnapshot
