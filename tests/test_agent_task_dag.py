@@ -135,3 +135,24 @@ def test_task_timeout_and_retry_budget_are_bounded():
 
     with pytest.raises(ValueError, match="retry backoff range"):
         TaskRetryPolicy(max_attempts=2, max_backoff_seconds=301)
+
+
+
+def test_failed_waiting_task_gets_valid_execution_timestamps():
+    from domain.runtime.task_dag import AgentTaskStatus
+
+    task = AgentTask(
+        task_id="T1",
+        run_id="run-1",
+        agent_name="task_llm",
+        input={"task_id": "T1", "description": "wait for approval", "agent_type": "llm", "dependencies": []},
+        input_schema={"type": "object"},
+        output_schema={"type": "string"},
+        status=AgentTaskStatus.WAITING_HUMAN,
+    )
+
+    failed = task.transition(AgentTaskStatus.FAILED, error="pending approval expired")
+
+    assert failed.started_at == task.created_at
+    assert failed.finished_at is not None
+    assert failed.finished_at >= failed.started_at
