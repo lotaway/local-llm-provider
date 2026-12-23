@@ -484,6 +484,7 @@ class AgentRunManager(AgentRunAcceptanceMixin, AgentRunStoreMixin, AgentRunConve
         context["client_role"] = str((client_identity or {}).get("role") or "client")
         context["authorized_capabilities"] = self._authorized_client_capabilities(client_id, client_identity)
         context["runtime_policy"] = self._resolve_context_policy(req.context_policy)
+        context["orchestration_request_policy"] = req.orchestration_policy.model_dump(exclude_none=True)
         context.pop("client_capabilities", None)
         requested_caps = [str(c) for c in (req.client_capabilities or [])]
         context["client_capabilities"] = self._effective_client_capabilities(client_id, client_identity, requested_caps)
