@@ -456,7 +456,6 @@ def test_run_orchestration_policy_reaches_runtime_through_http(monkeypatch):
         "allowed_agents": ["task_llm"],
         "max_tasks": 4,
         "max_parallel_tasks": 2,
-        "max_parallel_tasks_per_agent": None,
     }
 
 
