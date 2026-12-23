@@ -311,8 +311,26 @@ class CallableToolAgent(BaseAgent):
         if not self.resource_lock_manager or tool.get("effect") == "read":
             return await self._call_tool_callable(tool["callable"], name, desc, context)
         key = self._resource_lock_key(name, tool, context)
-        async with self.resource_lock_manager.acquire(key):
-            return await self._call_tool_callable(tool["callable"], name, desc, context)
+        async with self.resource_lock_manager.acquire(key) as fencing_token:
+            previous_token = context.get("_resource_fencing_token")
+            previous_key = context.get("_resource_fencing_key")
+            if fencing_token is not None:
+                validator = getattr(self.resource_lock_manager, "validate_fencing_token", None)
+                if not callable(validator) or not await asyncio.to_thread(validator, key, fencing_token):
+                    raise RuntimeError("Provider resource fencing token is stale or unsupported")
+                context["_resource_fencing_token"] = fencing_token
+                context["_resource_fencing_key"] = key
+            try:
+                return await self._call_tool_callable(tool["callable"], name, desc, context)
+            finally:
+                if previous_token is None:
+                    context.pop("_resource_fencing_token", None)
+                else:
+                    context["_resource_fencing_token"] = previous_token
+                if previous_key is None:
+                    context.pop("_resource_fencing_key", None)
+                else:
+                    context["_resource_fencing_key"] = previous_key
 
     def _resource_lock_key(self, name, tool, context):
         operation = self._build_operation(name, context.get("tool_arguments") or {}) or {}
