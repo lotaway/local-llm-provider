@@ -334,6 +334,47 @@ def test_runtime_restores_orchestration_pending_snapshot():
     asyncio.run(run())
 
 
+def test_live_runtime_reconciles_expired_pending_records_before_resume():
+    import time
+
+    from application.runtime.task_pending import TaskPendingRegistry
+
+    async def run():
+        runtime = AgentRuntime(None, max_iterations=2)
+        runtime.task_pending_registry = TaskPendingRegistry()
+        await runtime.task_pending_registry.register(
+            "run-live",
+            "task-expired",
+            "task_llm",
+            "pending-expired",
+            "run-live",
+            "operation_approval",
+            {},
+            time.time() + 0.01,
+        )
+        await asyncio.sleep(0.02)
+        reconciled = []
+
+        class Orchestrator:
+            async def reconcile_pending_records(self, input_data, dag, records):
+                reconciled.extend(records)
+                return dag
+
+        runtime.orchestrator = Orchestrator()
+        dag = object()
+        runtime._orchestration_resume = {"input_data": object(), "dag": dag}
+        runtime.state.context["run_id"] = "run-live"
+
+        resume = await runtime._restore_orchestration_resume()
+
+        assert resume["dag"] is dag
+        assert len(reconciled) == 1
+        assert reconciled[0].status == "expired"
+        assert runtime.state.context["task_pending_records"][0]["status"] == "expired"
+
+    asyncio.run(run())
+
+
 def test_runtime_replans_failed_required_task_and_preserves_completed_output():
     class ProviderFailureAgent:
         def __init__(self, budget):
