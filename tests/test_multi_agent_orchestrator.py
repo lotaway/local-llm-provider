@@ -207,7 +207,10 @@ def test_orchestrator_emits_safe_fallback_reason_event():
 
     async def run():
         data = _input(
-            available_agents=(AgentDescriptor(name="task_llm", capabilities=("llm",)),),
+            available_agents=(
+                AgentDescriptor(name="task_llm", capabilities=("llm",)),
+                AgentDescriptor(name="task_rag", capabilities=("rag",)),
+            ),
         )
         observability = TaskObservability()
         orchestrator = MultiAgentOrchestrator(
