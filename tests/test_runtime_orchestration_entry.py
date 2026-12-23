@@ -263,7 +263,13 @@ def test_runtime_restores_orchestration_pending_snapshot():
             pending_id="pending-restore",
             execution_subject="client-restore",
         )
-        dag = AgentTaskDAG(dag.run_id, (waiting, dag.task_map["T2"]))
+        expired_waiting = replace(
+            dag.task_map["T2"],
+            status=AgentTaskStatus.WAITING_HUMAN,
+            pending_id="pending-expired",
+            execution_subject="client-expired",
+        )
+        dag = AgentTaskDAG(dag.run_id, (waiting, expired_waiting))
         await source.task_pending_registry.register(
             "run-restore",
             "T1",
@@ -273,6 +279,17 @@ def test_runtime_restores_orchestration_pending_snapshot():
             "operation_approval",
             {"tool": "read", "effect": "read"},
         )
+        await source.task_pending_registry.register(
+            "run-restore",
+            "T2",
+            "task_rag",
+            "pending-expired",
+            "client-expired",
+            "operation_approval",
+            {"tool": "read", "effect": "read"},
+            time.time() + 0.01,
+        )
+        await asyncio.sleep(0.02)
         source.state.context["orchestration_resume_snapshot"] = {
             "schema_version": 2,
             "dag": serialize_dag(dag, 2),
@@ -300,8 +317,11 @@ def test_runtime_restores_orchestration_pending_snapshot():
         resume = await recovered._restore_orchestration_resume()
 
         assert resume["dag"].task_map["T1"].status == AgentTaskStatus.WAITING_HUMAN
+        assert resume["dag"].task_map["T2"].status == AgentTaskStatus.FAILED
+        assert resume["dag"].task_map["T2"].error == "pending_expired"
         assert resume["waiting_pending_id"] == "pending-restore"
         assert (await recovered.task_pending_registry.get("pending-restore")).task_id == "T1"
+        assert (await recovered.task_pending_registry.get("pending-expired")).status == "expired"
         assert recovered.orchestrator._run_deadlines["run-restore"] > asyncio.get_running_loop().time()
         assert recovered.llm_budget.snapshot()["requests"] == 1
         assert recovered.llm_budget.snapshot()["used_tokens"] == 9
