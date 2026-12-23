@@ -862,7 +862,7 @@ class AgentRuntime:
             )
             if expired is not None and expired.get("status") in {"expired", "cancelled"}:
                 if not records and not any(
-                    task.status in {AgentTaskStatus.WAITING_HUMAN, AgentTaskStatus.WAITING_CLIENT}
+                    str(getattr(task.status, "value", task.status)) in {"waiting_human", "waiting_client"}
                     for task in resume["dag"].tasks
                 ):
                     self.state.status = RuntimeStatus.RUNNING
@@ -1595,6 +1595,8 @@ class AgentRuntime:
             orchestration_pending = await self._orchestration_pending_payload(pending_id)
             if orchestration_pending is not None:
                 pending = orchestration_pending
+            elif self.state.status in {RuntimeStatus.COMPLETED, RuntimeStatus.FAILED, RuntimeStatus.CANCELLED}:
+                return self.state
         action = self._normalize_decision(decision, approved)
         if action not in self.ALLOWED_DECISIONS:
             raise ValueError(f"invalid decision: {action}")
@@ -2027,6 +2029,8 @@ class AgentRuntime:
             orchestration_pending = await self._orchestration_pending_payload(exec_id, client=True)
             if orchestration_pending is not None:
                 pending = orchestration_pending
+            elif self.state.status in {RuntimeStatus.COMPLETED, RuntimeStatus.FAILED, RuntimeStatus.CANCELLED}:
+                return self.state
         self._assert_client_session(session_id)
         if self._is_duplicate_client_result(exec_id, pending, success, result_data, error):
             return self.state
