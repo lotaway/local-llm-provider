@@ -312,7 +312,7 @@ The focused suites cover Planner direct/clarification decisions, multi-Agent pla
 
 Runtime cleanup bounds each MCP/Skill close operation to 10 seconds by default. A timeout is recorded in `runtime_cleanup_errors`; cleanup continues for the remaining resources and the Runtime is marked closed.
 
-Monitor Run and Task status, phase, task count, replan count, retries, queue wait, execution duration, token usage, estimated cost, tool name and sanitized error code. The event schema intentionally limits metadata to safe operational fields.
+Monitor Run and Task status, phase, task count, replan count, retries, queue wait, execution duration, token usage, estimated cost, tool name and sanitized error code. The event schema intentionally limits metadata to safe operational fields. Planning emits `plan_created` and `plan_revised` events with the execution mode, stable decision reason code, plan version and task count. Single-Agent decisions emit `orchestration_fallback` with a bounded fallback reason code. Model reasoning, hidden prompts and user-facing final answers are not copied into these events.
 
 | Symptom | Check |
 |---|---|

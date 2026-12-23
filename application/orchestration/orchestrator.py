@@ -1060,6 +1060,16 @@ class MultiAgentOrchestrator:
             self._dag = dag
             self.transition_to(OrchestrationPhase.VALIDATE)
             self._sync_run_state(input_data, dag)
+            self._schedule_run_event(
+                "plan_created" if version == 1 else "plan_revised",
+                input_data,
+                phase=self._phase.value,
+                plan_version=version,
+                task_count=len(dag.tasks),
+                execution_mode="multi_agent",
+                reason_code="initial_plan_accepted" if version == 1 else "replan_accepted",
+                replan_count=len(self._replan_records),
+            )
             return dag
 
         reason = "plan_validation_failed"
@@ -1153,6 +1163,23 @@ class MultiAgentOrchestrator:
             policy_version=policy_version,
         )
         self._plan_records.append(record)
+        reason_code = {
+            "planner_completed": "planner_completed",
+            "planner_clarification": "planner_clarification",
+            "orchestration_disabled": "orchestration_disabled",
+            "insufficient_allowed_agents": "insufficient_allowed_agents",
+            "below_min_tasks": "below_min_tasks",
+            "plan_validation_failed": "plan_validation_failed",
+        }.get(reason, "single_agent_fallback")
+        self._schedule_run_event(
+            "orchestration_fallback",
+            input_data,
+            phase=self._phase.value,
+            plan_version=version,
+            execution_mode="single_agent",
+            reason_code=reason_code,
+            fallback_reason=reason_code,
+        )
         self._run_deadlines.pop(input_data.run_id, None)
         return record
 

@@ -153,6 +153,88 @@ def test_planner_orchestrator_dispatcher_scheduler_pipeline_runs_parallel_and_re
     asyncio.run(run())
 
 
+def test_orchestrator_emits_auditable_plan_created_event():
+    from application.runtime.task_observability import TaskObservability
+
+    async def run():
+        data = _input(
+            available_agents=(
+                AgentDescriptor(name="task_llm", capabilities=("llm",)),
+                AgentDescriptor(name="task_rag", capabilities=("rag",)),
+            ),
+            policy=OrchestrationPolicy(require_parallel_benefit=False),
+        )
+        observability = TaskObservability()
+        planner = lambda request: PlanOutput({"completed": False, "plan": [
+            {
+                "task_id": "T1",
+                "description": "language task",
+                "agent_type": "llm",
+                "dependencies": [],
+                "timeout_seconds": 60,
+                "output_schema": {"type": "string"},
+            },
+            {
+                "task_id": "T2",
+                "description": "retrieval task",
+                "agent_type": "rag",
+                "dependencies": [],
+                "timeout_seconds": 60,
+                "output_schema": {"type": "string"},
+            },
+        ]})
+        orchestrator = MultiAgentOrchestrator(
+            data.policy,
+            planner=planner,
+            observability=observability,
+        )
+
+        await orchestrator.plan(data)
+        await asyncio.sleep(0)
+        await observability.flush()
+
+        event = next(item for item in observability.events(data.run_id) if item.event_type == "plan_created")
+        assert event.metadata["execution_mode"] == "multi_agent"
+        assert event.metadata["reason_code"] == "initial_plan_accepted"
+        assert event.metadata["task_count"] == 2
+        assert event.metadata["plan_version"] == 1
+
+    asyncio.run(run())
+
+
+def test_orchestrator_emits_safe_fallback_reason_event():
+    from application.runtime.task_observability import TaskObservability
+
+    async def run():
+        data = _input(
+            available_agents=(
+                AgentDescriptor(name="task_llm", capabilities=("llm",)),
+                AgentDescriptor(name="task_rag", capabilities=("rag",)),
+            ),
+        )
+        observability = TaskObservability()
+        orchestrator = MultiAgentOrchestrator(
+            data.policy,
+            planner=lambda request: PlanOutput(
+                fallback_reason="planner_clarification",
+                final_answer="Which environment should I target?",
+            ),
+            observability=observability,
+        )
+
+        await orchestrator.plan(data)
+        await asyncio.sleep(0)
+        await observability.flush()
+
+        event = next(item for item in observability.events(data.run_id) if item.event_type == "orchestration_fallback")
+        assert event.metadata["execution_mode"] == "single_agent"
+        assert event.metadata["reason_code"] == "planner_clarification"
+        assert event.metadata["fallback_reason"] == "planner_clarification"
+        assert "final_answer" not in event.metadata
+
+    asyncio.run(run())
+
+
 def test_orchestrator_rejects_tool_task_without_registered_capability():
     data = _input(
         available_agents=(AgentDescriptor(name="task_mcp", capabilities=("mcp",)),),
