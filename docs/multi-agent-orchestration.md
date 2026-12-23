@@ -153,7 +153,7 @@ The versioned orchestration recovery snapshot stores:
 
 On recovery, the runtime restores the original budget limits and usage before resuming. A changed budget policy or a snapshot that cannot prove existing usage fails closed instead of granting a fresh allowance. A restored Run does not receive a new full deadline or replan allowance.
 
-The Run Store supports a local JSON file or a Redis backend with per-Run atomic compare-and-set versions. Redis prevents stale snapshot writes from silently overwriting a newer version. With the Redis backends enabled, idempotency reservations, Client Registry and global Task/LLM concurrency are also shared through Redis. The Host nevertheless continues to reject multiple worker processes because live Runtime/task ownership, Run mutation routing and provider-side fencing are not yet coordinated; selecting Redis backends is not a multi-worker enablement switch.
+The Run Store supports a local JSON file or a Redis backend with per-Run atomic compare-and-set versions. Redis prevents stale snapshot writes from silently overwriting a newer version. With the Redis backends enabled, idempotency reservations, Client Registry and global Task/LLM concurrency are also shared through Redis. The Host nevertheless continues to reject multiple worker processes because live Runtime/task ownership and Run mutation routing are not yet coordinated, and external providers still need atomic fencing-token enforcement at their side-effect boundary; selecting Redis backends is not a multi-worker enablement switch.
 
 ## 5. Retry, failure and side-effect policy
 
