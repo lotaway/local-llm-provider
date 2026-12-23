@@ -487,8 +487,8 @@
   - Host decision / client-result 回调只恢复对应 Task，再由 Scheduler 继续推进可执行任务。
   - 多个 Pending 同时存在时，逐一验证授权、幂等、过期、取消和跨 Task 隔离。
 - [~] **AGORCH-021** 实现 Orchestrator 的暂停与恢复
-  - 已增加版本化 DAG、Pending 记录和成功 TaskResult 输出快照；恢复时重新构造 Orchestrator/Dispatcher，并将中断中的 claimed 写操作按 uncertain 处理。
-  - 恢复时延续原 Run 的剩余 deadline，不重新获得完整超时额度。
+  - 已增加版本化 DAG、Pending 记录、成功 TaskResult 输出和 LLM/Tool 预算快照；恢复时重新构造 Orchestrator/Dispatcher，恢复已用预算、plan/replan/validation 次数和原 Run 剩余 deadline。
+  - 中断中的 claimed 写操作按 uncertain 处理；旧版缺少预算快照时 fail closed，避免通过重启重置额度。
   - 回归测试：`tests/test_agent_task_pending.py`、`tests/test_agent_task_dispatcher.py`、`tests/test_orchestration_planning.py`
   - 剩余：补齐 AgentRuntime/Host 进程重启后的端到端恢复测试和 snapshot schema 故障注入。
   - Run 进入 waiting_human / waiting_client、服务关闭或达到可恢复检查点时，持久化 DAG、plan_version、Task 状态、TaskResult 引用、Pending 关联和必要的恢复元数据。
@@ -540,6 +540,8 @@
   - 防止子 Agent 通过任务输入、结果引用或共享上下文读取其他 Task 的私有数据。
   - 对 Agent 不存在、权限不足、授权撤销和恶意计划建立负向测试。
 - [~] **AGORCH-041** 将多 Agent 资源预算落实到真实调度入口
+  - 已将 LLM request/token/cost 与 tool-call 使用量写入版本化 orchestration recovery snapshot；恢复时校验原 Run 的预算上限并恢复已用额度，禁止通过 Host 重启重置预算。
+  - 同时持久化 plan_version、replan_count、validation_repair_count，恢复后继续受原重规划/验证次数限制。
   - 已完成 per-agent concurrency 限制：新增 `AGENT_ORCHESTRATION_MAX_PARALLEL_PER_AGENT`，同时约束普通调度与 Pending 恢复入口；由 Run policy 注入 Scheduler，并限制在全局 Run 并发以内。RuntimeFactory 配置已贯通 AgentRuntime 的 OrchestrationPolicy；Planner 也复用同一 Run 的 LLM budget 和 model router。
   - 已补齐 ToolCallBudget 的 Run 生命周期：每次 initialize_run 重置一次，共享预算继续覆盖所有委派 Agent 和后续重规划。
   - 回归测试：`tests/test_agent_task_dag_scheduler.py`、`tests/test_multi_agent_orchestrator.py`、`tests/test_runtime_factory_orchestration.py`

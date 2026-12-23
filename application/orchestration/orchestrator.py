@@ -1354,12 +1354,20 @@ class MultiAgentOrchestrator:
         input_data: OrchestrationInput,
         dag: AgentTaskDAG,
         phase: OrchestrationPhase = OrchestrationPhase.WAIT,
+        plan_version: int = 1,
+        replan_count: int = 0,
     ) -> AgentTaskDAG:
         if phase not in {OrchestrationPhase.WAIT, OrchestrationPhase.RESUME}:
             raise ValueError("restored orchestration phase must be waiting or resuming")
         if not isinstance(dag, AgentTaskDAG) or dag.run_id != input_data.run_id:
             raise ValueError("restored DAG belongs to another Run")
         policy = self._policy_for(input_data)
+        if isinstance(plan_version, bool) or not isinstance(plan_version, int) or not 1 <= plan_version <= policy.max_replans + 1:
+            raise ValueError("restored plan version is invalid")
+        if isinstance(replan_count, bool) or not isinstance(replan_count, int) or not 0 <= replan_count <= policy.max_replans:
+            raise ValueError("restored replan count is invalid")
+        if plan_version != replan_count + 1:
+            raise ValueError("restored plan version and replan count are inconsistent")
         context, planning_policy = build_plan_context(input_data, policy)
         validated = self._validate_dag(input_data, dag, context, planning_policy)
         now = datetime.now(timezone.utc)
@@ -1385,6 +1393,28 @@ class MultiAgentOrchestrator:
                 )
             recovered.append(task)
         restored = AgentTaskDAG(validated.run_id, tuple(recovered))
+        self._plan_records = [
+            PlanRecord(
+                run_id=input_data.run_id,
+                session_id=input_data.session_id,
+                version=version,
+                raw_plan={},
+                normalized_plan={},
+                model_id=None,
+                attempts=(),
+                fallback_reason="restored_from_snapshot",
+            )
+            for version in range(1, plan_version + 1)
+        ]
+        self._replan_records = [
+            ReplanRecord(
+                version=version,
+                reason="restored_from_snapshot",
+                previous_phase=OrchestrationPhase.REPLAN,
+                metadata={"restored": True},
+            )
+            for version in range(1, replan_count + 1)
+        ]
         self._dag = restored
         self._execution = TaskDAGExecution(restored)
         self._phase = phase

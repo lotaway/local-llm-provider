@@ -43,3 +43,24 @@ class ToolCallBudget:
                 "used": self._used,
                 "remaining": max(0, self._max_calls - self._used),
             }
+
+    def restore(self, snapshot: dict) -> None:
+        if not isinstance(snapshot, dict):
+            raise ValueError("tool budget snapshot must be a mapping")
+        max_calls = snapshot.get("max_calls")
+        used = snapshot.get("used")
+        if isinstance(max_calls, bool) or not isinstance(max_calls, int):
+            raise ValueError("tool budget snapshot limit is invalid")
+        remaining = snapshot.get("remaining")
+        if max_calls != self._max_calls:
+            raise ValueError("tool budget snapshot limit does not match the Run policy")
+        if isinstance(used, bool) or not isinstance(used, int) or not 0 <= used <= self._max_calls:
+            raise ValueError("tool budget snapshot usage is invalid")
+        if remaining is not None and (
+            isinstance(remaining, bool)
+            or not isinstance(remaining, int)
+            or remaining != self._max_calls - used
+        ):
+            raise ValueError("tool budget snapshot remaining count is inconsistent")
+        with self._lock:
+            self._used = used
