@@ -1163,7 +1163,12 @@ class MultiAgentOrchestrator:
             "replan_unfinished_work",
         }
         normalized_decision_reason = (
-            decision_reason if isinstance(decision_reason, str) and decision_reason in allowed_reasons else None
+            decision_reason
+            if isinstance(decision_reason, str) and decision_reason in allowed_reasons
+            else {
+                "planner_completed": "direct_answer",
+                "planner_clarification": "clarification_required",
+            }.get(reason)
         )
         record = PlanRecord(
             run_id=input_data.run_id,
