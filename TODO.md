@@ -547,6 +547,7 @@
   - 新增 Host shutdown 回归测试：同时取消并 drain 多个 background Run，再逐个 await Runtime.aclose，确保所有 Runtime 均关闭且后台任务表清空。
   - 新增 SkillRegistry 异步 aclose 阻塞注入测试，验证超过 cleanup timeout 后记录错误并继续结束 Runtime 清理。
   - 新增 Host 级恢复后取消测试：多个 Pending 一并取消，claimed 写操作保留 `side_effect_uncertain`，不会被错误显示为普通取消或允许重试。
+  - 修复 Host 对 live Runtime 的取消路径：先调用 `AgentRuntime.cancel()`，确保非编排 Pending 也被清理，再关闭 Runtime；新增 Host API 回归测试验证 Pending 投影清空且状态为 cancelled。
   - 剩余：补齐 Host 级并发取消与外部副作用提交边界的交错验收。
   - Run cancel、deadline、Host shutdown 和 Runtime cleanup 均传播到 Orchestrator、Scheduler 和所有子任务。
   - 取消流程等待子任务退出并释放 task-scoped Agent、锁、MCP/Skill 资源和回调。
