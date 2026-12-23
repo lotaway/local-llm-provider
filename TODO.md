@@ -197,8 +197,7 @@
   - 复用项目现有模型 Provider / LLM 接口，不让各 Agent 自行创建不受控的模型客户端。
   - 支持模型路由和任务级模型配置，但必须受服务端模型 allowlist 和预算策略约束。
   - 对限流、超时、上下文过长和 Provider 故障提供明确重试/降级策略。
-  - 记录模型、耗时、token 使用量和失败原因，避免记录敏感 Prompt 正文。
-- [x] **AGPAR-006** 统一子 Agent 工具调用、Skill 和 MCP 权限 (`tests/test_tool_execution_authorization.py`, `tests/test_resource_lock.py`)
+  - 记录模型、耗时、token 使用量和失败原因，避免记录敏感 Prompt 正文。- [x] **AGPAR-006** 统一子 Agent 工具调用、Skill 和 MCP 权限 (`tests/test_tool_execution_authorization.py`, `tests/test_resource_lock.py`)
   - 所有子 Agent 通过现有工具注册/调用入口访问 Skill、MCP 和客户端能力。
   - 工具授权以当前 Run 身份、Session owner、client identity、authorized_capabilities 和服务端权限策略为准。
   - 子 Agent 不得继承其他 Run 的授权结果或使用历史 pending decision 作为当前授权。
@@ -397,7 +396,6 @@
 > 目标：将 S5 已完成的 DAG、Scheduler、Task Context、Pending、Aggregator、Resource Lock 和 Observability 基础模块接入真实 AgentRuntime 执行链路，使主 Agent 能够基于用户目标规划多个子任务，委派给已注册的子 Agent 并发执行，跟踪任务状态，处理等待/失败/重规划，最终由主 Run 统一汇总并提交回答。
 >
 > 范围约束：本阶段重点是编排闭环和现有模块集成，不重复实现 S5 已完成的基础设施。子 Agent 默认从当前 Run 已授权、已注册的 Agent 集合中选择；不得允许 Planner 通过模型输出任意创建 Agent、扩大权限或绕过 Registry。每个子任务属于当前 Run，不创建独立 Session 或顶层 Run。
-
 ### S9.1 编排领域服务与依赖装配
 
 - [x] **AGORCH-001** 定义 Orchestrator 的领域接口与生命周期 (`tests/test_multi_agent_orchestrator.py`)
@@ -597,8 +595,7 @@
 - [~] **AGORCH-041** 将多 Agent 资源预算落实到真实调度入口
   - 已将 LLM request/token/cost 与 tool-call 使用量写入版本化 orchestration recovery snapshot；恢复时校验原 Run 的预算上限并恢复已用额度，禁止通过 Host 重启重置预算。
   - 已持久化 plan_version、replan_count、validation_repair_count；恢复后继续受原重规划/验证次数限制。
-  - 已完成 per-agent concurrency 限制：普通调度和 Pending 恢复使用同一 Run policy；Planner 与 Agent 复用同一 Run 的 LLM budget 和 model router。
-  - ToolCallBudget 在 initialize_run 时重置一次，覆盖所有委派 Agent、重试和后续重规划；新增 LLM request/token/cost 与工具预算跨重规划测试。
+  - 已完成 per-agent concurrency 限制：普通调度和 Pending 恢复使用同一 Run policy；Planner 与 Agent 复用同一 Run 的 LLM budget 和 model router。  - ToolCallBudget 在 initialize_run 时重置一次，覆盖所有委派 Agent、重试和后续重规划；新增 LLM request/token/cost 与工具预算跨重规划测试。
   - 现有 admission scope：每个 API client 默认最多 4 个活动 Run、每个 Session 最多 1 个活动 Run、全局默认 64 个活动 Run；Task/LLM 并发全局限制是进程级，Run 内 request/token/cost/tool-call 预算独立。
   - 回归测试：`tests/test_agent_task_dag_scheduler.py`、`tests/test_multi_agent_orchestrator.py`、`tests/test_runtime_factory_orchestration.py`、`tests/test_run_budget_recovery.py`、`tests/test_llm_call_budget.py`、`tests/test_tool_call_budget.py`、`tests/test_scoped_quota_ledger.py`、`tests/test_agent_host_api.py`
   - 新增并行 Pending 恢复并发测试：同一 Agent 的多个 Pending Task 同时获批时仍受 per-Agent semaphore 限制，且不依赖全局并发限制来掩盖问题。
@@ -609,7 +606,8 @@
   - 新增 quota 原子性、settlement、失败请求、LLM/ToolCall 接入、Redis Lua 调用及 Runtime scope 回归测试。
   - 新增可选 Redis LeaseLockManager：Session acceptance lock 与 MCP/REST/Skill resource lock 共用带独立资源键的租约，包含 owner token、TTL 自动续租、token-safe release 和递增 fencing token；配置 `RESOURCE_LOCK_BACKEND=redis` 启用，默认仍为 memory。当前 provider 尚未消费 fencing token，不能据此宣称外部副作用已具备 stale-worker rejection。
   - 已实现并接入 Redis active Run lease：通过 Redis ZSET/Lua 原子执行 per-client/global 并发上限校验、租约过期清理、续租和释放；Host 创建时保留租约，活动期间持续续租，终态释放，Host 启动时恢复 waiting Run 的租约。配置 `RUN_ADMISSION_BACKEND=redis` 启用，要求持久化 Run Store。
-  - 剩余：共享 Run Store、idempotency reservation、client registry、global concurrency，以及 provider 侧 fencing token 校验；Host 继续拒绝多 Worker。
+  - 已新增 RedisRunStore per-Run Redis snapshot backend，使用 Lua CAS version 防止 stale snapshot writer 覆盖新版本；每条 Run 独立 key，session_latest 通过独立 metadata record 保存；配置 `AGENT_RUN_STORE_BACKEND=redis`、`AGENT_RUN_STORE_REDIS_PREFIX`，共用 `REDIS_URL`。Host 的 JSON file backend 保持默认兼容。
+  - 当前 Redis Run Store 已接入 AgentRunStoreMixin 的加载/保存流程，但仅完成 per-Run CAS 持久化；live Runtime/task ownership、跨实例读取刷新、session/idempotency 原子 reservation、client registry、global concurrency 尚未共享，Host 继续拒绝多 Worker。
 
 - [x] **AGORCH-042** 建立单 Agent 与多 Agent 的策略开关和降级路径 (`tests/test_runtime_factory_orchestration.py`, `tests/test_runtime_orchestration_entry.py`)
   - 提供服务端配置控制多 Agent 编排启用状态、适用 Agent、最大并发数和预算上限。
