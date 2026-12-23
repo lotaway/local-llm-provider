@@ -103,6 +103,44 @@ def test_aggregation_detects_missing_conflicting_and_low_quality_outputs():
     assert low_report.failures["a"] == "output_quality_below_threshold"
 
 
+def test_quality_evaluator_rejects_non_finite_and_out_of_range_scores():
+    item = task("quality")
+    values = {
+        "result://quality": output("quality", {"answer": "ok"}),
+    }
+
+    for score in (float("nan"), float("inf"), -0.1, 1.1, True, "0.9"):
+        aggregator = TaskResultAggregator(
+            values.get,
+            quality_evaluator=lambda value, current_task, score=score: score,
+        )
+        report = asyncio.run(aggregator.aggregate(AgentTaskDAG("run-1", (item,))))
+
+        assert report.status == AggregationStatus.INCOMPLETE
+        assert report.failures["quality"] == "output_quality_score_invalid"
+
+
+def test_quality_evaluator_supports_async_verification():
+    item = task("quality")
+    values = {
+        "result://quality": output("quality", {"answer": "verified"}),
+    }
+
+    async def verify(value, current_task):
+        await asyncio.sleep(0)
+        assert current_task.task_id == "quality"
+        return 0.9
+
+    report = asyncio.run(
+        TaskResultAggregator(values.get, quality_evaluator=verify).aggregate(
+            AgentTaskDAG("run-1", (item,))
+        )
+    )
+
+    assert report.status == AggregationStatus.READY
+    assert report.outputs["quality"]["answer"] == "verified"
+
+
 def test_aggregation_rejects_wrong_result_identity_and_output_schema():
     item = task("a")
     wrong_identity = TaskResultAggregator(lambda ref: output("other", {"answer": "ok"}))
