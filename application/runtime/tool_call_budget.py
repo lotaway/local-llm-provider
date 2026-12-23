@@ -54,7 +54,11 @@ class ToolCallBudget:
             raise ValueError("tool budget snapshot limit does not match the Run policy")
         if isinstance(used, bool) or not isinstance(used, int) or not 0 <= used <= self._max_calls:
             raise ValueError("tool budget snapshot usage is invalid")
-        if remaining is not None and remaining != self._max_calls - used:
+        if remaining is not None and (
+            isinstance(remaining, bool)
+            or not isinstance(remaining, int)
+            or remaining != self._max_calls - used
+        ):
             raise ValueError("tool budget snapshot remaining count is inconsistent")
         with self._lock:
             self._used = used
