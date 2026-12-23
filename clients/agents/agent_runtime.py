@@ -612,6 +612,7 @@ class AgentRuntime:
             "dag": serialize_dag(dag, int(self.state.context.get("orchestration_plan_version") or 1)),
             "task_pending_records": await registry.snapshot_run(str(self.state.context.get("run_id") or "")),
             "task_result_records": await self.orchestration_dispatcher.result_snapshot(),
+            "remaining_timeout_seconds": self._remaining_orchestration_timeout(input_data),
         }
         self.state.context["orchestration_waiting_task_ids"] = [item.task_id for item in waiting]
         if str(getattr(task_view.status, "value", task_view.status)) == "waiting_client":
@@ -645,6 +646,13 @@ class AgentRuntime:
         await self.task_observability.flush()
         return True
 
+    def _remaining_orchestration_timeout(self, input_data):
+        loop = asyncio.get_running_loop()
+        deadline = self.orchestrator._run_deadlines.get(input_data.run_id)
+        if deadline is None:
+            return input_data.policy.total_timeout_seconds
+        return max(0.0, deadline - loop.time())
+
     async def _restore_orchestration_resume(self, pending=None):
         if isinstance(self._orchestration_resume, dict):
             return self._orchestration_resume
@@ -665,6 +673,10 @@ class AgentRuntime:
             self.state.context.get("original_query") or self.state.context.get("initial_input")
         )
         dag = self.orchestrator.restore_state(input_data, dag)
+        remaining_timeout = snapshot.get("remaining_timeout_seconds", input_data.policy.total_timeout_seconds)
+        if isinstance(remaining_timeout, bool) or not isinstance(remaining_timeout, (int, float)) or remaining_timeout < 0:
+            raise ValueError("orchestration recovery deadline is invalid")
+        self.orchestrator._run_deadlines[run_id] = asyncio.get_running_loop().time() + float(remaining_timeout)
         active_pending = pending or self.state.context.get("pending_human_tool") or self.state.context.get("pending_client_execution") or {}
         self._orchestration_resume = {
             "input_data": input_data,
@@ -767,23 +779,36 @@ class AgentRuntime:
             return await value if hasattr(value, "__await__") else value
 
         try:
-            execution = await orchestrator.resume(
+            execution = await orchestrator._await_run_deadline(
                 input_data,
-                dag,
-                pending_id=pending_id,
-                subject=subject,
-                decision=decision,
-                decision_id=str(uuid.uuid4()),
-                handler=lambda task, registered_pending, action, payload: dispatcher.resume(
-                    task,
-                    registered_pending,
-                    action,
-                    payload,
-                    executor=execute_resumed,
+                orchestrator.resume(
+                    input_data,
+                    dag,
+                    pending_id=pending_id,
+                    subject=subject,
+                    decision=decision,
+                    decision_id=str(uuid.uuid4()),
+                    handler=lambda task, registered_pending, action, payload: dispatcher.resume(
+                        task,
+                        registered_pending,
+                        action,
+                        payload,
+                        executor=execute_resumed,
+                    ),
+                    result=result,
                 ),
-                result=result,
+                dag,
             )
             self._orchestration_resume["dag"] = execution.dag
+            from application.orchestration.planning import serialize_dag
+            registry = orchestrator._pending_registry
+            self.state.context["orchestration_resume_snapshot"] = {
+                "schema_version": 1,
+                "dag": serialize_dag(execution.dag, int(self.state.context.get("orchestration_plan_version") or 1)),
+                "task_pending_records": await registry.snapshot_run(str(self.state.context.get("run_id") or "")),
+                "task_result_records": await dispatcher.result_snapshot(),
+                "remaining_timeout_seconds": self._remaining_orchestration_timeout(input_data),
+            }
             return await self._continue_orchestration_dag(input_data, execution.dag)
         except asyncio.CancelledError:
             self.state.status = RuntimeStatus.FAILED
@@ -967,10 +992,12 @@ class AgentRuntime:
             return self.state
         try:
             continue_dispatch = getattr(orchestrator, "continue_dispatch", None)
-            execution = await (
+            execution = await orchestrator._await_run_deadline(
+                input_data,
                 continue_dispatch(input_data, dag)
                 if callable(continue_dispatch)
-                else orchestrator.dispatch(input_data, dag)
+                else orchestrator.dispatch(input_data, dag),
+                dag,
             )
             return await self._finish_orchestration(input_data, execution)
         except asyncio.CancelledError:
