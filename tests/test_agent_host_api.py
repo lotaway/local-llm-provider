@@ -2261,8 +2261,8 @@ def test_host_resumes_multiple_client_pending_tasks_independently(monkeypatch):
 
     assert second.status_code == 200
     assert second.json()["status"] == "completed"
-    assert "first" in str(second.json()["state"])
-    assert "second" in str(second.json()["state"])
+    assert "first" in str(runtime.state.final_result)
+    assert "second" in str(runtime.state.final_result)
     assert agents_by_runtime[id(runtime)][0].calls == 1
     assert agents_by_runtime[id(runtime)][1].calls == 1
     assert len([item for item in messages.messages.values() if item.role.value == "assistant"]) == 1
