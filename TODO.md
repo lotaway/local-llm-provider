@@ -484,9 +484,10 @@
   - 已新增 RuntimeFactory 装配测试覆盖启用/默认关闭、原始目标上下文与质量阈值。
   - 验证预算耗尽现在归类为 infrastructure/block，禁止通过重规划反复消耗已耗尽预算；新增聚合器与 TaskFailurePolicy 回归测试。
   - Host 最终消息写入失败后的幂等重放恢复已由 `tests/test_agent_host_api.py` 覆盖。
+  - 新增 `tests/test_run_final_result_registry.py`：覆盖 finalizer 协程被取消后，Run registry 不写入半成品结果，后续幂等重试仍可成功。
   - VerificationAgent 执行异常不再伪装为 SUCCESS；Factory 将缺失验证报告视为 verification_execution_failed，预算异常单独归类为 verification_budget_exhausted，两者均 block 而非触发无意义重规划。
   - 新增 VerificationAgent 错误状态、聚合器异常分类和 TaskFailurePolicy 阻断测试。
-  - 剩余：补齐最终消息补偿恢复及多故障交错测试。
+  - 剩余：补齐最终消息补偿恢复及多故障交错测试，尤其是 Host shutdown、Conversation 持久化失败和 Run 恢复交错时的端到端验证。
   - 所有必需 Task 进入终态后，由现有 TaskResultAggregator 按计划和输出 schema 聚合。
   - 明确部分成功、可选任务失败、必需任务失败、结果冲突和缺失输出的处理策略。
   - 对需要验证的结果调用配置的 Verification Agent 或验证器，并限制验证轮数和预算。
