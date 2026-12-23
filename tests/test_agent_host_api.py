@@ -1133,6 +1133,44 @@ def test_restarted_waiting_session_does_not_crash_new_run(monkeypatch, tmp_path)
     assert res.status_code == 409
 
 
+def test_host_shutdown_drains_all_background_runs_and_closes_each_runtime():
+    import asyncio
+
+    manager = agent_routes.AgentRunManager()
+    manager.store_enabled = False
+    cancelled = []
+
+    class Runtime:
+        def __init__(self, run_id):
+            self.run_id = run_id
+            self.closed = False
+
+        async def aclose(self):
+            self.closed = True
+
+    runtimes = [Runtime("run-one"), Runtime("run-two")]
+
+    async def background(run_id):
+        try:
+            await asyncio.Event().wait()
+        except asyncio.CancelledError:
+            cancelled.append(run_id)
+            raise
+
+    async def run():
+        for runtime in runtimes:
+            manager.runs[runtime.run_id] = {"run_id": runtime.run_id, "runtime": runtime}
+            manager.tasks[runtime.run_id] = asyncio.create_task(background(runtime.run_id))
+
+        await manager.shutdown()
+
+    asyncio.run(run())
+
+    assert sorted(cancelled) == ["run-one", "run-two"]
+    assert all(runtime.closed for runtime in runtimes)
+    assert manager.tasks == {}
+
+
 def test_background_cancel_does_not_raise(monkeypatch):
     import asyncio as _asyncio
     class SlowAgent:
