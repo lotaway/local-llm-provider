@@ -573,9 +573,9 @@
   - 验证 Agent Registry 解析、Agent 不存在、Agent 初始化失败、输入 schema 错误和执行异常。
   - 验证单 Agent 请求仍走原有路径，无法拆解的请求不会无意义地产生多个子任务。
   - 测试应验证真实执行结果、并发行为和状态变化，不仅断言 mock 被调用。
-- [~] **AGORCH-051** 增加 AgentRuntime / RuntimeFactory 端到端测试
-  - 已新增通过 RuntimeFactory.create_with_all_agents 创建 Runtime，再由 AgentRuntime.execute 自动触发 Planner→Orchestrator→Dispatcher→Scheduler 的端到端测试。
-  - 验证多 Task 聚合成一个 final_result、状态完成、Planner 与子 Agent 实际执行；Host Conversation 单条消息和多 Run Session 隔离仍需补齐。
+- [x] **AGORCH-051** 增加 AgentRuntime / RuntimeFactory 端到端测试
+  - 已通过 RuntimeFactory 创建 Runtime，并由 AgentRuntime.execute 自动触发 Planner→Orchestrator→Dispatcher→Scheduler。
+  - 验证多 Task 聚合为一个 final_result，Host 只持久化一条最终 assistant message；同一 Session 的连续 Runs 使用独立 Dispatcher、PendingRegistry 和私有上下文。
   - 从现有 Run 创建入口提交用户目标，验证 RuntimeFactory 装配并由 AgentRuntime 实际触发多 Agent 执行。
   - 验证多个 TaskResult 被聚合为一个最终结果，Conversation 只写入一条最终 assistant message。
   - 验证 task_context/private_context 隔离和 ContextSnapshot 一致性。
