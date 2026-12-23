@@ -1,6 +1,9 @@
 import json
 from pathlib import Path
 
+import pytest
+
+from clients.agents.plan_validator import PlanValidationError
 from scripts.planner_decision_eval import evaluate_response
 
 
@@ -119,7 +122,5 @@ def test_invalid_agent_type_is_rejected():
         ],
     })
 
-    result = evaluate_response(case, response)
-
-    assert result["passed"] is False
-    assert "agent_type" in result["validation_error"]
+    with pytest.raises(PlanValidationError, match="agent_type"):
+        evaluate_response(case, response)
