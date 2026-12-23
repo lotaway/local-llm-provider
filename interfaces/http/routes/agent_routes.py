@@ -1039,15 +1039,20 @@ class AgentRunManager(AgentRunAcceptanceMixin, AgentRunStoreMixin, AgentRunConve
         if runtime is None:
             self._mark_stored_cancelled(record)
             return
-        self._mark_runtime_cancelled(runtime)
-        await self._acleanup_runtime_mcp(record)
-
-    @staticmethod
-    def _mark_runtime_cancelled(runtime: AgentRuntime) -> None:
+        cancel = getattr(runtime, "cancel", None)
+        if callable(cancel):
+            try:
+                await cancel("host_cancelled")
+            except Exception as error:
+                logger.error(
+                    "Failed to cancel Agent Runtime",
+                    extra={"error_type": type(error).__name__},
+                )
         state = runtime.get_state()
-        if state.status.value in {"running", "waiting_human", "waiting_client"}:
+        if state.status.value in {"running", "waiting_human", "waiting_client", "cancelled"}:
             state.status = RuntimeStatus.FAILED
             state.error_message = "Run cancelled"
+        await self._acleanup_runtime_mcp(record)
 
     @staticmethod
     def _mark_stored_cancelled(record: Dict[str, Any]) -> None:
