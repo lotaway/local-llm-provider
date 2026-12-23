@@ -124,7 +124,9 @@ The AgentRuntime lifecycle also exposes `max_iterations` for the legacy single-A
 
 ### Pending expiry projection
 
-Run status projection evaluates each orchestration Task against its Pending record. An expired Pending is exposed as a failed Task with the safe error summary `pending_expired`; a claimed Pending interrupted by Host recovery is exposed as `pending_interrupted`; a cancelled Pending is exposed as cancelled. Other active Pending Tasks remain waiting and are not hidden by an expired sibling. The projection is derived from the persisted Pending snapshot and expiry timestamp, so it also remains accurate before a recovered Runtime is rehydrated. This is a read projection; it does not itself execute DAG failure policy or resume unrelated ready Tasks.
+Run status projection evaluates each orchestration Task against its Pending record. An expired Pending is exposed as a failed Task with the safe error summary `pending_expired`; a claimed Pending interrupted by Host recovery is exposed as `pending_interrupted`; a cancelled Pending is exposed as cancelled. Other active Pending Tasks remain waiting and are not hidden by an expired sibling. The projection is derived from the persisted Pending snapshot and expiry timestamp, so it also remains accurate before a recovered Runtime is rehydrated.
+
+When a Run is resumed, AgentRuntime reconciles all restored Pending records into the DAG before handling the selected decision. Expired or interrupted Tasks are transitioned to failed, cancelled records to cancelled, and uncertain side effects remain marked uncertain. The Scheduler then continues dispatching ready independent branches while still-active Pending Tasks remain waiting. An expired callback cannot authorize or replay its Task; if no active Pending remains, the callback path triggers reconciliation and DAG continuation instead of leaving the Run indefinitely waiting.
 
 ## 4. Pending, recovery and idempotency
 

@@ -365,6 +365,70 @@ def test_orchestrator_resume_uses_scheduler_pending_claim_and_restores_task():
     assert orch.phase == OrchestrationPhase.RESUME
 
 
+def test_orchestrator_reconciles_expired_and_interrupted_pending_tasks_without_touching_active_pending():
+    import time
+
+    from application.runtime.task_pending import TaskPendingRegistry
+    from domain.runtime.task_dag import AgentTask, AgentTaskDAG, AgentTaskStatus
+
+    async def run():
+        source = TaskPendingRegistry()
+        await source.register(
+            "run-1", "T1", "planner", "pending-expired", "run-1",
+            "operation_approval", {}, time.time() + 0.01,
+        )
+        await source.register(
+            "run-1", "T2", "planner", "pending-active", "run-1",
+            "operation_approval", {}, time.time() + 60,
+        )
+        await source.register(
+            "run-1", "T3", "planner", "pending-interrupted", "run-1",
+            "operation_approval", {"effect": "non_idempotent_write"}, time.time() + 60,
+        )
+        await source.claim_decision(
+            "run-1", "T3", "planner", "pending-interrupted", "run-1",
+            "approve", "decision-interrupted",
+        )
+        await asyncio.sleep(0.02)
+        snapshot = await source.snapshot_run("run-1")
+        restored_registry = TaskPendingRegistry()
+        restored = await restored_registry.restore_run("run-1", snapshot)
+
+        dag = AgentTaskDAG("run-1", tuple(
+            AgentTask(
+                task_id=task_id,
+                run_id="run-1",
+                agent_name="planner",
+                input={"description": task_id},
+                input_schema={"type": "object"},
+                status=AgentTaskStatus.WAITING_HUMAN,
+                pending_id=pending_id,
+                execution_subject="run-1",
+            )
+            for task_id, pending_id in (
+                ("T1", "pending-expired"),
+                ("T2", "pending-active"),
+                ("T3", "pending-interrupted"),
+            )
+        ))
+        orchestrator = MultiAgentOrchestrator(pending_registry=restored_registry)
+        reconciled = await orchestrator.reconcile_pending_records(
+            _input(),
+            dag,
+            restored,
+        )
+
+        assert reconciled.task_map["T1"].status == AgentTaskStatus.FAILED
+        assert reconciled.task_map["T1"].error == "pending_expired"
+        assert reconciled.task_map["T2"].status == AgentTaskStatus.WAITING_HUMAN
+        assert reconciled.task_map["T3"].status == AgentTaskStatus.FAILED
+        assert reconciled.task_map["T3"].error == "pending_interrupted"
+        assert reconciled.task_map["T3"].side_effect_state == "uncertain"
+        assert orchestrator.run_state.waiting_task_ids == ("T2",)
+
+    asyncio.run(run())
+
+
 def test_replan_preserves_completed_outputs_and_replans_only_unfinished_required_work():
     from application.orchestration.planning import PlanOutput
     from application.runtime.task_dag_scheduler import TaskExecutionOutcome

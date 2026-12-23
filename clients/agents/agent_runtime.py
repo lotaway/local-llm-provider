@@ -748,7 +748,17 @@ class AgentRuntime:
 
     async def _restore_orchestration_resume(self, pending=None):
         if isinstance(self._orchestration_resume, dict):
-            return self._orchestration_resume
+            resume = self._orchestration_resume
+            registry = self._orchestration_pending_registry()
+            run_id = str(self.state.context.get("run_id") or "")
+            records = await registry.snapshot_run(run_id)
+            resume["dag"] = await self.orchestrator.reconcile_pending_records(
+                resume["input_data"],
+                resume["dag"],
+                records,
+            )
+            self.state.context["task_pending_records"] = records
+            return resume
         snapshot = self.state.context.get("orchestration_resume_snapshot")
         if not isinstance(snapshot, dict):
             return None
@@ -767,7 +777,7 @@ class AgentRuntime:
         if version == 2:
             self._restore_orchestration_budget_snapshot(snapshot.get("budgets"))
         registry = self._orchestration_pending_registry()
-        await registry.restore_run(run_id, snapshot.get("task_pending_records") or [])
+        restored_pending = await registry.restore_run(run_id, snapshot.get("task_pending_records") or [])
         await self.orchestration_dispatcher.restore_result_snapshot(snapshot.get("task_result_records") or [])
         input_data = self._build_orchestration_input(
             self.state.context.get("original_query")
@@ -788,6 +798,12 @@ class AgentRuntime:
             plan_version=plan_version,
             replan_count=replan_count,
         )
+        dag = await self.orchestrator.reconcile_pending_records(
+            input_data,
+            dag,
+            restored_pending,
+        )
+        self.state.context["task_pending_records"] = await registry.snapshot_run(run_id)
         validation_repair_count = snapshot.get(
             "validation_repair_count",
             self.state.context.get("orchestration_validation_repair_count", 0),
@@ -845,7 +861,34 @@ class AgentRuntime:
             None,
         )
         if record is None:
-            return None
+            snapshots = await registry.snapshot_run(str(self.state.context.get("run_id") or ""))
+            expired = next(
+                (
+                    item for item in snapshots
+                    if item.get("pending_id") == pending_id
+                    or (client and item.get("execution_id") == pending_id)
+                ),
+                None,
+            )
+            if expired is not None and expired.get("status") == "completed":
+                record = await registry.get(str(expired.get("pending_id") or ""))
+            elif expired is not None and expired.get("status") in {"expired", "cancelled"}:
+                if not records and not any(
+                    str(getattr(task.status, "value", task.status)) in {"waiting_human", "waiting_client"}
+                    for task in resume["dag"].tasks
+                ):
+                    self.state.status = RuntimeStatus.RUNNING
+                    await self._continue_orchestration_dag(resume["input_data"], resume["dag"])
+                    self._save_current_state()
+                    if self.state.status in {
+                        RuntimeStatus.COMPLETED,
+                        RuntimeStatus.FAILED,
+                        RuntimeStatus.CANCELLED,
+                    }:
+                        return None
+                raise ValueError("pending has expired" if expired.get("status") == "expired" else "pending was cancelled")
+            else:
+                return None
         task = resume["dag"].task_map.get(record.task_id)
         if task is None or task.agent_name != record.agent_name or task.pending_id != record.pending_id:
             raise ValueError("orchestration pending task identity mismatch")
@@ -862,6 +905,7 @@ class AgentRuntime:
             "execution_subject": record.execution_subject,
             "kind": record.kind,
             "expires_at": record.expires_at,
+            "decision_id": record.decision_id,
         })
         return payload
 
@@ -967,7 +1011,7 @@ class AgentRuntime:
                     pending_id=pending_id,
                     subject=subject,
                     decision=decision,
-                    decision_id=str(uuid.uuid4()),
+                    decision_id=str(pending.get("decision_id") or uuid.uuid4()),
                     handler=lambda task, registered_pending, action, payload: dispatcher.resume(
                         task,
                         registered_pending,
@@ -1561,10 +1605,15 @@ class AgentRuntime:
         decision: str = "", pending_id: str = "",
     ) -> RuntimeState:
         pending = self.state.context.get("pending_human_tool", {})
-        if pending_id and str(pending.get("pending_id") or "") != pending_id:
+        if pending_id and (
+            str(pending.get("pending_id") or "") != pending_id
+            or pending.get("orchestration") is True
+        ):
             orchestration_pending = await self._orchestration_pending_payload(pending_id)
             if orchestration_pending is not None:
                 pending = orchestration_pending
+            elif self.state.status in {RuntimeStatus.COMPLETED, RuntimeStatus.FAILED, RuntimeStatus.CANCELLED}:
+                return self.state
         action = self._normalize_decision(decision, approved)
         if action not in self.ALLOWED_DECISIONS:
             raise ValueError(f"invalid decision: {action}")
@@ -1993,10 +2042,15 @@ class AgentRuntime:
         exec_id = str(execution_id or "")
         if not exec_id:
             raise ValueError("execution_id is required")
-        if str(pending.get("execution_id") or pending.get("pending_id") or "") != exec_id:
+        if (
+            str(pending.get("execution_id") or pending.get("pending_id") or "") != exec_id
+            or pending.get("orchestration") is True
+        ):
             orchestration_pending = await self._orchestration_pending_payload(exec_id, client=True)
             if orchestration_pending is not None:
                 pending = orchestration_pending
+            elif self.state.status in {RuntimeStatus.COMPLETED, RuntimeStatus.FAILED, RuntimeStatus.CANCELLED}:
+                return self.state
         self._assert_client_session(session_id)
         if self._is_duplicate_client_result(exec_id, pending, success, result_data, error):
             return self.state

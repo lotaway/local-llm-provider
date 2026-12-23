@@ -247,6 +247,7 @@ def test_runtime_restores_orchestration_pending_snapshot():
 
     async def run():
         import json
+        import time
 
         source, source_dispatcher = create_runtime()
 
@@ -263,7 +264,13 @@ def test_runtime_restores_orchestration_pending_snapshot():
             pending_id="pending-restore",
             execution_subject="client-restore",
         )
-        dag = AgentTaskDAG(dag.run_id, (waiting, dag.task_map["T2"]))
+        expired_waiting = replace(
+            dag.task_map["T2"],
+            status=AgentTaskStatus.WAITING_HUMAN,
+            pending_id="pending-expired",
+            execution_subject="client-expired",
+        )
+        dag = AgentTaskDAG(dag.run_id, (waiting, expired_waiting))
         await source.task_pending_registry.register(
             "run-restore",
             "T1",
@@ -273,6 +280,17 @@ def test_runtime_restores_orchestration_pending_snapshot():
             "operation_approval",
             {"tool": "read", "effect": "read"},
         )
+        await source.task_pending_registry.register(
+            "run-restore",
+            "T2",
+            "task_rag",
+            "pending-expired",
+            "client-expired",
+            "operation_approval",
+            {"tool": "read", "effect": "read"},
+            time.time() + 0.01,
+        )
+        await asyncio.sleep(0.02)
         source.state.context["orchestration_resume_snapshot"] = {
             "schema_version": 2,
             "dag": serialize_dag(dag, 2),
@@ -300,8 +318,11 @@ def test_runtime_restores_orchestration_pending_snapshot():
         resume = await recovered._restore_orchestration_resume()
 
         assert resume["dag"].task_map["T1"].status == AgentTaskStatus.WAITING_HUMAN
+        assert resume["dag"].task_map["T2"].status == AgentTaskStatus.FAILED
+        assert resume["dag"].task_map["T2"].error == "pending_expired"
         assert resume["waiting_pending_id"] == "pending-restore"
         assert (await recovered.task_pending_registry.get("pending-restore")).task_id == "T1"
+        assert (await recovered.task_pending_registry.get("pending-expired")).status == "expired"
         assert recovered.orchestrator._run_deadlines["run-restore"] > asyncio.get_running_loop().time()
         assert recovered.llm_budget.snapshot()["requests"] == 1
         assert recovered.llm_budget.snapshot()["used_tokens"] == 9
@@ -309,6 +330,112 @@ def test_runtime_restores_orchestration_pending_snapshot():
         assert len(recovered.orchestrator.plan_records) == 2
         assert len(recovered.orchestrator.replan_records) == 1
         assert recovered.state.context["orchestration_validation_repair_count"] == 1
+
+    asyncio.run(run())
+
+
+def test_live_runtime_reconciles_expired_pending_records_before_resume():
+    import time
+
+    from application.runtime.task_pending import TaskPendingRegistry
+
+    async def run():
+        runtime = AgentRuntime(None, max_iterations=2)
+        runtime.task_pending_registry = TaskPendingRegistry()
+        await runtime.task_pending_registry.register(
+            "run-live",
+            "task-expired",
+            "task_llm",
+            "pending-expired",
+            "run-live",
+            "operation_approval",
+            {},
+            time.time() + 0.01,
+        )
+        await asyncio.sleep(0.02)
+        reconciled = []
+
+        class Orchestrator:
+            async def reconcile_pending_records(self, input_data, dag, records):
+                reconciled.extend(records)
+                return dag
+
+        runtime.orchestrator = Orchestrator()
+        dag = object()
+        runtime._orchestration_resume = {"input_data": object(), "dag": dag}
+        runtime.state.context["run_id"] = "run-live"
+
+        resume = await runtime._restore_orchestration_resume()
+
+        assert resume["dag"] is dag
+        assert len(reconciled) == 1
+        assert reconciled[0].status == "expired"
+        assert runtime.state.context["task_pending_records"][0]["status"] == "expired"
+
+    asyncio.run(run())
+
+
+def test_runtime_resolves_completed_secondary_pending_from_recovery_snapshot():
+    from types import SimpleNamespace
+
+    from application.runtime.task_pending import TaskPendingRegistry
+
+    async def run():
+        runtime = AgentRuntime(None, max_iterations=2)
+        registry = TaskPendingRegistry()
+        await registry.register(
+            "run-completed",
+            "T2",
+            "task_rag",
+            "pending-secondary",
+            "client-secondary",
+            "operation_approval",
+            {"tool": "read"},
+        )
+        await registry.claim_decision(
+            "run-completed",
+            "T2",
+            "task_rag",
+            "pending-secondary",
+            "client-secondary",
+            "approve",
+            "decision-secondary",
+        )
+        await registry.complete(
+            "pending-secondary",
+            "decision-secondary",
+            task_outcome={
+                "status": "succeeded",
+                "result_ref": "result://secondary",
+            },
+        )
+        task = SimpleNamespace(
+            task_id="T2",
+            agent_name="task_rag",
+            pending_id="pending-secondary",
+        )
+        dag = SimpleNamespace(task_map={"T2": task})
+
+        class Orchestrator:
+            _pending_registry = registry
+
+            async def reconcile_pending_records(self, input_data, current_dag, records):
+                return current_dag
+
+        runtime.task_pending_registry = registry
+        runtime.orchestrator = Orchestrator()
+        runtime._orchestration_resume = {
+            "input_data": object(),
+            "dag": dag,
+        }
+        runtime.state.context["run_id"] = "run-completed"
+
+        payload = await runtime._orchestration_pending_payload("pending-secondary")
+
+        assert payload["pending_id"] == "pending-secondary"
+        assert payload["orchestration_task_id"] == "T2"
+        assert payload["agent_name"] == "task_rag"
+        assert payload["decision_id"] == "decision-secondary"
 
     asyncio.run(run())
 
