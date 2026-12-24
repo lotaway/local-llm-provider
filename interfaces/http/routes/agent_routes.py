@@ -854,6 +854,7 @@ class AgentRunManager(AgentRunAcceptanceMixin, AgentRunStoreMixin, AgentRunConve
         run_id: str,
         client_id: str = "",
         client_identity: Optional[Dict[str, Any]] = None,
+        allow_offline: bool = False,
     ) -> Optional[Dict[str, Any]]:
         if self.run_store_backend != "redis":
             return None
@@ -885,6 +886,8 @@ class AgentRunManager(AgentRunAcceptanceMixin, AgentRunStoreMixin, AgentRunConve
         except Exception as error:
             raise HTTPException(status_code=503, detail="Runtime worker registry is unavailable") from error
         if not isinstance(worker, dict) or worker.get("status") != "online":
+            if allow_offline:
+                return None
             raise HTTPException(status_code=503, detail="Runtime owner worker is unavailable")
         try:
             expires_at = float(worker.get("expires_at") or 0)
@@ -892,6 +895,8 @@ class AgentRunManager(AgentRunAcceptanceMixin, AgentRunStoreMixin, AgentRunConve
             expires_at = 0
         base_url = str(worker.get("base_url") or "").strip().rstrip("/")
         if expires_at <= time.time() or not base_url:
+            if allow_offline:
+                return None
             raise HTTPException(status_code=503, detail="Runtime owner worker lease is unavailable")
         return worker
 
@@ -900,6 +905,7 @@ class AgentRunManager(AgentRunAcceptanceMixin, AgentRunStoreMixin, AgentRunConve
         session_id: str,
         client_id: str = "",
         client_identity: Optional[Dict[str, Any]] = None,
+        allow_offline: bool = False,
     ) -> Optional[Dict[str, Any]]:
         if self.run_store_backend != "redis":
             return None
