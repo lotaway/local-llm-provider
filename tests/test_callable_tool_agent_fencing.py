@@ -169,3 +169,31 @@ def test_builtin_figma_rest_write_fails_closed_without_downstream_atomic_fencing
         )
 
     assert client.calls == []
+
+
+def test_builtin_figma_read_remains_available_without_provider_fencing():
+    from clients.agents.task_agents.figma_agent import FigmaRestAgent
+
+    class FigmaClient:
+        def __init__(self):
+            self.calls = []
+
+        def request(self, method, path, **kwargs):
+            self.calls.append((method, path, kwargs))
+            return {"id": "user-1"}
+
+    client = FigmaClient()
+    agent = FigmaRestAgent(client=client)
+    agent.resource_lock_manager = FakeResourceLockManager()
+
+    result = asyncio.run(
+        agent._call_tool_with_lock(
+            agent.tools["figma.get_current_user"],
+            "figma.get_current_user",
+            "Read current user",
+            {"tool_arguments": {}},
+        )
+    )
+
+    assert result == {"id": "user-1"}
+    assert client.calls == [("GET", "/v1/me", {"params": {}, "body": None, "effect": "read", "correlation_id": ""})]
