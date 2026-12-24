@@ -932,6 +932,105 @@ class AgentTaskDispatcher:
             heartbeat_task.cancel()
             await asyncio.gather(heartbeat_task, return_exceptions=True)
 
+    def _build_uncertain_write_pending_record(
+        self,
+        task: AgentTask,
+        record: Mapping[str, Any],
+    ) -> dict[str, Any] | None:
+        checkpoint = record.get("checkpoint")
+        task_input = task.input if isinstance(task.input, Mapping) else {}
+        if (
+            not isinstance(checkpoint, Mapping)
+            or checkpoint.get("phase") != "tool_execution_started"
+            or checkpoint.get("effect") != "non_idempotent_write"
+        ):
+            return None
+        tool_name = str(checkpoint.get("tool_name") or task_input.get("tool_name") or "")
+        arguments = task_input.get("arguments")
+        if not tool_name or not isinstance(arguments, Mapping):
+            return None
+        arguments = dict(arguments)
+        safe_arguments = redact_persisted_data(arguments)
+        if safe_arguments != arguments:
+            return None
+        from clients.agents.operation_fingerprint import arguments_fingerprint
+
+        fingerprint = arguments_fingerprint(arguments)
+        operation = checkpoint.get("operation")
+        identity_fingerprint = str(checkpoint.get("tool_identity_fingerprint") or "")
+        schema_version = str(checkpoint.get("tool_schema_version") or "")
+        if (
+            not isinstance(operation, Mapping)
+            or operation.get("effect") != "non_idempotent_write"
+            or operation.get("arguments_fingerprint") != fingerprint
+            or checkpoint.get("arguments_fingerprint") != fingerprint
+            or not identity_fingerprint
+            or not schema_version
+        ):
+            return None
+        created_at = record.get("updated_at")
+        if isinstance(created_at, bool) or not isinstance(created_at, (int, float)) or not math.isfinite(created_at):
+            return None
+        created_at = float(created_at)
+        expires_at = created_at + 7 * 24 * 60 * 60
+        context = self._base_context
+        owner_id = str(context.get("owner_id") or "")
+        client_id = str(context.get("client_id") or "")
+        session_id = str(context.get("session_id") or self._session_id)
+        execution_subject = client_id or owner_id or self._run_id
+        if not execution_subject:
+            return None
+        epoch = record.get("epoch")
+        if isinstance(epoch, bool) or not isinstance(epoch, int) or epoch < 1:
+            return None
+        pending_id = str(uuid.uuid5(
+            _PENDING_NAMESPACE,
+            f"{task.run_id}:{task.task_id}:task-epoch-{epoch}:write-outcome",
+        ))
+        operation_id = str(checkpoint.get("operation_id") or "")
+        payload = {
+            "kind": "write_outcome_confirmation",
+            "action": "write_outcome_confirmation",
+            "tool": tool_name,
+            "task": str(task_input.get("description") or task_input.get("task") or tool_name),
+            "arguments": arguments,
+            "effect": "non_idempotent_write",
+            "provider": str(checkpoint.get("provider") or ""),
+            "operation": dict(operation),
+            "arguments_fingerprint": fingerprint,
+            "tool_schema_version": schema_version,
+            "tool_identity_fingerprint": identity_fingerprint,
+            "request_correlation_id": operation_id,
+            "operation_id": operation_id,
+            "recovery_checkpoint": True,
+            "agent": task.agent_name,
+            "agent_name": task.agent_name,
+            "run_id": task.run_id,
+            "session_id": session_id,
+            "owner_id": owner_id,
+            "client_id": client_id,
+            "task_id": task.task_id,
+            "pending_id": pending_id,
+            "execution_id": pending_id,
+            "status": "pending" if expires_at > time.time() else "expired",
+            "created_at": created_at,
+            "expires_at": expires_at,
+            "retry_count": task.retry_count,
+        }
+        return {
+            "run_id": task.run_id,
+            "task_id": task.task_id,
+            "agent_name": task.agent_name,
+            "pending_id": pending_id,
+            "execution_id": pending_id,
+            "execution_subject": execution_subject,
+            "kind": "write_outcome_confirmation",
+            "payload": payload,
+            "status": payload["status"],
+            "created_at": created_at,
+            "expires_at": expires_at,
+        }
+
     async def recover_task_pending_snapshots(self, dag: AgentTaskDAG) -> list[dict[str, Any]]:
         if not isinstance(dag, AgentTaskDAG) or dag.run_id != self._run_id:
             raise ValueError("task DAG belongs to another Run")
@@ -946,6 +1045,28 @@ class AgentTaskDispatcher:
             checkpoint = record.get("checkpoint")
             if not isinstance(checkpoint, dict):
                 continue
+            if (
+                record.get("status") == "running"
+                and checkpoint.get("phase") == "tool_execution_started"
+                and checkpoint.get("effect") == "non_idempotent_write"
+            ):
+                lease = await asyncio.to_thread(
+                    store.claim,
+                    task.run_id,
+                    task.task_id,
+                    self._worker_id,
+                    lease_seconds=self._task_execution_lease_seconds,
+                    owner_epoch=self._run_owner_epoch,
+                )
+                if lease is not None:
+                    await asyncio.to_thread(
+                        store.release,
+                        lease,
+                        "uncertain",
+                        "worker_lost_during_non_idempotent_write",
+                    )
+                    record = await asyncio.to_thread(store.get, task.run_id, task.task_id) or {}
+                    checkpoint = record.get("checkpoint")
             pending_record = checkpoint.get("pending_record")
             if record.get("status") == "running":
                 resume_checkpoint = checkpoint.get("resume_checkpoint")
@@ -953,6 +1074,8 @@ class AgentTaskDispatcher:
                     pending_record = resume_checkpoint.get("pending_record")
                 if checkpoint.get("effect") != "read":
                     pending_record = None
+            elif record.get("status") == "uncertain":
+                pending_record = self._build_uncertain_write_pending_record(task, record)
             elif record.get("status") != "waiting":
                 pending_record = None
             if isinstance(pending_record, Mapping):
