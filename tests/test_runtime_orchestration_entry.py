@@ -879,7 +879,14 @@ def test_runtime_retries_output_validation_failure_within_repair_budget():
 
     state = asyncio.run(runtime.execute("validate outputs", start_agent="qa"))
 
-    assert state.status == RuntimeStatus.COMPLETED
+    assert state.status == RuntimeStatus.COMPLETED, {
+        "error_message": state.error_message,
+        "llm_calls": llm.calls,
+        "rag_calls": rag.calls,
+        "decisions": state.context.get("orchestration_decisions"),
+        "retry_policy": runtime.orchestrator.dag.task_map["T1"].retry_policy.max_attempts,
+        "retry_count": runtime.orchestrator.dag.task_map["T1"].retry_count,
+    }
     assert llm.calls == 2
     assert rag.calls == 1
     assert len(planner_calls) == 1
