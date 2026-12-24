@@ -181,7 +181,7 @@ class RedisTaskExecutionLeaseStore:
         client: Any,
         key_prefix: str = "agent_task_execution:",
         max_checkpoint_bytes: int = 262144,
-        completed_retention_seconds: int = 86400,
+        completed_retention_seconds: int = 2592000,
     ):
         self.client = client
         self.key_prefix = key_prefix.rstrip(":") or "agent_task_execution"
@@ -315,6 +315,8 @@ class RedisTaskExecutionLeaseStore:
         resolution: str,
         result_ref: str = "",
     ) -> bool:
+        run_id = self._required_text(run_id, "run_id")
+        task_id = self._required_text(task_id, "task_id")
         if isinstance(expected_epoch, bool) or not isinstance(expected_epoch, int) or expected_epoch < 1:
             raise ValueError("expected_epoch must be a positive integer")
         if resolution not in {"retry", "failed", "completed"}:
@@ -333,6 +335,8 @@ class RedisTaskExecutionLeaseStore:
         return bool(result)
 
     def get(self, run_id: str, task_id: str) -> dict[str, Any] | None:
+        run_id = self._required_text(run_id, "run_id")
+        task_id = self._required_text(task_id, "task_id")
         value = self.client.get(self._key(run_id, task_id))
         if value is None:
             return None
