@@ -605,7 +605,9 @@ class AgentRunManager(AgentRunAcceptanceMixin, AgentRunStoreMixin, AgentRunConve
                     ):
                         raise RuntimeError("run_owner_fence_lost")
                     self._store_versions[run_id] = version
-                if not self._save_store():
+                    if not self._save_owned_run_checkpoint(run_id):
+                        raise RuntimeError("run_owner_fence_lost")
+                elif not self._save_store():
                     raise RuntimeError("run_owner_fence_lost")
                 return True
 
