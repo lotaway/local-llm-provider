@@ -41,6 +41,8 @@ class AgentRunConversationMixin:
             if not successful:
                 return True
         elif not successful:
+            if state.get("status") == "failed" and self._reconcile_existing_final_message(record):
+                return True
             return True
         elif self._reconcile_existing_final_message(record):
             return True
@@ -48,7 +50,8 @@ class AgentRunConversationMixin:
         if content is None:
             return True
         record["final_message_pending"] = True
-        if not self._save_store():
+        save_store = getattr(self, "_save_store", None)
+        if callable(save_store) and not save_store():
             return False
         persisted = self._append_final_message(record, content, content_type)
         if persisted:
