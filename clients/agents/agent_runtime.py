@@ -766,6 +766,36 @@ class AgentRuntime:
         self._save_current_state()
         return True
 
+    async def _persist_orchestration_checkpoint(self, input_data, dag):
+        if self.orchestrator is None or self.orchestration_dispatcher is None:
+            raise RuntimeError("orchestration recovery services are unavailable")
+        from application.orchestration.planning import serialize_dag
+
+        run_id = str(input_data.run_id)
+        registry = self._orchestration_pending_registry()
+        pending_records = await registry.snapshot_run(run_id)
+        result_records = await self.orchestration_dispatcher.result_snapshot()
+        self.state.context["orchestration_resume_snapshot"] = {
+            "schema_version": 2,
+            "dag": serialize_dag(dag, len(self.orchestrator.plan_records) or 1),
+            "plan_version": len(self.orchestrator.plan_records) or 1,
+            "replan_count": len(self.orchestrator.replan_records),
+            "validation_repair_count": int(
+                self.state.context.get("orchestration_validation_repair_count") or 0
+            ),
+            "task_pending_records": pending_records,
+            "task_result_records": result_records,
+            "budgets": self._orchestration_budget_snapshot(),
+            "remaining_timeout_seconds": self._remaining_orchestration_timeout(input_data),
+        }
+        self.state.context["orchestration_status"] = "running"
+        self.state.context["task_pending_records"] = pending_records
+        await asyncio.to_thread(self._save_current_state)
+        if callable(self._persist_callback):
+            persisted = await asyncio.to_thread(self._persist_callback)
+            if not persisted:
+                raise RuntimeError("orchestration recovery snapshot could not be persisted")
+
     def _orchestration_budget_snapshot(self):
         llm_snapshot = self.llm_budget.snapshot() if self.llm_budget is not None else None
         if llm_snapshot is not None:
