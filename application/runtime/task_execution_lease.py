@@ -7,6 +7,8 @@ import uuid
 from dataclasses import dataclass
 from typing import Any, Mapping
 
+from domain.sensitive_data import redact_persisted_data
+
 
 _CLAIM_SCRIPT = """
 local current = redis.call("GET", KEYS[1])
@@ -249,7 +251,8 @@ class RedisTaskExecutionLeaseStore:
             raise TypeError("task checkpoint must be a mapping")
         if isinstance(expected_version, bool) or not isinstance(expected_version, int) or expected_version < 0:
             raise ValueError("expected_version must be a non-negative integer")
-        payload = json.dumps(dict(checkpoint), ensure_ascii=False, separators=(",", ":"), allow_nan=False)
+        safe_checkpoint = redact_persisted_data(dict(checkpoint))
+        payload = json.dumps(safe_checkpoint, ensure_ascii=False, separators=(",", ":"), allow_nan=False)
         if len(payload.encode("utf-8")) > self.max_checkpoint_bytes:
             raise ValueError("task checkpoint exceeds configured size limit")
         result = self.client.eval(
@@ -336,6 +339,7 @@ class RedisTaskExecutionLeaseStore:
         record = self._decode(value)
         if record.get("run_id") != run_id or record.get("task_id") != task_id:
             raise ValueError("task execution lease identity mismatch")
+        record.pop("token", None)
         return record
 
     @staticmethod
