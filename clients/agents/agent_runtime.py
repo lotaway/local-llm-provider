@@ -456,7 +456,11 @@ class AgentRuntime:
                 if orchestrated is not None:
                     return orchestrated
             resume = self.state.context.get("single_agent_resume")
-            if isinstance(resume, dict) and "input_data" in resume:
+            if isinstance(resume, dict):
+                if resume.get("agent_name") != self.state.current_agent:
+                    raise RuntimeError("Single-agent recovery target does not match the active Agent")
+                if "input_data" not in resume:
+                    raise RuntimeError("Single-agent recovery checkpoint has no continuation input")
                 current_input = resume["input_data"]
             while self.state.status == RuntimeStatus.RUNNING:
                 if self.state.iteration_count >= self.state.max_iterations:
