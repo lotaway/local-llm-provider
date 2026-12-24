@@ -426,9 +426,10 @@ def test_two_host_processes_forward_and_fail_closed_after_owner_crash():
         owner_process.kill()
         owner_process.wait(timeout=5)
         owner_process = None
-        redis_client.pexpire(registry_key := RedisRuntimeWorkerRegistry(
-            redis_client, worker_prefix
-        )._key(owner_id), 1)
+        redis_client.pexpire(
+            RedisRuntimeWorkerRegistry(redis_client, worker_prefix)._key(owner_id),
+            1,
+        )
         time.sleep(0.02)
 
         unavailable = httpx.get(
