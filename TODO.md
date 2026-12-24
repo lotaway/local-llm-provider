@@ -694,6 +694,7 @@
   - AgentTaskDispatcher 接入任务租约、执行期间续租、Agent/Tool/Pending/结果 checkpoint；结果 checkpoint 先于 lease 完成写入，恢复时补回 TaskResult。
   - TaskDAGScheduler 与 AgentRuntime 持久化并恢复 DAG、结果快照、Pending、预算和绝对 deadline；Run owner takeover 通过 Shared Run Store CAS 递增 runtime_owner_epoch，旧 Worker 的 Run Snapshot 和 Task lease 写入被拒绝。
   - 内置 Agent continuation 已接入：CallableToolAgent 持久化工具开始/完成阶段、tool identity、schema、参数指纹、稳定 operation_id、结果 observation 和 side_effect_state；LLMTaskAgent/RAGTaskAgent 保存输入指纹绑定的最终结果；MCP/Figma/Skill 继承 CallableToolAgent 的工具边界 checkpoint。
+  - MCP 客户端执行结果额外持久化 AgentResult 的 effect/side_effect_state；已提交写操作在 Worker 接管后恢复为 READY，并从 AgentResult checkpoint 恢复，不再次请求客户端执行。
   - Provider fencing Host 端已接入：fenced callable 接收 resource token、稳定 operation_id，以及可用时的 run_id/task_id/run_owner_epoch/task_epoch；MCP adapter 校验并传递 _meta.agent_fencing。
   - uncertain non-idempotent write 已接入自动/人工 reconciliation：owner takeover 后将中断操作转为 uncertain；优先调用 Provider 的权威只读状态查询；查询不可用或结果未知时创建 write_outcome_confirmation Pending；mark_completed 必须提供结果数据，confirm_retry 必须有人工确认且遵守 retry budget；Redis Lua 按 Task epoch + Run owner epoch CAS 保存 reconciliation evidence/checkpoint，再幂等恢复 TaskResult、DAG 和 Run。未知结果保持 Pending/uncertain，不自动重放。
   - MCP Provider 状态查询约定：写工具可通过 x-agent-reconciliation-tool 指定同连接只读状态工具，返回 completed、not_applied 或 unknown；缺失证据、超时和无效响应均按 unknown 处理。
