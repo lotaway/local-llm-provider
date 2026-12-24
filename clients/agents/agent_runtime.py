@@ -2052,6 +2052,11 @@ class AgentRuntime:
         self.state.context.pop("pending_human_tool", None)
         self.state.status = RuntimeStatus.RUNNING
         current_input = await self._resolve_decision(action, pending, feedback, data)
+        if (
+            self.single_agent_recovery is not None
+            and self.state.status in {RuntimeStatus.WAITING_HUMAN, RuntimeStatus.WAITING_CLIENT}
+        ):
+            self.state.context["single_agent_budget_snapshot"] = self._single_agent_budget_snapshot()
         if self.state.status not in {RuntimeStatus.FAILED, RuntimeStatus.WAITING_HUMAN}:
             self.state.status = RuntimeStatus.RUNNING
         if self.state.status == RuntimeStatus.RUNNING and self.single_agent_recovery is not None:
