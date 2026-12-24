@@ -174,6 +174,7 @@ def test_forward_request_preserves_auth_and_query_and_strips_hop_by_hop_headers(
 
     request = make_request(headers={
         "x-forwarded-for": "203.0.113.5",
+        "x-forwarded-port": "443",
         "x-real-ip": "203.0.113.5",
         "x-agent-host-forwarded": "1",
     })
@@ -193,6 +194,7 @@ def test_forward_request_preserves_auth_and_query_and_strips_hop_by_hop_headers(
     assert "host" not in captured["headers"]
     assert "connection" not in captured["headers"]
     assert "x-forwarded-for" not in captured["headers"]
+    assert "x-forwarded-port" not in captured["headers"]
     assert "x-real-ip" not in captured["headers"]
     assert "x-agent-host-forwarded" not in captured["headers"]
     assert captured["content"] == b"{}"
