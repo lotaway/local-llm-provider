@@ -705,17 +705,23 @@
   - [x] 旧写 checkpoint 缺少 committed state、Tool identity/arguments/operation id 不匹配、interrupted write 和未知 schema 均 fail closed；只读 checkpoint 仅在语义保持时允许 replay。
   - [x] 明确旧版本 Runtime 与新版本 Worker 混部的 reader-first rollout、兼容矩阵和 rollback 策略：docs/recovery-schema-compatibility.md。
   - [x] 权限撤销由 Agent permission gate 终止；client capability 撤销取消对应 Pending 并将 Run 置为 FAILED；预算快照不兼容以 recovery failure 终止；Provider outcome=unknown 保持 uncertain/Pending，不自动重放。
-- [ ] **AGHOST-003** Single-Agent Run 跨 Worker 故障恢复
-  - 为不经过 Orchestrator/TaskDAG 的普通 AgentRuntime Run 建立共享持久化 checkpoint、owner lease 和 fencing epoch。
-  - 持久化单 Agent 执行状态、Pending、工具 operation identity、结果、预算和 deadline；恢复时复用 AGHOST-001 的 uncertain side-effect reconciliation。
-  - 覆盖首个 checkpoint 前崩溃、Agent 切换、工具调用中断、Pending 恢复和旧 Worker 迟到写入。
-  - 未完成实现前，普通 Single-Agent running Run 继续 fail closed。
+- [x] **AGHOST-003** Single-Agent Run 跨 Worker 故障恢复（Host 开发实现完成；故障注入和跨 Worker 验收归入 AGTEST）
+  - 新增 SingleAgentRunRecovery，普通 AgentRuntime 每个 Agent step 使用共享 Redis Task Lease，Run owner epoch 与 Task epoch 独立递增；不经过 Orchestrator/TaskDAG 也具备 checkpoint、CAS、续租和接管。
+  - Runtime 在 Agent step 开始前持久化 deterministic task_id、Agent identity、continuation input、budget snapshot 和绝对 deadline；每次 Agent 结果后持久化下一步 continuation，接管后从原 Agent/原输入继续。
+  - Agent result、Callable Tool started/completed observation、operation_id、Provider/transport/schema/arguments identity 和 side_effect_state 绑定 Task lease checkpoint；完成结果恢复不重复调用，identity drift fail closed。
+  - 单 Agent tool execution 传递 agent_fencing (run_id/task_id/worker_id/epoch/run_owner_epoch)；旧 Worker 失去 lease 后不能写入 Task checkpoint/完成状态，支持 Provider 原子 fencing contract。
+  - Human approval 和 Client Execution Pending 关联原 Task lease；批准重放与客户端结果恢复继续使用原 step ID、新 Task epoch 和当前 Run owner epoch。
+  - 非幂等写在工具开始后中断会进入 uncertain Pending；mark_completed 要求提交结果，confirm_retry 必须先持久化 operator reconciliation evidence，再以原 operation_id 和新 epoch 执行；未知结果不会自动重放。
+  - 新增单 Agent 总 deadline，保存绝对时间并在接管/恢复后继续生效；预算用量在普通 step 与 Pending 间持久化和恢复。
+  - 只有 AGENT_RUN_STORE_BACKEND=redis 且 Host worker identity/public URL 完整时才启用跨 Worker 单 Agent 恢复；文件 Run Store 不允许伪装成共享恢复。
+  - 新增 docs/single-agent-run-recovery.md 和 tests/test_single_agent_run_recovery.py；测试执行、首 checkpoint 前故障注入、真实双 Host takeover、旧 Worker 延迟写入和 Provider conformance 归入 AGTEST。
 - 第三方 Provider 是否在副作用事务内原子比较 resource fencing token 与 (run_owner_epoch, task_epoch)，属于 AGTEST-PROVIDER-FENCING 兼容性测试，不是 Host 侧开发任务。
 - LLM/RAG 任意中间推理状态恢复不是当前完成标准；它们的纯读取/推理步骤允许在没有最终结果 checkpoint 时重新执行，已完成结果则从 checkpoint 恢复。
 
 ## 待执行测试与外部验收（不代表开发未完成）
 
 - [ ] **AGTEST-RECOVERY-SCHEMA**：执行 Run/DAG/Lease/Agent/Tool/Pending schema migration、legacy write fail-closed、tool identity drift、capability revocation、budget mismatch 和 old/new Worker compatibility suites。
+- [ ] **AGTEST-SINGLE-AGENT-RECOVERY**：执行 tests/test_single_agent_run_recovery.py、单 Agent Host takeover、Agent/Tool/Pending/Client continuation、预算/deadline 恢复、非幂等写 uncertain reconciliation、Provider identity drift 和旧 Worker 延迟写入故障注入。
 - [ ] **AGTEST-REAL-PLANNER**：执行 scripts/planner_decision_eval.py 的 8 个真实模型场景；记录 endpoint/model、原始响应、decision_reason、计划拓扑及人工评估结果。需要真实 OpenAI-compatible Endpoint 和凭证。
 - [ ] **AGTEST-ORCH-LIFECYCLE**：执行 AGORCH-013/020/021/022/023 的 targeted suites 和完整 Host/Runtime 故障矩阵，确认聚合提交、Pending 恢复、重规划、取消、deadline、shutdown、uncertain side effect 行为。
 - [ ] **AGTEST-BUDGET-SECURITY**：执行 AGORCH-041/053 的 targeted suites 和多实例 Redis 竞争场景，确认 Run/user/Session 配额、并发、权限撤销和 provider fencing token 约束。

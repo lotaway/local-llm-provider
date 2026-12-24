@@ -30,6 +30,13 @@ CLIENT_FORBIDDEN_CONTEXT_KEYS = frozenset({
     "tool_permissions",
     "authorization_context",
     "approval_token",
+    "single_agent_resume",
+    "single_agent_budget_snapshot",
+    "single_agent_deadline_at_unix",
+    "task_id",
+    "task_execution_epoch",
+    "run_owner_epoch",
+    "agent_fencing",
 })
 
 RUNTIME_ENVIRONMENT_CONTEXT_KEYS = (
@@ -90,6 +97,7 @@ class AgentRuntime:
         self._active_run_task = None
         self._stream_event_sink_bound = False
         self._stream_event_sink = None
+        self.single_agent_recovery = None
 
 
     def set_llm_budget(self, budget, model_router):
@@ -358,6 +366,18 @@ class AgentRuntime:
             initial_input=current_input,
             original_query=current_input,
         )
+        deadline = context.get("single_agent_deadline_at_unix") or context.get("deadline_at_unix")
+        if deadline is None:
+            try:
+                timeout = float(os.getenv("AGENT_SINGLE_RUN_TIMEOUT_SECONDS", "300"))
+            except (TypeError, ValueError):
+                timeout = 300.0
+            if not math.isfinite(timeout) or timeout <= 0:
+                timeout = 300.0
+            deadline = time.time() + min(timeout, 3600.0)
+        if isinstance(deadline, bool) or not isinstance(deadline, (int, float)) or not math.isfinite(deadline):
+            raise ValueError("single-agent Run deadline is invalid")
+        self.state.context["single_agent_deadline_at_unix"] = float(deadline)
         self.state.current_agent = start_agent
         self._refresh_orchestration_binding()
         self._run_prepared = True
@@ -450,9 +470,19 @@ class AgentRuntime:
         current_task = asyncio.current_task()
         self._active_run_task = current_task
         try:
-            orchestrated = await self._maybe_run_orchestration(current_input, stream_callback)
-            if orchestrated is not None:
-                return orchestrated
+            if not isinstance(self.state.context.get("single_agent_resume"), dict):
+                orchestrated = await self._maybe_run_orchestration(current_input, stream_callback)
+                if orchestrated is not None:
+                    return orchestrated
+            resume = self.state.context.get("single_agent_resume")
+            if isinstance(resume, dict):
+                if resume.get("agent_name") != self.state.current_agent:
+                    raise RuntimeError("Single-agent recovery target does not match the active Agent")
+                if "input_data" not in resume:
+                    raise RuntimeError("Single-agent recovery checkpoint has no continuation input")
+                if isinstance(resume.get("budgets"), dict):
+                    self._restore_single_agent_budget_snapshot(resume["budgets"])
+                current_input = resume["input_data"]
             while self.state.status == RuntimeStatus.RUNNING:
                 if self.state.iteration_count >= self.state.max_iterations:
                     self._handle_iteration_limit()
@@ -473,15 +503,74 @@ class AgentRuntime:
             if self._active_run_task is current_task:
                 self._active_run_task = None
 
+    def _single_agent_remaining_timeout(self):
+        deadline = self.state.context.get("single_agent_deadline_at_unix")
+        if deadline is None:
+            return None
+        if isinstance(deadline, bool) or not isinstance(deadline, (int, float)) or not math.isfinite(deadline):
+            raise ValueError("single-agent Run deadline is invalid")
+        return max(0.0, float(deadline) - time.time())
+
     async def _step_agent(self, agent, current_input, stream_callback) -> AgentResult:
         private = self.state.private_contexts.get(agent.name, {})
-        result = await agent.execute(
-            current_input, self.state.context, private, stream_callback
-        )
-
+        recovery = self.single_agent_recovery
+        run_id = str(self.state.context.get("run_id") or "")
+        task_id = None
+        try:
+            async with asyncio.timeout(self._single_agent_remaining_timeout()):
+                if recovery is not None and run_id:
+                    resume_marker = self.state.context.get("single_agent_resume")
+                    task_id = (
+                        str(resume_marker.get("task_id"))
+                        if isinstance(resume_marker, dict)
+                        and resume_marker.get("agent_name") == agent.name
+                        else f"single-agent-step-{self.state.iteration_count}"
+                    )
+                    self.state.context["single_agent_resume"] = {
+                        "task_id": task_id,
+                        "agent_name": agent.name,
+                        "iteration_count": self.state.iteration_count,
+                        "input_data": current_input,
+                        "budgets": self._single_agent_budget_snapshot(),
+                        "deadline_at_unix": self.state.context.get("single_agent_deadline_at_unix"),
+                    }
+                    if callable(self._persist_callback) and not self._persist_callback():
+                        self.state.context.pop("single_agent_resume", None)
+                        raise RuntimeError("Single-agent recovery marker could not be persisted")
+                    result = await recovery.execute(
+                        run_id,
+                        task_id,
+                        int(getattr(self, "runtime_owner_epoch", 1) or 1),
+                        agent,
+                        current_input,
+                        self.state.context,
+                        private,
+                        stream_callback,
+                    )
+                else:
+                    result = await agent.execute(
+                        current_input, self.state.context, private, stream_callback
+                    )
+        except TimeoutError:
+            record = (
+                await asyncio.to_thread(recovery.store.get, run_id, task_id)
+                if recovery is not None and run_id and task_id
+                else None
+            )
+            if isinstance(record, dict) and record.get("status") == "uncertain":
+                result = recovery._uncertain_result(
+                    agent,
+                    run_id,
+                    task_id,
+                    int(record.get("run_owner_epoch") or 1),
+                    int(record.get("epoch") or 0),
+                    current_input,
+                    record.get("checkpoint") or {},
+                )
+            else:
+                result = AgentResult(AgentStatus.FAILURE, None, "SingleAgentRunDeadlineExceeded")
         if result.private_data:
             self.state.private_contexts.setdefault(agent.name, {}).update(result.private_data)
-
         if result.status == AgentStatus.NEEDS_HUMAN:
             self.state.context["pending_human_tool"] = self._pending_payload(agent.name, result)
         if result.status == AgentStatus.NEEDS_CLIENT_EXECUTION:
@@ -799,6 +888,12 @@ class AgentRuntime:
             persisted = await asyncio.to_thread(self._persist_callback)
             if not persisted:
                 raise RuntimeError("orchestration recovery snapshot could not be persisted")
+
+    def _single_agent_budget_snapshot(self):
+        return self._orchestration_budget_snapshot()
+
+    def _restore_single_agent_budget_snapshot(self, snapshot):
+        self._restore_orchestration_budget_snapshot(snapshot)
 
     def _orchestration_budget_snapshot(self):
         llm_snapshot = self.llm_budget.snapshot() if self.llm_budget is not None else None
@@ -1698,9 +1793,18 @@ class AgentRuntime:
             "expires_at": None,
             "resume_strategy": "resume_after_decision",
         }
-        for key in ("action", "provider", "resource_metadata", "safety", "scope", "scopes", "authorize_url", "state", "redirect_uri", "effect", "operation", "arguments_fingerprint", "tool_schema_version", "tool_identity_fingerprint", "tool_identity_schema_version", "expires_at", "request_correlation_id"):
+        for key in ("action", "provider", "resource_metadata", "safety", "scope", "scopes", "authorize_url", "state", "redirect_uri", "effect", "operation", "arguments_fingerprint", "tool_schema_version", "tool_identity_fingerprint", "tool_identity_schema_version", "transport", "expires_at", "request_correlation_id", "operation_id", "task_id", "task_execution_epoch", "run_owner_epoch", "recovery_checkpoint"):
             if key in data and data.get(key) not in (None, ""):
                 payload[key] = data[key]
+        metadata = result.metadata if isinstance(result.metadata, dict) else {}
+        for key in ("single_agent_task_id", "single_agent_task_epoch", "single_agent_run_owner_epoch"):
+            if key in metadata:
+                target = {
+                    "single_agent_task_id": "task_id",
+                    "single_agent_task_epoch": "task_execution_epoch",
+                    "single_agent_run_owner_epoch": "run_owner_epoch",
+                }[key]
+                payload[target] = metadata[key]
         agent = self.agents.get(name)
         registered_tools = getattr(agent, "tools", {})
         tool_info = registered_tools.get(payload["tool"]) if isinstance(registered_tools, dict) else None
@@ -1754,6 +1858,14 @@ class AgentRuntime:
             "resume_strategy": "resume_after_client_result",
         }
         self._copy_optional(data, payload, ("backend_available", "reason", "required_capability"))
+        metadata = result.metadata if isinstance(result.metadata, dict) else {}
+        for source, target in (
+            ("single_agent_task_id", "task_id"),
+            ("single_agent_task_epoch", "task_execution_epoch"),
+            ("single_agent_run_owner_epoch", "run_owner_epoch"),
+        ):
+            if source in metadata:
+                payload[target] = metadata[source]
         return payload
 
     @staticmethod
@@ -1787,9 +1899,29 @@ class AgentRuntime:
             AgentStatus.CONTINUE: self._on_continue,
         }
         handler = handlers.get(result.status)
-        if handler:
-            return await handler(result)
-        return result.data
+        processed = await handler(result) if handler else result.data
+        self.state.context.pop("single_agent_resume", None)
+        if self.single_agent_recovery is not None and self.state.status in {
+            RuntimeStatus.WAITING_HUMAN,
+            RuntimeStatus.WAITING_CLIENT,
+        }:
+            self.state.context["single_agent_budget_snapshot"] = self._single_agent_budget_snapshot()
+        if (
+            self.state.status == RuntimeStatus.RUNNING
+            and self.single_agent_recovery is not None
+        ):
+            next_iteration = self.state.iteration_count + 1
+            self.state.context["single_agent_resume"] = {
+                "task_id": f"single-agent-step-{next_iteration}",
+                "agent_name": self.state.current_agent or "",
+                "iteration_count": next_iteration,
+                "input_data": processed,
+                "budgets": self._single_agent_budget_snapshot(),
+                "deadline_at_unix": self.state.context.get("single_agent_deadline_at_unix"),
+            }
+        if callable(self._persist_callback) and not self._persist_callback():
+            raise RuntimeError("Single-agent Run state could not be persisted")
+        return processed
 
     async def _on_complete(self, result: AgentResult) -> Any:
         self.state.status = RuntimeStatus.COMPLETED
@@ -1961,12 +2093,32 @@ class AgentRuntime:
         if action == "mark_completed":
             self._validate_operation_pending(pending)
             self._validate_registered_pending(pending)
+        budget_snapshot = self.state.context.pop("single_agent_budget_snapshot", None)
+        if isinstance(budget_snapshot, dict):
+            self._restore_single_agent_budget_snapshot(budget_snapshot)
         self._record_decision(pending, action, feedback, data)
         self.state.context.pop("pending_human_tool", None)
         self.state.status = RuntimeStatus.RUNNING
         current_input = await self._resolve_decision(action, pending, feedback, data)
+        if (
+            self.single_agent_recovery is not None
+            and self.state.status in {RuntimeStatus.WAITING_HUMAN, RuntimeStatus.WAITING_CLIENT}
+        ):
+            self.state.context["single_agent_budget_snapshot"] = self._single_agent_budget_snapshot()
         if self.state.status not in {RuntimeStatus.FAILED, RuntimeStatus.WAITING_HUMAN}:
             self.state.status = RuntimeStatus.RUNNING
+        if self.state.status == RuntimeStatus.RUNNING and self.single_agent_recovery is not None:
+            next_iteration = self.state.iteration_count + 1
+            self.state.context["single_agent_resume"] = {
+                "task_id": f"single-agent-step-{next_iteration}",
+                "agent_name": self.state.current_agent or "",
+                "iteration_count": next_iteration,
+                "input_data": current_input,
+                "budgets": self._single_agent_budget_snapshot(),
+                "deadline_at_unix": self.state.context.get("single_agent_deadline_at_unix"),
+            }
+            if callable(self._persist_callback) and not self._persist_callback():
+                raise RuntimeError("Single-agent decision continuation could not be persisted")
         if self.state.status == RuntimeStatus.RUNNING:
             result = await self._run_loop(current_input)
         else:
@@ -2128,6 +2280,10 @@ class AgentRuntime:
                 return await self._execute_pending(pending, data, approval_required=True)
             return await self._execute_pending(pending, data, approval_required=True)
         if action == "mark_completed":
+            if pending.get("recovery_checkpoint"):
+                if data is None:
+                    raise ValueError("mark_completed requires the confirmed operation result")
+                await self._resolve_single_agent_uncertain(pending, "completed", data)
             self.state.context.setdefault("write_outcome_results", {})[pending["pending_id"]] = {
                 "status": "confirmed_success",
                 "at": time.time(),
@@ -2145,6 +2301,97 @@ class AgentRuntime:
             self.state.status = RuntimeStatus.WAITING_HUMAN
             return retry_pending
         raise ValueError(f"invalid decision: {action}")
+
+    async def _resolve_single_agent_uncertain(self, pending, resolution, result_data=None):
+        recovery = self.single_agent_recovery
+        if recovery is None:
+            raise ValueError("single-agent recovery service is unavailable")
+        run_id = str(pending.get("run_id") or "")
+        task_id = str(pending.get("task_id") or "")
+        task_epoch = pending.get("task_execution_epoch")
+        owner_epoch = pending.get("run_owner_epoch")
+        operation_id = str(pending.get("operation_id") or pending.get("request_correlation_id") or "")
+        if (
+            not run_id
+            or not task_id
+            or not operation_id
+            or isinstance(task_epoch, bool)
+            or not isinstance(task_epoch, int)
+            or task_epoch < 1
+            or isinstance(owner_epoch, bool)
+            or not isinstance(owner_epoch, int)
+            or owner_epoch < 1
+        ):
+            raise ValueError("single-agent reconciliation identity is incomplete")
+        tool = str(pending.get("tool") or "")
+        agent_name = str(pending.get("agent") or "")
+        arguments = pending.get("arguments") or {}
+        identity = {
+            "tool_name": tool,
+            "tool_identity_fingerprint": str(pending.get("tool_identity_fingerprint") or ""),
+            "tool_schema_version": str(pending.get("tool_schema_version") or "1"),
+            "arguments_fingerprint": str(pending.get("arguments_fingerprint") or ""),
+            "operation_id": operation_id,
+            "effect": "non_idempotent_write",
+            "provider": str(pending.get("provider") or ""),
+            "transport": str(pending.get("transport") or ""),
+            "tool_checkpoint_schema_version": 1,
+            "tool_identity_schema_version": 1,
+        }
+        decision_id = str(pending.get("pending_id") or "")
+        if resolution == "retry":
+            checkpoint = {
+                **identity,
+                "phase": "reconciled_retry",
+                "retry_count": max(1, int(pending.get("retry_count") or 0) + 1),
+            }
+            evidence = {
+                "source": "operator",
+                "outcome": "not_applied",
+                "evidence_ref": f"operator-confirmed-retry:{decision_id}",
+                "decision_id": decision_id,
+            }
+            result_ref = ""
+        else:
+            checkpoint = {
+                **identity,
+                "phase": "result_persisted",
+                "side_effect_state": "committed",
+                "value": result_data,
+                "quality_score": 1.0,
+                "agent_name": agent_name,
+                "retry_count": max(0, int(pending.get("retry_count") or 0)),
+            }
+            evidence = {
+                "source": "operator",
+                "outcome": "completed",
+                "evidence_ref": f"operator-confirmed-completed:{decision_id}",
+                "decision_id": decision_id,
+            }
+            result_ref = f"operator-confirmed:{operation_id}"
+        existing = await asyncio.to_thread(recovery.store.get, run_id, task_id)
+        existing_evidence = existing.get("reconciliation") if isinstance(existing, dict) else None
+        expected_phase = "reconciled_retry" if resolution == "retry" else "result_persisted"
+        if (
+            isinstance(existing_evidence, dict)
+            and existing_evidence.get("decision_id") == decision_id
+            and isinstance(existing.get("checkpoint"), dict)
+            and existing["checkpoint"].get("phase") == expected_phase
+        ):
+            return
+        resolved = await asyncio.to_thread(
+            recovery.store.resolve_uncertain,
+            run_id,
+            task_id,
+            task_epoch,
+            resolution,
+            result_ref,
+            expected_owner_epoch=owner_epoch,
+            reconciliation=evidence,
+            checkpoint=checkpoint,
+        )
+        if not resolved:
+            raise ValueError("single-agent write outcome changed before reconciliation")
 
     def _create_operation_approval(self, pending: Dict[str, Any]) -> Dict[str, Any]:
         approval = dict(pending)
@@ -2225,7 +2472,18 @@ class AgentRuntime:
         if approval_required:
             context["_active_operation_approval"] = pending["pending_id"]
         recovery_pending = None
-        if approval_required and tool_info.get("transport") in {"rest", "skill", "mcp"} and tool_info.get("effect") == "non_idempotent_write":
+        single_agent_task = bool(
+            self.single_agent_recovery is not None
+            and pending.get("task_id")
+            and pending.get("task_execution_epoch")
+        )
+        if (
+            approval_required
+            and not single_agent_task
+            and not pending.get("recovery_checkpoint")
+            and tool_info.get("transport") in {"rest", "skill", "mcp"}
+            and tool_info.get("effect") == "non_idempotent_write"
+        ):
             if not callable(self._persist_callback):
                 self.state.status = RuntimeStatus.FAILED
                 self.state.error_message = "Unable to persist non-idempotent write recovery checkpoint"
@@ -2275,7 +2533,21 @@ class AgentRuntime:
             self.state.status = RuntimeStatus.RUNNING
             context["request_correlation_id"] = correlation_id
         task = {"tool_name": tool, "description": pending.get("task", ""), "arguments": arguments}
-        result = await execute(task, context, self.state.private_contexts.get(agent_name, {}), None)
+        if single_agent_task:
+            if pending.get("recovery_checkpoint"):
+                await self._resolve_single_agent_uncertain(pending, "retry")
+            result = await self.single_agent_recovery.execute(
+                str(pending.get("run_id") or self.state.context.get("run_id") or ""),
+                str(pending.get("task_id") or ""),
+                int(getattr(self, "runtime_owner_epoch", 1) or 1),
+                agent,
+                task,
+                context,
+                self.state.private_contexts.get(agent_name, {}),
+                None,
+            )
+        else:
+            result = await execute(task, context, self.state.private_contexts.get(agent_name, {}), None)
         self.state.context.pop("_active_operation_approval", None)
         if recovery_pending is not None:
             self.state.context.pop("pending_human_tool", None)
@@ -2390,7 +2662,21 @@ class AgentRuntime:
             if success
             else formatter.format_data("client_execution_error", error)
         )
+        budget_snapshot = self.state.context.pop("single_agent_budget_snapshot", None)
+        if self.single_agent_recovery is not None and isinstance(budget_snapshot, dict):
+            self._restore_single_agent_budget_snapshot(budget_snapshot)
         self.state.status = RuntimeStatus.RUNNING
+        if self.single_agent_recovery is not None and pending.get("task_id") and pending.get("task_execution_epoch"):
+            self.state.context["single_agent_resume"] = {
+                "task_id": str(pending["task_id"]),
+                "agent_name": str(pending.get("agent") or self.state.current_agent or ""),
+                "iteration_count": self.state.iteration_count + 1,
+                "input_data": current_input,
+                "budgets": self._single_agent_budget_snapshot(),
+                "deadline_at_unix": self.state.context.get("single_agent_deadline_at_unix"),
+            }
+            if callable(self._persist_callback) and not self._persist_callback():
+                raise RuntimeError("Single-agent client continuation could not be persisted")
         result = await self._run_loop(current_input)
         self._save_current_state()
         return result
