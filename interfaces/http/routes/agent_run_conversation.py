@@ -46,11 +46,11 @@ class AgentRunConversationMixin:
         session_id = str(record.get("session_id") or "")
         if not owner_id or not run_id or not session_id:
             return False
-        service = session_routes._message_service()
-        lookup = getattr(service, "get_by_idempotency_key", None)
-        if not callable(lookup):
-            return False
         try:
+            service = session_routes._message_service()
+            lookup = getattr(service, "get_by_idempotency_key", None)
+            if not callable(lookup):
+                return False
             message = lookup(
                 session_id,
                 owner_id,

@@ -64,6 +64,10 @@ class TaskFailurePolicy:
     })
     _OUTPUT_VALIDATION_ERRORS = frozenset({
         "task output does not match schema",
+        "task output does not match its declared output schema",
+        "task output is missing required fields",
+        "task output contains unsupported fields",
+        "task output is outside its declared enum",
         "output_quality_below_threshold",
         "output_quality_score_invalid",
     })
