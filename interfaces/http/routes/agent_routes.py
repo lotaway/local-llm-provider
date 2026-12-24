@@ -1160,6 +1160,16 @@ class AgentRunManager(AgentRunAcceptanceMixin, AgentRunStoreMixin, AgentRunConve
             ) from error
         record["runtime"] = runtime
         self._bind_runtime_persistence(runtime)
+        if isinstance(single_checkpoint, dict):
+            try:
+                runtime._restore_single_agent_checkpoint_state()
+            except RuntimeError:
+                persist = getattr(runtime, "_persist_callback", None)
+                if callable(persist):
+                    try:
+                        persist()
+                    except Exception:
+                        logger.error("Failed to persist Single-Agent recovery failure", extra={"run_id": record.get("run_id")})
         return runtime
 
     @staticmethod
