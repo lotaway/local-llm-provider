@@ -302,3 +302,24 @@ def test_idempotency_replay_rejects_remote_run_with_missing_owner():
         )
 
     assert error.value.status_code == 503
+
+def test_session_status_route_forwards_to_latest_run_owner(monkeypatch):
+    request = make_request(path="/v1/agents/sessions/session-a/status")
+    worker = {"worker_id": "worker-a", "base_url": "http://worker-a:8000"}
+    manager = SimpleNamespace(
+        runtime_worker_id="worker-b",
+        get_session_runtime_owner_worker=lambda *args, **kwargs: worker,
+    )
+    forwarded = object()
+
+    async def forward(actual_request, actual_worker):
+        assert actual_request is request
+        assert actual_worker is worker
+        return forwarded
+
+    monkeypatch.setattr(agent_routes, "get_manager", lambda: manager)
+    monkeypatch.setattr(agent_routes, "_forward_request_to_runtime_worker", forward)
+
+    result = asyncio.run(agent_routes.session_status("session-a", request))
+
+    assert result is forwarded
