@@ -837,7 +837,7 @@ class AgentRunStoreMixin:
                 )
             ) if pending is not None else False
             pending_outcome = pending.get("task_outcome") or {} if pending is not None else {}
-            task_error = str(getattr(task, "error_code", "") or "")
+            task_error = str(getattr(task, "error", None) or getattr(task, "error_code", "") or "")
             interrupted = (
                 pending_status == "claimed"
                 or task_error == "pending_interrupted"
@@ -846,7 +846,7 @@ class AgentRunStoreMixin:
             side_effect_uncertain = getattr(task, "side_effect_state", "") == "uncertain"
             error_code = (
                 "side_effect_uncertain"
-                if status == "cancelled" and side_effect_uncertain
+                if status in {"cancelled", "failed"} and side_effect_uncertain
                 else "pending_interrupted"
                 if status == "failed" and interrupted
                 else "pending_expired"
