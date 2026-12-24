@@ -21,12 +21,13 @@ class Jobs:
     def __init__(self):
         self.job = None
 
-    def enqueue(self, session_id, owner_id):
+    def enqueue(self, session_id, owner_id, runtime_owner_worker_id=None):
         if self.job is None:
             self.job = {
                 "job_id": "job-1",
                 "session_id": session_id,
                 "owner_id": owner_id,
+                "runtime_owner_worker_id": runtime_owner_worker_id,
                 "status": "awaiting_runs",
                 "runs_cleared": False,
                 "attempts": 0,
@@ -37,7 +38,11 @@ class Jobs:
         self.job["status"] = "processing"
         self.job["runs_cleared"] = True
 
-    def claim_next(self):
+    def claim_next(self, worker_id=None):
+        if self.job and worker_id and self.job.get("runtime_owner_worker_id") not in {None, worker_id}:
+            return None
+        if self.job and worker_id and not self.job.get("runtime_owner_worker_id"):
+            self.job["runtime_owner_worker_id"] = worker_id
         if self.job and self.job["status"] in {"awaiting_runs", "pending", "retry"}:
             self.job["status"] = "processing"
             self.job["attempts"] += 1
@@ -101,7 +106,7 @@ class Indexer:
         return {"milvus": 1, "elasticsearch": 1, "neo4j": 1}
 
 
-def build_service(indexer=None, messages=None):
+def build_service(indexer=None, messages=None, worker_id=None):
     sessions = Sessions()
     jobs = Jobs()
     run_manager = RunManager()
@@ -118,6 +123,7 @@ def build_service(indexer=None, messages=None):
         memory_jobs,
         run_manager,
         indexer,
+        worker_id=worker_id,
     )
     return service, sessions, jobs, run_manager, messages, summaries, memories, memory_jobs
 
@@ -156,6 +162,17 @@ def test_session_deletion_is_idempotent_for_completed_jobs():
     assert first["job_id"] == second["job_id"]
     assert jobs.job["status"] == "completed"
     assert len(runs.deleted) == 1
+
+
+
+def test_session_deletion_job_is_claimed_only_by_assigned_runtime_worker():
+    service, sessions, jobs, runs, *_ = build_service(worker_id="worker-a")
+
+    result = asyncio.run(service.delete("session-1", "owner-1"))
+
+    assert result["status"] == "completed"
+    assert jobs.job["runtime_owner_worker_id"] == "worker-a"
+
 
 
 def test_session_deletion_status_is_owner_scoped():
