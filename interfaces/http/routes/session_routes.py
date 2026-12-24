@@ -1,3 +1,4 @@
+import asyncio
 import logging
 from typing import Any, Dict, Literal, Optional
 from uuid import NAMESPACE_URL, uuid5
@@ -290,12 +291,19 @@ async def delete_session(session_id: str, request: Request, response: Response):
     from interfaces.http.routes.agent_routes import (
         _forward_request_to_runtime_worker,
         _manager_for_request,
+        _validate_internal_forward_token,
     )
 
     try:
         manager = _manager_for_request(request)
+        _validate_internal_forward_token(request, manager)
         identity = getattr(getattr(request, "state", None), "client_identity", None)
-        worker = manager.get_session_runtime_owner_worker(session_id, owner_id, identity)
+        worker = await asyncio.to_thread(
+            manager.get_session_runtime_owner_worker,
+            session_id,
+            owner_id,
+            identity,
+        )
         if worker is not None:
             return await _forward_request_to_runtime_worker(request, worker)
         from infrastructure.external_auth import audit
@@ -328,10 +336,10 @@ async def delete_session(session_id: str, request: Request, response: Response):
 @router.get("/{session_id}/deletion")
 async def get_session_deletion_status(session_id: str, request: Request):
     owner_id, _ = _session_owner(request)
-    from interfaces.http.routes.agent_routes import get_manager
+    from interfaces.http.routes.agent_routes import _manager_for_request
 
     try:
-        return get_manager().get_session_deletion_status(session_id, owner_id)
+        return _manager_for_request(request).get_session_deletion_status(session_id, owner_id)
     except SessionNotFound as error:
         raise HTTPException(status_code=404, detail="Session not found") from error
     except ValueError as error:
