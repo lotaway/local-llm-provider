@@ -769,3 +769,45 @@ def test_dispatcher_passes_recovered_agent_checkpoint_to_private_context():
     assert result.outcome.status == AgentTaskStatus.SUCCEEDED
     assert agent.resume_checkpoints == [saved_checkpoint]
     assert lease_store.checkpoints[0]["resume_checkpoint"] == saved_checkpoint
+
+
+def test_dispatcher_recovers_approval_record_from_interrupted_read_resume():
+    agent = FakeAgent()
+    lease_store = FakeTaskExecutionLeaseStore()
+    pending_record = {
+        "run_id": "run-1",
+        "task_id": "a",
+        "agent_name": "task_llm",
+        "pending_id": "pending-1",
+        "execution_id": "pending-1",
+        "execution_subject": "client-1",
+        "kind": "operation_approval",
+        "payload": {"effect": "read"},
+        "status": "pending",
+        "created_at": 1000.0,
+        "expires_at": 2000.0,
+    }
+    lease_store.record.update({
+        "status": "running",
+        "checkpoint": {
+            "phase": "tool_execution_completed",
+            "effect": "read",
+            "pending_id": "pending-1",
+            "decision": "approve",
+            "resume_checkpoint": {
+                "phase": "waiting",
+                "pending_record": pending_record,
+            },
+        },
+    })
+    dispatcher = dispatcher_for(
+        agent,
+        task_execution_lease_store=lease_store,
+        worker_id="worker-b",
+    )
+
+    recovered = asyncio.run(
+        dispatcher.recover_task_pending_snapshots(AgentTaskDAG("run-1", (task(),)))
+    )
+
+    assert recovered == [pending_record]
