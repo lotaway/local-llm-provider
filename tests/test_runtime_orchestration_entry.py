@@ -1546,6 +1546,7 @@ def test_runtime_orchestration_deadline_cancels_active_tasks():
     runtime.orchestration_dispatcher = dispatcher
     runtime.orchestration_result_aggregator = TaskResultAggregator(dispatcher.result_loader())
 
+    assert runtime._orchestration_enabled()
     state = asyncio.run(runtime.execute("deadline test", start_agent="qa"))
 
     assert state.status == RuntimeStatus.FAILED
