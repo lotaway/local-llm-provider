@@ -19,7 +19,7 @@ if current then
     previous = cjson.decode(current)
     local schema_version = tonumber(previous.schema_version or 1)
     local checkpoint_schema_version = tonumber(previous.checkpoint_schema_version or 0)
-    if schema_version ~= 1 or (checkpoint_schema_version ~= 0 and checkpoint_schema_version ~= 1) then
+    if schema_version ~= 1 or (checkpoint_schema_version ~= 0 and checkpoint_schema_version ~= 1 and checkpoint_schema_version ~= 2) then
         return false
     end
     local previous_owner_epoch = tonumber(previous.run_owner_epoch or 0)
@@ -94,7 +94,7 @@ if version ~= expected then
     return false
 end
 record.checkpoint = cjson.decode(ARGV[5])
-record.checkpoint_schema_version = 1
+record.checkpoint_schema_version = 2
 record.checkpoint_version = version + 1
 record.updated_at = now
 redis.call("SET", KEYS[1], cjson.encode(record), "PX", 604800000)
@@ -372,7 +372,7 @@ class RedisTaskExecutionLeaseStore:
             raise ValueError("task execution lease identity mismatch")
         if int(record.get("schema_version", 1)) != 1:
             raise ValueError("task execution lease schema version is unsupported")
-        if int(record.get("checkpoint_schema_version", 0)) not in {0, 1}:
+        if int(record.get("checkpoint_schema_version", 0)) not in {0, 1, 2}:
             raise ValueError("task checkpoint schema version is unsupported")
         record.pop("token", None)
         return record
