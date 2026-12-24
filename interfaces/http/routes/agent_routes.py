@@ -1165,15 +1165,54 @@ class AgentRunManager(AgentRunAcceptanceMixin, AgentRunStoreMixin, AgentRunConve
         if status in {"waiting_human", "waiting_client"}:
             return True
         context = state_dict.get("context") or {}
-        snapshot = context.get("orchestration_resume_snapshot") if isinstance(context, dict) else None
-        return bool(
+        if not isinstance(context, dict) or context.get("initial_input") is None:
+            return False
+        snapshot = context.get("orchestration_resume_snapshot")
+        if (
             status == "running"
-            and isinstance(context, dict)
-            and context.get("initial_input") is not None
             and isinstance(snapshot, dict)
             and snapshot.get("schema_version") == 2
             and isinstance(snapshot.get("dag"), dict)
-        )
+        ):
+            return True
+        checkpoint = context.get("single_agent_checkpoint")
+        if status != "running" or not isinstance(checkpoint, dict):
+            return False
+        task_epoch = checkpoint.get("task_epoch")
+        owner_epoch = checkpoint.get("run_owner_epoch")
+        record_owner_epoch = record.get("runtime_owner_epoch")
+        phase = checkpoint.get("phase")
+        if (
+            checkpoint.get("schema_version") != 1
+            or phase not in {
+                "agent_execution_started",
+                "tool_execution_started",
+                "tool_execution_completed",
+                "agent_result_completed",
+                "pending",
+                "step_completed",
+            }
+            or not isinstance(checkpoint.get("agent_name"), str)
+            or not checkpoint.get("agent_name")
+            or not isinstance(checkpoint.get("task_id"), str)
+            or not checkpoint.get("task_id")
+            or not isinstance(checkpoint.get("input_fingerprint"), str)
+            or not checkpoint.get("input_fingerprint")
+            or isinstance(task_epoch, bool)
+            or not isinstance(task_epoch, int)
+            or task_epoch < 1
+            or isinstance(owner_epoch, bool)
+            or not isinstance(owner_epoch, int)
+            or owner_epoch < 1
+            or isinstance(record_owner_epoch, bool)
+            or not isinstance(record_owner_epoch, int)
+            or owner_epoch != record_owner_epoch
+            or task_epoch != state_dict.get("iteration_count")
+        ):
+            return False
+        if phase != "step_completed" and checkpoint.get("agent_name") != state_dict.get("current_agent"):
+            return False
+        return True
 
     def _mark_recovery_failed(self, record: Dict[str, Any], message: str) -> None:
         record["runtime_state"] = None
