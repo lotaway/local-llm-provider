@@ -1090,9 +1090,17 @@ class AgentRunManager(AgentRunAcceptanceMixin, AgentRunStoreMixin, AgentRunConve
             return None
         runtime.state = restored
         runtime.runtime_owner_epoch = int(record.get("runtime_owner_epoch") or 1)
+        runtime.runtime_owner_worker_id = str(record.get("runtime_owner_worker_id") or self.runtime_worker_id)
+        single_checkpoint = restored.context.get("single_agent_checkpoint")
+        if isinstance(single_checkpoint, dict):
+            single_checkpoint["run_owner_epoch"] = runtime.runtime_owner_epoch
+            single_checkpoint["runtime_owner_worker_id"] = runtime.runtime_owner_worker_id
         if (
             restored.status == RuntimeStatus.RUNNING
-            and isinstance(restored.context.get("orchestration_resume_snapshot"), dict)
+            and (
+                isinstance(restored.context.get("orchestration_resume_snapshot"), dict)
+                or isinstance(single_checkpoint, dict)
+            )
         ):
             runtime._run_prepared = True
         runtime.state.context.update({
