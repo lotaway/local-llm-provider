@@ -172,6 +172,20 @@ class AgentRunManager(AgentRunAcceptanceMixin, AgentRunStoreMixin, AgentRunConve
         self.run_store_backend = os.getenv("AGENT_RUN_STORE_BACKEND", "file").strip().lower()
         if self.run_store_backend not in {"file", "redis"}:
             raise RuntimeError("AGENT_RUN_STORE_BACKEND must be file or redis")
+        configured_public_url = os.getenv("AGENT_HOST_PUBLIC_URL", "").strip()
+        if configured_public_url:
+            required_backends = (
+                "RUN_ADMISSION_BACKEND",
+                "RESOURCE_LOCK_BACKEND",
+                "GLOBAL_CONCURRENCY_BACKEND",
+                "RUN_QUOTA_BACKEND",
+            )
+            for backend_name in required_backends:
+                configured_backend = os.getenv(backend_name, "memory").strip().lower() or "memory"
+                if configured_backend != "redis":
+                    raise RuntimeError(
+                        f"Multi-instance Host registration requires {backend_name}=redis"
+                    )
         configured_worker_id = os.getenv("AGENT_HOST_WORKER_ID", "").strip()
         self.runtime_worker_id = configured_worker_id or uuid.uuid4().hex
         self.runtime_worker_base_url = os.getenv("AGENT_HOST_PUBLIC_URL", "").strip().rstrip("/")
@@ -185,19 +199,6 @@ class AgentRunManager(AgentRunAcceptanceMixin, AgentRunStoreMixin, AgentRunConve
             raise RuntimeError("Runtime worker registration requires AGENT_RUN_STORE_BACKEND=redis")
         if self.runtime_worker_base_url and len(self.runtime_worker_internal_token) < 32:
             raise RuntimeError("Multi-instance Host registration requires AGENT_HOST_INTERNAL_TOKEN with at least 32 characters")
-        if self.runtime_worker_base_url:
-            required_backends = (
-                "RUN_ADMISSION_BACKEND",
-                "RESOURCE_LOCK_BACKEND",
-                "GLOBAL_CONCURRENCY_BACKEND",
-                "RUN_QUOTA_BACKEND",
-            )
-            for backend_name in required_backends:
-                configured_backend = os.getenv(backend_name, "memory").strip().lower() or "memory"
-                if configured_backend != "redis":
-                    raise RuntimeError(
-                        f"Multi-instance Host registration requires {backend_name}=redis"
-                    )
         self.store_enabled = (
             self.run_store_backend == "redis"
             or os.getenv("AGENT_RUN_STORE_ENABLED", "").lower() in {"1","true","yes"}
