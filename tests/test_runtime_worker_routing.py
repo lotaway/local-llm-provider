@@ -223,3 +223,20 @@ def test_run_route_forwards_before_local_runtime_refresh(monkeypatch):
     result = asyncio.run(agent_routes.get_run("run-1", request))
 
     assert result is forwarded
+
+def test_session_status_owner_lookup_uses_shared_latest_run():
+    worker = {
+        "worker_id": "worker-a",
+        "base_url": "http://worker-a:8000",
+        "status": "online",
+        "expires_at": time.time() + 30,
+    }
+    manager = manager_for_snapshot(active_snapshot(), worker)
+    manager.session_latest = {"session-a": "run-1"}
+    manager._refresh_shared_session_latest = lambda: None
+
+    assert manager.get_session_runtime_owner_worker(
+        "session-a",
+        "client-a",
+        {"role": "client"},
+    ) == worker
