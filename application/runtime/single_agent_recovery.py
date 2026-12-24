@@ -158,7 +158,10 @@ class SingleAgentRunRecovery:
                 AgentStatus.SUCCESS,
                 checkpoint.get("observation"),
                 "Tool result restored from checkpoint",
-                metadata={"side_effect_state": checkpoint.get("side_effect_state", "none")},
+                metadata={
+                    "side_effect_state": checkpoint.get("side_effect_state", "none"),
+                    "quality_score": checkpoint.get("quality_score", 1.0),
+                },
                 next_agent="verification",
             )
         previous_identity = {
