@@ -44,6 +44,7 @@ def test_independent_host_managers_resolve_and_fail_closed_on_shared_owner_lease
         lease = registry_a.register(owner_id, "http://worker-a:8000", 60)
         snapshot = {
             "run_id": run_id,
+            "session_id": "session-a",
             "client_id": "client-a",
             "runtime_owner_worker_id": owner_id,
             "stored_response": {"run_id": run_id, "status": "waiting_human"},
@@ -200,6 +201,7 @@ def test_two_host_processes_forward_and_fail_closed_after_owner_crash():
     owner_id = f"owner-{uuid4().hex}"
     proxy_id = f"proxy-{uuid4().hex}"
     run_id = f"run-{uuid4().hex}"
+    crash_run_id = f"run-{uuid4().hex}"
     owner_port = _free_port()
     proxy_port = _free_port()
     repo_root = Path(__file__).resolve().parents[1]
@@ -268,6 +270,14 @@ def test_two_host_processes_forward_and_fail_closed_after_owner_crash():
             "client_id": "client-a",
             "runtime_owner_worker_id": owner_id,
             "stored_response": {"run_id": run_id, "status": "waiting_human"},
+            "runtime_state": {"status": "waiting_human"},
+        })
+        store.save(crash_run_id, {
+            "run_id": crash_run_id,
+            "session_id": "session-crash",
+            "client_id": "client-a",
+            "runtime_owner_worker_id": owner_id,
+            "stored_response": {"run_id": crash_run_id, "status": "waiting_human"},
             "runtime_state": {"status": "waiting_human"},
         })
 
@@ -382,6 +392,8 @@ def test_two_host_processes_forward_and_fail_closed_after_owner_crash():
         assert {item["step"] for item in cleanup_steps} == expected_steps
         assert len(cleanup_steps) == len(expected_steps)
         assert {item["worker_id"] for item in cleanup_steps} == {owner_id}
+        assert store.get(run_id) is None
+        assert store.get(crash_run_id) is not None
         assert database["conversation_sessions"].find_one({"_id": "session-a"})["status"] == "deleted"
         assert database["conversation_messages"].count_documents({"session_id": "session-a", "owner_id": "client-a"}) == 0
         assert database["session_summaries"].count_documents({"session_id": "session-a", "owner_id": "client-a"}) == 0
@@ -393,7 +405,7 @@ def test_two_host_processes_forward_and_fail_closed_after_owner_crash():
         owner_process = None
 
         unavailable = httpx.get(
-            f"{proxy_url}/v1/agents/runs/{run_id}",
+            f"{proxy_url}/v1/agents/runs/{crash_run_id}",
             headers={"Authorization": "Bearer client-token"},
             timeout=5,
         )
