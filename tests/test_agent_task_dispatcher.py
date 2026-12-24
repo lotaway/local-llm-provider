@@ -1563,3 +1563,65 @@ def test_dispatcher_closes_uncertain_write_as_failed_when_manual_retry_budget_is
     task_result = asyncio.run(dispatcher.result_store.get_task_result("run-1", "a"))
     assert task_result.status == AgentTaskStatus.FAILED
     assert task_result.error_code == "task_retry_limit_reached_after_side_effect_reconciliation"
+
+
+def test_dispatcher_closes_provider_confirmed_unapplied_write_when_retry_budget_is_exhausted():
+    from clients.agents.operation_fingerprint import arguments_fingerprint
+
+    class ProviderReconcileAgent(FakeAgent):
+        async def reconcile_tool_operation(self, name, checkpoint, context):
+            return {
+                "outcome": "not_applied",
+                "evidence_ref": "provider-operation-not-applied",
+            }
+
+    arguments = {"record_id": "record-1"}
+    fingerprint = arguments_fingerprint(arguments)
+    lease_store = FakeTaskExecutionLeaseStore()
+    lease_store.record.update({
+        "status": "running",
+        "epoch": 1,
+        "run_owner_epoch": 1,
+        "updated_at": datetime.now(timezone.utc).timestamp(),
+        "checkpoint": {
+            "phase": "tool_execution_started",
+            "tool_name": "write_record",
+            "effect": "non_idempotent_write",
+            "provider": "test-provider",
+            "tool_schema_version": "schema-1",
+            "tool_identity_fingerprint": "tool-identity-1",
+            "arguments_fingerprint": fingerprint,
+            "operation_id": "operation-1",
+            "operation": {
+                "effect": "non_idempotent_write",
+                "arguments_fingerprint": fingerprint,
+                "tool_schema_version": "schema-1",
+            },
+        },
+    })
+    dispatcher = dispatcher_for(
+        ProviderReconcileAgent(),
+        task_execution_lease_store=lease_store,
+        worker_id="worker-b",
+        run_owner_epoch=2,
+    )
+    interrupted = task(
+        status=AgentTaskStatus.RUNNING,
+        input={
+            "description": "write record",
+            "arguments": arguments,
+            "effect": "non_idempotent_write",
+        },
+    )
+    dag = AgentTaskDAG("run-1", (interrupted,))
+
+    pending_records = asyncio.run(dispatcher.recover_task_pending_snapshots(dag))
+    reconciled = asyncio.run(dispatcher.reconcile_task_execution_leases(dag))
+
+    assert pending_records == []
+    assert lease_store.record["status"] == "failed"
+    assert lease_store.record["checkpoint"]["phase"] == "reconciled_failed"
+    assert reconciled.task_map["a"].status == AgentTaskStatus.FAILED
+    assert reconciled.task_map["a"].side_effect_state == "not_started"
+    task_result = asyncio.run(dispatcher.result_store.get_task_result("run-1", "a"))
+    assert task_result.error_code == "provider_confirmed_not_applied_retry_exhausted"
