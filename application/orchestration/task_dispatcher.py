@@ -1207,8 +1207,8 @@ class AgentTaskDispatcher:
         arguments = task_input.get("arguments")
         if not isinstance(arguments, Mapping):
             return None
-        agent = binding.agent
         task_scoped = binding.factory is not None
+        agent = None if task_scoped else binding.agent
         try:
             descriptor = self._descriptors.get(task.agent_name)
             await self._authorize(task, descriptor)
