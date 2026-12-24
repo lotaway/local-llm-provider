@@ -91,6 +91,7 @@ class AgentRuntime:
         self._active_run_task = None
         self.runtime_owner_epoch = 1
         self.runtime_owner_worker_id = ""
+        self.single_agent_fencing_enabled = False
         self._stream_event_sink_bound = False
         self._stream_event_sink = None
 
@@ -713,6 +714,7 @@ class AgentRuntime:
         context = self.state.context
         context.update({
             "single_agent_run": True,
+            "single_agent_cross_worker_fencing": bool(self.single_agent_fencing_enabled),
             "task_id": task_id,
             "task_epoch": task_epoch,
             "run_owner_epoch": owner_epoch,
