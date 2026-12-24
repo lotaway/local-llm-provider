@@ -247,6 +247,10 @@ def test_two_host_processes_forward_and_fail_closed_after_owner_crash():
             assert response.status_code == 200
             assert response.json()["owner_worker_id"] == owner_id
             assert response.json()["endpoint"] == endpoint
+            if endpoint == "decision":
+                assert response.json()["decision"] == "approve"
+            if endpoint == "client-result":
+                assert response.json()["execution_id"] == "execution-1"
 
         owner_process.kill()
         owner_process.wait(timeout=5)
