@@ -1094,6 +1094,8 @@ class AgentRunManager(AgentRunAcceptanceMixin, AgentRunStoreMixin, AgentRunConve
             try:
                 if await lookup(pending_id) is not None:
                     return
+            except ValueError as error:
+                raise HTTPException(status_code=409, detail=str(error)) from error
             except Exception as error:
                 raise HTTPException(status_code=503, detail="Pending state is unavailable") from error
         raise HTTPException(status_code=409, detail="pending_id does not match current pending")
