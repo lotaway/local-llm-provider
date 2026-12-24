@@ -323,3 +323,80 @@ def test_session_status_route_forwards_to_latest_run_owner(monkeypatch):
     result = asyncio.run(agent_routes.session_status("session-a", request))
 
     assert result is forwarded
+
+def test_two_host_apps_forward_active_run_request_to_owner(monkeypatch):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from httpx import ASGITransport
+
+    real_async_client = agent_routes.httpx.AsyncClient
+    owner_calls = []
+    proxy_calls = []
+
+    class OwnerManager:
+        runtime_worker_id = "worker-a"
+
+        def get_runtime_owner_worker(self, run_id, client_id="", client_identity=None):
+            return None
+
+        def get_run(self, run_id, client_id="", client_identity=None):
+            owner_calls.append(run_id)
+            return {
+                "run_id": run_id,
+                "status": "waiting_human",
+                "owner_worker_id": self.runtime_worker_id,
+            }
+
+    class ProxyManager:
+        runtime_worker_id = "worker-b"
+
+        def get_runtime_owner_worker(self, run_id, client_id="", client_identity=None):
+            return {
+                "worker_id": "worker-a",
+                "base_url": "http://worker-a:8000",
+                "status": "online",
+                "expires_at": time.time() + 30,
+            }
+
+        def get_run(self, run_id, client_id="", client_identity=None):
+            proxy_calls.append(run_id)
+            return {"run_id": run_id, "status": "local"}
+
+    owner_app = FastAPI()
+    owner_app.include_router(agent_routes.router)
+    owner_app.state.agent_run_manager = OwnerManager()
+
+    proxy_app = FastAPI()
+    proxy_app.include_router(agent_routes.router)
+    proxy_app.state.agent_run_manager = ProxyManager()
+
+    class OwnerTransportClient:
+        def __init__(self, **kwargs):
+            self.client = real_async_client(
+                transport=ASGITransport(app=owner_app),
+                base_url="http://worker-a:8000",
+                **kwargs,
+            )
+
+        async def __aenter__(self):
+            await self.client.__aenter__()
+            return self
+
+        async def __aexit__(self, exc_type, exc, traceback):
+            return await self.client.__aexit__(exc_type, exc, traceback)
+
+        async def request(self, *args, **kwargs):
+            return await self.client.request(*args, **kwargs)
+
+    monkeypatch.setattr(agent_routes.httpx, "AsyncClient", OwnerTransportClient)
+
+    with TestClient(proxy_app) as client:
+        response = client.get(
+            "/v1/agents/runs/run-1",
+            headers={"Authorization": "Bearer client-token"},
+        )
+
+    assert response.status_code == 200
+    assert response.json()["owner_worker_id"] == "worker-a"
+    assert owner_calls == ["run-1"]
+    assert proxy_calls == []
