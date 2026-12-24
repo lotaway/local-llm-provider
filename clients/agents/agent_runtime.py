@@ -614,9 +614,17 @@ class AgentRuntime:
                 return orchestrated
             while self.state.status == RuntimeStatus.RUNNING:
                 deadline_at_unix = self.state.context.get("run_deadline_at_unix")
-                if deadline_at_unix is not None and time.time() >= float(deadline_at_unix):
-                    self._mark_recovery_failed("single_agent_run_deadline_exceeded")
-                    break
+                if deadline_at_unix is not None:
+                    if (
+                        isinstance(deadline_at_unix, bool)
+                        or not isinstance(deadline_at_unix, (int, float))
+                        or not math.isfinite(deadline_at_unix)
+                    ):
+                        self._mark_recovery_failed("single_agent_run_deadline_invalid")
+                        break
+                    if time.time() >= float(deadline_at_unix):
+                        self._mark_recovery_failed("single_agent_run_deadline_exceeded")
+                        break
                 resume_checkpoint = self._single_agent_resume_checkpoint(current_input)
                 if self.state.iteration_count >= self.state.max_iterations and resume_checkpoint is None:
                     self._handle_iteration_limit()
