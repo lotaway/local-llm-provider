@@ -709,7 +709,7 @@
 - [ ] **AGTEST-BUDGET-SECURITY**：执行 AGORCH-041/053 的 targeted suites 和多实例 Redis 竞争场景，确认 Run/user/Session 配额、并发、权限撤销和 provider fencing token 约束。
 - [ ] **AGTEST-PROVIDER-FENCING**：对每个实际接入的第三方写 Provider 执行事务级 conformance test，验证 provider 在副作用提交边界原子比较 fencing token；Host 侧声明/传递测试不等于 Provider 已通过。
 - [ ] **AGTEST-LTM-LIVE**：执行 tests/test_ltm_index_live_integration.py，验证真实 Milvus/Elasticsearch 的 owner/Session scope 删除和相邻数据保留；另对 Neo4j graph deletion 执行真实服务验证。
-- [ ] **AGTEST-MULTIHOST-FAILURE**：执行 tests/test_task_execution_lease.py，并执行双 Uvicorn Host + Redis + Mongo 的 owner crash、lease expiry、Session deletion takeover、forwarding 和 fail-closed 故障注入。
+- [ ] **AGTEST-MULTIHOST-FAILURE**：执行 tests/test_task_execution_lease.py、tests/test_runtime_worker_takeover.py、tests/test_agent_task_dag_scheduler.py、tests/test_agent_task_dispatcher.py 和 tests/test_callable_tool_agent_fencing.py；另执行双 Uvicorn Host + Redis + Mongo 的 owner crash、lease expiry、同 Worker ID 重启、Session deletion takeover、forwarding 和 stale owner 写入拒绝故障注入。
 - [ ] **AGTEST-RELEASE**：执行完整 targeted suite 与 python -m pytest -q，记录失败项、环境、commit SHA 和最终发布验收结论。CI 状态只作为测试结果，不阻塞开发任务推进。
 ### S9 实施顺序与完成判定
 
