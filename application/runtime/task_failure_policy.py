@@ -78,6 +78,11 @@ class TaskFailurePolicy:
     })
 
     @classmethod
+    def is_output_validation_error(cls, error: str | None) -> bool:
+        error_code = str(error or "").split(":", 1)[0].lower()
+        return error_code in cls._OUTPUT_VALIDATION_ERRORS
+
+    @classmethod
     def assess(cls, task: AgentTask, error: str | None = None) -> TaskFailureAssessment:
         if not isinstance(task, AgentTask):
             raise TypeError("task must be an AgentTask")
