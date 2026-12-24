@@ -706,6 +706,7 @@ class AgentTaskDispatcher:
                 "operation_id": str(payload.get("operation_id") or ""),
                 "retry_count": retry_count,
                 "error_code": "task_retry_limit_reached_after_side_effect_reconciliation" if retry_exhausted else None,
+                "side_effect_state": "not_started" if retry_exhausted else None,
                 "reconciliation": evidence,
             }
             resolved = await asyncio.to_thread(
@@ -1331,6 +1332,7 @@ class AgentTaskDispatcher:
                     "operation_id": evidence["operation_id"],
                     "retry_count": retry_count,
                     "error_code": "provider_confirmed_not_applied_retry_exhausted",
+                    "side_effect_state": "not_started",
                     "reconciliation": evidence,
                 }
                 resolved = await asyncio.to_thread(
@@ -1746,6 +1748,44 @@ class AgentTaskDispatcher:
                             finished_at=None,
                             side_effect_state="not_started",
                         )
+            elif record.get("status") == "failed" and checkpoint.get("phase") == "reconciled_failed":
+                retry_count = checkpoint.get("retry_count")
+                error_code = str(checkpoint.get("error_code") or "reconciled_task_failed")
+                side_effect_state = str(checkpoint.get("side_effect_state") or "uncertain")
+                if isinstance(retry_count, bool) or not isinstance(retry_count, int) or retry_count < 1:
+                    retry_count = task.retry_count + 1
+                updates[task.task_id] = replace(
+                    task,
+                    status=AgentTaskStatus.FAILED,
+                    error=error_code,
+                    retry_count=retry_count,
+                    pending_id=None,
+                    execution_subject=None,
+                    finished_at=now,
+                    side_effect_state=side_effect_state,
+                )
+                existing_result = await self._results.get_task_result(task.run_id, task.task_id)
+                if existing_result is None:
+                    await self._results.save_task_result(TaskResult(
+                        task_id=task.task_id,
+                        run_id=task.run_id,
+                        agent_name=task.agent_name,
+                        status=AgentTaskStatus.FAILED,
+                        result_ref=None,
+                        error_code=error_code,
+                        retry_count=retry_count,
+                        started_at=task.started_at or now,
+                        finished_at=now,
+                        metadata={
+                            "source": "agent_dispatcher",
+                            "side_effect_state": side_effect_state,
+                            "reconciliation_source": str((checkpoint.get("reconciliation") or {}).get("source") or ""),
+                        },
+                    ))
+                elif existing_result.status != AgentTaskStatus.FAILED or existing_result.error_code != error_code:
+                    raise TaskResultConflictError(
+                        f"reconciled failed task result conflicts for task {task.task_id}"
+                    )
             elif record.get("status") == "waiting" and isinstance(checkpoint, dict) and checkpoint.get("phase") == "waiting":
                 pending_record = checkpoint.get("pending_record")
                 if isinstance(pending_record, Mapping):
