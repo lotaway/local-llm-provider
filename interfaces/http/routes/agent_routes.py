@@ -1656,6 +1656,9 @@ _HOP_BY_HOP_HEADERS = {
 }
 
 
+_RESPONSE_STRIP_HEADERS = _HOP_BY_HOP_HEADERS | {"content-encoding"}
+
+
 async def _forward_request_to_runtime_worker(request: Request, worker: Dict[str, Any]):
     if request.headers.get("x-agent-host-forwarded") == "1":
         raise HTTPException(status_code=508, detail="Runtime worker forwarding loop detected")
@@ -1691,7 +1694,7 @@ async def _forward_request_to_runtime_worker(request: Request, worker: Dict[str,
     response_headers = {
         key: value
         for key, value in response.headers.items()
-        if key.lower() not in _HOP_BY_HOP_HEADERS
+        if key.lower() not in _RESPONSE_STRIP_HEADERS
     }
     return Response(content=response.content, status_code=response.status_code, headers=response_headers)
 
