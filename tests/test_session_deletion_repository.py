@@ -251,3 +251,23 @@ def test_session_deletion_progress_and_completion_are_fenced_by_worker_owner():
         "status": "processing",
         "runtime_owner_worker_id": "worker-a",
     }
+
+
+def test_session_deletion_retry_is_fenced_by_claiming_worker():
+    jobs = Mock()
+    repository = MongoSessionDeletionJobRepository({"conversation_session_deletion_jobs": jobs})
+
+    repository.retry(
+        {
+            "job_id": "job-1",
+            "attempts": 2,
+            "runtime_owner_worker_id": "worker-a",
+        },
+        "ConnectionError",
+    )
+
+    assert jobs.update_one.call_args.args[0] == {
+        "job_id": "job-1",
+        "status": "processing",
+        "runtime_owner_worker_id": "worker-a",
+    }
