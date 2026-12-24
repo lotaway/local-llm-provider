@@ -1458,6 +1458,7 @@ def test_host_shutdown_drains_all_background_runs_and_closes_each_runtime():
             manager.runs[runtime.run_id] = {"run_id": runtime.run_id, "runtime": runtime}
             manager.tasks[runtime.run_id] = asyncio.create_task(background(runtime.run_id))
 
+        await asyncio.sleep(0)
         await manager.shutdown()
 
     asyncio.run(run())
