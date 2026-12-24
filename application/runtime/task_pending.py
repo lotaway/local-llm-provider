@@ -242,17 +242,22 @@ class TaskPendingRegistry:
             payload = migrated.get("payload")
             if not isinstance(payload, Mapping):
                 raise TaskPendingError("legacy task pending payload is invalid")
-            migrated.setdefault("task_id", payload.get("task_id"))
-            migrated.setdefault("agent_name", payload.get("agent_name") or payload.get("agent"))
-            migrated.setdefault("pending_id", payload.get("pending_id"))
-            migrated.setdefault("execution_id", migrated.get("pending_id"))
-            migrated.setdefault("kind", payload.get("kind") or payload.get("action"))
-            migrated.setdefault(
-                "execution_subject",
-                payload.get("client_id") or payload.get("owner_id"),
-            )
-            migrated.setdefault("status", "pending")
-            migrated.setdefault("expires_at", payload.get("expires_at"))
+            if not migrated.get("task_id"):
+                migrated["task_id"] = payload.get("task_id")
+            if not migrated.get("agent_name"):
+                migrated["agent_name"] = payload.get("agent_name") or payload.get("agent")
+            if not migrated.get("pending_id"):
+                migrated["pending_id"] = payload.get("pending_id")
+            if not migrated.get("execution_id"):
+                migrated["execution_id"] = migrated.get("pending_id")
+            if not migrated.get("kind"):
+                migrated["kind"] = payload.get("kind") or payload.get("action")
+            if not migrated.get("execution_subject"):
+                migrated["execution_subject"] = payload.get("client_id") or payload.get("owner_id")
+            if not migrated.get("status"):
+                migrated["status"] = "pending"
+            if migrated.get("expires_at") is None:
+                migrated["expires_at"] = payload.get("expires_at")
             if migrated.get("expires_at") is None:
                 raise TaskPendingError("legacy task pending expiry is missing")
             if migrated.get("created_at") is None:
