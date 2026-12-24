@@ -709,3 +709,35 @@ def test_dispatcher_claims_lease_with_current_run_owner_epoch():
     assert result.outcome.status == AgentTaskStatus.SUCCEEDED
     assert lease_store.record["run_owner_epoch"] == 9
     assert agent.calls[0][1]["agent_fencing"]["run_owner_epoch"] == 9
+
+
+class CheckpointingFakeAgent(FakeAgent):
+    async def execute(self, input_data, context, private_context, stream_callback=None):
+        checkpoint = private_context.get("_agent_task_checkpoint")
+        await checkpoint({
+            "phase": "agent_checkpoint",
+            "effect": "read",
+            "step": "source_loaded",
+        })
+        return await super().execute(input_data, context, private_context, stream_callback)
+
+
+def test_dispatcher_persists_agent_cooperative_checkpoint_callback():
+    agent = CheckpointingFakeAgent()
+    lease_store = FakeTaskExecutionLeaseStore()
+    dispatcher = dispatcher_for(
+        agent,
+        task_execution_lease_store=lease_store,
+        worker_id="worker-a",
+    )
+
+    result = asyncio.run(dispatcher.execute(task()))
+
+    assert result.outcome.status == AgentTaskStatus.SUCCEEDED
+    assert lease_store.checkpoints[0]["phase"] == "agent_execution_started"
+    assert lease_store.checkpoints[1] == {
+        "phase": "agent_checkpoint",
+        "effect": "read",
+        "step": "source_loaded",
+    }
+    assert lease_store.checkpoints[-1]["phase"] == "result_persisted"
