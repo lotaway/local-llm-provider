@@ -7,9 +7,14 @@ from fastapi import FastAPI
 import infrastructure.external_auth as external_auth
 
 from application.conversation.session_deletion import SessionDeletionService
+from application.conversation.session_service import ConversationSessionService
 from application.runtime.runtime_worker_registry import RedisRuntimeWorkerRegistry
 from application.runtime.shared_run_store import RedisRunStore
+from infrastructure.conversation.mongo_memory_repository import MongoConversationMemoryRepository, MongoMemoryExtractionJobRepository
+from infrastructure.conversation.mongo_message_repository import MongoConversationMessageRepository
+from infrastructure.conversation.mongo_session_repository import MongoConversationSessionRepository
 from infrastructure.conversation.mongo_session_deletion_repository import MongoSessionDeletionJobRepository
+from infrastructure.conversation.mongo_summary_repository import MongoSessionSummaryRepository
 from interfaces.http.routes.agent_routes import AgentRunManager, router
 from pymongo import MongoClient
 
@@ -76,48 +81,63 @@ def record_cleanup(step, current_session_id):
 
 
 class TestSessionService:
+    def __init__(self):
+        self.service = ConversationSessionService(MongoConversationSessionRepository(mongo_database))
+
     def delete(self, session_id, owner_id):
         record_cleanup("session", session_id)
-        return None
+        return self.service.delete(session_id, owner_id)
 
     def get(self, session_id, owner_id):
-        return {"session_id": session_id, "owner_id": owner_id}
+        return self.service.get(session_id, owner_id)
 
 
 class TestMessageRepository:
+    def __init__(self):
+        self.repository = MongoConversationMessageRepository(mongo_database)
+
     def list_message_ids_for_session(self, session_id, owner_id):
         record_cleanup("message_list", session_id)
-        return []
+        return self.repository.list_message_ids_for_session(session_id, owner_id)
 
     def delete_for_session(self, session_id, owner_id):
         record_cleanup("message_delete", session_id)
-        return 0
+        return self.repository.delete_for_session(session_id, owner_id)
 
 
 class TestSummaryRepository:
+    def __init__(self):
+        self.repository = MongoSessionSummaryRepository(mongo_database)
+
     def delete_for_session(self, session_id, owner_id):
         record_cleanup("summary_delete", session_id)
-        return 0
+        return self.repository.delete_for_session(session_id, owner_id)
 
 
 class TestMemoryRepository:
+    def __init__(self):
+        self.repository = MongoConversationMemoryRepository(mongo_database)
+
     def list_for_session(self, session_id, owner_id, message_ids):
         record_cleanup("memory_list", session_id)
-        return []
+        return self.repository.list_for_session(session_id, owner_id, message_ids)
 
     def delete_by_ids(self, owner_id, memory_ids):
         record_cleanup("memory_delete_by_ids", session_id)
-        return 0
+        return self.repository.delete_by_ids(owner_id, memory_ids)
 
     def delete_for_session(self, session_id, owner_id):
         record_cleanup("memory_delete", session_id)
-        return 0
+        return self.repository.delete_for_session(session_id, owner_id)
 
 
 class TestMemoryJobRepository:
+    def __init__(self):
+        self.repository = MongoMemoryExtractionJobRepository(mongo_database)
+
     def delete_for_session(self, session_id, owner_id):
         record_cleanup("memory_job_delete", session_id)
-        return 0
+        return self.repository.delete_for_session(session_id, owner_id)
 
 
 class TestRunManager:
