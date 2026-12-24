@@ -180,6 +180,19 @@ class AgentRunManager(AgentRunAcceptanceMixin, AgentRunStoreMixin, AgentRunConve
             raise RuntimeError("AGENT_HOST_WORKER_ID is required when AGENT_HOST_PUBLIC_URL is configured")
         if self.runtime_worker_base_url and self.run_store_backend != "redis":
             raise RuntimeError("Runtime worker registration requires AGENT_RUN_STORE_BACKEND=redis")
+        if self.runtime_worker_base_url:
+            required_backends = (
+                "RUN_ADMISSION_BACKEND",
+                "RESOURCE_LOCK_BACKEND",
+                "GLOBAL_CONCURRENCY_BACKEND",
+                "RUN_QUOTA_BACKEND",
+            )
+            for backend_name in required_backends:
+                configured_backend = os.getenv(backend_name, "memory").strip().lower() or "memory"
+                if configured_backend != "redis":
+                    raise RuntimeError(
+                        f"Multi-instance Host registration requires {backend_name}=redis"
+                    )
         self.store_enabled = (
             self.run_store_backend == "redis"
             or os.getenv("AGENT_RUN_STORE_ENABLED", "").lower() in {"1","true","yes"}
