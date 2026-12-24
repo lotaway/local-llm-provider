@@ -1,0 +1,140 @@
+import asyncio
+from contextlib import asynccontextmanager
+
+import pytest
+
+from clients.agents.callable_tool_agent import CallableToolAgent
+
+
+class FakeResourceLockManager:
+    def __init__(self, token=7, valid=True):
+        self.token = token
+        self.valid = valid
+        self.acquired = []
+        self.validated = []
+
+    @asynccontextmanager
+    async def acquire(self, key):
+        self.acquired.append(key)
+        yield self.token
+
+    def validate_fencing_token(self, key, token):
+        self.validated.append((key, token))
+        return self.valid
+
+
+class FencedProvider:
+    def __init__(self):
+        self.calls = []
+
+    async def execute_fenced(self, query, task, context, resource_key, fencing_token):
+        self.calls.append({
+            "query": query,
+            "task": task,
+            "context": dict(context),
+            "resource_key": resource_key,
+            "fencing_token": fencing_token,
+        })
+        return {"applied": True}
+
+
+def make_agent(provider, provider_fencing="atomic", lock_manager=None):
+    agent = CallableToolAgent()
+    agent.resource_lock_manager = lock_manager or FakeResourceLockManager()
+    agent.register_tool(
+        "write_record",
+        provider,
+        effect="write",
+        provider="test-provider",
+        provider_fencing=provider_fencing,
+        operation_builder=lambda arguments: {"resource": arguments["record_id"]},
+    )
+    return agent
+
+
+def test_atomic_provider_receives_validated_resource_fencing_context():
+    provider = FencedProvider()
+    lock_manager = FakeResourceLockManager(token=19)
+    agent = make_agent(provider, lock_manager=lock_manager)
+    context = {
+        "original_query": "update record",
+        "tool_arguments": {"record_id": "record-1"},
+        "_resource_fencing_token": 3,
+        "_resource_fencing_key": "previous-resource",
+    }
+
+    result = asyncio.run(
+        agent._call_tool_with_lock(
+            agent.tools["write_record"],
+            "write_record",
+            "Update record",
+            context,
+        )
+    )
+
+    assert result == {"applied": True}
+    assert lock_manager.acquired == ["callable:test-provider:record-1"]
+    assert lock_manager.validated == [("callable:test-provider:record-1", 19)]
+    assert provider.calls[0]["resource_key"] == "callable:test-provider:record-1"
+    assert provider.calls[0]["fencing_token"] == 19
+    assert provider.calls[0]["context"]["_resource_fencing_token"] == 19
+    assert provider.calls[0]["context"]["_resource_fencing_key"] == "callable:test-provider:record-1"
+    assert context["_resource_fencing_token"] == 3
+    assert context["_resource_fencing_key"] == "previous-resource"
+
+
+def test_write_provider_without_atomic_declaration_fails_closed():
+    provider = FencedProvider()
+    agent = make_agent(provider, provider_fencing="")
+
+    with pytest.raises(RuntimeError, match="does not declare atomic fencing support"):
+        asyncio.run(
+            agent._call_tool_with_lock(
+                agent.tools["write_record"],
+                "write_record",
+                "Update record",
+                {"tool_arguments": {"record_id": "record-1"}},
+            )
+        )
+
+    assert provider.calls == []
+
+
+def test_write_provider_without_execute_fenced_fails_closed():
+    called = []
+
+    async def ordinary_provider(query, task, context):
+        called.append(True)
+        return {"applied": True}
+
+    agent = make_agent(ordinary_provider)
+
+    with pytest.raises(RuntimeError, match="does not implement atomic fenced execution"):
+        asyncio.run(
+            agent._call_tool_with_lock(
+                agent.tools["write_record"],
+                "write_record",
+                "Update record",
+                {"tool_arguments": {"record_id": "record-1"}},
+            )
+        )
+
+    assert called == []
+
+
+def test_stale_fencing_token_prevents_provider_execution():
+    provider = FencedProvider()
+    lock_manager = FakeResourceLockManager(token=20, valid=False)
+    agent = make_agent(provider, lock_manager=lock_manager)
+
+    with pytest.raises(RuntimeError, match="fencing token is stale or unsupported"):
+        asyncio.run(
+            agent._call_tool_with_lock(
+                agent.tools["write_record"],
+                "write_record",
+                "Update record",
+                {"tool_arguments": {"record_id": "record-1"}},
+            )
+        )
+
+    assert provider.calls == []
