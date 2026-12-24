@@ -241,3 +241,51 @@ def test_execute_emits_durable_checkpoints_around_tool_invocation():
     ]
     assert checkpoints[0]["effect"] == "read"
     assert checkpoints[0]["arguments_fingerprint"] == checkpoints[1]["arguments_fingerprint"]
+
+
+def test_read_tool_resumes_from_completed_tool_checkpoint_without_repeating_call():
+    agent = CallableToolAgent()
+    calls = []
+
+    async def provider(query, task, context):
+        calls.append(1)
+        return {"read": True}
+
+    checkpoints = []
+
+    async def checkpoint(value):
+        checkpoints.append(dict(value))
+        return len(checkpoints)
+
+    agent.register_tool(
+        "read_record",
+        provider,
+        effect="read",
+        provider="test-provider",
+    )
+    tool_input = {
+        "tool_name": "read_record",
+        "description": "read record",
+        "arguments": {"record_id": "record-1"},
+    }
+    context = {"original_query": "read record"}
+
+    first = asyncio.run(
+        agent.execute(
+            tool_input,
+            context,
+            {"_agent_task_checkpoint": checkpoint},
+        )
+    )
+    second = asyncio.run(
+        agent.execute(
+            tool_input,
+            context,
+            {"_agent_task_resume_checkpoint": checkpoints[-1]},
+        )
+    )
+
+    assert first.status == AgentStatus.SUCCESS
+    assert second.status == AgentStatus.SUCCESS
+    assert second.data == first.data
+    assert calls == [1]
