@@ -301,10 +301,18 @@ async def delete_session(session_id: str, request: Request, response: Response):
             extra={"error_type": type(error).__name__},
         )
         raise HTTPException(status_code=503, detail="Session deletion audit is unavailable") from error
-    from interfaces.http.routes.agent_routes import get_manager
+    from interfaces.http.routes.agent_routes import (
+        _forward_request_to_runtime_worker,
+        get_manager,
+    )
 
     try:
-        result = await get_manager().delete_session(session_id, owner_id)
+        manager = get_manager()
+        identity = getattr(getattr(request, "state", None), "client_identity", None)
+        worker = manager.get_session_runtime_owner_worker(session_id, owner_id, identity)
+        if worker is not None:
+            return await _forward_request_to_runtime_worker(request, worker)
+        result = await manager.delete_session(session_id, owner_id)
         response.status_code = 200 if result.get("status") == "completed" else 202
         return result
     except SessionNotFound as error:
