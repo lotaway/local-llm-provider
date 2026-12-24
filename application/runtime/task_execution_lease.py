@@ -275,6 +275,12 @@ class RedisTaskExecutionLeaseStore:
                     checkpoint["recovery_disposition"] = "fail_closed"
                 elif checkpoint.get("effect") == "read" and checkpoint.get("side_effect_state") != "none":
                     checkpoint["recovery_disposition"] = "fail_closed"
+            elif (
+                phase == "resume_execution_started"
+                and isinstance(checkpoint.get("resume_checkpoint"), Mapping)
+                and isinstance(checkpoint["resume_checkpoint"].get("pending_record"), Mapping)
+            ):
+                checkpoint.pop("recovery_disposition", None)
             elif phase in {
                 "agent_execution_started",
                 "resume_execution_started",
