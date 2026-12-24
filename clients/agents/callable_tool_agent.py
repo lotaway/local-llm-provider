@@ -3,6 +3,7 @@ import inspect
 import logging
 import os
 import time
+from collections.abc import Mapping
 from typing import Any, Dict, Optional
 
 from clients.agents.agent_base import AgentResult, AgentStatus, BaseAgent
