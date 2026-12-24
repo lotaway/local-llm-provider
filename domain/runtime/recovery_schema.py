@@ -104,7 +104,6 @@ def migrate_tool_checkpoint(payload: Any) -> dict[str, Any]:
     required = (
         "tool_name",
         "effect",
-        "provider",
         "transport",
         "tool_schema_version",
         "tool_identity_fingerprint",
@@ -113,6 +112,8 @@ def migrate_tool_checkpoint(payload: Any) -> dict[str, Any]:
     )
     if any(not isinstance(checkpoint.get(key), str) or not checkpoint.get(key) for key in required):
         raise RecoverySchemaError("tool_checkpoint", "Tool checkpoint identity is incomplete")
+    if not isinstance(checkpoint.get("provider"), str):
+        raise RecoverySchemaError("tool_checkpoint", "Tool checkpoint provider identity is invalid")
     if phase == "tool_execution_completed":
         if "observation" not in checkpoint:
             raise RecoverySchemaError("tool_checkpoint", "Completed tool checkpoint has no observation")
