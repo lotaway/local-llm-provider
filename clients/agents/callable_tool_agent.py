@@ -128,45 +128,88 @@ class CallableToolAgent(BaseAgent):
         resume_checkpoint = private.get("_agent_task_resume_checkpoint")
         tool = self.tools[name]
         effect = str(tool.get("effect") or "unknown")
-        fingerprint = arguments_fingerprint(context.get("tool_arguments") or {})
+        arguments = context.get("tool_arguments") or {}
+        fingerprint = arguments_fingerprint(arguments)
+        provider = str(tool.get("provider") or "")
+        transport = str(tool.get("transport") or "callable")
+        schema_version = str(tool.get("schema_version") or "1")
+        identity_fingerprint = self._tool_identity_fingerprint(tool)
+        operation = self._build_operation(name, arguments)
+        operation_id = str(
+            context.get("operation_id")
+            or context.get("request_correlation_id")
+            or arguments_fingerprint({
+                "run_id": str(context.get("run_id") or ""),
+                "task_id": str(context.get("task_id") or ""),
+                "tool_name": name,
+                "arguments_fingerprint": fingerprint,
+            })
+        )
         if (
             isinstance(resume_checkpoint, dict)
             and resume_checkpoint.get("phase") == "tool_execution_completed"
             and resume_checkpoint.get("tool_name") == name
-            and resume_checkpoint.get("effect") == "read"
-            and resume_checkpoint.get("provider") == str(tool.get("provider") or "")
-            and resume_checkpoint.get("transport") == str(tool.get("transport") or "callable")
+            and resume_checkpoint.get("effect") == effect
+            and resume_checkpoint.get("provider") == provider
+            and resume_checkpoint.get("transport") == transport
+            and resume_checkpoint.get("tool_schema_version") == schema_version
+            and resume_checkpoint.get("tool_identity_fingerprint") == identity_fingerprint
             and resume_checkpoint.get("arguments_fingerprint") == fingerprint
+            and resume_checkpoint.get("operation_id") == operation_id
             and "observation" in resume_checkpoint
+            and resume_checkpoint.get("side_effect_state") in {"none", "committed"}
         ):
             result = AgentResult(
                 AgentStatus.SUCCESS,
                 resume_checkpoint["observation"],
                 f"Tool {name} result restored from checkpoint",
-                metadata={"side_effect_state": "none"},
+                metadata={"side_effect_state": resume_checkpoint["side_effect_state"]},
             )
         else:
+            checkpoint_payload = {
+                "phase": "tool_execution_started",
+                "tool_name": name,
+                "effect": effect,
+                "provider": provider,
+                "transport": transport,
+                "tool_schema_version": schema_version,
+                "tool_identity_fingerprint": identity_fingerprint,
+                "arguments_fingerprint": fingerprint,
+                "operation_id": operation_id,
+            }
+            if operation is not None:
+                checkpoint_payload["operation"] = operation
             if callable(checkpoint):
-                await checkpoint({
-                    "phase": "tool_execution_started",
-                    "tool_name": name,
-                    "effect": effect,
-                    "provider": str(tool.get("provider") or ""),
-                    "transport": str(tool.get("transport") or "callable"),
-                    "arguments_fingerprint": fingerprint,
-                })
-            result = await self._invoke_tool(name, desc, context)
+                await checkpoint(checkpoint_payload)
+            previous_operation_id = context.get("operation_id")
+            context["operation_id"] = operation_id
+            try:
+                result = await self._invoke_tool(name, desc, context)
+            finally:
+                if previous_operation_id is None:
+                    context.pop("operation_id", None)
+                else:
+                    context["operation_id"] = previous_operation_id
             if callable(checkpoint) and result.status in {AgentStatus.SUCCESS, AgentStatus.CONTINUE, AgentStatus.COMPLETE}:
+                side_effect_state = str(
+                    (result.metadata or {}).get("side_effect_state")
+                    or ("committed" if effect in {"idempotent_write", "non_idempotent_write"} else "none")
+                )
                 checkpoint_payload = {
                     "phase": "tool_execution_completed",
                     "tool_name": name,
                     "effect": effect,
-                    "provider": str(tool.get("provider") or ""),
-                    "transport": str(tool.get("transport") or "callable"),
+                    "provider": provider,
+                    "transport": transport,
+                    "tool_schema_version": schema_version,
+                    "tool_identity_fingerprint": identity_fingerprint,
                     "arguments_fingerprint": fingerprint,
+                    "operation_id": operation_id,
+                    "side_effect_state": side_effect_state,
+                    "observation": result.data,
                 }
-                if effect == "read":
-                    checkpoint_payload["observation"] = result.data
+                if operation is not None:
+                    checkpoint_payload["operation"] = operation
                 await checkpoint(checkpoint_payload)
         return result
 
