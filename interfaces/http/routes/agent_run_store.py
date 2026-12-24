@@ -343,7 +343,12 @@ class AgentRunStoreMixin:
         version, snapshot = stored
         if version <= self._store_versions.get(run_id, 0):
             return local
-        response = snapshot.get("stored_response") or (local or {}).get("stored_response") or {}
+        response = (
+            snapshot.get("stored_response")
+            or snapshot.get("response")
+            or (local or {}).get("stored_response")
+            or {}
+        )
         runtime_state = snapshot.get("runtime_state") or (local or {}).get("runtime_state") or {}
         status = str(response.get("status") or runtime_state.get("status") or "")
         active_task = (getattr(self, "tasks", None) or {}).get(run_id)
