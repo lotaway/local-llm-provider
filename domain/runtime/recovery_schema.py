@@ -173,6 +173,7 @@ def migrate_task_lease_record(payload: Any) -> dict[str, Any]:
     checkpoint_version = _read_version(record, "checkpoint_schema_version", 0, "task_lease_checkpoint")
     if schema_version != CURRENT_TASK_LEASE_SCHEMA_VERSION:
         raise RecoverySchemaError("task_lease", "Task execution lease schema version is unsupported")
+    record["schema_version"] = CURRENT_TASK_LEASE_SCHEMA_VERSION
     if checkpoint_version not in {0, 1, CURRENT_TASK_LEASE_CHECKPOINT_SCHEMA_VERSION}:
         raise RecoverySchemaError("task_lease_checkpoint", "Task execution checkpoint schema version is unsupported")
     checkpoint = record.get("checkpoint")
