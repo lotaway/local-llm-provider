@@ -508,6 +508,20 @@ class AgentTaskDispatcher:
                         "phase": "waiting",
                         "pending_id": outcome.pending_id,
                         "pending_kind": outcome.pending_kind,
+                        "pending_record": {
+                            "run_id": task.run_id,
+                            "task_id": task.task_id,
+                            "agent_name": outcome.agent_name,
+                            "pending_id": outcome.pending_id,
+                            "execution_id": outcome.pending_id,
+                            "execution_subject": outcome.execution_subject,
+                            "kind": outcome.pending_kind,
+                            "payload": outcome.pending_payload,
+                            "status": "pending",
+                            "created_at": time.time(),
+                            "expires_at": time.time() + 600,
+                        },
+                        "side_effect_state": outcome.side_effect_state,
                     },
                     checkpoint_version,
                 )
@@ -738,6 +752,20 @@ class AgentTaskDispatcher:
                         "phase": "waiting",
                         "pending_id": result.outcome.pending_id,
                         "pending_kind": result.outcome.pending_kind,
+                        "pending_record": {
+                            "run_id": task.run_id,
+                            "task_id": task.task_id,
+                            "agent_name": result.outcome.agent_name,
+                            "pending_id": result.outcome.pending_id,
+                            "execution_id": result.outcome.pending_id,
+                            "execution_subject": result.outcome.execution_subject,
+                            "kind": result.outcome.pending_kind,
+                            "payload": result.outcome.pending_payload,
+                            "status": "pending",
+                            "created_at": time.time(),
+                            "expires_at": time.time() + 600,
+                        },
+                        "side_effect_state": result.outcome.side_effect_state,
                     },
                     checkpoint_version,
                 )
@@ -763,6 +791,23 @@ class AgentTaskDispatcher:
         finally:
             heartbeat_task.cancel()
             await asyncio.gather(heartbeat_task, return_exceptions=True)
+
+    async def recover_task_pending_snapshots(self, dag: AgentTaskDAG) -> list[dict[str, Any]]:
+        if not isinstance(dag, AgentTaskDAG) or dag.run_id != self._run_id:
+            raise ValueError("task DAG belongs to another Run")
+        store = self._task_execution_lease_store
+        if store is None:
+            return []
+        snapshots = []
+        for task in dag.tasks:
+            record = await asyncio.to_thread(store.get, task.run_id, task.task_id)
+            if not isinstance(record, dict) or record.get("status") != "waiting":
+                continue
+            checkpoint = record.get("checkpoint")
+            pending_record = checkpoint.get("pending_record") if isinstance(checkpoint, dict) else None
+            if isinstance(pending_record, Mapping):
+                snapshots.append(dict(pending_record))
+        return snapshots
 
     async def reconcile_task_execution_leases(self, dag: AgentTaskDAG) -> AgentTaskDAG:
         if not isinstance(dag, AgentTaskDAG) or dag.run_id != self._run_id:
@@ -799,6 +844,23 @@ class AgentTaskDispatcher:
                     finished_at=now,
                     side_effect_state=str(checkpoint.get("side_effect_state") or task.side_effect_state),
                 )
+            elif record.get("status") == "waiting" and isinstance(checkpoint, dict) and checkpoint.get("phase") == "waiting":
+                pending_record = checkpoint.get("pending_record")
+                if isinstance(pending_record, Mapping):
+                    pending_status = (
+                        AgentTaskStatus.WAITING_CLIENT
+                        if pending_record.get("kind") == "client_execution_required"
+                        else AgentTaskStatus.WAITING_HUMAN
+                    )
+                    updates[task.task_id] = replace(
+                        task,
+                        status=pending_status,
+                        pending_id=str(pending_record.get("pending_id") or ""),
+                        execution_subject=str(pending_record.get("execution_subject") or ""),
+                        started_at=task.started_at or now,
+                        finished_at=None,
+                        side_effect_state=str(checkpoint.get("side_effect_state") or task.side_effect_state),
+                    )
             elif record.get("status") == "uncertain":
                 updates[task.task_id] = replace(
                     task,
