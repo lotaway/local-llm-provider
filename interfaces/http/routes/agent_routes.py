@@ -527,6 +527,7 @@ class AgentRunManager(AgentRunAcceptanceMixin, AgentRunStoreMixin, AgentRunConve
             self,
             indexer,
             worker_id=self.runtime_worker_id,
+            worker_registry=self.runtime_worker_registry,
         )
         return self._session_deletion_service_instance
 
