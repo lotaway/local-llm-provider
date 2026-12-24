@@ -913,7 +913,9 @@ class AgentRunManager(AgentRunAcceptanceMixin, AgentRunStoreMixin, AgentRunConve
         run_id = self.session_latest.get(session_id)
         if not run_id:
             return None
-        return self.get_runtime_owner_worker(str(run_id), client_id, client_identity)
+        return self.get_runtime_owner_worker(
+            str(run_id), client_id, client_identity, allow_offline=allow_offline
+        )
 
     def get_run(
         self, run_id: str, client_id: str = "",
