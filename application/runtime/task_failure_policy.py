@@ -64,6 +64,10 @@ class TaskFailurePolicy:
     })
     _OUTPUT_VALIDATION_ERRORS = frozenset({
         "task output does not match schema",
+        "task output does not match its declared output schema",
+        "task output is missing required fields",
+        "task output contains unsupported fields",
+        "task output is outside its declared enum",
         "output_quality_below_threshold",
         "output_quality_score_invalid",
     })
@@ -102,7 +106,7 @@ class TaskFailurePolicy:
         else:
             category = TaskFailureCategory.PERMANENT
         write_effect = effect in {"idempotent_write", "non_idempotent_write"}
-        attempts_remain = task.retry_count < task.retry_policy.max_attempts
+        attempts_remain = task.retry_count + 1 < task.retry_policy.max_attempts
         if task.side_effect_state == "uncertain" and not (
             idempotent
             and category in {TaskFailureCategory.RETRYABLE, TaskFailureCategory.PROVIDER_FAULT}
