@@ -189,3 +189,38 @@ def test_session_deletion_cancels_and_removes_only_owner_runs():
     assert set(manager.runs) == {"run-2"}
     assert storage.deleted == ["run-1"]
     assert "session-1" not in manager.session_latest
+
+
+def test_terminal_runtime_cancellation_still_drains_orchestration_and_clears_pending():
+    from clients.agents.runtime_state import RuntimeStatus
+
+    runtime = AgentRuntime(None, max_iterations=3)
+    runtime.state.status = RuntimeStatus.FAILED
+    runtime.state.error_message = "orchestration_error"
+    runtime.state.context.update({
+        "pending_human_tool": {"pending_id": "human-1"},
+        "pending_client_execution": {"execution_id": "client-1"},
+        "pending_tasks": [{"pending_id": "human-1"}],
+        "orchestration_pending_tasks": [{"pending_id": "human-1"}],
+        "orchestration_waiting_task_ids": ["task-1"],
+        "task_pending_records": [{"pending_id": "human-1"}],
+    })
+    calls = []
+
+    async def cancel_orchestration(reason):
+        calls.append(reason)
+
+    runtime._has_pending_orchestration = lambda: True
+    runtime._cancel_active_orchestration = cancel_orchestration
+
+    state = asyncio.run(runtime.cancel("host_cancelled"))
+
+    assert calls == ["host_cancelled"]
+    assert state.status == RuntimeStatus.FAILED
+    assert state.error_message == "orchestration_error"
+    assert state.context["pending_tasks"] == []
+    assert state.context["orchestration_pending_tasks"] == []
+    assert state.context["orchestration_waiting_task_ids"] == []
+    assert state.context["task_pending_records"] == []
+    assert "pending_human_tool" not in state.context
+    assert "pending_client_execution" not in state.context
