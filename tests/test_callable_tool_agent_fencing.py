@@ -413,6 +413,8 @@ def test_completed_write_tool_checkpoint_restores_provider_result_without_replay
 
 
 def test_callable_tool_agent_invokes_authoritative_provider_reconciliation_contract():
+    from clients.agents.operation_fingerprint import arguments_fingerprint
+
     class ReconcilingProvider:
         def __init__(self):
             self.calls = []
