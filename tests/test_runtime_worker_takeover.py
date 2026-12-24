@@ -181,3 +181,25 @@ def test_same_worker_id_can_recover_run_after_process_restart():
     assert claimed is True
     assert manager.shared_run_store.snapshot["runtime_owner_epoch"] == 2
     assert manager.started == [("run-1", "resume query", "qa")]
+
+
+def test_local_owner_restarts_interrupted_runtime_with_new_owner_epoch():
+    manager = FakeManager(
+        recovery_snapshot(owner="worker-b"),
+        worker={"status": "online", "expires_at": time.time() + 100},
+    )
+    manager.runs["run-1"] = {
+        "runtime": SimpleNamespace(
+            _active_run_task=None,
+            state=SimpleNamespace(
+                context={"initial_input": "stale query"},
+                current_agent="qa",
+            ),
+        )
+    }
+
+    claimed = asyncio.run(manager.takeover_offline_runtime("run-1", "client-1"))
+
+    assert claimed is True
+    assert manager.shared_run_store.snapshot["runtime_owner_epoch"] == 2
+    assert manager.started == [("run-1", "resume query", "qa")]
