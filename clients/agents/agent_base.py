@@ -106,12 +106,14 @@ class BaseAgent(ABC):
             ):
                 raise RecoverySchemaError("agent_checkpoint", "Agent checkpoint identity does not match the resumed task")
             return None
-        metadata = checkpoint.get("metadata")
+        metadata = dict(checkpoint.get("metadata")) if isinstance(checkpoint.get("metadata"), Mapping) else {}
+        metadata.setdefault("effect", checkpoint["effect"])
+        metadata.setdefault("side_effect_state", checkpoint["side_effect_state"])
         return AgentResult(
             AgentStatus.SUCCESS,
             checkpoint["result_data"],
             str(checkpoint.get("message") or "Agent result restored from checkpoint"),
-            metadata=dict(metadata) if isinstance(metadata, Mapping) else {},
+            metadata=metadata,
             next_agent=checkpoint.get("next_agent"),
         )
 
