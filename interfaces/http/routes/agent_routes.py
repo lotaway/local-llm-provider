@@ -748,6 +748,8 @@ class AgentRunManager(AgentRunAcceptanceMixin, AgentRunStoreMixin, AgentRunConve
 
     def _start_background(self, record: Dict[str, Any], query: Any, start_agent: str, context: Dict[str, Any]) -> Dict[str, Any]:
         run_id = record["run_id"]
+        context = dict(context)
+        context["runtime_worker_id"] = self.runtime_worker_id
         task = asyncio.create_task(self._run_background(record, query, start_agent, context))
         self.tasks[run_id] = task
         task.add_done_callback(lambda _: self.tasks.pop(run_id, None))
