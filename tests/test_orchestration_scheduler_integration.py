@@ -177,7 +177,7 @@ def test_handler_caches_attempts_and_retry_uses_new_attempt_key():
     def result_factory(task_id):
         llm_calls.append(task_id)
         if task_id == "T1" and llm_calls.count("T1") == 1:
-            return AgentResult(AgentStatus.FAILURE, None, "retry me")
+            return AgentResult(AgentStatus.FAILURE, None, "provider_timeout")
         return success()
 
     dispatcher = dispatcher_for(FakeAgent(result_factory=result_factory), FakeAgent())

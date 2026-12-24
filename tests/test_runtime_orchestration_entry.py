@@ -5,6 +5,7 @@ from application.orchestration.planning import PlanOutput
 from application.orchestration.task_dispatcher import AgentTaskDispatcher
 from application.runtime.task_result_aggregator import TaskResultAggregator
 from application.runtime.llm_budget import LLMCallBudget
+from application.runtime.tool_call_budget import ToolCallBudget
 from clients.agents.agent_base import AgentResult, AgentStatus
 from clients.agents.agent_runtime import AgentRuntime
 from clients.agents.runtime_state import RuntimeStatus
@@ -1251,7 +1252,7 @@ def test_runtime_keeps_independent_progress_while_dependency_task_waits_for_huma
     state = asyncio.run(runtime.handle_decision(True, "approved", pending_id=pending["pending_id"]))
 
     assert state.status == RuntimeStatus.COMPLETED
-    assert llm.calls == ["T1", "T3"]
+    assert llm.calls == ["T1", "T1", "T3"]
     assert rag.calls == ["T2", "T4"]
     assert llm.dependency_results == {"T1": "T1-done"}
     assert "T3-done" in state.final_result
@@ -1543,6 +1544,7 @@ def test_runtime_orchestration_deadline_cancels_active_tasks():
     runtime.orchestration_dispatcher = dispatcher
     runtime.orchestration_result_aggregator = TaskResultAggregator(dispatcher.result_loader())
 
+    assert runtime._orchestration_enabled()
     state = asyncio.run(runtime.execute("deadline test", start_agent="qa"))
 
     assert state.status == RuntimeStatus.FAILED

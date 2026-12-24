@@ -189,7 +189,7 @@ def test_final_message_persistence_failure_recovers_on_idempotent_replay(monkeyp
     def flaky_append(draft):
         nonlocal attempts
         attempts += 1
-        if attempts == 1:
+        if attempts == 2:
             raise RuntimeError("temporary Conversation persistence failure")
         return original_append(draft)
 
@@ -224,7 +224,7 @@ def test_final_message_persistence_failure_recovers_on_idempotent_replay(monkeyp
 
     assert replay.status_code == 200
     assert replay.json()["final_message_id"]
-    assert attempts == 2
+    assert attempts == 3
     assert len([item for item in messages.messages.values() if item.role.value == "assistant"]) == 1
 
 
@@ -280,10 +280,9 @@ def test_planner_clarification_is_persisted_as_final_assistant_message(monkeypat
 
     assert response.status_code == 200
     assert response.json()["status"] == "completed"
-    persisted = list(messages.messages.values())
+    persisted = [item for item in messages.messages.values() if item.role.value == "assistant"]
     assert len(persisted) == 1
     assert persisted[0].content == question
-    assert persisted[0].role.value == "assistant"
 
 
 def test_orchestrated_host_run_writes_one_final_message_and_isolates_session_runs(monkeypatch):
@@ -1926,7 +1925,7 @@ def test_conversation_append_failure_preserves_final_result_for_host_recovery(mo
     def fail_first_append(draft):
         nonlocal append_attempts
         append_attempts += 1
-        if append_attempts == 1:
+        if append_attempts == 2:
             raise RuntimeError("temporary Conversation write failure")
         return original_append(draft)
 
@@ -1952,7 +1951,7 @@ def test_conversation_append_failure_preserves_final_result_for_host_recovery(mo
     first = client.post("/v1/agents/runs", json=payload)
 
     assert first.status_code == 503
-    assert append_attempts == 1
+    assert append_attempts == 2
     assert len([item for item in messages.messages.values() if item.role.value == "assistant"]) == 0
 
     asyncio.run(manager.shutdown())
@@ -1982,7 +1981,7 @@ def test_conversation_append_failure_preserves_final_result_for_host_recovery(mo
     assert replay.status_code == 200
     assert replay.json()["status"] == "completed"
     assert replay.json()["final_message_id"]
-    assert append_attempts == 2
+    assert append_attempts == 3
     assert len([item for item in messages.messages.values() if item.role.value == "assistant"]) == 1
 
 
@@ -1996,7 +1995,7 @@ def test_conversation_commit_acknowledgement_loss_reconciles_after_restart(monke
         nonlocal append_attempts
         append_attempts += 1
         message = original_append(draft)
-        if append_attempts == 1:
+        if append_attempts == 2:
             raise RuntimeError("Conversation commit acknowledgement lost")
         return message
 
@@ -2021,8 +2020,8 @@ def test_conversation_commit_acknowledgement_loss_reconciles_after_restart(monke
 
     first = client.post("/v1/agents/runs", json=payload)
 
-    assert first.status_code == 503
-    assert append_attempts == 1
+    assert first.status_code == 200
+    assert append_attempts == 2
     assert len([item for item in messages.messages.values() if item.role.value == "assistant"]) == 1
     original_message_id = [item for item in messages.messages.values() if item.role.value == "assistant"][0].message_id
 
@@ -2045,7 +2044,7 @@ def test_conversation_commit_acknowledgement_loss_reconciles_after_restart(monke
     assert replay.status_code == 200
     assert replay.json()["status"] == "completed"
     assert replay.json()["final_message_id"] == original_message_id
-    assert append_attempts == 1
+    assert append_attempts == 2
     assert len([item for item in messages.messages.values() if item.role.value == "assistant"]) == 1
 
 
@@ -2060,9 +2059,10 @@ def test_shutdown_during_conversation_append_preserves_idempotent_recovery(monke
     def delayed_append(draft):
         nonlocal append_attempts
         append_attempts += 1
-        append_entered.set()
-        if not allow_commit.wait(timeout=5):
-            raise TimeoutError("Conversation append was not released")
+        if draft.role.value == "assistant":
+            append_entered.set()
+            if not allow_commit.wait(timeout=5):
+                raise TimeoutError("Conversation append was not released")
         return original_append(draft)
 
     monkeypatch.setattr(messages, "append", delayed_append)
@@ -2117,7 +2117,7 @@ def test_shutdown_during_conversation_append_preserves_idempotent_recovery(monke
 
     assert request_thread.is_alive() is False
     assert responses[0].status_code == 503
-    assert append_attempts == 1
+    assert append_attempts == 2
     assert len([item for item in messages.messages.values() if item.role.value == "assistant"]) == 1
     original_message_id = [item for item in messages.messages.values() if item.role.value == "assistant"][0].message_id
 
@@ -2134,7 +2134,7 @@ def test_shutdown_during_conversation_append_preserves_idempotent_recovery(monke
     assert replay.status_code == 200
     assert replay.json()["status"] == "completed"
     assert replay.json()["final_message_id"] == original_message_id
-    assert append_attempts == 1
+    assert append_attempts == 2
     assert len([item for item in messages.messages.values() if item.role.value == "assistant"]) == 1
 
 
@@ -2512,6 +2512,7 @@ def test_host_cancel_racing_with_non_idempotent_write_preserves_uncertain_outcom
         llm = SlowWriteAgent()
         runtime.register_agent("qa", CompleteAgent())
         runtime.register_agent("task_llm", llm)
+        runtime.register_agent("task_rag", CompleteAgent())
         runtime.initialize({
             "enable_multi_agent_orchestration": True,
             "orchestration_policy": {

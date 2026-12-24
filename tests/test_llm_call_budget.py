@@ -83,9 +83,8 @@ def test_llm_cost_budget_requires_pricing_and_reserves_before_provider_call():
         assert calls == []
         assert budget.snapshot()["requests"] == 0
 
-        unpriced = make_budget(max_cost=1.0)
-        with pytest.raises(LLMBudgetExceededError, match="pricing is required"):
-            await unpriced.execute([{"role": "user", "content": "prompt"}], invoke, "model")
+        with pytest.raises(ValueError, match="pricing is required"):
+            make_budget(max_cost=1.0)
 
     asyncio.run(run())
 

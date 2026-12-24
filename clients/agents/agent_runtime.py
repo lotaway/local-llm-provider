@@ -4,6 +4,7 @@ import inspect
 import math
 import os
 import time
+import traceback
 import uuid
 from typing import Dict, Any, Mapping, Optional
 
@@ -778,6 +779,7 @@ class AgentRuntime:
                 records,
             )
             self.state.context["task_pending_records"] = records
+            self._clear_expired_pending_context(records)
             return resume
         snapshot = self.state.context.get("orchestration_resume_snapshot")
         if not isinstance(snapshot, dict):
@@ -823,7 +825,9 @@ class AgentRuntime:
             dag,
             restored_pending,
         )
-        self.state.context["task_pending_records"] = await registry.snapshot_run(run_id)
+        pending_records = await registry.snapshot_run(run_id)
+        self.state.context["task_pending_records"] = pending_records
+        self._clear_expired_pending_context(pending_records)
         validation_repair_count = snapshot.get(
             "validation_repair_count",
             self.state.context.get("orchestration_validation_repair_count", 0),
@@ -1063,6 +1067,7 @@ class AgentRuntime:
             self.state.error_message = "orchestration_cancelled"
             raise
         except Exception as error:
+            self._log_orchestration_error("resume", error)
             self.state.status = RuntimeStatus.FAILED
             self.state.error_message = f"orchestration_resume_error:{type(error).__name__}"
             return self.state
@@ -1233,6 +1238,7 @@ class AgentRuntime:
             self.state.error_message = "orchestration_cancelled"
             raise
         except Exception as error:
+            self._log_orchestration_error("lifecycle", error)
             if orchestrator.phase.value not in {"complete", "fail", "cancel"}:
                 orchestrator.fail(
                     input_data,
@@ -1274,6 +1280,7 @@ class AgentRuntime:
             self.state.error_message = "orchestration_cancelled"
             raise
         except Exception as error:
+            self._log_orchestration_error("lifecycle", error)
             if orchestrator.phase.value not in {"complete", "fail", "cancel"}:
                 orchestrator.fail(
                     input_data,
@@ -1292,6 +1299,55 @@ class AgentRuntime:
             else:
                 self.state.error_message = f"orchestration_resume_error:{type(error).__name__}"
             return self.state
+
+
+    def _clear_expired_pending_context(self, records) -> None:
+        expired = {
+            str(item.get("pending_id") or "")
+            for item in records
+            if isinstance(item, dict) and item.get("status") in {"expired", "cancelled"}
+        }
+        if not expired:
+            return
+        for key in ("pending_human_tool", "pending_client_execution"):
+            pending = self.state.context.get(key)
+            if isinstance(pending, dict) and str(pending.get("pending_id") or "") in expired:
+                self.state.context.pop(key, None)
+        for key in ("pending_tasks", "orchestration_pending_tasks"):
+            pending_items = self.state.context.get(key)
+            if isinstance(pending_items, list):
+                self.state.context[key] = [
+                    item for item in pending_items
+                    if not isinstance(item, dict) or str(item.get("pending_id") or "") not in expired
+                ]
+        expired_tasks = {
+            str(item.get("task_id") or "")
+            for item in records
+            if isinstance(item, dict)
+            and item.get("status") in {"expired", "cancelled"}
+            and item.get("task_id")
+        }
+        waiting = self.state.context.get("orchestration_waiting_task_ids")
+        if isinstance(waiting, (list, tuple)):
+            self.state.context["orchestration_waiting_task_ids"] = [
+                task_id for task_id in waiting if str(task_id) not in expired_tasks
+            ]
+
+    def _log_orchestration_error(self, phase: str, error: Exception) -> None:
+        frames = traceback.extract_tb(error.__traceback__) if error.__traceback__ else []
+        location = frames[-1] if frames else None
+        self.logger.error(
+            "Orchestration lifecycle error",
+            extra={
+                "phase": phase,
+                "error_type": type(error).__name__,
+                "error_location": (
+                    f"{location.filename.rsplit('/', 1)[-1]}:{location.lineno}:{location.name}"
+                    if location is not None
+                    else "unknown"
+                ),
+            },
+        )
 
     def _record_orchestration_decision(self, mode: str, reason: str, **extra: Any) -> None:
         record = {
@@ -1386,6 +1442,7 @@ class AgentRuntime:
             self._record_orchestration_decision("multi_agent_cancelled", "cancelled")
             raise
         except Exception as error:
+            self._log_orchestration_error("lifecycle", error)
             if orchestrator.phase.value not in {"complete", "fail", "cancel"}:
                 orchestrator.fail(
                     input_data,

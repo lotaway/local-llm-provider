@@ -651,6 +651,42 @@ class AgentTaskDispatcher:
         capability_id = task.input.get("capability_id")
         tool_name = task.input.get("tool_name")
         bound_capability = None
+        authorized = context.get("authorized_capabilities")
+        requested = {
+            str(value)
+            for value in (
+                task.input.get("required_capability"),
+                capability_id,
+                tool_name,
+                task.input.get("permission"),
+            )
+            if value
+        }
+        capabilities = context.get("capabilities")
+        if capability_id and isinstance(capabilities, (list, tuple)):
+            candidate = next(
+                (
+                    item for item in capabilities
+                    if isinstance(item, Mapping) and str(item.get("id") or "") == str(capability_id)
+                ),
+                None,
+            )
+            if candidate is not None:
+                requested.update(
+                    str(value)
+                    for value in (
+                        candidate.get("name"),
+                        candidate.get("permission"),
+                        *(candidate.get("capability_aliases") or ()),
+                    )
+                    if value
+                )
+        if self._run_id and authorized is not None:
+            if not isinstance(authorized, (list, tuple, set)):
+                raise AgentTaskDispatchError("capability_denied", "run authorization capabilities are invalid")
+            allowed = {str(item) for item in authorized}
+            if requested and "*" not in allowed and not requested.intersection(allowed):
+                raise AgentTaskDispatchError("capability_denied", "task capability is not authorized for this run")
         if (expected_kind is not None or tool_name is not None) and (
             not isinstance(capability_id, str)
             or not capability_id
@@ -703,8 +739,7 @@ class AgentTaskDispatcher:
             )
             if value
         }
-        authorized = context.get("authorized_capabilities")
-        if "run_id" in context and authorized is not None:
+        if self._run_id and authorized is not None:
             if not isinstance(authorized, (list, tuple, set)):
                 raise AgentTaskDispatchError("capability_denied", "run authorization capabilities are invalid")
             allowed = {str(item) for item in authorized}
