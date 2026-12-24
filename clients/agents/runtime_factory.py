@@ -388,6 +388,7 @@ class RuntimeFactory:
                         "AGENT_TASK_EXECUTION_LEASE_SECONDS", 30, 3600
                     ),
                 ),
+                run_owner_epoch=int(getattr(runtime, "runtime_owner_epoch", 1) or 1),
             )
             orchestrator = MultiAgentOrchestrator(
                 planner=planner,
