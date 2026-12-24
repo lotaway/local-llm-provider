@@ -2178,6 +2178,13 @@ def test_host_resumes_multiple_client_pending_tasks_independently(monkeypatch):
 
         async def execute(self, input_data, context, private_context, stream_callback=None):
             self.calls += 1
+            client_result = context.get("last_client_execution")
+            if isinstance(client_result, dict):
+                return AgentResult(
+                    AgentStatus.SUCCESS,
+                    f"{self.name}:{client_result.get('data')}",
+                    metadata={"quality_score": 1.0},
+                )
             return AgentResult(
                 AgentStatus.NEEDS_CLIENT_EXECUTION,
                 {"kind": "client_execution_required", "task": self.name},
@@ -2277,8 +2284,8 @@ def test_host_resumes_multiple_client_pending_tasks_independently(monkeypatch):
     assert second.json()["status"] == "completed"
     assert "first" in str(runtime.state.final_result)
     assert "second" in str(runtime.state.final_result)
-    assert agents_by_runtime[id(runtime)][0].calls == 1
-    assert agents_by_runtime[id(runtime)][1].calls == 1
+    assert agents_by_runtime[id(runtime)][0].calls == 2
+    assert agents_by_runtime[id(runtime)][1].calls == 2
     assert len([item for item in messages.messages.values() if item.role.value == "assistant"]) == 1
 
 
