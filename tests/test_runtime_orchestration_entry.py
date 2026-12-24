@@ -1535,7 +1535,15 @@ def test_runtime_task_deadline_cancels_active_tasks():
     async def planner(request):
         planner_calls.append(request)
         return PlanOutput({"completed": False, "plan": [
-            {"task_id": "T1", "description": "hang", "agent_type": "llm", "dependencies": [], "timeout_seconds": 0.1, "output_schema": {"type": "string"}},
+            {
+                "task_id": "T1",
+                "description": "hang",
+                "agent_type": "llm",
+                "dependencies": [],
+                "retry_policy": {"max_attempts": 1, "backoff_seconds": 0, "max_backoff_seconds": 0},
+                "timeout_seconds": 0.1,
+                "output_schema": {"type": "string"},
+            },
             {"task_id": "T2", "description": "other", "agent_type": "rag", "dependencies": [], "timeout_seconds": 0.1, "output_schema": {"type": "string"}},
         ]})
 
