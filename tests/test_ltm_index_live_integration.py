@@ -80,6 +80,7 @@ def test_milvus_and_elasticsearch_delete_scope_conformance():
             collection_name=collection_name,
             filter=f'owner_id == "{owner}" and session_id == "{session}"',
             output_fields=["id"],
+            consistency_level="Strong",
         ))
 
     def elasticsearch_count(owner, session):
