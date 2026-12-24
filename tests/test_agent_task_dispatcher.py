@@ -848,3 +848,87 @@ def test_dispatcher_resumes_task_with_fenced_checkpoint_writer():
     assert lease_store.checkpoints[1]["phase"] == "agent_checkpoint"
     assert lease_store.checkpoints[-1]["phase"] == "result_persisted"
     assert agent.calls[0][1]["agent_fencing"]["run_owner_epoch"] == 4
+
+
+def test_llm_task_agent_restores_completed_result_without_repeating_model_call():
+    from clients.agents.task_agents.llm_agent import LLMTaskAgent
+
+    class FakeLLM:
+        def __init__(self):
+            self.calls = 0
+
+        async def chat_at_once(self, messages, **kwargs):
+            self.calls += 1
+            return "completed answer"
+
+        def extract_after_think(self, response):
+            return response
+
+        def extract_thought(self, response):
+            return ""
+
+    async def run():
+        model = FakeLLM()
+        agent = LLMTaskAgent(model, name="task_llm")
+        checkpoints = []
+
+        async def checkpoint(value):
+            checkpoints.append(dict(value))
+            return len(checkpoints)
+
+        input_data = {"description": "answer", "model_id": "model-a"}
+        context = {"original_query": "original question"}
+        first = await agent.execute(input_data, context, {"_agent_task_checkpoint": checkpoint})
+        restored = await agent.execute(
+            input_data,
+            context,
+            {"_agent_task_resume_checkpoint": checkpoints[-1]},
+        )
+
+        assert first.data == "completed answer"
+        assert restored.data == "completed answer"
+        assert model.calls == 1
+        assert checkpoints[-1]["phase"] == "agent_result_completed"
+        assert checkpoints[-1]["input_fingerprint"]
+
+    asyncio.run(run())
+
+
+def test_rag_task_agent_restores_completed_result_and_retrieval_metadata():
+    from clients.agents.task_agents.rag_agent import RAGTaskAgent
+
+    class FakeRAG:
+        def __init__(self):
+            self.calls = 0
+            self.last_retrieved_chunk_ids = ["chunk-1", "chunk-2"]
+
+        async def generate_answer(self, query, stream_callback=None, **kwargs):
+            self.calls += 1
+            return {"answer": "retrieved answer", "thought": ""}
+
+    async def run():
+        rag = FakeRAG()
+        agent = RAGTaskAgent(None, rag_instance=rag, name="task_rag")
+        checkpoints = []
+
+        async def checkpoint(value):
+            checkpoints.append(dict(value))
+            return len(checkpoints)
+
+        input_data = {"description": "retrieve answer", "model_id": "model-a"}
+        context = {"original_query": "original question"}
+        first = await agent.execute(input_data, context, {"_agent_task_checkpoint": checkpoint})
+        restored_context = {"original_query": "original question"}
+        restored = await agent.execute(
+            input_data,
+            restored_context,
+            {"_agent_task_resume_checkpoint": checkpoints[-1]},
+        )
+
+        assert first.data == "retrieved answer"
+        assert restored.data == "retrieved answer"
+        assert rag.calls == 1
+        assert restored_context["last_retrieved_chunk_ids"] == ["chunk-1", "chunk-2"]
+        assert checkpoints[-1]["phase"] == "agent_result_completed"
+
+    asyncio.run(run())
