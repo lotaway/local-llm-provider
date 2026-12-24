@@ -2321,6 +2321,16 @@ class AgentRuntime:
                 "decision_id": decision_id,
             }
             result_ref = f"operator-confirmed:{operation_id}"
+        existing = await asyncio.to_thread(recovery.store.get, run_id, task_id)
+        existing_evidence = existing.get("reconciliation") if isinstance(existing, dict) else None
+        expected_phase = "reconciled_retry" if resolution == "retry" else "result_persisted"
+        if (
+            isinstance(existing_evidence, dict)
+            and existing_evidence.get("decision_id") == decision_id
+            and isinstance(existing.get("checkpoint"), dict)
+            and existing["checkpoint"].get("phase") == expected_phase
+        ):
+            return
         resolved = await asyncio.to_thread(
             recovery.store.resolve_uncertain,
             run_id,
