@@ -78,13 +78,18 @@ class SingleAgentRunRecovery:
             if next_version is None:
                 raise RuntimeError("single-agent checkpoint lease was lost")
             version = next_version
-        if not checkpoint:
-            await save_checkpoint({
-                "phase": "agent_execution_started",
-                "effect": "read",
-                "agent_name": agent.name,
-                "input_fingerprint": fingerprint,
-            })
+        try:
+            if not checkpoint:
+                await save_checkpoint({
+                    "phase": "agent_execution_started",
+                    "effect": "read",
+                    "agent_name": agent.name,
+                    "input_fingerprint": fingerprint,
+                })
+        except Exception:
+            self._restore_identity(context, previous_identity)
+            await self._release_interrupted(lease, version)
+            raise
         private["_agent_task_checkpoint"] = save_checkpoint
         lost = asyncio.Event()
         renewal = asyncio.create_task(self._renew(lease, lost))
