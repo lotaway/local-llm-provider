@@ -68,6 +68,7 @@ class RunManager:
 
     async def delete_session_runs(self, session_id, owner_id):
         self.deleted.append((session_id, owner_id))
+        self.loop = asyncio.get_running_loop()
 
 
 class Repository:
@@ -190,3 +191,14 @@ def test_session_deletion_status_is_owner_scoped():
         pass
     else:
         raise AssertionError("foreign owner must not read deletion status")
+
+
+def test_session_run_cleanup_uses_the_callers_event_loop():
+    service, _, _, runs, *_ = build_service()
+
+    async def run():
+        current_loop = asyncio.get_running_loop()
+        await service.delete("session-1", "owner-1")
+        assert runs.loop is current_loop
+
+    asyncio.run(run())
