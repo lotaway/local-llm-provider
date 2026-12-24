@@ -11,7 +11,7 @@
 | Agent result checkpoint | 1 | Unversioned version 0 | Legacy read results may infer side-effect state `none`; write results require explicit `committed`. |
 | Tool execution checkpoint | 1 | Unversioned version 0 | Requires complete tool identity, argument fingerprint and operation id. Completed reads may infer `none`; completed writes require explicit `committed`. |
 | Tool identity | 1 | Unversioned version 0 | Legacy checkpoints and Pending payloads normalize to identity version 1; unknown identity versions are rejected. |
-| Pending snapshot | 1 | 0 | Legacy identity fields and execution id are normalized; nested tool identity is migrated and validated. |
+| Pending snapshot | 2 | 0 and 1 | Legacy identity fields and execution id are normalized; nested tool identity is migrated and validated. |
 
 ## Recovery invariants
 
