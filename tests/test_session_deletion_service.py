@@ -230,3 +230,26 @@ def test_session_deletion_service_takes_over_job_after_owner_worker_disappears()
     assert jobs.job["runtime_owner_worker_id"] == "worker-b"
     assert jobs.job["status"] == "completed"
     assert runs.deleted == [("session-1", "owner-1")]
+
+
+def test_stale_session_deletion_worker_stops_after_job_owner_changes():
+    jobs = Jobs()
+    jobs.enqueue("session-1", "owner-1", "worker-a")
+
+    class ReassigningRunManager:
+        async def delete_session_runs(self, session_id, owner_id):
+            jobs.job["runtime_owner_worker_id"] = "worker-b"
+
+    service, _, _, _, messages, *_ = build_service(
+        worker_id="worker-a",
+        jobs=jobs,
+        worker_registry=type("Registry", (), {
+            "list_online": lambda self: [{"worker_id": "worker-a"}, {"worker_id": "worker-b"}]
+        })(),
+    )
+    service._run_manager = ReassigningRunManager()
+
+    assert asyncio.run(service.process_next_async()) is True
+    assert jobs.job["runtime_owner_worker_id"] == "worker-b"
+    assert jobs.job["runs_cleared"] is False
+    assert messages.deleted == []
