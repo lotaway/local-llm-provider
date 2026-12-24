@@ -17,7 +17,9 @@ local now = tonumber(now_parts[1]) + tonumber(now_parts[2]) / 1000000
 local previous = nil
 if current then
     previous = cjson.decode(current)
-    if tonumber(previous.schema_version or 1) ~= 1 or tonumber(previous.checkpoint_schema_version or 0) > 1 then
+    local schema_version = tonumber(previous.schema_version or 1)
+    local checkpoint_schema_version = tonumber(previous.checkpoint_schema_version or 0)
+    if schema_version ~= 1 or (checkpoint_schema_version ~= 0 and checkpoint_schema_version ~= 1) then
         return false
     end
     local previous_owner_epoch = tonumber(previous.run_owner_epoch or 0)
