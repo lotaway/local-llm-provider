@@ -52,7 +52,7 @@ def _assert_single_process_deployment() -> None:
             raise RuntimeError(f"{name} must be a positive integer")
         if workers > 1:
             raise RuntimeError(
-                "Agent Host requires one process per instance; use registered single-process instances for horizontal scaling"
+                "Agent Host requires one process per instance because its local Runtime state is process-local; use registered single-process instances for horizontal scaling"
             )
 
 
