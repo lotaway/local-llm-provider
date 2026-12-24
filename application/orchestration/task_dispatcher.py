@@ -1120,6 +1120,9 @@ class AgentTaskDispatcher:
             _RESULT_NAMESPACE,
             f"{task.run_id}:{task.task_id}:{record.get('epoch')}:{operation_id}",
         ))
+        quality_score = checkpoint.get("quality_score", 1.0)
+        if isinstance(quality_score, bool) or not isinstance(quality_score, (int, float)) or not math.isfinite(quality_score) or not 0 <= quality_score <= 1:
+            return None
         now = datetime.now(timezone.utc)
         result_checkpoint = {
             "phase": "result_persisted",
@@ -1129,11 +1132,12 @@ class AgentTaskDispatcher:
             "retry_count": task.retry_count,
             "result_ref": result_ref,
             "value": checkpoint["observation"],
-            "quality_score": checkpoint.get("quality_score"),
+            "quality_score": float(quality_score),
             "operation_id": operation_id,
         }
-        if record.get("status") == "running":
-            store = self._task_execution_lease_store
+        store = self._task_execution_lease_store
+        record_status = record.get("status")
+        if record_status in {"running", "available"}:
             lease = await asyncio.to_thread(
                 store.claim,
                 task.run_id,
@@ -1154,14 +1158,39 @@ class AgentTaskDispatcher:
                 return None
             if not await asyncio.to_thread(store.complete, lease, result_ref):
                 return None
-        output = ResolvedTaskOutput(
+        elif record_status == "uncertain":
+            if effect not in {"idempotent_write", "non_idempotent_write"} or record.get("run_owner_epoch") != self._run_owner_epoch:
+                return None
+            evidence = {
+                "source": "provider",
+                "outcome": "completed",
+                "evidence_ref": f"tool-result:{operation_id}",
+                "provider": str(checkpoint.get("provider") or ""),
+                "operation_id": operation_id,
+            }
+            result_checkpoint["reconciliation"] = evidence
+            resolved = await asyncio.to_thread(
+                store.resolve_uncertain,
+                task.run_id,
+                task.task_id,
+                int(record.get("epoch") or 0),
+                "completed",
+                result_ref,
+                expected_owner_epoch=self._run_owner_epoch,
+                reconciliation=evidence,
+                checkpoint=result_checkpoint,
+            )
+            if not resolved:
+                return None
+        else:
+            return None
+        await self._results.save_output(ResolvedTaskOutput(
             run_id=task.run_id,
             task_id=task.task_id,
             result_ref=result_ref,
             value=checkpoint["observation"],
-            quality_score=checkpoint.get("quality_score"),
-        )
-        await self._results.save_output(output)
+            quality_score=float(quality_score),
+        ))
         existing = await self._results.get_task_result(task.run_id, task.task_id)
         if existing is None or existing.result_ref != result_ref or existing.status != AgentTaskStatus.SUCCEEDED:
             await self._results.save_task_result(TaskResult(
@@ -1174,7 +1203,11 @@ class AgentTaskDispatcher:
                 retry_count=task.retry_count,
                 started_at=task.started_at or now,
                 finished_at=now,
-                metadata={"source": "recovered_terminal_tool_checkpoint", "operation_id": operation_id},
+                metadata={
+                    "source": "recovered_terminal_tool_checkpoint",
+                    "operation_id": operation_id,
+                    "side_effect_state": side_effect_state,
+                },
             ))
         return replace(
             task,
