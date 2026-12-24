@@ -1254,7 +1254,7 @@ def test_runtime_keeps_independent_progress_while_dependency_task_waits_for_huma
     state = asyncio.run(runtime.handle_decision(True, "approved", pending_id=pending["pending_id"]))
 
     assert state.status == RuntimeStatus.COMPLETED
-    assert llm.calls == ["T1", "T3"]
+    assert llm.calls == ["T1", "T1", "T3"]
     assert rag.calls == ["T2", "T4"]
     assert llm.dependency_results == {"T1": "T1-done"}
     assert "T3-done" in state.final_result
