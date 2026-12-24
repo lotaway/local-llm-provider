@@ -1,8 +1,9 @@
 import json
-
-import httpx
 import subprocess
 import sys
+import textwrap
+
+import httpx
 import textwrap
 
 import pytest
@@ -131,7 +132,6 @@ class TestToolSpecPriority:
         assert list(selected) == ["configured"]
 
 
-
 def test_stdio_mcp_transport_carries_atomic_fencing_metadata():
     from unittest.mock import Mock
 
@@ -185,7 +185,6 @@ def test_http_mcp_transport_carries_atomic_fencing_metadata():
     assert captured["payload"]["params"]["_meta"] == meta
 
 
-
 def test_mcp_tool_callable_passes_fencing_metadata_to_provider(monkeypatch):
     from types import SimpleNamespace
 
@@ -227,9 +226,9 @@ def test_mcp_tool_callable_passes_fencing_metadata_to_provider(monkeypatch):
         "agent_fencing": {
             "resource_key": "mcp:server:file-1",
             "token": 12,
+            "operation_id": "operation-1",
         }
     }
-
 
 
 def test_mcp_provider_fencing_annotation_reaches_callable_registration(monkeypatch):
@@ -266,7 +265,6 @@ def test_mcp_provider_fencing_annotation_reaches_callable_registration(monkeypat
     loader._register_tool(agent, connection, spec)
 
     assert agent.tools["server.write"]["provider_fencing"] == "atomic"
-
 
 
 def test_unknown_mcp_tool_calls_disable_automatic_transport_retries():
