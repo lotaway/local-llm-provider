@@ -80,6 +80,20 @@ def test_independent_host_managers_resolve_and_fail_closed_on_shared_owner_lease
             )
 
         assert unavailable.value.status_code == 503
+
+        lease = registry_a.register(owner_id, "http://worker-a:8000", 60)
+        client_a.pexpire(registry_a._key(owner_id), 1)
+        import time
+        time.sleep(0.02)
+
+        with pytest.raises(HTTPException) as expired:
+            proxy_manager.get_runtime_owner_worker(
+                run_id,
+                "client-a",
+                {"role": "client"},
+            )
+
+        assert expired.value.status_code == 503
     finally:
         if lease is not None:
             registry_a.unregister(lease)
@@ -216,6 +230,15 @@ def test_two_host_processes_forward_and_fail_closed_after_owner_crash():
         _wait_for_worker(proxy_process, proxy_url)
 
         headers = {"Authorization": "Bearer client-token"}
+        direct = httpx.get(f"{owner_url}/v1/agents/runs/{run_id}", headers=headers, timeout=5)
+        assert direct.status_code == 200
+        forged = httpx.get(
+            f"{owner_url}/v1/agents/runs/{run_id}",
+            headers={**headers, "X-Agent-Host-Forward-Token": "forged"},
+            timeout=5,
+        )
+        assert forged.status_code == 403
+
         requests = [
             ("GET", f"/v1/agents/runs/{run_id}", None, "run"),
             ("GET", f"/v1/agents/runs/{run_id}/context", None, "context"),
