@@ -962,6 +962,9 @@ class AgentTaskDispatcher:
             raise RuntimeError(f"task execution lease is not available: {status}")
         checkpoint_version = lease.checkpoint_version
         checkpoint = lease.checkpoint or {}
+        if checkpoint.get("recovery_disposition") == "fail_closed":
+            await asyncio.to_thread(store.release, lease, "uncertain", "legacy_checkpoint_fail_closed")
+            raise RuntimeError("legacy task checkpoint requires fail-closed recovery")
         checkpoint_phase = str(checkpoint.get("phase") or "")
         resume_checkpoint = (
             checkpoint.get("resume_checkpoint")
