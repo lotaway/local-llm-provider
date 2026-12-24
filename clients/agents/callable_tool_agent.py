@@ -3,6 +3,7 @@ import inspect
 import logging
 import os
 import time
+import uuid
 from collections.abc import Mapping
 from typing import Any, Dict, Optional
 
@@ -216,6 +217,35 @@ class CallableToolAgent(BaseAgent):
             and resume_checkpoint.get("phase") == "tool_execution_started"
             and resume_checkpoint.get("effect") in WRITE_EFFECTS
         ):
+            if context.get("single_agent_run"):
+                payload = {
+                    "kind": "write_outcome_confirmation",
+                    "action": "write_outcome_confirmation",
+                    "tool": name,
+                    "task": desc,
+                    "arguments": arguments,
+                    "effect": effect,
+                    "provider": provider,
+                    "transport": transport,
+                    "operation": operation,
+                    "operation_id": operation_id,
+                    "arguments_fingerprint": fingerprint,
+                    "tool_schema_version": schema_version,
+                    "tool_identity_fingerprint": identity_fingerprint,
+                    "tool_identity_schema_version": CURRENT_TOOL_IDENTITY_SCHEMA_VERSION,
+                    "request_correlation_id": str(context.get("request_correlation_id") or uuid.uuid4()),
+                    "task_id": expected_task_id,
+                    "task_epoch": expected_task_epoch,
+                    "run_owner_epoch": expected_owner_epoch,
+                    "side_effect_state": "uncertain",
+                    "expires_at": time.time() + 600,
+                }
+                return AgentResult(
+                    AgentStatus.NEEDS_HUMAN,
+                    payload,
+                    "Interrupted write requires explicit outcome reconciliation",
+                    next_agent="planning",
+                )
             return AgentResult(
                 AgentStatus.FAILURE,
                 None,
