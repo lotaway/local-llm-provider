@@ -1220,8 +1220,29 @@ class AgentTaskDispatcher:
                         finished_at=None,
                         side_effect_state=str(checkpoint.get("side_effect_state") or task.side_effect_state),
                     )
+            elif record.get("status") == "uncertain":
+                pending_record = self._build_uncertain_write_pending_record(task, record)
+                if isinstance(pending_record, Mapping) and pending_record.get("status") == "pending":
+                    updates[task.task_id] = replace(
+                        task,
+                        status=AgentTaskStatus.WAITING_HUMAN,
+                        error=None,
+                        pending_id=str(pending_record["pending_id"]),
+                        execution_subject=str(pending_record["execution_subject"]),
+                        started_at=task.started_at or now,
+                        finished_at=None,
+                        side_effect_state="uncertain",
+                    )
+                else:
+                    updates[task.task_id] = replace(
+                        task,
+                        status=AgentTaskStatus.FAILED,
+                        error="uncertain_side_effect_reconciliation_required",
+                        finished_at=now,
+                        side_effect_state="uncertain",
+                    )
             elif (
-                record.get("status") in {"running", "uncertain"}
+                record.get("status") == "running"
                 and isinstance(checkpoint, dict)
                 and (checkpoint.get("effect") or task.input.get("effect") or "unknown") != "read"
             ):
