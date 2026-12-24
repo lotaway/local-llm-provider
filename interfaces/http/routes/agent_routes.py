@@ -1058,7 +1058,10 @@ class AgentRunManager(AgentRunAcceptanceMixin, AgentRunStoreMixin, AgentRunConve
         runtime.runtime_owner_epoch = int(record.get("runtime_owner_epoch") or 1)
         if (
             restored.status == RuntimeStatus.RUNNING
-            and isinstance(restored.context.get("orchestration_resume_snapshot"), dict)
+            and (
+                isinstance(restored.context.get("orchestration_resume_snapshot"), dict)
+                or isinstance(restored.context.get("single_agent_resume"), dict)
+            )
         ):
             runtime._run_prepared = True
         runtime.state.context.update({
@@ -1123,14 +1126,26 @@ class AgentRunManager(AgentRunAcceptanceMixin, AgentRunStoreMixin, AgentRunConve
         if status in {"waiting_human", "waiting_client"}:
             return True
         context = state_dict.get("context") or {}
-        snapshot = context.get("orchestration_resume_snapshot") if isinstance(context, dict) else None
-        return bool(
+        if not isinstance(context, dict) or context.get("initial_input") is None:
+            return False
+        snapshot = context.get("orchestration_resume_snapshot")
+        if (
             status == "running"
-            and isinstance(context, dict)
-            and context.get("initial_input") is not None
             and isinstance(snapshot, dict)
             and snapshot.get("schema_version") == 2
             and isinstance(snapshot.get("dag"), dict)
+        ):
+            return True
+        marker = context.get("single_agent_resume")
+        return bool(
+            status == "running"
+            and isinstance(marker, dict)
+            and isinstance(marker.get("task_id"), str)
+            and marker.get("task_id")
+            and isinstance(marker.get("agent_name"), str)
+            and marker.get("agent_name")
+            and os.getenv("AGENT_HOST_WORKER_ID", "").strip()
+            and os.getenv("AGENT_HOST_PUBLIC_URL", "").strip()
         )
 
     def _mark_recovery_failed(self, record: Dict[str, Any], message: str) -> None:
