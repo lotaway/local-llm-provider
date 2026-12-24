@@ -96,6 +96,10 @@ class FakeRedis:
                 "failed": "failed",
                 "completed": "completed",
             }[resolution]
+            if resolution == "retry":
+                record["checkpoint"] = {"phase": "reconciled_retry"}
+                record["checkpoint_schema_version"] = 1
+                record["checkpoint_version"] += 1
             if resolution == "completed":
                 record["result_ref"] = result_ref
             if resolution == "retry":
