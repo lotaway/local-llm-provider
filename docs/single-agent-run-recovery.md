@@ -9,6 +9,7 @@ A non-orchestrated Run becomes eligible for cross-Worker recovery only after it 
 - Input fingerprint
 - Execution phase and, when applicable, the history index of the completed AgentResult
 - Current Worker identity
+- LLM and tool budget snapshots plus the optional absolute Run deadline
 
 The Run state also persists the current step input and per-Agent private checkpoint. Agent and Tool checkpoint callbacks persist through the same owner-fenced Run store callback.
 
@@ -24,7 +25,7 @@ The Run state also persists the current step input and per-Agent private checkpo
 | `pending` | Preserve the original task identity while waiting for client or human continuation. |
 | `step_completed` | Start the next Agent step with a new task epoch and the persisted next input. |
 
-A Run that is still marked running but has no valid Single-Agent checkpoint is not resumable. It remains fail-closed rather than guessing whether the Agent or a tool already executed.
+A Run that is still marked running but has no valid Single-Agent checkpoint is not resumable. It remains fail-closed rather than guessing whether the Agent or a tool already executed. Budget snapshots must match the restored budget configuration; a mismatch fails the Run. An expired or malformed deadline also fails the Run rather than extending its lifetime during takeover.
 
 ## Ownership and fencing
 
