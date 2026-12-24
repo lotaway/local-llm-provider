@@ -339,7 +339,9 @@ class CallableToolAgent(BaseAgent):
         if not isinstance(operation, dict):
             raise ValueError("operation builder must return an object")
         resource = operation.get("resource") or operation.get("resource_id") or operation.get("resource_key") or "global"
-        return f"{tool.get('transport')}:{tool.get('provider')}:{resource}"
+        transport = tool.get("transport") or ("callable" if callable(tool.get("callable")) else "unknown")
+        provider = tool.get("provider") or name
+        return f"{transport}:{provider}:{resource}"
 
     async def _call_tool_callable(self, callable_obj, name, desc, context) -> Any:
         query = context.get("original_query", "")
