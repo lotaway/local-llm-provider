@@ -1745,7 +1745,7 @@ class AgentRuntime:
             "expires_at": None,
             "resume_strategy": "resume_after_decision",
         }
-        for key in ("action", "provider", "resource_metadata", "safety", "scope", "scopes", "authorize_url", "state", "redirect_uri", "effect", "operation", "arguments_fingerprint", "tool_schema_version", "tool_identity_fingerprint", "tool_identity_schema_version", "expires_at", "request_correlation_id", "operation_id", "task_id", "task_execution_epoch", "run_owner_epoch", "recovery_checkpoint"):
+        for key in ("action", "provider", "resource_metadata", "safety", "scope", "scopes", "authorize_url", "state", "redirect_uri", "effect", "operation", "arguments_fingerprint", "tool_schema_version", "tool_identity_fingerprint", "tool_identity_schema_version", "transport", "expires_at", "request_correlation_id", "operation_id", "task_id", "task_execution_epoch", "run_owner_epoch", "recovery_checkpoint"):
             if key in data and data.get(key) not in (None, ""):
                 payload[key] = data[key]
         metadata = result.metadata if isinstance(result.metadata, dict) else {}
@@ -2286,6 +2286,7 @@ class AgentRuntime:
             "operation_id": operation_id,
             "effect": "non_idempotent_write",
             "provider": str(pending.get("provider") or ""),
+            "transport": str(pending.get("transport") or ""),
             "tool_checkpoint_schema_version": 1,
             "tool_identity_schema_version": 1,
         }
