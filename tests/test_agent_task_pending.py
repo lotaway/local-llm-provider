@@ -984,3 +984,26 @@ def test_cancelling_claimed_pending_preserves_uncertain_side_effect_state():
     assert expired.status == "expired"
     assert expired.task_outcome["error"] == "claimed_action_interrupted"
     assert expired.task_outcome["side_effect_state"] == "uncertain"
+
+
+def test_pending_v1_snapshot_migrates_nested_tool_identity_to_v2():
+    registry = TaskPendingRegistry()
+    asyncio.run(registry.register(
+        "run-1",
+        "task-1",
+        "task_mcp",
+        "pending-v1",
+        "browser",
+        "tool_approval",
+        {"tool_identity_fingerprint": "identity"},
+        expires_at=time.time() + 600,
+    ))
+    snapshot = asyncio.run(registry.snapshot_run("run-1"))
+    legacy = dict(snapshot[0])
+    legacy["schema_version"] = 1
+    legacy["payload"] = dict(legacy["payload"])
+    legacy["payload"].pop("tool_identity_schema_version")
+
+    restored = asyncio.run(TaskPendingRegistry().restore_run("run-1", [legacy]))
+
+    assert restored[0].payload["tool_identity_schema_version"] == 1
