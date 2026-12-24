@@ -240,3 +240,65 @@ def test_session_status_owner_lookup_uses_shared_latest_run():
         "client-a",
         {"role": "client"},
     ) == worker
+
+class FakeListRunStore:
+    def __init__(self, run_id, snapshot):
+        self.run_id = run_id
+        self.snapshot = snapshot
+
+    def list(self):
+        return [(self.run_id, 1, self.snapshot)]
+
+
+def test_idempotency_replay_returns_remote_active_run_snapshot_without_local_runtime():
+    snapshot = active_snapshot()
+    snapshot.update({
+        "run_id": "run-1",
+        "session_id": "session-a",
+        "idempotency_key": "request-1",
+        "idempotency_fingerprint": "fingerprint-1",
+        "stored_response": {
+            "run_id": "run-1",
+            "session_id": "session-a",
+            "status": "waiting_human",
+        },
+    })
+    manager = object.__new__(agent_routes.AgentRunManager)
+    manager.run_store_backend = "redis"
+    manager.shared_run_store = FakeListRunStore("run-1", snapshot)
+    manager.runtime_worker_id = "worker-b"
+    manager.runs = {}
+
+    response = manager.get_run_by_idempotency_key(
+        "session-a",
+        "client-a",
+        "request-1",
+        "fingerprint-1",
+    )
+
+    assert response == snapshot["stored_response"]
+
+
+def test_idempotency_replay_rejects_remote_run_with_missing_owner():
+    snapshot = active_snapshot(owner_id="")
+    snapshot.update({
+        "run_id": "run-1",
+        "session_id": "session-a",
+        "idempotency_key": "request-1",
+        "idempotency_fingerprint": "fingerprint-1",
+    })
+    manager = object.__new__(agent_routes.AgentRunManager)
+    manager.run_store_backend = "redis"
+    manager.shared_run_store = FakeListRunStore("run-1", snapshot)
+    manager.runtime_worker_id = "worker-b"
+    manager.runs = {}
+
+    with pytest.raises(HTTPException) as error:
+        manager.get_run_by_idempotency_key(
+            "session-a",
+            "client-a",
+            "request-1",
+            "fingerprint-1",
+        )
+
+    assert error.value.status_code == 503
