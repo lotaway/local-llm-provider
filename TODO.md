@@ -14,7 +14,7 @@
 - [x] 生命周期基础完善（run lock、cancel 接口、shutdown 等待超时、run 级 MCP registry 清理）
 - [x] Client capability 基础绑定（identity 凭证能力校验；admin/* 兼容；未声明能力默认拒绝显式请求能力）
 - [x] 核心回归测试补齐（状态脱敏/非法决策/空ID/授权不丢pending/跨client隔离/并发session/冲突决策/取消/重启后 waiting_human+waiting_client 恢复）
-- [ ] **AGHOST-001** Active Runtime / Task 跨 Worker 故障接管（开发任务，尚未实现）：当前 owner Worker 丢失后，普通 Run 请求 fail closed；waiting Pending 可从快照恢复，但 running Task 不支持跨 Worker transfer/takeover。需要设计并实现持久化 Task execution lease/checkpoint、worker ownership fencing、running Task 的安全恢复决策，以及 uncertain side-effect 的 reconcile 流程；不得仅凭快照重放非幂等工具调用。
+- Active Runtime / Task 跨 Worker 故障接管开发任务见文末 AGHOST-001；当前 owner 丢失时仍 fail closed。
 - [x] 能力声明改为凭证/握手注册唯一来源（identity=身份，authorized_capabilities=授权，registered capabilities=声明；注册/心跳/断开；离线不可委派；多客户端独立）
 
 ## Agent Session Context / Conversation Continuity（P0）
@@ -692,8 +692,9 @@
 - [ ] **AGHOST-001** Active Runtime / Task 跨 Worker 故障接管
   - 当前实现：多实例 owner forwarding、Redis worker lease、共享 Run Snapshot、waiting Pending 恢复和 Session deletion job takeover 已实现。
   - 当前限制：owner Worker 丢失后，active Run 的普通请求 fail closed；不支持把原 Worker 中运行中的 Runtime/Task 转移到 replacement Worker。
-  - 开发范围：
-    - 建立持久化 Task execution lease 和可恢复 checkpoint，明确 task owner、lease epoch/fencing token、attempt 和执行阶段。
+  - 已实现第一阶段：新增 RedisTaskExecutionLeaseStore，支持 worker lease 原子 claim/renew、checkpoint CAS、完成状态、ownership epoch 递增和 stale worker fencing；checkpoint 在 lease 过期后继续保留供接管决策读取。新增 tests/test_task_execution_lease.py 并纳入 CI targeted-tests。
+  - 尚未完成的开发范围：
+    - 将 Task execution lease 注入 AgentTaskDispatcher，并在执行开始、运行续租、checkpoint 和完成提交时实际使用；
     - Worker 定期持久化可恢复进度；replacement Worker 只能在确认旧 owner lease 失效后竞争接管。
     - 接管前区分尚未开始、可安全重试、已完成、等待 Pending 和 side_effect_uncertain 状态。
     - 对非幂等外部写操作提供 provider idempotency/reconciliation contract；没有可靠执行记录时保持 uncertain 并阻断自动重放。
