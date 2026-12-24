@@ -323,6 +323,7 @@ def test_callable_tool_agent_propagates_valid_fencing_token_to_provider():
                 "effect": "idempotent_write",
                 "callable": Provider(),
                 "provider_fencing": "atomic",
+                "transport": "callable",
             },
             "write",
             "write resource",
