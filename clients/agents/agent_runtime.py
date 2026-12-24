@@ -2828,6 +2828,9 @@ class AgentRuntime:
         context["original_query"] = pending.get("original_query", "")
         context["approval_agent"] = pending.get("agent", "")
         if context.get("single_agent_run") and pending.get("task_id"):
+            pending_agent = str(pending.get("agent") or "")
+            if pending_agent:
+                self.state.current_agent = pending_agent
             task_id = str(pending["task_id"])
             task_epoch = pending.get("task_epoch")
             pending_owner_epoch = pending.get("run_owner_epoch")
