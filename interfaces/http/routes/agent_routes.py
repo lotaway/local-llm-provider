@@ -1,4 +1,5 @@
 import asyncio
+import hmac
 import json
 import logging
 import os
@@ -173,6 +174,7 @@ class AgentRunManager(AgentRunAcceptanceMixin, AgentRunStoreMixin, AgentRunConve
         configured_worker_id = os.getenv("AGENT_HOST_WORKER_ID", "").strip()
         self.runtime_worker_id = configured_worker_id or uuid.uuid4().hex
         self.runtime_worker_base_url = os.getenv("AGENT_HOST_PUBLIC_URL", "").strip().rstrip("/")
+        self.runtime_worker_internal_token = os.getenv("AGENT_HOST_INTERNAL_TOKEN", "").strip()
         self.runtime_worker_registry = None
         self.runtime_worker_lease = None
         self.runtime_worker_heartbeat_task = None
@@ -180,6 +182,8 @@ class AgentRunManager(AgentRunAcceptanceMixin, AgentRunStoreMixin, AgentRunConve
             raise RuntimeError("AGENT_HOST_WORKER_ID is required when AGENT_HOST_PUBLIC_URL is configured")
         if self.runtime_worker_base_url and self.run_store_backend != "redis":
             raise RuntimeError("Runtime worker registration requires AGENT_RUN_STORE_BACKEND=redis")
+        if self.runtime_worker_base_url and len(self.runtime_worker_internal_token) < 32:
+            raise RuntimeError("Multi-instance Host registration requires AGENT_HOST_INTERNAL_TOKEN with at least 32 characters")
         if self.runtime_worker_base_url:
             required_backends = (
                 "RUN_ADMISSION_BACKEND",
@@ -1680,19 +1684,43 @@ _HOP_BY_HOP_HEADERS = {
 _RESPONSE_STRIP_HEADERS = _HOP_BY_HOP_HEADERS | {"content-encoding"}
 
 
+def _validate_internal_forward_token(request: Request, manager: AgentRunManager) -> None:
+    token = request.headers.get("x-agent-host-forward-token")
+    if token is None:
+        return
+    expected = str(getattr(manager, "runtime_worker_internal_token", "") or "")
+    if len(expected) < 32 or not hmac.compare_digest(token, expected):
+        raise HTTPException(status_code=403, detail="Invalid internal forwarding token")
+
+
 async def _forward_request_to_runtime_worker(request: Request, worker: Dict[str, Any]):
-    if request.headers.get("x-agent-host-forwarded") == "1":
-        raise HTTPException(status_code=508, detail="Runtime worker forwarding loop detected")
+    manager = _manager_for_request(request)
+    _validate_internal_forward_token(request, manager)
+    if request.headers.get("x-agent-host-forward-token") is not None:
+        raise HTTPException(status_code=503, detail="Forwarded request reached a non-owner worker")
+    internal_token = str(getattr(manager, "runtime_worker_internal_token", "") or "")
+    if len(internal_token) < 32:
+        raise HTTPException(status_code=503, detail="Internal worker forwarding is not configured")
     base_url = str(worker.get("base_url") or "").strip().rstrip("/")
     if not base_url:
         raise HTTPException(status_code=503, detail="Runtime owner worker URL is unavailable")
     headers = {
         key: value
         for key, value in request.headers.items()
-        if key.lower() not in _HOP_BY_HOP_HEADERS and key.lower() != "x-agent-host-forwarded-by"
+        if key.lower() not in _HOP_BY_HOP_HEADERS
+        and key.lower() not in {
+            "forwarded",
+            "proxy-connection",
+            "x-agent-host-forward-token",
+            "x-agent-host-forwarded-by",
+            "x-forwarded-for",
+            "x-forwarded-host",
+            "x-forwarded-proto",
+            "x-real-ip",
+        }
     }
-    headers["X-Agent-Host-Forwarded"] = "1"
-    headers["X-Agent-Host-Forwarded-By"] = _manager_for_request(request).runtime_worker_id
+    headers["X-Agent-Host-Forward-Token"] = internal_token
+    headers["X-Agent-Host-Forwarded-By"] = manager.runtime_worker_id
     try:
         timeout_seconds = float(os.getenv("AGENT_HOST_FORWARD_TIMEOUT_SECONDS", "120"))
     except (TypeError, ValueError):
@@ -1723,7 +1751,9 @@ async def _forward_request_to_runtime_worker(request: Request, worker: Dict[str,
 
 async def _forward_run_if_remote_owner(run_id: str, request: Request):
     manager = _manager_for_request(request)
-    worker = manager.get_runtime_owner_worker(
+    _validate_internal_forward_token(request, manager)
+    worker = await asyncio.to_thread(
+        manager.get_runtime_owner_worker,
         run_id,
         client_id=_client_id(request),
         client_identity=_client_identity(request),
@@ -1735,7 +1765,9 @@ async def _forward_run_if_remote_owner(run_id: str, request: Request):
 
 async def _forward_session_if_remote_owner(session_id: str, request: Request):
     manager = _manager_for_request(request)
-    worker = manager.get_session_runtime_owner_worker(
+    _validate_internal_forward_token(request, manager)
+    worker = await asyncio.to_thread(
+        manager.get_session_runtime_owner_worker,
         session_id,
         client_id=_client_id(request),
         client_identity=_client_identity(request),
