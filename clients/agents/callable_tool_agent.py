@@ -141,7 +141,11 @@ class CallableToolAgent(BaseAgent):
                     "single_agent_tool_effect_unknown",
                     metadata={"effect": effect, "side_effect_state": "none"},
                 )
-            if self.resource_lock_manager is None or tool.get("provider_fencing") != "atomic":
+            from application.runtime.resource_lock import RedisLeaseResourceLockManager
+            if (
+                not isinstance(self.resource_lock_manager, RedisLeaseResourceLockManager)
+                or tool.get("provider_fencing") != "atomic"
+            ):
                 return AgentResult(
                     AgentStatus.FAILURE,
                     None,
