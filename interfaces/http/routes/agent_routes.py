@@ -998,6 +998,7 @@ class AgentRunManager(AgentRunAcceptanceMixin, AgentRunStoreMixin, AgentRunConve
                 return await self._save_updated_record(record)
             runtime = self._require_resumable_runtime(record)
             if req.decision not in {"reject", "cancel", "mark_completed"}:
+                await self._validate_decision_pending(runtime, req.pending_id)
                 self._refresh_runtime_client_context(runtime, client_id, client_identity)
             await self._apply_decision(runtime, req)
             return await self._save_updated_record(record)
@@ -1085,6 +1086,20 @@ class AgentRunManager(AgentRunAcceptanceMixin, AgentRunStoreMixin, AgentRunConve
 
 
     @staticmethod
+
+    async def _validate_decision_pending(self, runtime: AgentRuntime, pending_id: str) -> None:
+        pending = runtime.state.context.get("pending_human_tool") or {}
+        if str(pending.get("pending_id") or "") == pending_id:
+            return
+        lookup = getattr(runtime, "_orchestration_pending_payload", None)
+        if callable(lookup):
+            try:
+                if await lookup(pending_id) is not None:
+                    return
+            except Exception as error:
+                raise HTTPException(status_code=503, detail="Pending state is unavailable") from error
+        raise HTTPException(status_code=409, detail="pending_id does not match current pending")
+
     def _record_runtime_context(record: Dict[str, Any]) -> Dict[str, Any]:
         runtime = record.get("runtime")
         if runtime is not None:
