@@ -738,6 +738,7 @@ def test_dispatcher_persists_agent_cooperative_checkpoint_callback():
     assert lease_store.checkpoints[1] == {
         "phase": "agent_checkpoint",
         "effect": "read",
+        "retry_count": 0,
         "step": "source_loaded",
     }
     assert lease_store.checkpoints[-1]["phase"] == "result_persisted"
