@@ -36,11 +36,15 @@ manager.get_run_events = lambda actual_run_id, **kwargs: response_for("events")
 
 
 async def decide(actual_run_id, request, **kwargs):
-    return response_for("decision")
+    response = response_for("decision")
+    response["decision"] = request.decision
+    return response
 
 
 async def submit_client_result(actual_run_id, request, **kwargs):
-    return response_for("client-result")
+    response = response_for("client-result")
+    response["execution_id"] = request.execution_id
+    return response
 
 
 async def cancel_run(actual_run_id, **kwargs):
