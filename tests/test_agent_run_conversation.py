@@ -135,6 +135,8 @@ def test_final_message_outbox_is_persisted_before_conversation_append(monkeypatc
     saved_pending = []
 
     class Manager(RunConversationManager):
+        store_enabled = True
+
         def _save_store(self):
             saved_pending.append(record["final_message_pending"])
             return True
@@ -190,6 +192,8 @@ def test_final_message_outbox_remains_pending_when_append_and_reconciliation_fai
     saved_pending = []
 
     class Manager(RunConversationManager):
+        store_enabled = True
+
         def _save_store(self):
             saved_pending.append(record["final_message_pending"])
             return True
