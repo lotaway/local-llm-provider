@@ -83,3 +83,8 @@ Alert thresholds should be tuned against measured deployment baselines. Per-proc
 - MCP/Skill unavailable: fail only tasks that require the capability; unrelated tasks continue.
 - LLM provider unavailable: surface a typed dependent-task failure; do not fabricate a result.
 - Observability sink unavailable: task execution continues, in-process metrics remain bounded, and the sink failure is logged.
+
+
+## Provider-side fencing
+
+When `RESOURCE_LOCK_BACKEND=redis` issues a fencing token, every write provider must implement the [Provider fencing contract](provider-fencing-contract.md). Callable providers need an `execute_fenced` method and an explicit `provider_fencing="atomic"` declaration. MCP tools use the `x-agent-fencing: atomic` annotation and receive `_meta.agent_fencing` with the resource key and token. Providers that cannot validate the token atomically with the side effect are rejected in Redis lock mode; the Host does not fall back to ordinary writes.
