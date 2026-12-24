@@ -241,4 +241,5 @@ def test_uncertain_resolution_rejects_stale_epoch():
     store.release(first, "uncertain", "unknown_outcome")
 
     assert store.resolve_uncertain("run-1", "task-1", first.epoch + 1, "retry") is False
-    assert store.resolve_uncertain("run-1", "task-1", first.epoch, "invalid") if False else True
+    with pytest.raises(ValueError, match="resolution is invalid"):
+        store.resolve_uncertain("run-1", "task-1", first.epoch, "invalid")
