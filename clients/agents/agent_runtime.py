@@ -487,6 +487,23 @@ class AgentRuntime:
             raise RuntimeError("single_agent_checkpoint_owner_epoch_invalid")
         if owner_epoch > self.runtime_owner_epoch:
             raise RuntimeError("single_agent_checkpoint_owner_epoch_is_from_the_future")
+        deadline_at_unix = checkpoint.get("deadline_at_unix")
+        if deadline_at_unix is not None:
+            if (
+                isinstance(deadline_at_unix, bool)
+                or not isinstance(deadline_at_unix, (int, float))
+                or not math.isfinite(deadline_at_unix)
+            ):
+                self._mark_recovery_failed("single_agent_run_deadline_invalid")
+                raise RuntimeError("single_agent_run_deadline_invalid")
+            if time.time() >= float(deadline_at_unix):
+                self._mark_recovery_failed("single_agent_run_deadline_exceeded")
+                raise RuntimeError("single_agent_run_deadline_exceeded")
+        try:
+            self._restore_orchestration_budget_snapshot(checkpoint.get("budgets"))
+        except ValueError as error:
+            self._mark_recovery_failed("single_agent_budget_snapshot_incompatible")
+            raise RuntimeError("single_agent_budget_snapshot_incompatible") from error
         if task_epoch != self.state.iteration_count:
             return None
         if current_input is not None and checkpoint.get("phase") != "pending" and not completed_result:
@@ -527,6 +544,13 @@ class AgentRuntime:
         next_agent: Optional[str] = None,
         result_status: Optional[str] = None,
     ) -> None:
+        deadline_at_unix = self.state.context.get("run_deadline_at_unix")
+        if deadline_at_unix is not None and (
+            isinstance(deadline_at_unix, bool)
+            or not isinstance(deadline_at_unix, (int, float))
+            or not math.isfinite(deadline_at_unix)
+        ):
+            raise RuntimeError("single_agent_run_deadline_invalid")
         record = {
             "schema_version": CURRENT_SINGLE_AGENT_CHECKPOINT_SCHEMA_VERSION,
             "phase": phase,
@@ -536,6 +560,8 @@ class AgentRuntime:
             "run_owner_epoch": int(self.runtime_owner_epoch or 1),
             "runtime_owner_worker_id": str(self.runtime_owner_worker_id or ""),
             "input_fingerprint": input_fingerprint,
+            "budgets": self._orchestration_budget_snapshot(),
+            "deadline_at_unix": deadline_at_unix,
         }
         if checkpoint:
             record["checkpoint_phase"] = checkpoint.get("phase")
@@ -587,6 +613,10 @@ class AgentRuntime:
             if orchestrated is not None:
                 return orchestrated
             while self.state.status == RuntimeStatus.RUNNING:
+                deadline_at_unix = self.state.context.get("run_deadline_at_unix")
+                if deadline_at_unix is not None and time.time() >= float(deadline_at_unix):
+                    self._mark_recovery_failed("single_agent_run_deadline_exceeded")
+                    break
                 resume_checkpoint = self._single_agent_resume_checkpoint(current_input)
                 if self.state.iteration_count >= self.state.max_iterations and resume_checkpoint is None:
                     self._handle_iteration_limit()
