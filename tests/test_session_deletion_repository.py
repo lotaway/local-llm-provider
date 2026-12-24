@@ -136,6 +136,8 @@ def test_expired_deletion_lease_is_reclaimed_only_by_same_runtime_worker():
                         return False
                     if "$lte" in expected and not (actual is not None and actual <= expected["$lte"]):
                         return False
+                    if "$nin" in expected and actual in expected["$nin"]:
+                        return False
                 elif actual != expected:
                     return False
             return True
@@ -169,3 +171,63 @@ def test_expired_deletion_lease_is_reclaimed_only_by_same_runtime_worker():
     assert reclaimed["status"] == "processing"
     assert reclaimed["attempts"] == 2
     assert reclaimed["lease_expires_at"] > now
+
+
+def test_session_deletion_job_can_be_taken_over_when_assigned_worker_is_offline():
+    from copy import deepcopy
+
+    class Collection:
+        def __init__(self, document):
+            self.document = deepcopy(document)
+
+        def create_index(self, *args, **kwargs):
+            return None
+
+        def _matches(self, document, query):
+            for key, expected in query.items():
+                if key == "$and":
+                    if not all(self._matches(document, item) for item in expected):
+                        return False
+                    continue
+                if key == "$or":
+                    if not any(self._matches(document, item) for item in expected):
+                        return False
+                    continue
+                actual = document.get(key)
+                if isinstance(expected, dict):
+                    if "$exists" in expected and (key in document) != expected["$exists"]:
+                        return False
+                    if "$lte" in expected and not (actual is not None and actual <= expected["$lte"]):
+                        return False
+                    if "$nin" in expected and actual in expected["$nin"]:
+                        return False
+                elif actual != expected:
+                    return False
+            return True
+
+        def find_one_and_update(self, query, update, **kwargs):
+            if not self._matches(self.document, query):
+                return None
+            self.document.update(deepcopy(update.get("$set", {})))
+            for key, value in update.get("$inc", {}).items():
+                self.document[key] = int(self.document.get(key) or 0) + value
+            return deepcopy(self.document)
+
+    now = datetime.now(timezone.utc)
+    collection = Collection({
+        "job_id": "job-1",
+        "session_id": "session-1",
+        "owner_id": "owner-a",
+        "runtime_owner_worker_id": "worker-a",
+        "status": "pending",
+        "attempts": 0,
+        "next_attempt_at": now,
+        "created_at": now,
+    })
+    repository = MongoSessionDeletionJobRepository({"conversation_session_deletion_jobs": collection})
+
+    claimed = repository.claim_next("worker-b", ["worker-b"])
+
+    assert claimed["runtime_owner_worker_id"] == "worker-b"
+    assert claimed["status"] == "processing"
+    assert claimed["attempts"] == 1
