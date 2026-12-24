@@ -8,6 +8,7 @@ from typing import Any, Dict, Optional
 from clients.agents.agent_base import AgentResult, AgentStatus, BaseAgent
 from domain.sensitive_data import redact_persisted_text
 from clients.agents.operation_fingerprint import arguments_fingerprint
+from domain.runtime.recovery_schema import CURRENT_TOOL_CHECKPOINT_SCHEMA_VERSION, CURRENT_TOOL_IDENTITY_SCHEMA_VERSION, migrate_tool_checkpoint
 from clients.agents.tool_registry import CallableToolRegistry
 from schemas.evolution_trace import ToolCallTrace
 from schemas.permission import PermissionNames
@@ -126,6 +127,11 @@ class CallableToolAgent(BaseAgent):
         private = private_context or {}
         checkpoint = private.get("_agent_task_checkpoint")
         resume_checkpoint = private.get("_agent_task_resume_checkpoint")
+        if (
+            isinstance(resume_checkpoint, Mapping)
+            and resume_checkpoint.get("phase") in {"tool_execution_started", "tool_execution_completed"}
+        ):
+            resume_checkpoint = migrate_tool_checkpoint(resume_checkpoint)
         tool = self.tools[name]
         effect = str(tool.get("effect") or "unknown")
         arguments = context.get("tool_arguments") or {}
@@ -150,7 +156,7 @@ class CallableToolAgent(BaseAgent):
                 "arguments_fingerprint": fingerprint,
             })
         )
-        if (
+        resume_matches = (
             isinstance(resume_checkpoint, dict)
             and resume_checkpoint.get("phase") == "tool_execution_completed"
             and resume_checkpoint.get("tool_name") == name
@@ -158,21 +164,38 @@ class CallableToolAgent(BaseAgent):
             and resume_checkpoint.get("provider") == provider
             and resume_checkpoint.get("transport") == transport
             and resume_checkpoint.get("tool_schema_version") == schema_version
+            and resume_checkpoint.get("tool_identity_schema_version") == CURRENT_TOOL_IDENTITY_SCHEMA_VERSION
             and resume_checkpoint.get("tool_identity_fingerprint") == identity_fingerprint
             and resume_checkpoint.get("arguments_fingerprint") == fingerprint
             and resume_checkpoint.get("operation_id") == operation_id
             and "observation" in resume_checkpoint
             and resume_checkpoint.get("side_effect_state") in {"none", "committed"}
+        )
+        if (
+            isinstance(resume_checkpoint, dict)
+            and resume_checkpoint.get("phase") == "tool_execution_completed"
+            and resume_checkpoint.get("effect") in {"idempotent_write", "non_idempotent_write"}
+            and resume_checkpoint.get("side_effect_state") == "committed"
+            and not resume_matches
         ):
+            return AgentResult(
+                AgentStatus.FAILURE,
+                None,
+                "tool_checkpoint_identity_mismatch",
+                metadata={"side_effect_state": "uncertain"},
+            )
+        if resume_matches:
             result = AgentResult(
                 AgentStatus.SUCCESS,
                 resume_checkpoint["observation"],
                 f"Tool {name} result restored from checkpoint",
-                metadata={"side_effect_state": resume_checkpoint["side_effect_state"]},
+                metadata={"effect": effect, "side_effect_state": resume_checkpoint["side_effect_state"]},
             )
         else:
             checkpoint_payload = {
                 "phase": "tool_execution_started",
+                "tool_checkpoint_schema_version": CURRENT_TOOL_CHECKPOINT_SCHEMA_VERSION,
+                "tool_identity_schema_version": CURRENT_TOOL_IDENTITY_SCHEMA_VERSION,
                 "tool_name": name,
                 "effect": effect,
                 "provider": provider,
@@ -202,6 +225,8 @@ class CallableToolAgent(BaseAgent):
                 )
                 checkpoint_payload = {
                     "phase": "tool_execution_completed",
+                    "tool_checkpoint_schema_version": CURRENT_TOOL_CHECKPOINT_SCHEMA_VERSION,
+                    "tool_identity_schema_version": CURRENT_TOOL_IDENTITY_SCHEMA_VERSION,
                     "tool_name": name,
                     "effect": effect,
                     "provider": provider,
