@@ -253,3 +253,28 @@ def test_stale_session_deletion_worker_stops_after_job_owner_changes():
     assert jobs.job["runtime_owner_worker_id"] == "worker-b"
     assert jobs.job["runs_cleared"] is False
     assert messages.deleted == []
+
+
+def test_session_deletion_worker_fails_closed_when_worker_registry_is_unavailable():
+    jobs = Jobs()
+    jobs.enqueue("session-1", "owner-1", "worker-a")
+
+    class UnavailableRegistry:
+        def list_online(self):
+            raise ConnectionError("Redis unavailable")
+
+    service, _, _, runs, *_ = build_service(
+        worker_id="worker-b",
+        jobs=jobs,
+        worker_registry=UnavailableRegistry(),
+    )
+
+    try:
+        asyncio.run(service.process_next_async())
+    except ConnectionError:
+        pass
+    else:
+        raise AssertionError("worker registry failure must block takeover")
+
+    assert jobs.job["runtime_owner_worker_id"] == "worker-a"
+    assert runs.deleted == []
