@@ -821,3 +821,22 @@ def test_unknown_provider_fencing_declaration_is_rejected():
             "mcp.push_files",
             provider_fencing="best_effort",
         )
+
+
+def test_operation_approval_rejects_unsupported_tool_identity_schema_version():
+    agent, manager, calls = _agent()
+    arguments = {"owner": "o", "repo": "r"}
+    operation = agent._build_operation("push_files", arguments)
+    runtime, pending = _runtime_with_pending(
+        agent,
+        "operation_approval",
+        arguments,
+        "idempotent_write",
+        operation,
+    )
+    pending["tool_identity_schema_version"] = 2
+
+    with pytest.raises(ValueError, match="tool identity schema is unsupported"):
+        asyncio.run(runtime.handle_decision(decision="approve", pending_id="pending-1"))
+
+    assert calls == []
