@@ -7,10 +7,10 @@ When Redis resource locking is enabled, `CallableToolAgent` applies fencing to w
 - A write provider must declare `provider_fencing="atomic"`.
 - Its callable must implement `execute_fenced(query, task, context, resource_key, fencing_token)`.
 - The Host validates the token immediately before dispatch and fails closed when the declaration, executor, or current-token validation is missing.
-- During the call, the execution context contains `_resource_fencing_key` and `_resource_fencing_token`.
+- During the call, the execution context contains `_resource_fencing_key` and `_resource_fencing_token`. When a distributed Task lease is active, the provider also receives `run_id`, `task_id`, `run_owner_epoch`, and `task_epoch` as explicit arguments; malformed epochs are rejected before provider invocation.
 - The Host does not fall back to the ordinary callable for a write operation when Redis fencing is active.
 
-MCP providers may declare `x-agent-fencing: atomic`. The MCP HTTP/stdio adapter passes the resource key, fencing token, and optional operation ID through `_meta.agent_fencing`. In distributed AgentTaskDispatcher execution, the same metadata also contains `task_execution: { run_id, task_id, worker_id, epoch, run_owner_epoch }`. A provider that supports task takeover must persist the highest accepted `(run_owner_epoch, epoch)` pair for each `(run_id, task_id)` and atomically reject a lexicographically older pair at the side-effect commit boundary. The task and Run owner epochs supplement resource fencing; they do not replace the resource-scoped token or operation idempotency. A higher Run owner epoch permits a replacement Host to claim the task before the previous task lease TTL expires, so providers must reject the previous epoch pair even if the old worker is still executing.
+MCP providers may declare `x-agent-fencing: atomic`. The MCP HTTP/stdio adapter passes the resource key, fencing token, and optional operation ID through `_meta.agent_fencing`. In distributed AgentTaskDispatcher execution, the same metadata also contains `task_execution: { run_id, task_id, worker_id, epoch, run_owner_epoch }`. A provider that supports task takeover must persist the highest accepted `(run_owner_epoch, task_epoch)` pair for each `(run_id, task_id)` and atomically reject a lexicographically older pair at the side-effect commit boundary. The task and Run owner epochs supplement resource fencing; they do not replace the resource-scoped token or operation idempotency. A higher Run owner epoch permits a replacement Host to claim the task before the previous task lease TTL expires, so providers must reject the previous epoch pair even if the old worker is still executing.
 
 The Host-side check prevents dispatch with a token that is already stale at check time. It does not make an external side effect atomic with that check.
 
@@ -20,10 +20,11 @@ A provider that performs a mutation and claims stale-worker protection MUST:
 
 1. Implement the fenced execution contract and read the resource key and token supplied by the Host.
 2. Persist the highest accepted fencing token for each resource in the same authoritative store that protects the mutation.
-3. Compare the incoming token with the stored token and apply the mutation in one atomic transaction or conditional write.
-4. Reject an incoming token lower than the stored token without applying the mutation.
-5. Keep operation idempotency separate from fencing; repeated calls with the same valid token can still duplicate a side effect.
-6. Return a distinct stale-fencing error so the Host can report and observe the rejection.
+3. Compare the incoming resource token with the stored token and apply the mutation in one atomic transaction or conditional write.
+4. When Run/Task epochs are supplied, persist the highest accepted `(run_owner_epoch, task_epoch)` pair for each `(run_id, task_id)` in the authoritative store.
+5. Compare both Run/Task epochs and the resource token in the same side-effect transaction; reject stale values without applying the mutation.
+6. Keep operation idempotency separate from fencing; repeated calls with the same valid token can still duplicate a side effect.
+7. Return a distinct stale-fencing error so the Host can report and observe the rejection.
 
 A provider must not claim atomic fencing if it only calls the Host's Redis validator before sending a request to another service. A worker can lose its lease after that check and before the downstream side effect.
 
