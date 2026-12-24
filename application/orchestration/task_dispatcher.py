@@ -493,7 +493,7 @@ class AgentTaskDispatcher:
         checkpoint_version = lease.checkpoint_version
         checkpoint = lease.checkpoint or {}
         checkpoint_phase = str(checkpoint.get("phase") or "")
-        resume_checkpoint = checkpoint.get("resume_checkpoint") if checkpoint_phase == "agent_execution_started" else checkpoint
+        resume_checkpoint = checkpoint.get("resume_checkpoint") if checkpoint_phase == "resume_execution_started" else checkpoint
         if not isinstance(resume_checkpoint, Mapping) or resume_checkpoint.get("phase") in {"result_persisted", "waiting", "reconciled_retry"}:
             resume_checkpoint = None
         checkpoint_effect = checkpoint.get("effect", task.input.get("effect"))
@@ -511,8 +511,9 @@ class AgentTaskDispatcher:
             {
                 "phase": "resume_execution_started",
                 "decision": str(decision),
-                "effect": str(task.input.get("effect") or "read"),
+                "effect": str(task.input.get("effect") or checkpoint_effect or "read"),
                 "retry_count": task.retry_count,
+                **({"resume_checkpoint": dict(resume_checkpoint)} if isinstance(resume_checkpoint, Mapping) else {}),
             },
             checkpoint_version,
         )
@@ -528,6 +529,7 @@ class AgentTaskDispatcher:
                 result,
                 executor=executor,
                 checkpoint_callback=checkpoint_writer,
+                resume_checkpoint=resume_checkpoint,
                 fencing={
                     "run_id": task.run_id,
                     "task_id": task.task_id,
@@ -629,6 +631,7 @@ class AgentTaskDispatcher:
         *,
         executor: Callable[..., Any] | None = None,
         checkpoint_callback: Callable[[Mapping[str, Any]], Awaitable[int]] | None = None,
+        resume_checkpoint: Mapping[str, Any] | None = None,
         fencing: Mapping[str, Any] | None = None,
     ) -> TaskExecutionOutcome:
         self._assert_task(task)
@@ -673,6 +676,7 @@ class AgentTaskDispatcher:
             private_context={
                 **dict(request.private_context or {}),
                 **({"_agent_task_checkpoint": checkpoint_callback} if checkpoint_callback is not None else {}),
+                **({"_agent_task_resume_checkpoint": dict(resume_checkpoint)} if isinstance(resume_checkpoint, Mapping) else {}),
             },
             context_snapshot=request.context_snapshot,
             llm_budget=request.llm_budget,
