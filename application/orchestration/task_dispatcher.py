@@ -903,8 +903,7 @@ class AgentTaskDispatcher:
                 effect = checkpoint.get("effect") or task.input.get("effect")
                 side_effect_state = str(checkpoint.get("side_effect_state") or "none")
                 if side_effect_state == "uncertain" or (
-                    effect in {"idempotent_write", "non_idempotent_write"}
-                    and side_effect_state != "committed"
+                    effect != "read" and side_effect_state != "committed"
                 ):
                     updates[task.task_id] = replace(
                         task,
@@ -956,7 +955,7 @@ class AgentTaskDispatcher:
             elif (
                 record.get("status") in {"running", "uncertain"}
                 and isinstance(checkpoint, dict)
-                and checkpoint.get("effect") in {"idempotent_write", "non_idempotent_write"}
+                and (checkpoint.get("effect") or task.input.get("effect") or "read") != "read"
             ):
                 updates[task.task_id] = replace(
                     task,
