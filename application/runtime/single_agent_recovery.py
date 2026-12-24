@@ -274,6 +274,13 @@ class SingleAgentRunRecovery:
         from domain.runtime.recovery_schema import migrate_tool_checkpoint
 
         normalized = migrate_tool_checkpoint(checkpoint)
+        if normalized.get("phase") == "reconciled_retry" and (
+            normalized.get("tool_checkpoint_schema_version") != 1
+            or normalized.get("tool_identity_schema_version") != 1
+            or not isinstance(normalized.get("operation_id"), str)
+            or not normalized.get("operation_id")
+        ):
+            raise RuntimeError("single-agent retry checkpoint schema is unsupported")
         tool_name = str(normalized.get("tool_name") or "")
         tool = getattr(agent, "tools", {}).get(tool_name)
         identity_builder = getattr(agent, "_tool_identity_fingerprint", None)
