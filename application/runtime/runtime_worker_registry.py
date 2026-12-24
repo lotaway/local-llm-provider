@@ -75,6 +75,8 @@ class RedisRuntimeWorkerRegistry:
         parsed = urlsplit(base_url)
         if parsed.scheme not in {"http", "https"} or not parsed.netloc or parsed.username or parsed.password:
             raise ValueError("Runtime worker URL must be an absolute HTTP(S) URL")
+        if parsed.path not in {"", "/"}:
+            raise ValueError("Runtime worker URL must not include a path")
         if parsed.query or parsed.fragment:
             raise ValueError("Runtime worker URL cannot contain query or fragment")
         if isinstance(lease_seconds, bool) or not isinstance(lease_seconds, int) or lease_seconds < 10:
