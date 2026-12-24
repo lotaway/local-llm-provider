@@ -1,3 +1,4 @@
+import asyncio
 from types import SimpleNamespace
 
 import pytest
@@ -122,11 +123,10 @@ def recovery_snapshot(status="running", checkpoint=True):
     }
 
 
-@pytest.mark.asyncio
-async def test_offline_running_run_is_claimed_and_restarted_from_checkpoint():
+def test_offline_running_run_is_claimed_and_restarted_from_checkpoint():
     manager = FakeManager(recovery_snapshot())
 
-    claimed = await manager.takeover_offline_runtime("run-1", "client-1")
+    claimed = asyncio.run(manager.takeover_offline_runtime("run-1", "client-1"))
 
     assert claimed is True
     assert manager.shared_run_store.version == 4
@@ -137,26 +137,24 @@ async def test_offline_running_run_is_claimed_and_restarted_from_checkpoint():
     assert manager.saved == 1
 
 
-@pytest.mark.asyncio
-async def test_online_run_owner_is_not_replaced():
+def test_online_run_owner_is_not_replaced():
     manager = FakeManager(
         recovery_snapshot(),
         worker={"status": "online", "expires_at": 2000},
     )
 
-    claimed = await manager.takeover_offline_runtime("run-1", "client-1")
+    claimed = asyncio.run(manager.takeover_offline_runtime("run-1", "client-1"))
 
     assert claimed is False
     assert manager.shared_run_store.version == 3
     assert manager.started == []
 
 
-@pytest.mark.asyncio
-async def test_offline_running_run_without_recovery_checkpoint_fails_closed():
+def test_offline_running_run_without_recovery_checkpoint_fails_closed():
     manager = FakeManager(recovery_snapshot(checkpoint=False))
 
     with pytest.raises(HTTPException) as error:
-        await manager.takeover_offline_runtime("run-1", "client-1")
+        asyncio.run(manager.takeover_offline_runtime("run-1", "client-1"))
 
     assert error.value.status_code == 503
     assert manager.shared_run_store.version == 3
