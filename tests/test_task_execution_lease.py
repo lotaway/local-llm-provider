@@ -69,7 +69,7 @@ class FakeRedis:
             if record["expires_at"] <= self.now or record["checkpoint_version"] != int(expected):
                 return None
             record["checkpoint"] = json.loads(payload)
-            record["checkpoint_schema_version"] = 1
+            record["checkpoint_schema_version"] = 2
             record["checkpoint_version"] += 1
             record["updated_at"] = self.now
             self.values[key] = json.dumps(record)
@@ -98,7 +98,7 @@ class FakeRedis:
             }[resolution]
             if resolution == "retry":
                 record["checkpoint"] = {"phase": "reconciled_retry"}
-                record["checkpoint_schema_version"] = 1
+                record["checkpoint_schema_version"] = 2
                 record["checkpoint_version"] += 1
             if resolution == "completed":
                 record["result_ref"] = result_ref
