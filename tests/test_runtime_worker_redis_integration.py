@@ -185,7 +185,7 @@ def test_two_host_processes_forward_and_fail_closed_after_owner_crash():
     try:
         version = store.save(run_id, {
             "run_id": run_id,
-            "client_id": "",
+            "client_id": "client-a",
             "runtime_owner_worker_id": owner_id,
             "stored_response": {"run_id": run_id, "status": "waiting_human"},
             "runtime_state": {"status": "waiting_human"},
@@ -234,6 +234,7 @@ def test_two_host_processes_forward_and_fail_closed_after_owner_crash():
             ),
             ("POST", f"/v1/agents/runs/{run_id}/cancel", None, "cancel"),
             ("GET", "/v1/agents/sessions/session-a/status", None, "session-status"),
+            ("DELETE", "/v1/agents/sessions/session-a", None, "session-delete"),
         ]
 
         for method, path, payload, endpoint in requests:
@@ -251,6 +252,8 @@ def test_two_host_processes_forward_and_fail_closed_after_owner_crash():
                 assert response.json()["decision"] == "approve"
             if endpoint == "client-result":
                 assert response.json()["execution_id"] == "execution-1"
+            if endpoint == "session-delete":
+                assert response.json()["session_id"] == "session-a"
 
         owner_process.kill()
         owner_process.wait(timeout=5)
