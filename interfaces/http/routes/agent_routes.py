@@ -1144,6 +1144,7 @@ class AgentRunManager(AgentRunAcceptanceMixin, AgentRunStoreMixin, AgentRunConve
             and marker.get("task_id")
             and isinstance(marker.get("agent_name"), str)
             and marker.get("agent_name") == state_dict.get("current_agent")
+            and os.getenv("AGENT_RUN_STORE_BACKEND", "file").strip().lower() == "redis"
             and os.getenv("AGENT_HOST_WORKER_ID", "").strip()
             and os.getenv("AGENT_HOST_PUBLIC_URL", "").strip()
         )
