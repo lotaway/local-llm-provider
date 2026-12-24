@@ -313,6 +313,7 @@ def test_new_run_owner_epoch_can_take_over_before_old_task_lease_expires():
     assert store.renew(old) is False
     assert store.save_checkpoint(old, {"phase": "stale"}, old.checkpoint_version) is None
     assert store.complete(old, "stale-result") is False
+    assert store.release(old, "available", "stale_worker") is False
     assert store.complete(replacement, "current-result") is True
 
 
