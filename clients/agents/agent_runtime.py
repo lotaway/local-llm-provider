@@ -1870,7 +1870,7 @@ class AgentRuntime:
                 self._validate_registered_pending(pending)
             if (
                 action in {"approve", "confirm_retry"}
-                and pending.get("kind") in {"operation_approval", "tool_approval"}
+                and pending.get("kind") in {"operation_approval", "tool_approval", "write_outcome_confirmation"}
                 and pending.get("tool_identity_fingerprint")
             ):
                 self._validate_operation_pending(pending)
