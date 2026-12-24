@@ -59,7 +59,7 @@ def test_scheduler_registers_multiple_waiting_tasks_and_resumes_only_target_task
         return waiting(item.task_id)
 
     result = asyncio.run(scheduler.execute(
-        AgentTaskDAG("run-1", (task("a"), task("b"), task("c"))),
+        AgentTaskDAG("run-1", (task("a"), task("b"), task("c", dependencies=("a",)))),
         handler,
     ))
 
