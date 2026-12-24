@@ -62,6 +62,11 @@ class TaskFailurePolicy:
         "dependency_result_invalid",
         "dependency_result_too_large",
     })
+    _OUTPUT_VALIDATION_ERRORS = frozenset({
+        "task output does not match schema",
+        "output_quality_below_threshold",
+        "output_quality_score_invalid",
+    })
     _INFRASTRUCTURE_ERRORS = frozenset({
         "dependency_result_store_unavailable",
         "verification_budget_exhausted",
@@ -86,6 +91,8 @@ class TaskFailurePolicy:
             category = TaskFailureCategory.PROVIDER_FAULT
         elif error_code in cls._PERMANENT_ERRORS:
             category = TaskFailureCategory.PERMANENT
+        elif error_code in cls._OUTPUT_VALIDATION_ERRORS:
+            category = TaskFailureCategory.RETRYABLE
         elif error_code in cls._INFRASTRUCTURE_ERRORS:
             category = TaskFailureCategory.INFRASTRUCTURE_FAILURE
         elif error_code == "task_execution_error":
