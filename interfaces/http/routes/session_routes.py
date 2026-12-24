@@ -298,12 +298,10 @@ async def delete_session(session_id: str, request: Request, response: Response):
         manager = _manager_for_request(request)
         _validate_internal_forward_token(request, manager)
         identity = getattr(getattr(request, "state", None), "client_identity", None)
-        worker = await asyncio.to_thread(
-            manager.get_session_runtime_owner_worker,
-            session_id,
-            owner_id,
-            identity,
-        )
+        owner_lookup = getattr(manager, "get_session_runtime_owner_worker", None)
+        worker = None
+        if callable(owner_lookup):
+            worker = await asyncio.to_thread(owner_lookup, session_id, owner_id, identity)
         if worker is not None:
             return await _forward_request_to_runtime_worker(request, worker)
         from infrastructure.external_auth import audit
