@@ -495,6 +495,18 @@ class AgentRuntime:
                 return None
         return checkpoint
 
+    async def _prepare_single_agent_pending_resume(self, current_input: Any) -> None:
+        checkpoint = self.state.context.get("single_agent_checkpoint")
+        if not isinstance(checkpoint, dict) or checkpoint.get("schema_version") != CURRENT_SINGLE_AGENT_CHECKPOINT_SCHEMA_VERSION:
+            return
+        await self._persist_single_agent_checkpoint(
+            str(checkpoint.get("agent_name") or self.state.current_agent),
+            str(checkpoint.get("task_id") or ""),
+            int(checkpoint.get("task_epoch") or self.state.iteration_count),
+            str(checkpoint.get("input_fingerprint") or arguments_fingerprint({"input": current_input})),
+            "pending",
+        )
+
     async def _persist_single_agent_checkpoint(
         self,
         agent_name: str,
@@ -2240,6 +2252,7 @@ class AgentRuntime:
         if self.state.status not in {RuntimeStatus.FAILED, RuntimeStatus.WAITING_HUMAN}:
             self.state.status = RuntimeStatus.RUNNING
         if self.state.status == RuntimeStatus.RUNNING:
+            await self._prepare_single_agent_pending_resume(current_input)
             result = await self._run_loop(current_input)
         else:
             result = self.state
@@ -2663,6 +2676,7 @@ class AgentRuntime:
             else formatter.format_data("client_execution_error", error)
         )
         self.state.status = RuntimeStatus.RUNNING
+        await self._prepare_single_agent_pending_resume(current_input)
         result = await self._run_loop(current_input)
         self._save_current_state()
         return result
