@@ -1,3 +1,4 @@
+import asyncio
 import os
 from types import SimpleNamespace
 
@@ -197,6 +198,13 @@ async def register_runtime_worker():
 
 @app.on_event("shutdown")
 async def release_runtime_worker():
+    memory_worker = getattr(manager, "_memory_worker_task", None)
+    if memory_worker is not None and not memory_worker.done():
+        memory_worker.cancel()
+        try:
+            await memory_worker
+        except asyncio.CancelledError:
+            pass
     if lease_token:
         worker_registry.unregister(lease_token)
     redis_client.close()
