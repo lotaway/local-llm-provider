@@ -1676,3 +1676,54 @@ def test_dispatcher_restores_committed_agent_result_checkpoint_as_ready():
     assert recovered.task_map["a"].status == AgentTaskStatus.READY
     assert recovered.task_map["a"].side_effect_state == "committed"
     assert agent.calls == []
+
+
+def test_dispatcher_fails_closed_for_legacy_write_checkpoint_without_recovery_identity():
+    lease_store = FakeTaskExecutionLeaseStore()
+    lease_store.record.update({
+        "status": "running",
+        "checkpoint": {
+            "phase": "tool_execution_started",
+            "effect": "non_idempotent_write",
+            "recovery_disposition": "fail_closed",
+            "legacy_checkpoint_schema_version": 1,
+        },
+    })
+    dispatcher = dispatcher_for(FakeAgent(), task_execution_lease_store=lease_store)
+    running = task(
+        status=AgentTaskStatus.RUNNING,
+        input={"effect": "non_idempotent_write"},
+    )
+
+    reconciled = asyncio.run(
+        dispatcher.reconcile_task_execution_leases(AgentTaskDAG("run-1", (running,)))
+    )
+
+    assert reconciled.task_map["a"].status == AgentTaskStatus.FAILED
+    assert reconciled.task_map["a"].side_effect_state == "uncertain"
+    assert reconciled.task_map["a"].error == "legacy_task_checkpoint_requires_fail_closed_recovery"
+
+
+def test_dispatcher_replays_legacy_read_checkpoint_after_safe_migration():
+    lease_store = FakeTaskExecutionLeaseStore()
+    lease_store.record.update({
+        "status": "running",
+        "checkpoint": {
+            "phase": "tool_execution_completed",
+            "effect": "read",
+            "recovery_disposition": "replay_read",
+            "legacy_checkpoint_schema_version": 1,
+        },
+    })
+    dispatcher = dispatcher_for(FakeAgent(), task_execution_lease_store=lease_store)
+    running = task(
+        status=AgentTaskStatus.RUNNING,
+        input={"effect": "read"},
+    )
+
+    reconciled = asyncio.run(
+        dispatcher.reconcile_task_execution_leases(AgentTaskDAG("run-1", (running,)))
+    )
+
+    assert reconciled.task_map["a"].status == AgentTaskStatus.READY
+    assert reconciled.task_map["a"].side_effect_state == "none"
