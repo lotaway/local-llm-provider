@@ -198,7 +198,7 @@ class ProtocolBridge(Agent):
         **kwargs,
     ) -> ResumeSessionResponse:
         if not self._store.has(session_id):
-            self._store.create(cwd, session_id)
+            raise ValueError(f"Unknown session: {session_id}")
         return ResumeSessionResponse(session_id=session_id)
 
     async def authenticate(self, method_id: str, **kwargs) -> AuthenticateResponse:
