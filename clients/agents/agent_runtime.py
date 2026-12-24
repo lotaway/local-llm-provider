@@ -1728,6 +1728,15 @@ class AgentRuntime:
         for key in ("action", "provider", "resource_metadata", "safety", "scope", "scopes", "authorize_url", "state", "redirect_uri", "effect", "operation", "arguments_fingerprint", "tool_schema_version", "tool_identity_fingerprint", "tool_identity_schema_version", "expires_at", "request_correlation_id", "operation_id", "task_id", "task_execution_epoch", "run_owner_epoch", "recovery_checkpoint"):
             if key in data and data.get(key) not in (None, ""):
                 payload[key] = data[key]
+        metadata = result.metadata if isinstance(result.metadata, dict) else {}
+        for key in ("single_agent_task_id", "single_agent_task_epoch", "single_agent_run_owner_epoch"):
+            if key in metadata:
+                target = {
+                    "single_agent_task_id": "task_id",
+                    "single_agent_task_epoch": "task_execution_epoch",
+                    "single_agent_run_owner_epoch": "run_owner_epoch",
+                }[key]
+                payload[target] = metadata[key]
         agent = self.agents.get(name)
         registered_tools = getattr(agent, "tools", {})
         tool_info = registered_tools.get(payload["tool"]) if isinstance(registered_tools, dict) else None
@@ -2349,8 +2358,14 @@ class AgentRuntime:
         if approval_required:
             context["_active_operation_approval"] = pending["pending_id"]
         recovery_pending = None
+        single_agent_task = bool(
+            self.single_agent_recovery is not None
+            and pending.get("task_id")
+            and pending.get("task_execution_epoch")
+        )
         if (
             approval_required
+            and not single_agent_task
             and not pending.get("recovery_checkpoint")
             and tool_info.get("transport") in {"rest", "skill", "mcp"}
             and tool_info.get("effect") == "non_idempotent_write"
@@ -2404,8 +2419,9 @@ class AgentRuntime:
             self.state.status = RuntimeStatus.RUNNING
             context["request_correlation_id"] = correlation_id
         task = {"tool_name": tool, "description": pending.get("task", ""), "arguments": arguments}
-        if pending.get("recovery_checkpoint"):
-            await self._resolve_single_agent_uncertain(pending, "retry")
+        if single_agent_task:
+            if pending.get("recovery_checkpoint"):
+                await self._resolve_single_agent_uncertain(pending, "retry")
             result = await self.single_agent_recovery.execute(
                 str(pending.get("run_id") or self.state.context.get("run_id") or ""),
                 str(pending.get("task_id") or ""),
