@@ -41,8 +41,7 @@ async def forward_run_request(request, run_id: str, manager):
     except Exception as error:
         raise HTTPException(status_code=503, detail="Runtime worker directory is unavailable") from error
     if not isinstance(worker, dict) or worker.get("status") != "online":
-        await _claim_offline_waiting_run(manager, run_id, owner_id, registry)
-        return None
+        raise HTTPException(status_code=503, detail="Run owner worker is offline")
 
     base_url = str(worker.get("base_url") or "").rstrip("/")
     if not base_url.startswith(("http://", "https://")):
@@ -90,36 +89,6 @@ async def forward_run_request(request, run_id: str, manager):
         headers=response_headers,
     )
 
-
-async def _claim_offline_waiting_run(manager, run_id: str, owner_id: str, registry) -> None:
-    if getattr(manager, "run_store_backend", "file") != "redis":
-        raise HTTPException(status_code=503, detail="Run owner worker is offline")
-    if os.getenv("RESOURCE_LOCK_BACKEND", "memory").strip().lower() != "redis":
-        raise HTTPException(status_code=503, detail="Safe Runtime ownership takeover requires Redis resource locks")
-
-    try:
-        async with manager._lock_for(run_id):
-            record = manager._refresh_shared_run_record(run_id)
-            if record is None:
-                raise HTTPException(status_code=404, detail="Run not found")
-            current_owner = str(record.get("runtime_owner_worker_id") or "")
-            if not current_owner or current_owner == str(manager.runtime_worker_id):
-                return
-            current_worker = await asyncio.to_thread(registry.get, current_owner)
-            if isinstance(current_worker, dict) and current_worker.get("status") == "online":
-                raise HTTPException(status_code=503, detail="Run owner worker became available")
-            status = str(manager._record_status(record) or "")
-            if status in {"completed", "failed", "cancelled"}:
-                return
-            if status not in {"waiting_human", "waiting_client"} or record.get("runtime") is not None:
-                raise HTTPException(status_code=503, detail="Active Run cannot be transferred safely")
-            record["runtime_owner_worker_id"] = str(manager.runtime_worker_id)
-            if not manager._save_store():
-                raise HTTPException(status_code=503, detail="Runtime ownership transfer could not be persisted")
-    except HTTPException:
-        raise
-    except Exception as error:
-        raise HTTPException(status_code=503, detail="Runtime ownership transfer failed") from error
 
 def _runtime_owner_worker_id(manager, run_id: str) -> str | None:
     local = getattr(manager, "runs", {}).get(run_id)
