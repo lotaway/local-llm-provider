@@ -19,11 +19,41 @@ manager.shared_run_store = run_store
 manager.runtime_worker_registry = worker_registry
 manager.runtime_worker_id = worker_id
 manager.runtime_worker_internal_token = os.environ["AGENT_HOST_INTERNAL_TOKEN"]
-manager.get_run = lambda run_id, client_id="", client_identity=None: {
-    "run_id": run_id,
-    "status": "waiting_human",
-    "owner_worker_id": worker_id,
-}
+run_id = os.environ["TEST_RUN_ID"]
+
+
+def response_for(endpoint):
+    return {
+        "endpoint": endpoint,
+        "run_id": run_id,
+        "owner_worker_id": worker_id,
+    }
+
+
+manager.get_run = lambda actual_run_id, **kwargs: response_for("run")
+manager.get_context_metadata = lambda actual_run_id, **kwargs: response_for("context")
+manager.get_run_events = lambda actual_run_id, **kwargs: response_for("events")
+
+
+async def decide(actual_run_id, request, **kwargs):
+    return response_for("decision")
+
+
+async def submit_client_result(actual_run_id, request, **kwargs):
+    return response_for("client-result")
+
+
+async def cancel_run(actual_run_id, **kwargs):
+    return response_for("cancel")
+
+
+manager.decide = decide
+manager.submit_client_result = submit_client_result
+manager.cancel_run = cancel_run
+manager.get_session_runtime_owner_worker = lambda session_id, client_id="", client_identity=None: (
+    manager.get_runtime_owner_worker(run_id, client_id, client_identity)
+)
+manager.get_session_status = lambda session_id, **kwargs: response_for("session-status")
 
 app = FastAPI()
 app.include_router(router)
