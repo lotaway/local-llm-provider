@@ -287,20 +287,6 @@ async def set_session_legal_hold(session_id: str, body: LegalHoldRequest, reques
 @router.delete("/{session_id}")
 async def delete_session(session_id: str, request: Request, response: Response):
     owner_id, _ = _session_owner(request)
-    from infrastructure.external_auth import audit
-
-    try:
-        audit.emit(
-            "conversation_session_deletion_requested",
-            owner_id=owner_id,
-            session_id=session_id,
-        )
-    except Exception as error:
-        logger.exception(
-            "Failed to audit Session deletion request",
-            extra={"error_type": type(error).__name__},
-        )
-        raise HTTPException(status_code=503, detail="Session deletion audit is unavailable") from error
     from interfaces.http.routes.agent_routes import (
         _forward_request_to_runtime_worker,
         get_manager,
@@ -312,6 +298,20 @@ async def delete_session(session_id: str, request: Request, response: Response):
         worker = manager.get_session_runtime_owner_worker(session_id, owner_id, identity)
         if worker is not None:
             return await _forward_request_to_runtime_worker(request, worker)
+        from infrastructure.external_auth import audit
+
+        try:
+            audit.emit(
+                "conversation_session_deletion_requested",
+                owner_id=owner_id,
+                session_id=session_id,
+            )
+        except Exception as error:
+            logger.exception(
+                "Failed to audit Session deletion request",
+                extra={"error_type": type(error).__name__},
+            )
+            raise HTTPException(status_code=503, detail="Session deletion audit is unavailable") from error
         result = await manager.delete_session(session_id, owner_id)
         response.status_code = 200 if result.get("status") == "completed" else 202
         return result
