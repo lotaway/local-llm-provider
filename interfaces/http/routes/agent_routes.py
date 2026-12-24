@@ -550,16 +550,17 @@ class AgentRunManager(AgentRunAcceptanceMixin, AgentRunStoreMixin, AgentRunConve
     async def _run_memory_extraction_worker(self) -> None:
         while True:
             processed = False
-            if self._memory_dependencies is not None:
+            if getattr(self, "_memory_dependencies", None) is not None:
                 try:
                     processed = await asyncio.to_thread(self._memory_extraction_service().process_next)
                 except asyncio.CancelledError:
                     raise
                 except Exception as error:
                     logger.warning("Memory extraction worker failed", extra={"error_type": type(error).__name__})
-            if self._session_deletion_service_instance is not None:
+            deletion_service = getattr(self, "_session_deletion_service_instance", None)
+            if deletion_service is not None:
                 try:
-                    deleted = await asyncio.to_thread(self._session_deletion_service_instance.process_next)
+                    deleted = await asyncio.to_thread(deletion_service.process_next)
                     processed = bool(deleted) or processed
                 except asyncio.CancelledError:
                     raise
