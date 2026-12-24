@@ -114,11 +114,17 @@ def _is_disabled(value: Any) -> bool:
 
 
 class TaskExecutionCheckpointWriter:
-    def __init__(self, store: Any, lease: Any, version: int):
+    def __init__(
+        self,
+        store: Any,
+        lease: Any,
+        version: int,
+        initial_checkpoint: Mapping[str, Any] | None = None,
+    ):
         self._store = store
         self._lease = lease
         self._version = version
-        self._last_checkpoint: dict[str, Any] = {}
+        self._last_checkpoint = dict(initial_checkpoint or {})
         self._lock = asyncio.Lock()
 
     @property
@@ -487,7 +493,12 @@ class AgentTaskDispatcher:
         checkpoint_version = lease.checkpoint_version
         checkpoint = lease.checkpoint or {}
         checkpoint_phase = str(checkpoint.get("phase") or "")
+        resume_checkpoint = checkpoint.get("resume_checkpoint") if checkpoint_phase == "agent_execution_started" else checkpoint
+        if not isinstance(resume_checkpoint, Mapping) or resume_checkpoint.get("phase") in {"result_persisted", "waiting", "reconciled_retry"}:
+            resume_checkpoint = None
         checkpoint_effect = checkpoint.get("effect", task.input.get("effect"))
+        if isinstance(resume_checkpoint, Mapping):
+            checkpoint_effect = resume_checkpoint.get("effect") or checkpoint_effect
         if checkpoint_phase == "result_persisted":
             await asyncio.to_thread(store.release, lease, "uncertain", "resumed_result_checkpoint_requires_dag_reconciliation")
             raise RuntimeError("persisted resumed result must be reconciled with the Run DAG")
@@ -508,7 +519,7 @@ class AgentTaskDispatcher:
         if checkpoint_version is None:
             await asyncio.to_thread(store.release, lease, "uncertain", "resume_checkpoint_write_failed")
             raise RuntimeError("task resume checkpoint could not be persisted")
-        checkpoint_writer = TaskExecutionCheckpointWriter(store, lease, checkpoint_version)
+        checkpoint_writer = TaskExecutionCheckpointWriter(store, lease, checkpoint_version, resume_checkpoint)
         execution_task = asyncio.create_task(
             self._resume_unleased(
                 task,
@@ -755,14 +766,17 @@ class AgentTaskDispatcher:
         if checkpoint_phase in {"agent_execution_started", "tool_execution_started", "tool_execution_completed", "agent_checkpoint"} and checkpoint_effect != "read":
             await asyncio.to_thread(store.release, lease, "uncertain", "worker_lost_during_write_execution")
             raise RuntimeError("interrupted write task requires side-effect reconciliation before retry")
+        execution_checkpoint = {
+            "phase": "agent_execution_started",
+            "effect": str(task.input.get("effect") or checkpoint_effect or "read"),
+            "retry_count": task.retry_count,
+        }
+        if isinstance(resume_checkpoint, Mapping):
+            execution_checkpoint["resume_checkpoint"] = dict(resume_checkpoint)
         checkpoint_version = await asyncio.to_thread(
             store.save_checkpoint,
             lease,
-            {
-                "phase": "agent_execution_started",
-                "effect": str(task.input.get("effect") or "read"),
-                "retry_count": task.retry_count,
-            },
+            execution_checkpoint,
             checkpoint_version,
         )
         if checkpoint_version is None:
@@ -774,6 +788,7 @@ class AgentTaskDispatcher:
                 task,
                 stream_callback=stream_callback,
                 checkpoint_callback=checkpoint_writer,
+                resume_checkpoint=resume_checkpoint,
                 fencing={
                     "run_id": task.run_id,
                     "task_id": task.task_id,
@@ -994,6 +1009,7 @@ class AgentTaskDispatcher:
         *,
         stream_callback: Callable[[str], Any | Awaitable[Any]] | None = None,
         checkpoint_callback: Callable[[Mapping[str, Any]], Awaitable[int]] | None = None,
+        resume_checkpoint: Mapping[str, Any] | None = None,
         fencing: Mapping[str, Any] | None = None,
     ) -> TaskDispatchResult:
         self._assert_task(task)
@@ -1048,6 +1064,8 @@ class AgentTaskDispatcher:
         if checkpoint_callback is not None:
             private_context = dict(request.private_context or {})
             private_context["_agent_task_checkpoint"] = checkpoint_callback
+            if isinstance(resume_checkpoint, Mapping):
+                private_context["_agent_task_resume_checkpoint"] = dict(resume_checkpoint)
             request = replace(request, private_context=private_context)
         if fencing is not None:
             request_context = dict(request.context)
