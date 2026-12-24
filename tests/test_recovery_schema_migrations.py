@@ -212,3 +212,22 @@ def test_pending_registry_emits_and_restores_versioned_snapshots():
 
     assert len(restored) == 1
     assert restored[0].execution_id == "pending-1"
+
+
+def test_pending_registry_can_cancel_one_revoked_execution():
+    registry = TaskPendingRegistry()
+    asyncio.run(registry.register(
+        "run-1",
+        "task-1",
+        "mcp",
+        "pending-1",
+        "browser",
+        "tool_approval",
+        {"required_capability": "filesystem"},
+        expires_at=time.time() + 600,
+    ))
+
+    cancelled = asyncio.run(registry.cancel_pending("pending-1"))
+
+    assert cancelled.status == "cancelled"
+    assert asyncio.run(registry.get("pending-1")).status == "cancelled"
