@@ -150,6 +150,8 @@ async def register_runtime_worker():
 async def release_runtime_worker():
     if lease_token:
         worker_registry.unregister(lease_token)
+    redis_client.close()
+    mongo_client.close()
 
 
 @app.get("/healthz")
