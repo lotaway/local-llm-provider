@@ -605,7 +605,7 @@
   - 已持久化 plan_version、replan_count、validation_repair_count；恢复后继续受原重规划/验证次数限制。
   - 已完成 per-agent concurrency 限制：普通调度和 Pending 恢复使用同一 Run policy；Planner 与 Agent 复用同一 Run 的 LLM budget 和 model router。
   - ToolCallBudget 在 initialize_run 时重置一次，覆盖所有委派 Agent、重试和后续重规划；新增 LLM request/token/cost 与工具预算跨重规划测试。
-  - 新增真实 Orchestrator → Dispatcher 并行执行回归：两个独立子 Agent 通过 Dispatcher 注入同一 Run LLMCallBudget，并发调用后共享 request/token 计数，验证不会为每个 Agent 单独重置预算（`tests/test_multi_agent_orchestrator.py`）。
+  - 新增真实 Orchestrator → Dispatcher 并行执行回归：两个独立子 Agent 通过 Dispatcher 注入同一 Run LLMCallBudget，并发调用后共享 request/token 计数；当 Run request 上限为 1 时，两个并行 Agent 竞争同一预算，仅允许一个调用成功，另一个因预算耗尽失败（`tests/test_multi_agent_orchestrator.py`）。
   - 现有 admission scope：每个 API client 默认最多 4 个活动 Run、每个 Session 最多 1 个活动 Run、全局默认 64 个活动 Run；Task/LLM 全局并发默认进程级，可通过 `GLOBAL_CONCURRENCY_BACKEND=redis` 共享；Run 内 request/token/cost/tool-call 预算独立。
   - 回归测试：`tests/test_agent_task_dag_scheduler.py`、`tests/test_multi_agent_orchestrator.py`、`tests/test_runtime_factory_orchestration.py`、`tests/test_run_budget_recovery.py`、`tests/test_llm_call_budget.py`、`tests/test_tool_call_budget.py`、`tests/test_scoped_quota_ledger.py`、`tests/test_agent_host_api.py`
   - 新增并行 Pending 恢复并发测试：同一 Agent 的多个 Pending Task 同时获批时仍受 per-Agent semaphore 限制，且不依赖全局并发限制来掩盖问题。
