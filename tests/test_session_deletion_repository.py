@@ -231,3 +231,23 @@ def test_session_deletion_job_can_be_taken_over_when_assigned_worker_is_offline(
     assert claimed["runtime_owner_worker_id"] == "worker-b"
     assert claimed["status"] == "processing"
     assert claimed["attempts"] == 1
+
+
+def test_session_deletion_progress_and_completion_are_fenced_by_worker_owner():
+    jobs = Mock()
+    jobs.update_one.return_value.modified_count = 1
+    repository = MongoSessionDeletionJobRepository({"conversation_session_deletion_jobs": jobs})
+
+    assert repository.mark_runs_cleared("job-1", "worker-a") is True
+    assert jobs.update_one.call_args.args[0] == {
+        "job_id": "job-1",
+        "status": "processing",
+        "runtime_owner_worker_id": "worker-a",
+    }
+
+    assert repository.complete("job-1", "worker-a") is True
+    assert jobs.update_one.call_args.args[0] == {
+        "job_id": "job-1",
+        "status": "processing",
+        "runtime_owner_worker_id": "worker-a",
+    }
