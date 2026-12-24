@@ -1,3 +1,4 @@
+import asyncio
 import json
 import logging
 from typing import Any, Dict, List, Optional
@@ -72,9 +73,14 @@ class MilvusVectorStore(VectorStore):
     async def add_documents(self, documents: List[Document]) -> List[str]:
         if not documents:
             return []
+        return await asyncio.to_thread(self._add_documents_sync, documents)
+
+    def _add_documents_sync(self, documents: List[Document]) -> List[str]:
         self._ensure_collection()
         client = self._require_client()
         vectors = self._embed_documents(documents)
+        if len(vectors) != len(documents):
+            raise RuntimeError("embedding provider returned an unexpected vector count")
         rows = [self._row(document, vector) for document, vector in zip(documents, vectors)]
         for start in range(0, len(rows), INSERT_BATCH_SIZE):
             client.insert(self._collection_name, rows[start : start + INSERT_BATCH_SIZE])
@@ -93,6 +99,9 @@ class MilvusVectorStore(VectorStore):
         }
 
     async def delete_documents(self, ids: List[str]) -> int:
+        return await asyncio.to_thread(self._delete_documents_sync, ids)
+
+    def _delete_documents_sync(self, ids: List[str]) -> int:
         if not ids or self._client is None:
             return 0
         if not self._client.has_collection(self._collection_name):
@@ -102,6 +111,11 @@ class MilvusVectorStore(VectorStore):
 
     async def similarity_search(
         self, query_vector: List[float], k: int = 10, filter: Optional[Dict] = None
+    ) -> List[Document]:
+        return await asyncio.to_thread(self._similarity_search_sync, query_vector, k, filter)
+
+    def _similarity_search_sync(
+        self, query_vector: List[float], k: int, filter: Optional[Dict]
     ) -> List[Document]:
         if self._client is None or not self._client.has_collection(self._collection_name):
             return []
@@ -125,6 +139,9 @@ class MilvusVectorStore(VectorStore):
         return await self.similarity_search(query_vector, k, filter)
 
     async def health_check(self) -> bool:
+        return await asyncio.to_thread(self._health_check_sync)
+
+    def _health_check_sync(self) -> bool:
         if self._client is None:
             return False
         try:
