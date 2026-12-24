@@ -785,8 +785,12 @@ class AgentRuntime:
                 raise RuntimeError("single_agent_private_checkpoint_owner_epoch_invalid")
             if stored_task_id != task_id or stored_task_epoch != task_epoch:
                 if (
-                    stored_checkpoint.get("effect") in {"idempotent_write", "non_idempotent_write"}
-                    or stored_checkpoint.get("side_effect_state") in {"committed", "uncertain"}
+                    resume_checkpoint is not None
+                    and resume_checkpoint.get("task_id") == task_id
+                    and (
+                        stored_checkpoint.get("effect") in {"idempotent_write", "non_idempotent_write"}
+                        or stored_checkpoint.get("side_effect_state") in {"committed", "uncertain"}
+                    )
                 ):
                     raise RuntimeError("single_agent_private_checkpoint_identity_mismatch")
                 private.pop("_agent_task_resume_checkpoint", None)
