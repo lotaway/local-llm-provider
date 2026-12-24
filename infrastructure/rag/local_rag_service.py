@@ -103,7 +103,9 @@ class LocalRAGService(RAGService):
                 async def run_generation():
                     try:
                         await rag.generate_answer(query, stream_callback=on_chunk)
-                    except BaseException as error:
+                    except asyncio.CancelledError:
+                        raise
+                    except Exception as error:
                         await queue.put(error)
                     finally:
                         await queue.put(sentinel)
