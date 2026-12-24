@@ -2519,6 +2519,7 @@ def test_host_cancel_racing_with_non_idempotent_write_preserves_uncertain_outcom
             "enable_multi_agent_orchestration": True,
             "orchestration_policy": {
                 "enabled": True,
+                "min_tasks_for_orchestration": 1,
                 "max_tasks": 2,
                 "max_parallel_tasks": 1,
                 "max_replans": 0,
@@ -2541,6 +2542,7 @@ def test_host_cancel_racing_with_non_idempotent_write_preserves_uncertain_outcom
             )
             runtime.orchestrator = MultiAgentOrchestrator(
                 OrchestrationPolicy(
+                    min_tasks_for_orchestration=1,
                     max_tasks=2,
                     max_parallel_tasks=1,
                     max_replans=0,
