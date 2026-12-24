@@ -221,6 +221,8 @@ def test_running_single_agent_run_is_resumable_only_after_owner_checkpoint():
                 "task_epoch": 2,
                 "run_owner_epoch": 4,
                 "input_fingerprint": "fingerprint",
+                "budgets": {"llm": None, "tool": None},
+                "deadline_at_unix": None,
             },
         },
     }
