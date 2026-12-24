@@ -189,7 +189,7 @@ class RedisTaskExecutionLeaseStore:
         self,
         client: Any,
         key_prefix: str = "agent_task_execution:",
-        max_checkpoint_bytes: int = 262144,
+        max_checkpoint_bytes: int = 524288,
         completed_retention_seconds: int = 2592000,
     ):
         self.client = client
