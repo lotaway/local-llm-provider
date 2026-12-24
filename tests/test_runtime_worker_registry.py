@@ -94,7 +94,7 @@ def test_runtime_worker_registry_release_is_token_safe():
     assert registry.get("worker-1") is None
 
 
-@pytest.mark.parametrize("url", ("", "agent-1.internal", "ftp://agent-1.internal", "http://user:pass@agent-1.internal", "http://agent-1.internal/path?x=1"))
+@pytest.mark.parametrize("url", ("", "agent-1.internal", "ftp://agent-1.internal", "http://user:pass@agent-1.internal", "http://agent-1.internal/path", "http://agent-1.internal/path?x=1"))
 def test_runtime_worker_registry_rejects_unsafe_worker_urls(url):
     registry = RedisRuntimeWorkerRegistry(FakeRedis())
 
