@@ -6,9 +6,12 @@ from fastapi import FastAPI
 
 import infrastructure.external_auth as external_auth
 
+from application.conversation.session_deletion import SessionDeletionService
 from application.runtime.runtime_worker_registry import RedisRuntimeWorkerRegistry
 from application.runtime.shared_run_store import RedisRunStore
+from infrastructure.conversation.mongo_session_deletion_repository import MongoSessionDeletionJobRepository
 from interfaces.http.routes.agent_routes import AgentRunManager, router
+from pymongo import MongoClient
 
 
 worker_id = os.environ["TEST_WORKER_ID"]
@@ -70,7 +73,66 @@ async def delete_session(session_id, owner_id):
     return response
 
 
-manager.delete_session = delete_session
+class TestSessionService:
+    def delete(self, session_id, owner_id):
+        return None
+
+    def get(self, session_id, owner_id):
+        return {"session_id": session_id, "owner_id": owner_id}
+
+
+class TestMessageRepository:
+    def list_message_ids_for_session(self, session_id, owner_id):
+        return []
+
+    def delete_for_session(self, session_id, owner_id):
+        return 0
+
+
+class TestSummaryRepository:
+    def delete_for_session(self, session_id, owner_id):
+        return 0
+
+
+class TestMemoryRepository:
+    def list_for_session(self, session_id, owner_id, message_ids):
+        return []
+
+    def delete_by_ids(self, owner_id, memory_ids):
+        return 0
+
+    def delete_for_session(self, session_id, owner_id):
+        return 0
+
+
+class TestMemoryJobRepository:
+    def delete_for_session(self, session_id, owner_id):
+        return 0
+
+
+class TestRunManager:
+    async def delete_session_runs(self, session_id, owner_id):
+        return []
+
+
+mongo_client = MongoClient(os.environ["TEST_MONGODB_URI"], serverSelectionTimeoutMS=5000)
+mongo_database = mongo_client[os.environ["TEST_MONGO_DB"]]
+
+
+def build_session_deletion_service():
+    return SessionDeletionService(
+        session_service=TestSessionService(),
+        deletion_jobs=MongoSessionDeletionJobRepository(mongo_database),
+        message_repository=TestMessageRepository(),
+        summary_repository=TestSummaryRepository(),
+        memory_repository=TestMemoryRepository(),
+        memory_job_repository=TestMemoryJobRepository(),
+        run_manager=TestRunManager(),
+        worker_id=worker_id,
+    )
+
+
+manager._session_deletion_service = build_session_deletion_service
 external_auth.audit = SimpleNamespace(emit=lambda *args, **kwargs: None)
 
 app = FastAPI()
