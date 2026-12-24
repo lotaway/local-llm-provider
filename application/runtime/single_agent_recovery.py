@@ -47,6 +47,15 @@ class SingleAgentRunRecovery:
         if self._is_uncertain_write(checkpoint):
             await asyncio.to_thread(self.store.release, lease, "uncertain", "single_agent_write_outcome_unknown")
             return self._uncertain_result(agent, run_id, task_id, owner_epoch, lease.epoch, input_data, checkpoint)
+        previous_identity = {
+            key: context.get(key)
+            for key in ("task_id", "task_execution_epoch", "run_owner_epoch")
+        }
+        context.update({
+            "task_id": task_id,
+            "task_execution_epoch": lease.epoch,
+            "run_owner_epoch": owner_epoch,
+        })
         private = dict(private_context or {})
         if checkpoint:
             private["_agent_task_resume_checkpoint"] = checkpoint
@@ -96,6 +105,7 @@ class SingleAgentRunRecovery:
             renewal.cancel()
             lost_waiter.cancel()
             await asyncio.gather(renewal, lost_waiter, return_exceptions=True)
+            self._restore_identity(context, previous_identity)
 
     async def _restore_completed(self, agent, record, fingerprint, input_data, context, stream_callback):
         checkpoint = record.get("checkpoint")
@@ -111,8 +121,20 @@ class SingleAgentRunRecovery:
                 metadata=dict(checkpoint.get("metadata") or {}),
                 next_agent=checkpoint.get("next_agent"),
             )
+        previous_identity = {
+            key: context.get(key)
+            for key in ("task_id", "task_execution_epoch", "run_owner_epoch")
+        }
+        context.update({
+            "task_id": record.get("task_id"),
+            "task_execution_epoch": record.get("epoch"),
+            "run_owner_epoch": record.get("run_owner_epoch"),
+        })
         private = {"_agent_task_resume_checkpoint": dict(checkpoint)}
-        result = await agent.execute(input_data, context, private, stream_callback)
+        try:
+            result = await agent.execute(input_data, context, private, stream_callback)
+        finally:
+            self._restore_identity(context, previous_identity)
         if result.status not in {AgentStatus.SUCCESS, AgentStatus.CONTINUE, AgentStatus.COMPLETE}:
             raise RuntimeError("completed single-agent tool checkpoint did not restore successfully")
         return result
@@ -192,6 +214,14 @@ class SingleAgentRunRecovery:
             "Single-agent write outcome requires reconciliation",
             next_agent="planning",
         )
+
+    @staticmethod
+    def _restore_identity(context, previous):
+        for key, value in previous.items():
+            if value is None:
+                context.pop(key, None)
+            else:
+                context[key] = value
 
     @staticmethod
     def _is_uncertain_write(checkpoint):
