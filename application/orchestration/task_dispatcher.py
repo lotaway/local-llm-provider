@@ -482,6 +482,11 @@ class AgentTaskDispatcher:
         store = self._task_execution_lease_store
         if store is None:
             return await self._resume_unleased(task, pending, decision, result, executor=executor)
+        pending_kind = getattr(pending, "kind", "")
+        if pending_kind == "write_outcome_confirmation":
+            record = await asyncio.to_thread(store.get, task.run_id, task.task_id) or {}
+            if record.get("status") == "uncertain":
+                return await self._reconcile_uncertain_write(task, pending, decision, result, record)
         lease = await asyncio.to_thread(
             store.claim,
             task.run_id,
@@ -643,6 +648,158 @@ class AgentTaskDispatcher:
         finally:
             heartbeat_task.cancel()
             await asyncio.gather(heartbeat_task, return_exceptions=True)
+
+    async def _reconcile_uncertain_write(
+        self,
+        task: AgentTask,
+        pending: Any,
+        decision: str,
+        result: Any,
+        record: Mapping[str, Any],
+    ) -> TaskExecutionOutcome:
+        store = self._task_execution_lease_store
+        payload = getattr(pending, "payload", {})
+        if not isinstance(payload, Mapping):
+            raise ValueError("write reconciliation Pending payload is invalid")
+        epoch = record.get("epoch")
+        owner_epoch = record.get("run_owner_epoch")
+        if (
+            record.get("status") != "uncertain"
+            or isinstance(epoch, bool)
+            or not isinstance(epoch, int)
+            or epoch < 1
+            or epoch != payload.get("task_execution_epoch")
+            or owner_epoch != self._run_owner_epoch
+            or owner_epoch != payload.get("run_owner_epoch")
+        ):
+            raise RuntimeError("write reconciliation lease identity is stale")
+        checkpoint = record.get("checkpoint")
+        if (
+            not isinstance(checkpoint, Mapping)
+            or checkpoint.get("phase") != "tool_execution_started"
+            or checkpoint.get("effect") != "non_idempotent_write"
+            or checkpoint.get("operation_id") != payload.get("operation_id")
+            or checkpoint.get("arguments_fingerprint") != payload.get("arguments_fingerprint")
+            or checkpoint.get("tool_identity_fingerprint") != payload.get("tool_identity_fingerprint")
+        ):
+            raise ValueError("write reconciliation checkpoint does not match the Pending operation")
+        decision_id = str(getattr(pending, "decision_id", "") or "")
+        if not decision_id:
+            raise ValueError("write reconciliation decision_id is required")
+        result_payload = result if isinstance(result, Mapping) else {}
+        feedback = str(result_payload.get("feedback") or "")
+        supplied_data = result_payload.get("data")
+        if decision == "confirm_retry":
+            if task.retry_count + 1 >= task.retry_policy.max_attempts:
+                raise ValueError("task retry limit has been reached")
+            evidence = {
+                "source": "operator",
+                "outcome": "not_applied",
+                "evidence_ref": f"operator-decision:{decision_id}",
+                "decision_id": decision_id,
+                "feedback": feedback,
+            }
+            resolved_checkpoint = {
+                "phase": "reconciled_retry",
+                "effect": "non_idempotent_write",
+                "operation_id": str(payload.get("operation_id") or ""),
+                "retry_count": task.retry_count + 1,
+                "reconciliation": evidence,
+            }
+            resolved = await asyncio.to_thread(
+                store.resolve_uncertain,
+                task.run_id,
+                task.task_id,
+                epoch,
+                "retry",
+                expected_owner_epoch=self._run_owner_epoch,
+                reconciliation=evidence,
+                checkpoint=resolved_checkpoint,
+            )
+            if not resolved:
+                raise RuntimeError("uncertain task retry reconciliation lost its ownership race")
+            return TaskExecutionOutcome(
+                AgentTaskStatus.READY,
+                side_effect_state="not_started",
+            )
+        if decision == "mark_completed":
+            if isinstance(supplied_data, Mapping) and "result" in supplied_data:
+                result_value = supplied_data["result"]
+                evidence_ref = str(supplied_data.get("evidence_ref") or f"operator-decision:{decision_id}")
+                quality_score = supplied_data.get("quality_score", 1.0)
+            else:
+                result_value = supplied_data
+                evidence_ref = f"operator-decision:{decision_id}"
+                quality_score = 1.0
+            if result_value is None:
+                raise ValueError("mark_completed requires the reconciled task result in decision data")
+            if isinstance(quality_score, bool) or not isinstance(quality_score, (int, float)) or not math.isfinite(quality_score) or not 0 <= quality_score <= 1:
+                raise ValueError("reconciled task quality_score is invalid")
+            result_ref = self._result_ref(task)
+            finished_at = datetime.now(timezone.utc)
+            output = ResolvedTaskOutput(
+                task.run_id,
+                task.task_id,
+                result_ref,
+                result_value,
+                float(quality_score),
+            )
+            await self._results.save_output(output)
+            evidence = {
+                "source": "operator",
+                "outcome": "completed",
+                "evidence_ref": evidence_ref,
+                "decision_id": decision_id,
+                "feedback": feedback,
+            }
+            resolved_checkpoint = {
+                "phase": "result_persisted",
+                "result_ref": result_ref,
+                "value": result_value,
+                "quality_score": float(quality_score),
+                "agent_name": task.agent_name,
+                "retry_count": task.retry_count,
+                "side_effect_state": "committed",
+                "effect": "non_idempotent_write",
+                "operation_id": str(payload.get("operation_id") or ""),
+                "reconciliation": evidence,
+            }
+            resolved = await asyncio.to_thread(
+                store.resolve_uncertain,
+                task.run_id,
+                task.task_id,
+                epoch,
+                "completed",
+                result_ref,
+                expected_owner_epoch=self._run_owner_epoch,
+                reconciliation=evidence,
+                checkpoint=resolved_checkpoint,
+            )
+            if not resolved:
+                raise RuntimeError("uncertain task completion reconciliation lost its ownership race")
+            await self._results.save_task_result(TaskResult(
+                task_id=task.task_id,
+                run_id=task.run_id,
+                agent_name=task.agent_name,
+                status=AgentTaskStatus.SUCCEEDED,
+                result_ref=result_ref,
+                error_code=None,
+                retry_count=task.retry_count,
+                started_at=task.started_at or finished_at,
+                finished_at=finished_at,
+                metadata={
+                    "source": "agent_dispatcher",
+                    "side_effect_state": "committed",
+                    "reconciliation_source": "operator",
+                    "reconciliation_evidence_ref": evidence_ref,
+                },
+            ))
+            return TaskExecutionOutcome(
+                AgentTaskStatus.SUCCEEDED,
+                result_ref=result_ref,
+                side_effect_state="committed",
+            )
+        raise ValueError("write reconciliation decision is invalid")
 
     async def _resume_unleased(
         self,
