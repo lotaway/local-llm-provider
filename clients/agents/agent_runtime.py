@@ -2487,6 +2487,69 @@ class AgentRuntime:
         if effect not in {"read", "idempotent_write", "non_idempotent_write"}:
             raise ValueError("tool effect is missing or unsupported; authorization resume is blocked")
 
+    async def _resolve_single_agent_uncertain_checkpoint(
+        self,
+        pending: Dict[str, Any],
+        resolution: str,
+    ) -> None:
+        if not self.state.context.get("single_agent_run"):
+            return
+        if pending.get("kind") != "write_outcome_confirmation" or pending.get("effect") != "non_idempotent_write":
+            raise ValueError("Single-Agent uncertain resolution identity is invalid")
+        agent_name = str(pending.get("agent") or "")
+        private = self.state.private_contexts.get(agent_name)
+        if not isinstance(private, dict):
+            raise ValueError("Single-Agent uncertain checkpoint is missing")
+        checkpoint = private.get("_agent_task_resume_checkpoint")
+        if not isinstance(checkpoint, Mapping) or checkpoint.get("phase") != "tool_execution_started":
+            raise ValueError("Single-Agent uncertain checkpoint phase is invalid")
+        identity = {
+            "tool_name": pending.get("tool"),
+            "task_id": pending.get("task_id"),
+            "task_epoch": pending.get("task_epoch"),
+            "operation_id": pending.get("operation_id"),
+            "arguments_fingerprint": pending.get("arguments_fingerprint"),
+            "tool_identity_fingerprint": pending.get("tool_identity_fingerprint"),
+        }
+        if any(checkpoint.get(key) != value for key, value in identity.items()):
+            raise ValueError("Single-Agent uncertain checkpoint identity mismatch")
+        checkpoint_owner_epoch = checkpoint.get("run_owner_epoch")
+        if (
+            isinstance(checkpoint_owner_epoch, bool)
+            or not isinstance(checkpoint_owner_epoch, int)
+            or checkpoint_owner_epoch > self.runtime_owner_epoch
+        ):
+            raise ValueError("Single-Agent uncertain checkpoint owner epoch is invalid")
+        if resolution not in {"completed", "retry"}:
+            raise ValueError("Single-Agent uncertain resolution is invalid")
+        resolved = dict(checkpoint)
+        resolved["run_owner_epoch"] = int(self.runtime_owner_epoch or 1)
+        if resolution == "completed":
+            resolved["phase"] = "tool_execution_completed"
+            resolved["side_effect_state"] = "committed"
+            resolved["observation"] = {
+                "confirmed_by_user": True,
+                "operation_id": resolved.get("operation_id"),
+            }
+        else:
+            resolved["phase"] = "reconciled_retry"
+            resolved["side_effect_state"] = "none"
+            resolved["recovery_resolution"] = "retry"
+        private["_agent_task_resume_checkpoint"] = resolved
+        current = self.state.context.get("single_agent_checkpoint") or {}
+        input_fingerprint = str(
+            current.get("input_fingerprint")
+            or arguments_fingerprint({"input": self.state.context.get("single_agent_current_input")})
+        )
+        await self._persist_single_agent_checkpoint(
+            agent_name,
+            str(pending["task_id"]),
+            int(pending["task_epoch"]),
+            input_fingerprint,
+            "pending",
+            checkpoint=resolved,
+        )
+
     async def _resolve_decision(self, action, pending, feedback, data) -> Any:
         if action in {"reject", "cancel"}:
             return feedback or f"User {action}ed the previous step."
@@ -2500,12 +2563,14 @@ class AgentRuntime:
                 return await self._execute_pending(pending, data, approval_required=True)
             return await self._execute_pending(pending, data, approval_required=True)
         if action == "mark_completed":
+            await self._resolve_single_agent_uncertain_checkpoint(pending, "completed")
             self.state.context.setdefault("write_outcome_results", {})[pending["pending_id"]] = {
                 "status": "confirmed_success",
                 "at": time.time(),
             }
             return feedback or "The write operation was marked completed by the user."
         if action == "confirm_retry":
+            await self._resolve_single_agent_uncertain_checkpoint(pending, "retry")
             retry_pending = dict(pending)
             retry_pending["pending_id"] = str(uuid.uuid4())
             retry_pending["kind"] = "operation_approval"
