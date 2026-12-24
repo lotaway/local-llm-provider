@@ -699,11 +699,11 @@
   - uncertain non-idempotent write 已接入自动/人工 reconciliation：owner takeover 后将中断操作转为 uncertain；优先调用 Provider 的权威只读状态查询；查询不可用或结果未知时创建 write_outcome_confirmation Pending；mark_completed 必须提供结果数据，confirm_retry 必须有人工确认且遵守 retry budget；Redis Lua 按 Task epoch + Run owner epoch CAS 保存 reconciliation evidence/checkpoint，再幂等恢复 TaskResult、DAG 和 Run。未知结果保持 Pending/uncertain，不自动重放。
   - MCP Provider 状态查询约定：写工具可通过 x-agent-reconciliation-tool 指定同连接只读状态工具，返回 completed、not_applied 或 unknown；缺失证据、超时和无效响应均按 unknown 处理。
   - 当前限制：LLM/RAG 保存最终结果，不保存任意中间推理状态；尚未完成第一份 Run checkpoint 的执行继续 fail closed。
-- [ ] **AGHOST-002** Runtime / Agent / Tool 跨版本恢复兼容
+- [x] **AGHOST-002** Runtime / Agent / Tool 跨版本恢复兼容
   - [x] 定义 Run Snapshot v2、Task DAG v1、Task Execution Lease v1 / checkpoint envelope v2、Agent checkpoint v1、Tool checkpoint v1、Tool identity v1 和 Pending snapshot v1 的独立 schema version。
   - [x] 建立显式迁移函数：Run Snapshot v1 在无预算配置时迁移到 v2；unversioned DAG/Pending/Agent/Tool checkpoint 迁移到当前版本；旧 lease checkpoint envelope v0/v1 迁移到 v2。无法确认写操作 committed state、tool identity 或 checkpoint phase 时 fail closed。
   - [x] 新增 mixed-version compatibility、reader-first rollout 和 rollback matrix：docs/recovery-schema-compatibility.md。
-  - [ ] 补齐授权变化、capability 撤销、预算快照不一致和外部资源状态冲突的统一恢复终态及对应恢复入口。
+  - [x] 权限撤销通过 Agent permission gate 失败终止；client capability 撤销取消对应 Pending 并将 Run 置为 FAILED；预算配置/快照不一致以 recovery failure 终止；Provider resource outcome=unknown 保持 uncertain/Pending，不自动重放。
 - [ ] **AGHOST-003** Single-Agent Run 跨 Worker 故障恢复
   - 为不经过 Orchestrator/TaskDAG 的普通 AgentRuntime Run 建立共享持久化 checkpoint、owner lease 和 fencing epoch。
   - 持久化单 Agent 执行状态、Pending、工具 operation identity、结果、预算和 deadline；恢复时复用 AGHOST-001 的 uncertain side-effect reconciliation。
@@ -714,6 +714,7 @@
 
 ## 待执行测试与外部验收（不代表开发未完成）
 
+- [ ] **AGTEST-RECOVERY-SCHEMA**：执行 recovery schema migration、Agent/Tool checkpoint identity drift、Pending cancellation、Run budget mismatch 和 old/new Worker compatibility suites；验证 legacy read-only checkpoint 可迁移、legacy write checkpoint fail closed。
 - [ ] **AGTEST-REAL-PLANNER**：执行 scripts/planner_decision_eval.py 的 8 个真实模型场景；记录 endpoint/model、原始响应、decision_reason、计划拓扑及人工评估结果。需要真实 OpenAI-compatible Endpoint 和凭证。
 - [ ] **AGTEST-ORCH-LIFECYCLE**：执行 AGORCH-013/020/021/022/023 的 targeted suites 和完整 Host/Runtime 故障矩阵，确认聚合提交、Pending 恢复、重规划、取消、deadline、shutdown、uncertain side effect 行为。
 - [ ] **AGTEST-BUDGET-SECURITY**：执行 AGORCH-041/053 的 targeted suites 和多实例 Redis 竞争场景，确认 Run/user/Session 配额、并发、权限撤销和 provider fencing token 约束。
