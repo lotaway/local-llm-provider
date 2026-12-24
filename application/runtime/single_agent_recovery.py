@@ -136,6 +136,13 @@ class SingleAgentRunRecovery:
             "task_id": record.get("task_id"),
             "task_execution_epoch": record.get("epoch"),
             "run_owner_epoch": record.get("run_owner_epoch"),
+            "agent_fencing": {
+                "run_id": record.get("run_id"),
+                "task_id": record.get("task_id"),
+                "worker_id": record.get("worker_id"),
+                "epoch": record.get("epoch"),
+                "run_owner_epoch": record.get("run_owner_epoch"),
+            },
         })
         private = {"_agent_task_resume_checkpoint": dict(checkpoint)}
         try:
