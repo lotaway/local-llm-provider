@@ -692,14 +692,14 @@
 - [ ] **AGHOST-001** Active Runtime / Task 跨 Worker 故障接管
   - 当前实现：多实例 owner forwarding、Redis worker lease、共享 Run Snapshot、waiting Pending 恢复和 Session deletion job takeover 已实现。
   - 当前限制：owner Worker 丢失后，active Run 的普通请求 fail closed；不支持把原 Worker 中运行中的 Runtime/Task 转移到 replacement Worker。
-  - 已实现第一阶段存储原语：新增 RedisTaskExecutionLeaseStore，支持原子 claim/renew、checkpoint CAS、ownership epoch 递增、lease 到期后的 checkpoint 保留、available/waiting/uncertain/failed 状态转换、uncertain outcome 显式 reconcile，以及 completed 防重复 claim；旧 epoch/旧 token 的续租、checkpoint、完成和释放会被拒绝。新增 tests/test_task_execution_lease.py 并纳入 CI targeted-tests。
+  - 已实现第一阶段存储原语：新增 RedisTaskExecutionLeaseStore，支持原子 claim/renew、checkpoint CAS、ownership epoch 递增、lease 到期后的 checkpoint 保留、available/waiting/uncertain/failed 状态转换、uncertain outcome 显式 reconcile，以及 completed 防重复 claim；旧 epoch/旧 token 的续租、checkpoint、完成和释放会被拒绝。
+  - 已接入 AgentTaskDispatcher：多 Host 模式从 Redis 原子申请任务租约；执行期间后台续租；启动、等待 Pending 时持久化阶段 checkpoint；成功提交 result_ref；失败释放或进入 uncertain；取消/异常对非幂等写操作 fail closed。租约 epoch 已进入 AgentExecutionRequest 的 agent_fencing 上下文，MCP 请求的 agent_fencing 元数据同时携带 run_id/task_id/worker_id/epoch。新增 dispatcher 与 MCP metadata 回归用例并纳入 targeted CI。
   - 尚未完成的开发范围：
-    - 将 Task execution lease 注入 AgentTaskDispatcher，并在执行开始、运行续租、checkpoint 和完成提交时实际使用；
-    - Worker 定期持久化可恢复进度；replacement Worker 只能在确认旧 owner lease 失效后竞争接管。
-    - 接管前区分尚未开始、可安全重试、已完成、等待 Pending 和 side_effect_uncertain 状态。
-    - 对非幂等外部写操作提供 provider idempotency/reconciliation contract；没有可靠执行记录时保持 uncertain 并阻断自动重放。
-    - 接管后以新的 worker ownership epoch 写入 Run/Task 状态，旧 Worker 的迟到写入必须被拒绝。
-    - 定义接管失败、checkpoint 不兼容、授权变化和预算恢复失败时的终态语义。
+    - 持久化完整 Run/Task DAG、任务结果与调度器状态；当前 TaskResultStore 和 live Runtime 仍是进程内对象，replacement Worker 尚不能从 Redis lease checkpoint 重建完整 Run。
+    - 实现 owner lease 过期后的 Run owner takeover、Run Snapshot ownership epoch CAS 和恢复调度；不能仅靠 Task lease 认领就启动另一个 Worker 的 Runtime。
+    - 在 Agent/Tool 的可恢复边界持续写入业务 checkpoint；目前 checkpoint 记录执行阶段和 Pending 状态，不包含任意 Agent 内部进度。
+    - 为每个实际 Provider 实现并验证 task_execution epoch 的原子拒绝旧执行；MCP 已传递 metadata，但下游 Provider 必须在副作用事务边界持久化并比较 run_id/task_id/epoch。
+    - 定义预算、授权快照、依赖结果和资源锁在跨 Worker 恢复时的恢复/重新校验规则。
   - 完成标准：实现跨 Worker takeover 的完整状态机和持久化协议；不能以当前 fail-closed 行为或测试用例替代功能实现。
 
 ## 待执行测试与外部验收（不代表开发未完成）
