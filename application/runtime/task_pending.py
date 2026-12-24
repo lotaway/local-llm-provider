@@ -183,6 +183,21 @@ class TaskPendingRegistry:
             self._records[pending_id] = updated
             return updated
 
+    async def cancel_pending(self, pending_id: str) -> TaskPending:
+        async with self._lock:
+            record = self._require_record(pending_id)
+            if record.status in {"pending", "claimed"}:
+                updated = replace(
+                    record,
+                    status="cancelled",
+                    decision_id=None,
+                    decision=None,
+                    decision_fingerprint=None,
+                )
+                self._records[pending_id] = updated
+                return updated
+            return record
+
     async def cancel_run(self, run_id: str) -> tuple[TaskPending, ...]:
         async with self._lock:
             cancelled = []
