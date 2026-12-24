@@ -13,7 +13,7 @@ class LLMTaskAgent(BaseAgent):
     ) -> AgentResult:
         messages = self._build_task_messages(input_data, context)
         fingerprint = self._agent_checkpoint_fingerprint(messages)
-        restored = self._restore_agent_result(private_context, fingerprint)
+        restored = self._restore_agent_result(private_context, fingerprint, context)
         if restored is not None:
             return restored
 
