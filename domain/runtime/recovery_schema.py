@@ -10,6 +10,7 @@ CURRENT_AGENT_CHECKPOINT_SCHEMA_VERSION = 1
 CURRENT_TOOL_CHECKPOINT_SCHEMA_VERSION = 1
 CURRENT_TOOL_IDENTITY_SCHEMA_VERSION = 1
 CURRENT_PENDING_SNAPSHOT_SCHEMA_VERSION = 1
+WRITE_EFFECTS = frozenset({"write", "idempotent_write", "non_idempotent_write"})
 
 
 class RecoverySchemaError(ValueError):
@@ -70,7 +71,7 @@ def migrate_agent_checkpoint(payload: Any) -> dict[str, Any]:
         state = "none"
     if state not in {"none", "committed", "uncertain"}:
         raise RecoverySchemaError("agent_checkpoint", "Agent checkpoint side-effect state is invalid")
-    if effect in {"idempotent_write", "non_idempotent_write"} and state != "committed":
+    if effect in WRITE_EFFECTS and state != "committed":
         raise RecoverySchemaError("agent_checkpoint", "committed Agent write checkpoint is required")
     if effect == "read" and state != "none":
         raise RecoverySchemaError("agent_checkpoint", "read-only Agent checkpoint cannot contain a write state")
@@ -122,7 +123,7 @@ def migrate_tool_checkpoint(payload: Any) -> dict[str, Any]:
             state = "none"
         if state not in {"none", "committed"}:
             raise RecoverySchemaError("tool_checkpoint", "Completed tool checkpoint side-effect state is invalid")
-        if checkpoint.get("effect") in {"idempotent_write", "non_idempotent_write"} and state != "committed":
+        if checkpoint.get("effect") in WRITE_EFFECTS and state != "committed":
             raise RecoverySchemaError("tool_checkpoint", "Completed write checkpoint is not committed")
         if checkpoint.get("effect") == "read" and state != "none":
             raise RecoverySchemaError("tool_checkpoint", "Read-only tool checkpoint has a write state")
