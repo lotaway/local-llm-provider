@@ -197,3 +197,18 @@ def test_runtime_state_round_trips_cancelled_status():
 
     assert restored.status is RuntimeStatus.CANCELLED
     assert restored.error_message == "cancelled"
+
+def test_agent_host_requires_shared_backends_for_worker_registration(monkeypatch):
+    from interfaces.http.routes.agent_routes import AgentRunManager
+
+    monkeypatch.setenv("REDIS_URL", "redis://127.0.0.1:6379/0")
+    monkeypatch.setenv("AGENT_RUN_STORE_BACKEND", "redis")
+    monkeypatch.setenv("AGENT_HOST_WORKER_ID", "worker-test")
+    monkeypatch.setenv("AGENT_HOST_PUBLIC_URL", "http://127.0.0.1:8000")
+    monkeypatch.setenv("RUN_ADMISSION_BACKEND", "redis")
+    monkeypatch.setenv("RESOURCE_LOCK_BACKEND", "redis")
+    monkeypatch.setenv("GLOBAL_CONCURRENCY_BACKEND", "redis")
+    monkeypatch.setenv("RUN_QUOTA_BACKEND", "memory")
+
+    with pytest.raises(RuntimeError, match="RUN_QUOTA_BACKEND=redis"):
+        AgentRunManager()
