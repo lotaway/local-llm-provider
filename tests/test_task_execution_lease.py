@@ -260,3 +260,15 @@ def test_task_checkpoint_redacts_credentials_and_get_hides_lease_token():
     assert record["checkpoint"]["api_key"] == "[REDACTED]"
     assert record["checkpoint"]["nested"]["authorization"] == "[REDACTED]"
     assert "token" not in record
+
+
+def test_task_execution_lease_renewal_extends_only_the_current_owner_lease():
+    redis = FakeRedis()
+    store = RedisTaskExecutionLeaseStore(redis)
+    lease = store.claim("run-1", "task-1", "worker-a", lease_seconds=10)
+
+    redis.now += 8
+
+    assert store.renew(lease) is True
+    assert store.get("run-1", "task-1")["expires_at"] == redis.now + 10
+    assert store.claim("run-1", "task-1", "worker-b", lease_seconds=10) is None
