@@ -1873,7 +1873,7 @@ def test_shutdown_and_recovery_reconcile_final_message_without_marking_run_compl
     def fail_final_and_shutdown_snapshots():
         nonlocal save_attempts
         save_attempts += 1
-        if save_attempts in {2, 3}:
+        if save_attempts in {3, 4}:
             return False
         return original_save()
 
@@ -2083,7 +2083,7 @@ def test_shutdown_during_conversation_append_preserves_idempotent_recovery(monke
     def fail_after_concurrent_append():
         nonlocal save_attempts
         save_attempts += 1
-        if save_attempts == 3:
+        if save_attempts in {3, 4}:
             return False
         return original_save()
 
