@@ -169,7 +169,7 @@ def test_forward_request_preserves_auth_and_query_and_strips_hop_by_hop_headers(
             return FakeResponse()
 
     monkeypatch.setattr(agent_routes.httpx, "AsyncClient", lambda **kwargs: FakeClient())
-    monkeypatch.setattr(agent_routes, "get_manager", lambda request=None: SimpleNamespace(runtime_worker_id="worker-b"))
+    monkeypatch.setattr(agent_routes, "get_manager", lambda request=None: SimpleNamespace(runtime_worker_id="worker-b", runtime_worker_internal_token="s" * 32))
 
     request = make_request()
     response = asyncio.run(agent_routes._forward_request_to_runtime_worker(
@@ -192,7 +192,12 @@ def test_forward_request_preserves_auth_and_query_and_strips_hop_by_hop_headers(
 
 
 def test_forward_request_rejects_forwarding_loops():
-    request = make_request(headers={"x-agent-host-forwarded": "1"})
+    request = make_request(headers={"x-agent-host-forward-token": "s" * 32})
+    monkeypatch.setattr(
+        agent_routes,
+        "get_manager",
+        lambda request=None: SimpleNamespace(runtime_worker_id="worker-b", runtime_worker_internal_token="s" * 32),
+    )
 
     with pytest.raises(HTTPException) as error:
         asyncio.run(agent_routes._forward_request_to_runtime_worker(
@@ -200,7 +205,7 @@ def test_forward_request_rejects_forwarding_loops():
             {"base_url": "http://worker-a:8000"},
         ))
 
-    assert error.value.status_code == 508
+    assert error.value.status_code == 503
 
 
 def test_run_route_forwards_before_local_runtime_refresh(monkeypatch):
@@ -335,6 +340,7 @@ def test_two_host_apps_forward_active_run_request_to_owner(monkeypatch):
 
     class OwnerManager:
         runtime_worker_id = "worker-a"
+        runtime_worker_internal_token = "s" * 32
 
         def get_runtime_owner_worker(self, run_id, client_id="", client_identity=None):
             return None
@@ -349,6 +355,7 @@ def test_two_host_apps_forward_active_run_request_to_owner(monkeypatch):
 
     class ProxyManager:
         runtime_worker_id = "worker-b"
+        runtime_worker_internal_token = "s" * 32
 
         def get_runtime_owner_worker(self, run_id, client_id="", client_identity=None):
             return {
