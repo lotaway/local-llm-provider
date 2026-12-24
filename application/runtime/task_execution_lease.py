@@ -395,10 +395,17 @@ class RedisTaskExecutionLeaseStore:
         self._required_text(evidence_ref, "evidence_ref")
         if source == "operator":
             self._required_text(reconciliation.get("decision_id"), "decision_id")
-        if resolution == "retry" and checkpoint.get("phase") != "reconciled_retry":
-            raise ValueError("retry resolution requires a reconciled_retry checkpoint")
-        if resolution == "completed" and checkpoint.get("phase") != "result_persisted":
-            raise ValueError("completed resolution requires a result_persisted checkpoint")
+        if resolution == "retry":
+            retry_count = checkpoint.get("retry_count")
+            if checkpoint.get("phase") != "reconciled_retry":
+                raise ValueError("retry resolution requires a reconciled_retry checkpoint")
+            if isinstance(retry_count, bool) or not isinstance(retry_count, int) or retry_count < 1:
+                raise ValueError("retry resolution requires a positive retry_count")
+        if resolution == "completed":
+            if checkpoint.get("phase") != "result_persisted":
+                raise ValueError("completed resolution requires a result_persisted checkpoint")
+            if "value" not in checkpoint or checkpoint.get("side_effect_state") != "committed":
+                raise ValueError("completed resolution requires a committed result checkpoint")
         resolution_data = redact_persisted_data({
             "evidence": dict(reconciliation),
             "checkpoint": dict(checkpoint),
