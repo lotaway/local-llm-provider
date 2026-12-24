@@ -866,7 +866,7 @@ class AgentRunManager(AgentRunAcceptanceMixin, AgentRunStoreMixin, AgentRunConve
         if not isinstance(snapshot, dict):
             raise HTTPException(status_code=503, detail="Shared Run snapshot is invalid")
         self._assert_owner(snapshot, client_id, client_identity)
-        response = snapshot.get("stored_response") or {}
+        response = snapshot.get("stored_response") or snapshot.get("response") or {}
         runtime_state = snapshot.get("runtime_state") or {}
         status = str(response.get("status") or runtime_state.get("status") or "")
         if status in {"completed", "failed", "max_iterations", "cancelled"}:
