@@ -150,7 +150,8 @@ class TestMemoryRepository:
 
     def delete_by_ids(self, owner_id, memory_ids):
         result = self.repository.delete_by_ids(owner_id, memory_ids)
-        record_cleanup("memory_delete_by_ids", session_id)
+        if memory_ids:
+            record_cleanup("memory_delete_by_ids", session_id)
         return result
 
     def delete_for_session(self, session_id, owner_id):
