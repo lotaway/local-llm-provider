@@ -481,3 +481,22 @@ def test_forward_request_rejects_invalid_internal_token(monkeypatch):
         ))
 
     assert error.value.status_code == 403
+
+def test_run_route_fails_closed_when_owner_lease_is_unavailable(monkeypatch):
+    request = make_request()
+
+    def unavailable_owner(*args, **kwargs):
+        raise HTTPException(status_code=503, detail="Runtime owner worker is unavailable")
+
+    manager = SimpleNamespace(
+        runtime_worker_id="worker-b",
+        runtime_worker_internal_token="s" * 32,
+        get_runtime_owner_worker=unavailable_owner,
+        get_run=lambda *args, **kwargs: pytest.fail("proxy must not execute a remote Run locally"),
+    )
+    monkeypatch.setattr(agent_routes, "_manager_for_request", lambda actual_request: manager)
+
+    with pytest.raises(HTTPException) as error:
+        asyncio.run(agent_routes.get_run("run-1", request))
+
+    assert error.value.status_code == 503
