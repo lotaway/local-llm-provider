@@ -1135,7 +1135,11 @@ class AgentTaskDispatcher:
         identity_fingerprint = checkpoint.get("tool_identity_fingerprint")
         schema_version = checkpoint.get("tool_schema_version")
         arguments_fingerprint_value = checkpoint.get("arguments_fingerprint")
-        if not all(isinstance(value, str) and value for value in (tool_name, identity_fingerprint, schema_version, arguments_fingerprint_value)):
+        if (
+            checkpoint.get("tool_checkpoint_schema_version") != 1
+            or checkpoint.get("tool_identity_schema_version") != 1
+            or not all(isinstance(value, str) and value for value in (tool_name, identity_fingerprint, schema_version, arguments_fingerprint_value))
+        ):
             return None
         operation_id = str(checkpoint.get("operation_id") or "")
         result_ref = str(checkpoint.get("result_ref") or uuid.uuid5(
@@ -1451,6 +1455,8 @@ class AgentTaskDispatcher:
             not isinstance(checkpoint, Mapping)
             or checkpoint.get("phase") != "tool_execution_started"
             or checkpoint.get("effect") != "non_idempotent_write"
+            or checkpoint.get("tool_checkpoint_schema_version") != 1
+            or checkpoint.get("tool_identity_schema_version") != 1
         ):
             return None
         tool_name = str(checkpoint.get("tool_name") or task_input.get("tool_name") or "")
@@ -1507,6 +1513,7 @@ class AgentTaskDispatcher:
             "operation": dict(operation),
             "arguments_fingerprint": fingerprint,
             "tool_schema_version": schema_version,
+            "tool_identity_schema_version": 1,
             "tool_identity_fingerprint": identity_fingerprint,
             "request_correlation_id": operation_id,
             "operation_id": operation_id,
