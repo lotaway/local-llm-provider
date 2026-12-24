@@ -200,6 +200,7 @@ class TaskDAGScheduler:
             await self._emit_dependency_wait(states)
             ready = await self._ready_batch(states)
             if not ready:
+                await self._persist_states(dag.run_id, states)
                 break
             active = self._mark_running(states, ready)
             await self._persist_states(dag.run_id, states)
