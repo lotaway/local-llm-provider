@@ -846,11 +846,16 @@ class AgentRuntime:
         snapshot = self.state.context.get("orchestration_resume_snapshot")
         if not isinstance(snapshot, dict):
             return None
-        version = snapshot.get("schema_version")
-        if version not in {1, 2}:
-            raise ValueError("orchestration recovery snapshot version is unsupported")
-        if version == 1 and (self.llm_budget is not None or self.tool_call_budget is not None):
-            raise ValueError("legacy orchestration snapshot does not contain Run budget usage")
+        from application.runtime.recovery_schema import migrate_run_snapshot
+
+        try:
+            snapshot = migrate_run_snapshot(
+                snapshot,
+                self.llm_budget is not None or self.tool_call_budget is not None,
+            )
+        except ValueError as error:
+            raise ValueError(str(error)) from error
+        version = snapshot["schema_version"]
         if self.orchestrator is None or self.orchestration_dispatcher is None:
             return None
         from application.orchestration.planning import deserialize_dag
