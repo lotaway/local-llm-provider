@@ -294,11 +294,14 @@ class AgentRunStoreMixin:
                     status == "running"
                     and self._is_resumable_state({"stored_response": response}, runtime_state)
                 ):
+                    initial_input = local_runtime.state.context.get("initial_input")
+                    if initial_input is None:
+                        raise HTTPException(status_code=409, detail="Recovered Run has no original input")
                     local_runtime._run_prepared = True
                     local_runtime.runtime_owner_epoch = int(local_record.get("runtime_owner_epoch") or 1)
                     self._start_background(
                         local_record,
-                        local_runtime.state.context.get("initial_input"),
+                        initial_input,
                         local_runtime.state.current_agent or "qa",
                         local_runtime.state.context,
                     )
