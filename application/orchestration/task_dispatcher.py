@@ -1120,8 +1120,8 @@ class AgentTaskDispatcher:
             "quality_score": checkpoint.get("quality_score"),
             "operation_id": operation_id,
         }
+        store = self._task_execution_lease_store
         if record.get("status") == "running":
-            store = self._task_execution_lease_store
             lease = await asyncio.to_thread(
                 store.claim,
                 task.run_id,
@@ -1142,6 +1142,37 @@ class AgentTaskDispatcher:
                 return None
             if not await asyncio.to_thread(store.complete, lease, result_ref):
                 return None
+        elif record.get("status") == "uncertain":
+            epoch = record.get("epoch")
+            owner_epoch = record.get("run_owner_epoch")
+            if (
+                isinstance(epoch, bool)
+                or not isinstance(epoch, int)
+                or epoch < 1
+                or owner_epoch != self._run_owner_epoch
+            ):
+                return None
+            evidence = {
+                "source": "provider",
+                "outcome": "completed",
+                "evidence_ref": f"task-checkpoint:{operation_id}",
+            }
+            result_checkpoint["reconciliation"] = evidence
+            resolved = await asyncio.to_thread(
+                store.resolve_uncertain,
+                task.run_id,
+                task.task_id,
+                epoch,
+                "completed",
+                result_ref,
+                expected_owner_epoch=self._run_owner_epoch,
+                reconciliation=evidence,
+                checkpoint=result_checkpoint,
+            )
+            if not resolved:
+                return None
+        else:
+            return None
         output = ResolvedTaskOutput(
             run_id=task.run_id,
             task_id=task.task_id,
