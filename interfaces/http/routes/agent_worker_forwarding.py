@@ -1,6 +1,7 @@
 import asyncio
 import math
 import os
+from urllib.parse import urlsplit
 
 import httpx
 from fastapi import HTTPException, Response
@@ -12,6 +13,7 @@ _HOP_BY_HOP_HEADERS = {
     "host",
     "keep-alive",
     "proxy-authenticate",
+    "proxy-connection",
     "proxy-authorization",
     "te",
     "trailer",
@@ -31,8 +33,8 @@ async def forward_run_request(request, run_id: str, manager):
         raise HTTPException(status_code=503, detail="Run owner worker is unavailable")
 
     secret = os.getenv("AGENT_HOST_INTERNAL_TOKEN", "").strip()
-    if not secret:
-        raise HTTPException(status_code=503, detail="Runtime worker forwarding is not configured")
+    if len(secret) < 32:
+        raise HTTPException(status_code=503, detail="Runtime worker forwarding requires a 32-character internal token")
     if request.headers.get("x-agent-host-forward-token") == secret:
         raise HTTPException(status_code=503, detail="Request reached a non-owner Runtime worker")
 
@@ -44,7 +46,15 @@ async def forward_run_request(request, run_id: str, manager):
         raise HTTPException(status_code=503, detail="Run owner worker is offline")
 
     base_url = str(worker.get("base_url") or "").rstrip("/")
-    if not base_url.startswith(("http://", "https://")):
+    parsed_url = urlsplit(base_url)
+    if (
+        parsed_url.scheme not in {"http", "https"}
+        or not parsed_url.netloc
+        or parsed_url.username
+        or parsed_url.password
+        or parsed_url.query
+        or parsed_url.fragment
+    ):
         raise HTTPException(status_code=503, detail="Run owner worker endpoint is invalid")
 
     try:
