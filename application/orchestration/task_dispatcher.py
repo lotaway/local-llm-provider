@@ -113,6 +113,33 @@ def _is_disabled(value: Any) -> bool:
     return value is False or value == "false" or value == 0
 
 
+class TaskExecutionCheckpointWriter:
+    def __init__(self, store: Any, lease: Any, version: int):
+        self._store = store
+        self._lease = lease
+        self._version = version
+        self._lock = asyncio.Lock()
+
+    @property
+    def version(self) -> int:
+        return self._version
+
+    async def __call__(self, checkpoint: Mapping[str, Any]) -> int:
+        if not isinstance(checkpoint, Mapping):
+            raise TypeError("task checkpoint must be a mapping")
+        async with self._lock:
+            version = await asyncio.to_thread(
+                self._store.save_checkpoint,
+                self._lease,
+                dict(checkpoint),
+                self._version,
+            )
+            if version is None:
+                raise RuntimeError("task execution checkpoint ownership was lost")
+            self._version = version
+            return version
+
+
 @dataclass(frozen=True, slots=True)
 class AgentBinding:
     name: str
@@ -470,6 +497,7 @@ class AgentTaskDispatcher:
         if checkpoint_version is None:
             await asyncio.to_thread(store.release, lease, "uncertain", "resume_checkpoint_write_failed")
             raise RuntimeError("task resume checkpoint could not be persisted")
+        checkpoint_writer = TaskExecutionCheckpointWriter(store, lease, checkpoint_version)
         execution_task = asyncio.create_task(
             self._resume_unleased(
                 task,
@@ -477,6 +505,7 @@ class AgentTaskDispatcher:
                 decision,
                 result,
                 executor=executor,
+                checkpoint_callback=checkpoint_writer,
                 fencing={
                     "run_id": task.run_id,
                     "task_id": task.task_id,
@@ -523,7 +552,7 @@ class AgentTaskDispatcher:
                         },
                         "side_effect_state": outcome.side_effect_state,
                     },
-                    checkpoint_version,
+                    checkpoint_writer.version,
                 )
                 if waiting_version is None:
                     raise RuntimeError("resumed task waiting checkpoint could not be persisted")
@@ -556,6 +585,7 @@ class AgentTaskDispatcher:
         result: Any = None,
         *,
         executor: Callable[..., Any] | None = None,
+        checkpoint_callback: Callable[[Mapping[str, Any]], Awaitable[int]] | None = None,
         fencing: Mapping[str, Any] | None = None,
     ) -> TaskExecutionOutcome:
         self._assert_task(task)
@@ -597,7 +627,10 @@ class AgentTaskDispatcher:
             agent_name=request.agent_name,
             task_input=request.task_input,
             context=context,
-            private_context=request.private_context,
+            private_context={
+                **dict(request.private_context),
+                **({"_agent_task_checkpoint": checkpoint_callback} if checkpoint_callback is not None else {}),
+            },
             context_snapshot=request.context_snapshot,
             llm_budget=request.llm_budget,
             model_router=request.model_router,
@@ -696,10 +729,12 @@ class AgentTaskDispatcher:
         if checkpoint_version is None:
             await asyncio.to_thread(store.release, lease, "uncertain", "task_checkpoint_write_failed")
             raise RuntimeError("task execution checkpoint could not be persisted")
+        checkpoint_writer = TaskExecutionCheckpointWriter(store, lease, checkpoint_version)
         execution_task = asyncio.create_task(
             self._execute_unleased(
                 task,
                 stream_callback=stream_callback,
+                checkpoint_callback=checkpoint_writer,
                 fencing={
                     "run_id": task.run_id,
                     "task_id": task.task_id,
@@ -738,7 +773,7 @@ class AgentTaskDispatcher:
                         "retry_count": task.retry_count,
                         "side_effect_state": result.outcome.side_effect_state,
                     },
-                    checkpoint_version,
+                    checkpoint_writer.version,
                 )
                 if checkpoint_version is None:
                     raise RuntimeError("task result recovery checkpoint could not be persisted")
@@ -906,6 +941,7 @@ class AgentTaskDispatcher:
         task: AgentTask,
         *,
         stream_callback: Callable[[str], Any | Awaitable[Any]] | None = None,
+        checkpoint_callback: Callable[[Mapping[str, Any]], Awaitable[int]] | None = None,
         fencing: Mapping[str, Any] | None = None,
     ) -> TaskDispatchResult:
         self._assert_task(task)
@@ -957,6 +993,10 @@ class AgentTaskDispatcher:
             return await self._failure(task, started_at, error.code, error.message)
         task_context = self._context_factory.create(task, dependency_results=dependency_results)
         request = self._build_request(task, task_context)
+        if checkpoint_callback is not None:
+            private_context = dict(request.private_context)
+            private_context["_agent_task_checkpoint"] = checkpoint_callback
+            request = replace(request, private_context=private_context)
         if fencing is not None:
             request_context = dict(request.context)
             request_context["agent_fencing"] = dict(fencing)
