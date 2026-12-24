@@ -502,7 +502,7 @@ class AgentTaskDispatcher:
         if checkpoint_phase == "result_persisted":
             await asyncio.to_thread(store.release, lease, "uncertain", "resumed_result_checkpoint_requires_dag_reconciliation")
             raise RuntimeError("persisted resumed result must be reconciled with the Run DAG")
-        if checkpoint_phase in {"resume_execution_started", "tool_execution_started", "tool_execution_completed", "agent_checkpoint"} and checkpoint_effect != "read":
+        if checkpoint_phase in {"agent_execution_started", "resume_execution_started", "tool_execution_started", "tool_execution_completed", "agent_checkpoint"} and checkpoint_effect != "read":
             await asyncio.to_thread(store.release, lease, "uncertain", "worker_lost_during_non_idempotent_resume")
             raise RuntimeError("interrupted resumed write requires side-effect reconciliation")
         checkpoint_version = await asyncio.to_thread(
@@ -760,14 +760,23 @@ class AgentTaskDispatcher:
         checkpoint_version = lease.checkpoint_version
         checkpoint = lease.checkpoint or {}
         checkpoint_phase = str(checkpoint.get("phase") or "")
+        resume_checkpoint = (
+            checkpoint.get("resume_checkpoint")
+            if checkpoint_phase in {"agent_execution_started", "resume_execution_started"}
+            else checkpoint
+        )
+        if not isinstance(resume_checkpoint, Mapping) or resume_checkpoint.get("phase") in {"result_persisted", "waiting", "reconciled_retry"}:
+            resume_checkpoint = None
         checkpoint_effect = checkpoint.get("effect", task.input.get("effect"))
+        if isinstance(resume_checkpoint, Mapping):
+            checkpoint_effect = resume_checkpoint.get("effect") or checkpoint_effect
         if checkpoint_phase == "result_persisted":
             await asyncio.to_thread(store.release, lease, "uncertain", "task_result_checkpoint_requires_dag_reconciliation")
             raise RuntimeError("persisted task result must be reconciled with the Run DAG before dispatch")
         if checkpoint_phase == "waiting":
             await asyncio.to_thread(store.release, lease, "waiting", "pending_decision_required")
             raise RuntimeError("task is waiting for an external decision")
-        if checkpoint_phase in {"agent_execution_started", "tool_execution_started", "tool_execution_completed", "agent_checkpoint"} and checkpoint_effect != "read":
+        if checkpoint_phase in {"agent_execution_started", "resume_execution_started", "tool_execution_started", "tool_execution_completed", "agent_checkpoint"} and checkpoint_effect != "read":
             await asyncio.to_thread(store.release, lease, "uncertain", "worker_lost_during_write_execution")
             raise RuntimeError("interrupted write task requires side-effect reconciliation before retry")
         execution_checkpoint = {
@@ -786,7 +795,7 @@ class AgentTaskDispatcher:
         if checkpoint_version is None:
             await asyncio.to_thread(store.release, lease, "uncertain", "task_checkpoint_write_failed")
             raise RuntimeError("task execution checkpoint could not be persisted")
-        checkpoint_writer = TaskExecutionCheckpointWriter(store, lease, checkpoint_version)
+        checkpoint_writer = TaskExecutionCheckpointWriter(store, lease, checkpoint_version, resume_checkpoint)
         execution_task = asyncio.create_task(
             self._execute_unleased(
                 task,
