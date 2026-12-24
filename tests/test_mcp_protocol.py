@@ -218,7 +218,7 @@ def test_mcp_tool_callable_passes_fencing_metadata_to_provider(monkeypatch):
     tool.execute_fenced(
         query="",
         task="write",
-        context={"tool_arguments": {"resource": "file-1"}},
+        context={"tool_arguments": {"resource": "file-1"}, "operation_id": "operation-1"},
         resource_key="mcp:server:file-1",
         fencing_token=12,
     )
