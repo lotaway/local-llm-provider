@@ -111,7 +111,7 @@ def test_forward_run_request_skips_local_runtime_owner(monkeypatch):
 
 def test_forward_run_request_fails_closed_when_owner_is_offline(monkeypatch):
     monkeypatch.setenv("AGENT_HOST_INTERNAL_TOKEN", "shared-internal-token-0123456789abcdef")
-    remote = manager(worker=None)
+    remote = manager(worker={"worker_id": "worker-remote", "status": "offline"})
 
     with pytest.raises(HTTPException) as error:
         asyncio.run(
@@ -144,3 +144,14 @@ def test_forward_run_request_requires_shared_internal_token(monkeypatch):
 
     assert error.value.status_code == 503
     assert "not configured" in error.value.detail
+
+def test_forward_run_request_rejects_short_internal_token(monkeypatch):
+    monkeypatch.setenv("AGENT_HOST_INTERNAL_TOKEN", "too-short")
+
+    with pytest.raises(HTTPException) as error:
+        asyncio.run(
+            forward_run_request(FakeRequest(), "run-1", manager())
+        )
+
+    assert error.value.status_code == 503
+    assert "32-character" in error.value.detail
