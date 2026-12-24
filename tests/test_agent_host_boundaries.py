@@ -138,6 +138,56 @@ def test_agent_host_registers_and_releases_runtime_worker_lease(monkeypatch):
 
 
 
+
+def test_agent_host_initializes_runtime_worker_lifecycle_for_file_store(monkeypatch):
+    import asyncio
+
+    from interfaces.http.routes.agent_routes import AgentRunManager
+
+    monkeypatch.setenv("AGENT_RUN_STORE_BACKEND", "file")
+    monkeypatch.setenv("AGENT_RUN_STORE_ENABLED", "false")
+    monkeypatch.setenv("AGENT_RUN_STORE_PATH", "")
+    monkeypatch.setenv("RUN_ADMISSION_BACKEND", "memory")
+    monkeypatch.delenv("AGENT_HOST_WORKER_ID", raising=False)
+    monkeypatch.delenv("AGENT_HOST_PUBLIC_URL", raising=False)
+
+    manager = AgentRunManager()
+
+    assert manager.runtime_worker_id
+    assert manager.runtime_worker_base_url == ""
+    assert manager.runtime_worker_registry is None
+    assert manager.runtime_worker_lease is None
+    assert manager.runtime_worker_heartbeat_task is None
+
+    async def run():
+        await manager.startup()
+        await manager.shutdown()
+
+    asyncio.run(run())
+
+
+def test_agent_host_requires_worker_id_when_public_url_is_configured(monkeypatch):
+    from interfaces.http.routes.agent_routes import AgentRunManager
+
+    monkeypatch.setenv("AGENT_RUN_STORE_BACKEND", "file")
+    monkeypatch.setenv("AGENT_HOST_PUBLIC_URL", "http://127.0.0.1:8000")
+    monkeypatch.delenv("AGENT_HOST_WORKER_ID", raising=False)
+
+    with pytest.raises(RuntimeError, match="AGENT_HOST_WORKER_ID is required"):
+        AgentRunManager()
+
+
+def test_agent_host_requires_redis_store_for_worker_registration(monkeypatch):
+    from interfaces.http.routes.agent_routes import AgentRunManager
+
+    monkeypatch.setenv("AGENT_RUN_STORE_BACKEND", "file")
+    monkeypatch.setenv("AGENT_HOST_WORKER_ID", "worker-test")
+    monkeypatch.setenv("AGENT_HOST_PUBLIC_URL", "http://127.0.0.1:8000")
+
+    with pytest.raises(RuntimeError, match="requires AGENT_RUN_STORE_BACKEND=redis"):
+        AgentRunManager()
+
+
 def test_runtime_state_round_trips_cancelled_status():
     from clients.agents.runtime_state import RuntimeState, RuntimeStatus
 
