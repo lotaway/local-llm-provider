@@ -9,6 +9,8 @@ When a write-capable tool acquires a Redis resource lease, `CallableToolAgent` v
 
 The Host-side validation prevents dispatch with a token that is already stale at the time of the check. It does not make a remote side effect atomic with that check.
 
+When a fencing token exists, the Host also requires the tool to declare `provider_fencing="atomic"` and expose an `execute_fenced` method. Missing declaration or executor is a fail-closed tool error; the Host never falls back to the ordinary callable path.
+
 ## Provider requirements
 
 A provider that performs a mutation and claims stale-worker protection MUST:
@@ -28,7 +30,25 @@ For a provider whose mutation is stored in SQL, perform the token comparison and
 
 For an HTTP or MCP integration, the adapter may transmit the resource key and token only when the downstream service explicitly implements this contract. A header or tool argument by itself provides no protection; the downstream service must persist and enforce the token atomically.
 
-Read-only tools do not need a fencing token. Write tools that cannot enforce this contract must be treated as best-effort under multi-instance deployment and must not be described as protected against stale workers.
+### MCP declaration and metadata
+
+An MCP write tool advertises support with the annotation `x-agent-fencing: atomic`. The Host forwards the token using standard request metadata:
+
+```json
+{
+  "_meta": {
+    "agent_fencing": {
+      "resource_key": "mcp:provider:resource",
+      "token": 42,
+      "operation_id": "operation-1"
+    }
+  }
+}
+```
+
+HTTP and stdio MCP transports preserve this metadata. The MCP server must validate the token and commit the mutation atomically. Merely accepting or ignoring the metadata does not satisfy the contract.
+
+Read-only tools do not need a fencing token. In Redis lock mode, write tools that cannot enforce this contract are rejected before provider dispatch. In memory lock mode, no fencing token is issued and the existing callable path remains available.
 
 ## Required provider tests
 
