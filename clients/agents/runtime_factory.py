@@ -365,15 +365,23 @@ class RuntimeFactory:
                 runtime.orchestration_result_aggregator = None
                 return None
             snapshot = runtime.state.context.get("context_snapshot_obj")
+            runtime_context = dict(runtime.state.context)
+            worker_id = str(runtime_context.get("runtime_worker_id") or "").strip()
+            task_execution_lease_store = None
+            if worker_id and os.getenv("AGENT_HOST_PUBLIC_URL", "").strip():
+                from application.runtime.task_execution_lease import get_redis_task_execution_lease_store
+                task_execution_lease_store = get_redis_task_execution_lease_store()
             dispatcher = AgentTaskDispatcher(
                 run_id=run_id,
                 agents=dict(runtime.agents),
                 session_id=session_id,
-                runtime_context=dict(runtime.state.context),
+                runtime_context=runtime_context,
                 context_snapshot=snapshot,
                 llm_budget=runtime.llm_budget,
                 model_router=runtime.model_router,
                 authorization_checker=lambda task, ctx: RuntimeFactory._task_authorized(task, ctx, permission_manager),
+                task_execution_lease_store=task_execution_lease_store,
+                worker_id=worker_id,
             )
             orchestrator = MultiAgentOrchestrator(
                 planner=planner,
