@@ -30,6 +30,28 @@ class AgentRunStoreMixin:
             return self.store_path
         return os.path.join(os.getenv("DATA_PATH", "."), "agent_runs.json")
 
+    def _save_owned_run_checkpoint(self, run_id: str) -> bool:
+        if not self.store_enabled or getattr(self, "run_store_backend", "file") != "redis":
+            return False
+        try:
+            with self._store_lock:
+                record = self.runs.get(run_id)
+                if not isinstance(record, dict):
+                    return False
+                snapshot = self._snapshot_record(record)
+                if snapshot is None:
+                    return False
+                version = self._store_versions.get(run_id, 0)
+                self._store_versions[run_id] = self.shared_run_store.save(
+                    run_id,
+                    snapshot,
+                    version,
+                )
+            return True
+        except Exception as error:
+            logger.error("Failed to persist owned Run checkpoint", extra={"error_type": type(error).__name__})
+            return False
+
     def _save_store(self) -> bool:
         if not self.store_enabled:
             return False
