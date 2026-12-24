@@ -948,6 +948,7 @@ def test_pending_snapshot_versions_nested_tool_identity():
 
     snapshot = asyncio.run(registry.snapshot_run("run-1"))
 
+    assert snapshot[0]["schema_version"] == 2
     assert snapshot[0]["payload"]["tool_identity_schema_version"] == 1
 
     restored = asyncio.run(TaskPendingRegistry().restore_run("run-1", snapshot))
