@@ -157,6 +157,8 @@ class CallableToolAgent(BaseAgent):
             and resume_checkpoint.get("effect") == effect
             and resume_checkpoint.get("provider") == provider
             and resume_checkpoint.get("transport") == transport
+            and resume_checkpoint.get("tool_checkpoint_schema_version") == 1
+            and resume_checkpoint.get("tool_identity_schema_version") == 1
             and resume_checkpoint.get("tool_schema_version") == schema_version
             and resume_checkpoint.get("tool_identity_fingerprint") == identity_fingerprint
             and resume_checkpoint.get("arguments_fingerprint") == fingerprint
@@ -315,6 +317,7 @@ class CallableToolAgent(BaseAgent):
             and approval.get("agent") == self.name
             and approval.get("pending_id") == approval_id
             and approval.get("tool") == name
+            and approval.get("tool_identity_schema_version", 1) == 1
             and approval.get("tool_identity_fingerprint") == self._tool_identity_fingerprint(self.tools[name])
             and approval.get("arguments_fingerprint") == arguments_fingerprint(arguments)
             and approval.get("consumed_at") is not None
@@ -370,6 +373,7 @@ class CallableToolAgent(BaseAgent):
             "effect": tool.get("effect", "unknown"),
             "arguments_fingerprint": arguments_fingerprint(arguments),
             "tool_schema_version": tool.get("schema_version", "1"),
+            "tool_identity_schema_version": 1,
             "tool_identity_fingerprint": self._tool_identity_fingerprint(tool),
             "expires_at": time.time() + 600,
         }
