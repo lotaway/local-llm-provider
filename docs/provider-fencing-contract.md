@@ -2,18 +2,23 @@
 
 ## Host contract
 
-When a write-capable tool acquires a Redis resource lease, `CallableToolAgent` validates the fencing token immediately before provider dispatch and adds these values to the provider execution context:
+When Redis resource locking is enabled, `CallableToolAgent` applies fencing to write-capable tools:
 
-- `_resource_fencing_key`: the opaque resource key used by the Host lock manager.
-- `_resource_fencing_token`: the monotonically increasing integer token issued for that resource lease.
+- A write provider must declare `provider_fencing="atomic"`.
+- Its callable must implement `execute_fenced(query, task, context, resource_key, fencing_token)`.
+- The Host validates the token immediately before dispatch and fails closed when the declaration, executor, or current-token validation is missing.
+- During the call, the execution context contains `_resource_fencing_key` and `_resource_fencing_token`.
+- The Host does not fall back to the ordinary callable for a write operation when Redis fencing is active.
 
-The Host-side validation prevents dispatch with a token that is already stale at the time of the check. It does not make a remote side effect atomic with that check.
+MCP providers may declare `x-agent-fencing: atomic`. The MCP HTTP/stdio adapter passes the resource key, fencing token, and optional operation ID through `_meta.agent_fencing`.
+
+The Host-side check prevents dispatch with a token that is already stale at check time. It does not make an external side effect atomic with that check.
 
 ## Provider requirements
 
 A provider that performs a mutation and claims stale-worker protection MUST:
 
-1. Read both fencing context values from the execution context.
+1. Implement the fenced execution contract and read the resource key and token supplied by the Host.
 2. Persist the highest accepted fencing token for each resource in the same authoritative store that protects the mutation.
 3. Compare the incoming token with the stored token and apply the mutation in one atomic transaction or conditional write.
 4. Reject an incoming token lower than the stored token without applying the mutation.
@@ -26,14 +31,15 @@ A provider must not claim atomic fencing if it only calls the Host's Redis valid
 
 For a provider whose mutation is stored in SQL, perform the token comparison and mutation in one database transaction, using a per-resource fencing row and a conditional update. For a provider backed by Redis, use a Lua script or another atomic Redis operation that compares the token and applies the mutation together.
 
-For an HTTP or MCP integration, the adapter may transmit the resource key and token only when the downstream service explicitly implements this contract. A header or tool argument by itself provides no protection; the downstream service must persist and enforce the token atomically.
+For an HTTP or MCP integration, the adapter may transmit the resource key, token, and operation ID only when the downstream service explicitly implements this contract. A header, tool argument, MCP metadata field, or `provider_fencing="atomic"` declaration by itself provides no protection; the downstream service must persist and enforce the token atomically.
 
-Read-only tools do not need a fencing token. Write tools that cannot enforce this contract must be treated as best-effort under multi-instance deployment and must not be described as protected against stale workers.
+Read-only tools do not need a fencing token. Write tools that cannot enforce this contract must not be described as protected against stale workers.
 
-## Required provider tests
+## Required provider conformance tests
 
 - A valid token can apply a mutation.
 - A later token supersedes an earlier token for the same resource.
 - A stale token is rejected and does not mutate provider state.
 - Concurrent mutations cannot interleave token validation and state changes.
 - Duplicate requests are independently protected by an idempotency key.
+- The provider verifies that the resource key and operation ID are bound to the intended mutation.
