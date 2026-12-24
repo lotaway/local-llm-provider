@@ -67,6 +67,11 @@ if not current then
     return false
 end
 local record = cjson.decode(current)
+local schema_version = tonumber(record.schema_version or 1)
+local checkpoint_schema_version = tonumber(record.checkpoint_schema_version or 0)
+if schema_version ~= 1 or (checkpoint_schema_version ~= 0 and checkpoint_schema_version ~= 1 and checkpoint_schema_version ~= 2) then
+    return false
+end
 local now_parts = redis.call("TIME")
 local now = tonumber(now_parts[1]) + tonumber(now_parts[2]) / 1000000
 if record.status ~= "running" or record.worker_id ~= ARGV[1] or record.token ~= ARGV[2] or tonumber(record.epoch) ~= tonumber(ARGV[3]) or tonumber(record.expires_at) <= now or tonumber(record.run_owner_epoch or 0) ~= tonumber(ARGV[5]) then
@@ -83,6 +88,11 @@ if not current then
     return false
 end
 local record = cjson.decode(current)
+local schema_version = tonumber(record.schema_version or 1)
+local checkpoint_schema_version = tonumber(record.checkpoint_schema_version or 0)
+if schema_version ~= 1 or (checkpoint_schema_version ~= 0 and checkpoint_schema_version ~= 1 and checkpoint_schema_version ~= 2) then
+    return false
+end
 local now_parts = redis.call("TIME")
 local now = tonumber(now_parts[1]) + tonumber(now_parts[2]) / 1000000
 if record.status ~= "running" or record.worker_id ~= ARGV[1] or record.token ~= ARGV[2] or tonumber(record.epoch) ~= tonumber(ARGV[3]) or tonumber(record.expires_at) <= now or tonumber(record.run_owner_epoch or 0) ~= tonumber(ARGV[6]) then
@@ -107,6 +117,11 @@ if not current then
     return false
 end
 local record = cjson.decode(current)
+local schema_version = tonumber(record.schema_version or 1)
+local checkpoint_schema_version = tonumber(record.checkpoint_schema_version or 0)
+if schema_version ~= 1 or (checkpoint_schema_version ~= 0 and checkpoint_schema_version ~= 1 and checkpoint_schema_version ~= 2) then
+    return false
+end
 local now_parts = redis.call("TIME")
 local now = tonumber(now_parts[1]) + tonumber(now_parts[2]) / 1000000
 if record.status ~= "running" or record.worker_id ~= ARGV[1] or record.token ~= ARGV[2] or tonumber(record.epoch) ~= tonumber(ARGV[3]) or tonumber(record.expires_at) <= now or tonumber(record.run_owner_epoch or 0) ~= tonumber(ARGV[6]) then
@@ -127,6 +142,11 @@ if not current then
     return false
 end
 local record = cjson.decode(current)
+local schema_version = tonumber(record.schema_version or 1)
+local checkpoint_schema_version = tonumber(record.checkpoint_schema_version or 0)
+if schema_version ~= 1 or (checkpoint_schema_version ~= 0 and checkpoint_schema_version ~= 1 and checkpoint_schema_version ~= 2) then
+    return false
+end
 local now_parts = redis.call("TIME")
 local now = tonumber(now_parts[1]) + tonumber(now_parts[2]) / 1000000
 if record.status ~= "running" or record.worker_id ~= ARGV[1] or record.token ~= ARGV[2] or tonumber(record.epoch) ~= tonumber(ARGV[3]) or tonumber(record.expires_at) <= now or tonumber(record.run_owner_epoch or 0) ~= tonumber(ARGV[7]) then
@@ -151,6 +171,11 @@ if not current then
     return false
 end
 local record = cjson.decode(current)
+local schema_version = tonumber(record.schema_version or 1)
+local checkpoint_schema_version = tonumber(record.checkpoint_schema_version or 0)
+if schema_version ~= 1 or (checkpoint_schema_version ~= 0 and checkpoint_schema_version ~= 1 and checkpoint_schema_version ~= 2) then
+    return false
+end
 if record.status ~= "uncertain" or tonumber(record.epoch) ~= tonumber(ARGV[1]) or tonumber(record.run_owner_epoch or 0) ~= tonumber(ARGV[5]) then
     return false
 end
@@ -171,6 +196,7 @@ else
 end
 record.reconciliation = resolution_data.evidence
 record.checkpoint = resolution_data.checkpoint
+record.checkpoint_schema_version = 2
 local now_parts = redis.call("TIME")
 local now = tonumber(now_parts[1]) + tonumber(now_parts[2]) / 1000000
 record.resolved_at = now
