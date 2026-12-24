@@ -1139,7 +1139,10 @@ class AgentRunManager(AgentRunAcceptanceMixin, AgentRunStoreMixin, AgentRunConve
             default=str,
         )
         fingerprint = hashlib.sha256(payload.encode("utf-8")).hexdigest()
-        if previous.get("fingerprint") and previous["fingerprint"] != fingerprint:
+        previous_fingerprint = previous.get("fingerprint")
+        if not isinstance(previous_fingerprint, str) or not previous_fingerprint:
+            raise HTTPException(status_code=409, detail="previous client execution result cannot be verified")
+        if previous_fingerprint != fingerprint:
             raise HTTPException(status_code=409, detail="client execution result conflicts with previous submission")
         return True
 
