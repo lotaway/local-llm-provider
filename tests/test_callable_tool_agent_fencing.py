@@ -628,6 +628,7 @@ def test_single_agent_write_requires_resource_lock_and_atomic_provider_fencing()
             "task_epoch": 1,
             "run_owner_epoch": 2,
             "single_agent_run": True,
+            "single_agent_cross_worker_fencing": True,
         },
         {},
     ))
