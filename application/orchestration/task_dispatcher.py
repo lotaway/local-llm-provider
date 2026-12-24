@@ -337,6 +337,7 @@ class AgentTaskDispatcher:
         task_execution_lease_store: Any = None,
         worker_id: str = "",
         task_execution_lease_seconds: int = 30,
+        run_owner_epoch: int = 1,
     ):
         _require_text(run_id, "run_id")
         self._run_id = run_id
@@ -377,6 +378,9 @@ class AgentTaskDispatcher:
         if isinstance(task_execution_lease_seconds, bool) or not isinstance(task_execution_lease_seconds, int) or not 5 <= task_execution_lease_seconds <= 3600:
             raise ValueError("task_execution_lease_seconds must be between 5 and 3600")
         self._task_execution_lease_seconds = task_execution_lease_seconds
+        if isinstance(run_owner_epoch, bool) or not isinstance(run_owner_epoch, int) or run_owner_epoch < 1:
+            raise ValueError("run_owner_epoch must be a positive integer")
+        self._run_owner_epoch = run_owner_epoch
         self._locks: dict[str, asyncio.Lock] = {}
         self._cleanups: list[Any] = []
         self._cleanup_errors: list[dict[str, str]] = []
@@ -442,6 +446,7 @@ class AgentTaskDispatcher:
             task.task_id,
             self._worker_id,
             lease_seconds=self._task_execution_lease_seconds,
+            owner_epoch=self._run_owner_epoch,
         )
         if lease is None:
             record = await asyncio.to_thread(store.get, task.run_id, task.task_id) or {}
@@ -477,6 +482,7 @@ class AgentTaskDispatcher:
                     "task_id": task.task_id,
                     "worker_id": lease.worker_id,
                     "epoch": lease.epoch,
+                    "run_owner_epoch": lease.run_owner_epoch,
                 },
             )
         )
@@ -651,6 +657,7 @@ class AgentTaskDispatcher:
             task.task_id,
             self._worker_id,
             lease_seconds=self._task_execution_lease_seconds,
+            owner_epoch=self._run_owner_epoch,
         )
         if lease is None:
             record = await asyncio.to_thread(store.get, task.run_id, task.task_id) or {}
@@ -684,6 +691,7 @@ class AgentTaskDispatcher:
                     "task_id": task.task_id,
                     "worker_id": lease.worker_id,
                     "epoch": lease.epoch,
+                    "run_owner_epoch": lease.run_owner_epoch,
                 },
             )
         )
