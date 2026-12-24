@@ -3,6 +3,7 @@ import time
 import uuid
 
 from clients.agents.agent_base import AgentResult, AgentStatus
+from domain.runtime.recovery_schema import WRITE_EFFECTS
 from clients.agents.callable_tool_agent import CallableToolAgent
 from infrastructure.external_auth.audit import emit
 from utils.mcp_protocol import MCPAuthRequiredError
@@ -74,9 +75,9 @@ class MCPTaskAgent(CallableToolAgent):
             effect = str(task.get("effect") or "read")
             side_effect_state = (
                 "committed"
-                if status == AgentStatus.SUCCESS and effect in {"idempotent_write", "non_idempotent_write"}
+                if status == AgentStatus.SUCCESS and effect in WRITE_EFFECTS
                 else "uncertain"
-                if effect in {"idempotent_write", "non_idempotent_write"}
+                if effect in WRITE_EFFECTS
                 else "none"
             )
             data = self._format_untrusted_data("client_execution", last_exec["data"])
@@ -226,7 +227,7 @@ class MCPTaskAgent(CallableToolAgent):
                 tool_calls=[trace],
                 metadata={
                     "side_effect_state": "committed"
-                    if effect in {"idempotent_write", "non_idempotent_write"}
+                    if effect in WRITE_EFFECTS
                     else "none"
                 },
             )
