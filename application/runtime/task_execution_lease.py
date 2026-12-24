@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from typing import Any, Mapping
 
 from domain.sensitive_data import redact_persisted_data
+from domain.runtime.recovery_schema import RecoverySchemaError, WRITE_EFFECTS, migrate_agent_checkpoint, migrate_tool_checkpoint
 
 
 _CLAIM_SCRIPT = """
@@ -238,11 +239,15 @@ class RedisTaskExecutionLeaseStore:
 
     @staticmethod
     def _normalize_checkpoint_record(record: dict[str, Any]) -> dict[str, Any]:
-        try:
-            schema_version = int(record.get("schema_version", 1))
-            checkpoint_schema_version = int(record.get("checkpoint_schema_version", 0))
-        except (TypeError, ValueError) as error:
-            raise ValueError("task execution lease schema version is invalid") from error
+        schema_version = record.get("schema_version", 1)
+        checkpoint_schema_version = record.get("checkpoint_schema_version", 0)
+        if (
+            isinstance(schema_version, bool)
+            or not isinstance(schema_version, int)
+            or isinstance(checkpoint_schema_version, bool)
+            or not isinstance(checkpoint_schema_version, int)
+        ):
+            raise ValueError("task execution lease schema version is invalid")
         if schema_version != 1:
             raise ValueError("unsupported task execution lease schema version")
         if checkpoint_schema_version not in {0, 1, 2}:
@@ -271,9 +276,9 @@ class RedisTaskExecutionLeaseStore:
                 }
                 if not required.issubset(checkpoint):
                     checkpoint["recovery_disposition"] = "fail_closed"
-                elif checkpoint.get("effect") not in {"read", "idempotent_write", "non_idempotent_write"}:
+                elif checkpoint.get("effect") != "read" and checkpoint.get("effect") not in WRITE_EFFECTS:
                     checkpoint["recovery_disposition"] = "fail_closed"
-                elif checkpoint.get("effect") in {"idempotent_write", "non_idempotent_write"} and checkpoint.get("side_effect_state") != "committed":
+                elif checkpoint.get("effect") in WRITE_EFFECTS and checkpoint.get("side_effect_state") != "committed":
                     checkpoint["recovery_disposition"] = "fail_closed"
                 elif checkpoint.get("effect") == "read" and checkpoint.get("side_effect_state") != "none":
                     checkpoint["recovery_disposition"] = "fail_closed"
@@ -286,14 +291,36 @@ class RedisTaskExecutionLeaseStore:
                     checkpoint["recovery_disposition"] = "fail_closed"
                 else:
                     checkpoint.pop("recovery_disposition", None)
-            elif phase in {
-                "agent_execution_started",
-                "resume_execution_started",
-                "tool_execution_started",
-                "tool_execution_completed",
-                "agent_checkpoint",
-                "agent_result_completed",
-            }:
+            elif phase == "agent_result_completed":
+                try:
+                    checkpoint.update(migrate_agent_checkpoint(checkpoint))
+                except RecoverySchemaError:
+                    checkpoint["recovery_disposition"] = "fail_closed"
+                else:
+                    if checkpoint.get("effect") == "read" and checkpoint.get("side_effect_state") == "none":
+                        checkpoint["recovery_disposition"] = "replay_read"
+                    elif checkpoint.get("effect") in WRITE_EFFECTS and checkpoint.get("side_effect_state") == "committed":
+                        checkpoint.pop("recovery_disposition", None)
+                    else:
+                        checkpoint["recovery_disposition"] = "fail_closed"
+            elif phase in {"tool_execution_started", "tool_execution_completed"}:
+                try:
+                    checkpoint.update(migrate_tool_checkpoint(checkpoint))
+                except RecoverySchemaError:
+                    checkpoint["recovery_disposition"] = "fail_closed"
+                else:
+                    effect = checkpoint.get("effect")
+                    if effect == "read":
+                        checkpoint["recovery_disposition"] = "replay_read"
+                    elif (
+                        phase == "tool_execution_completed"
+                        and effect in WRITE_EFFECTS
+                        and checkpoint.get("side_effect_state") == "committed"
+                    ):
+                        checkpoint.pop("recovery_disposition", None)
+                    else:
+                        checkpoint["recovery_disposition"] = "fail_closed"
+            elif phase in {"agent_execution_started", "resume_execution_started", "agent_checkpoint"}:
                 checkpoint["recovery_disposition"] = "replay_read" if effect == "read" else "fail_closed"
             elif phase == "reconciled_retry":
                 if effect != "non_idempotent_write" or not checkpoint.get("operation_id") or not isinstance(checkpoint.get("retry_count"), int):

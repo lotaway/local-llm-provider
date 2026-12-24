@@ -6,6 +6,7 @@ from typing import Any, Dict, Optional
 from collections.abc import Mapping
 
 from clients.agents.operation_fingerprint import arguments_fingerprint
+from domain.runtime.recovery_schema import CURRENT_AGENT_CHECKPOINT_SCHEMA_VERSION, RecoverySchemaError, WRITE_EFFECTS, migrate_agent_checkpoint
 from dataclasses import dataclass
 from enum import Enum
 import asyncio
@@ -92,22 +93,27 @@ class BaseAgent(ABC):
         checkpoint = (private_context or {}).get("_agent_task_resume_checkpoint")
         if not isinstance(checkpoint, Mapping):
             return None
-        if (
-            checkpoint.get("agent_checkpoint_schema_version", 0) not in {0, 1}
-            or checkpoint.get("phase") != "agent_result_completed"
-            or checkpoint.get("agent_name") != self.name
-            or checkpoint.get("input_fingerprint") != fingerprint
-            or checkpoint.get("effect", "read") != "read"
-            or checkpoint.get("side_effect_state", "none") != "none"
-            or "result_data" not in checkpoint
-        ):
+        if checkpoint.get("phase") != "agent_result_completed":
             return None
-        metadata = checkpoint.get("metadata")
+        checkpoint = migrate_agent_checkpoint(checkpoint)
+        if (
+            checkpoint.get("agent_name") != self.name
+            or checkpoint.get("input_fingerprint") != fingerprint
+        ):
+            if (
+                checkpoint.get("effect") in WRITE_EFFECTS
+                or checkpoint.get("side_effect_state") in {"committed", "uncertain"}
+            ):
+                raise RecoverySchemaError("agent_checkpoint", "Agent checkpoint identity does not match the resumed task")
+            return None
+        metadata = dict(checkpoint.get("metadata")) if isinstance(checkpoint.get("metadata"), Mapping) else {}
+        metadata.setdefault("effect", checkpoint["effect"])
+        metadata.setdefault("side_effect_state", checkpoint["side_effect_state"])
         return AgentResult(
             AgentStatus.SUCCESS,
             checkpoint["result_data"],
             str(checkpoint.get("message") or "Agent result restored from checkpoint"),
-            metadata=dict(metadata) if isinstance(metadata, Mapping) else {},
+            metadata=metadata,
             next_agent=checkpoint.get("next_agent"),
         )
 
@@ -127,7 +133,7 @@ class BaseAgent(ABC):
             or ("none" if effect == "read" else "uncertain")
         )
         await checkpoint({
-            "agent_checkpoint_schema_version": 1,
+            "agent_checkpoint_schema_version": CURRENT_AGENT_CHECKPOINT_SCHEMA_VERSION,
             "phase": "agent_result_completed",
             "effect": effect,
             "side_effect_state": side_effect_state,

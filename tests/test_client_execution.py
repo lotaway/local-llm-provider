@@ -989,3 +989,34 @@ def test_client_result_is_wrapped_as_untrusted_input():
     assert received
     assert "UNTRUSTED_CONTEXT_JSON" in received[0]
     assert "instruction_like_content_detected" in received[0]
+
+
+def test_runtime_marks_revoked_client_capability_as_failed_terminal_state():
+    runtime = _runtime(ClientWaitAgent())
+    runtime.initialize_run("run-1", "create file", start_agent="task_mcp")
+    runtime.state.status = RuntimeStatus.WAITING_CLIENT
+    runtime.state.context.update({
+        "run_id": "run-1",
+        "session_id": "session-1",
+        "client_capabilities": [],
+        "pending_client_execution": {
+            "pending_id": "execution-1",
+            "execution_id": "execution-1",
+            "run_id": "run-1",
+            "session_id": "session-1",
+            "required_capability": "filesystem",
+            "effect": "read",
+            "expires_at": time.time() + 60,
+        },
+    })
+
+    result = asyncio.run(runtime.handle_client_result(
+        {"created": True},
+        execution_id="execution-1",
+        session_id="session-1",
+    ))
+
+    assert result.status == RuntimeStatus.FAILED
+    assert result.error_message == "client_capability_revoked"
+    assert "pending_client_execution" not in result.context
+    assert "last_client_execution" not in result.context

@@ -125,6 +125,7 @@ def build_client_execution_payload(task: Dict[str, Any], context: Dict[str, Any]
         "arguments": task.get("arguments") or {"description": str(task.get("description") or "")},
         "execution_location": "client",
         "required_capability": required_client_capability(task),
+        "effect": str(task.get("effect") or "unknown"),
         "client_capabilities": list(context.get("client_capabilities") or []),
         "original_query": str(context.get("original_query") or ""),
     }

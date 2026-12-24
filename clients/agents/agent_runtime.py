@@ -18,6 +18,7 @@ from domain.sensitive_data import (
     redact_persisted_text,
 )
 from .runtime_state import RuntimeState, RuntimeStatus
+from domain.runtime.recovery_schema import CURRENT_RUN_SNAPSHOT_SCHEMA_VERSION, CURRENT_TOOL_IDENTITY_SCHEMA_VERSION, RecoverySchemaError, migrate_run_snapshot, validate_tool_identity_schema_version
 
 CLIENT_FORBIDDEN_CONTEXT_KEYS = frozenset({
     "operation_approvals",
@@ -716,7 +717,7 @@ class AgentRuntime:
         self.state.context["orchestration_waiting_task_ids"] = waiting_task_ids
         self.state.context["orchestration_pending_tasks"] = pending_tasks
         self.state.context["orchestration_resume_snapshot"] = {
-            "schema_version": 2,
+            "schema_version": CURRENT_RUN_SNAPSHOT_SCHEMA_VERSION,
             "dag": serialize_dag(dag, len(self.orchestrator.plan_records) or 1),
             "plan_version": len(self.orchestrator.plan_records) or 1,
             "replan_count": len(self.orchestrator.replan_records),
@@ -777,7 +778,7 @@ class AgentRuntime:
         pending_records = await registry.snapshot_run(run_id)
         result_records = await self.orchestration_dispatcher.result_snapshot()
         self.state.context["orchestration_resume_snapshot"] = {
-            "schema_version": 2,
+            "schema_version": CURRENT_RUN_SNAPSHOT_SCHEMA_VERSION,
             "dag": serialize_dag(dag, len(self.orchestrator.plan_records) or 1),
             "plan_version": len(self.orchestrator.plan_records) or 1,
             "replan_count": len(self.orchestrator.replan_records),
@@ -829,6 +830,43 @@ class AgentRuntime:
             return input_data.policy.total_timeout_seconds
         return max(0.0, deadline - loop.time())
 
+    def _mark_recovery_failed(self, error_code: str) -> None:
+        self.state.status = RuntimeStatus.FAILED
+        self.state.error_message = str(error_code)
+        self.state.context.pop("pending_client_execution", None)
+        self.state.context.pop("last_client_execution", None)
+        self._save_current_state()
+
+    async def _cancel_revoked_client_pending(self, pending: Mapping[str, Any], execution_id: str) -> None:
+        was_claimed = pending.get("status") == "claimed"
+        uncertain = was_claimed or str(pending.get("effect") or "unknown") != "read"
+        if pending.get("orchestration") is True:
+            registry = self._orchestration_pending_registry()
+            await registry.cancel_pending(execution_id, uncertain=uncertain)
+            if self._orchestration_resume is None:
+                await self._restore_orchestration_resume(pending)
+            elif self.orchestrator is not None:
+                run_id = str(self.state.context.get("run_id") or "")
+                records = await registry.snapshot_run(run_id)
+                resume = self._orchestration_resume
+                resume["dag"] = await self.orchestrator.reconcile_pending_records(
+                    resume["input_data"],
+                    resume["dag"],
+                    records,
+                )
+                self.state.context["task_pending_records"] = records
+        self.state.context.pop("pending_client_execution", None)
+        self.state.context.pop("last_client_execution", None)
+        self.state.status = RuntimeStatus.FAILED
+        self.state.error_message = (
+            "client_capability_revoked_after_claim"
+            if uncertain
+            else "client_capability_revoked"
+        )
+        if uncertain:
+            self.state.context["client_execution_side_effect_state"] = "uncertain"
+        self._save_current_state()
+
     async def _restore_orchestration_resume(self, pending=None):
         if isinstance(self._orchestration_resume, dict):
             resume = self._orchestration_resume
@@ -846,20 +884,33 @@ class AgentRuntime:
         snapshot = self.state.context.get("orchestration_resume_snapshot")
         if not isinstance(snapshot, dict):
             return None
-        version = snapshot.get("schema_version")
-        if version not in {1, 2}:
-            raise ValueError("orchestration recovery snapshot version is unsupported")
-        if version == 1 and (self.llm_budget is not None or self.tool_call_budget is not None):
-            raise ValueError("legacy orchestration snapshot does not contain Run budget usage")
+        try:
+            snapshot = migrate_run_snapshot(
+                snapshot,
+                budgets_enabled=self.llm_budget is not None or self.tool_call_budget is not None,
+            )
+        except RecoverySchemaError as error:
+            self._mark_recovery_failed(f"recovery_schema_incompatible:{error.schema_name}")
+            raise
+        version = snapshot.get("schema_version", 1)
         if self.orchestrator is None or self.orchestration_dispatcher is None:
             return None
         from application.orchestration.planning import deserialize_dag
         run_id = str(self.state.context.get("run_id") or "")
-        dag = deserialize_dag(snapshot.get("dag") or {})
+        try:
+            dag = deserialize_dag(snapshot.get("dag") or {})
+        except (ValueError, RuntimeError):
+            self._mark_recovery_failed("orchestration_dag_snapshot_incompatible")
+            raise
         if dag.run_id != run_id:
+            self._mark_recovery_failed("orchestration_dag_run_identity_mismatch")
             raise ValueError("orchestration DAG snapshot belongs to another Run")
-        if version == 2:
-            self._restore_orchestration_budget_snapshot(snapshot.get("budgets"))
+        if version == CURRENT_RUN_SNAPSHOT_SCHEMA_VERSION:
+            try:
+                self._restore_orchestration_budget_snapshot(snapshot.get("budgets"))
+            except ValueError:
+                self._mark_recovery_failed("orchestration_budget_snapshot_incompatible")
+                raise
         registry = self._orchestration_pending_registry()
         pending_snapshots = list(snapshot.get("task_pending_records") or [])
         pending_indexes = {
@@ -891,7 +942,11 @@ class AgentRuntime:
             for item in pending_snapshots
             if not isinstance(item, dict) or str(item.get("task_id") or "") not in terminal_task_ids
         ]
-        restored_pending = await registry.restore_run(run_id, pending_snapshots)
+        try:
+            restored_pending = await registry.restore_run(run_id, pending_snapshots)
+        except ValueError:
+            self._mark_recovery_failed("orchestration_pending_snapshot_incompatible")
+            raise
         input_data = self._build_orchestration_input(
             self.state.context.get("original_query")
             or self.state.context.get("initial_input")
@@ -1158,7 +1213,7 @@ class AgentRuntime:
             from application.orchestration.planning import serialize_dag
             registry = self._orchestration_pending_registry()
             self.state.context["orchestration_resume_snapshot"] = {
-                "schema_version": 2,
+                "schema_version": CURRENT_RUN_SNAPSHOT_SCHEMA_VERSION,
                 "dag": serialize_dag(execution.dag, len(orchestrator.plan_records) or 1),
                 "plan_version": len(orchestrator.plan_records) or 1,
                 "replan_count": len(orchestrator.replan_records),
@@ -1643,7 +1698,7 @@ class AgentRuntime:
             "expires_at": None,
             "resume_strategy": "resume_after_decision",
         }
-        for key in ("action", "provider", "resource_metadata", "safety", "scope", "scopes", "authorize_url", "state", "redirect_uri", "effect", "operation", "arguments_fingerprint", "tool_schema_version", "tool_identity_fingerprint", "expires_at", "request_correlation_id"):
+        for key in ("action", "provider", "resource_metadata", "safety", "scope", "scopes", "authorize_url", "state", "redirect_uri", "effect", "operation", "arguments_fingerprint", "tool_schema_version", "tool_identity_fingerprint", "tool_identity_schema_version", "expires_at", "request_correlation_id"):
             if key in data and data.get(key) not in (None, ""):
                 payload[key] = data[key]
         agent = self.agents.get(name)
@@ -1653,6 +1708,7 @@ class AgentRuntime:
         if isinstance(tool_info, dict) and callable(identity_builder):
             payload["tool_identity_fingerprint"] = identity_builder(tool_info)
             payload.setdefault("tool_schema_version", str(tool_info.get("schema_version") or "1"))
+            payload.setdefault("tool_identity_schema_version", CURRENT_TOOL_IDENTITY_SCHEMA_VERSION)
         if "scope" not in payload and "scopes" in payload:
             payload["scope"] = payload.pop("scopes")
         else:
@@ -1985,8 +2041,12 @@ class AgentRuntime:
         schema_version = str(tool_info.get("schema_version") or "1")
         if schema_version != str(pending.get("tool_schema_version") or "1"):
             raise ValueError("registered tool schema changed while pending")
-        if pending.get("tool_identity_schema_version", 1) != 1:
-            raise ValueError("pending tool identity schema is unsupported")
+        try:
+            validate_tool_identity_schema_version(
+                pending.get("tool_identity_schema_version", CURRENT_TOOL_IDENTITY_SCHEMA_VERSION)
+            )
+        except RecoverySchemaError as error:
+            raise ValueError("pending tool identity schema is unsupported") from error
         identity_fingerprint = str(pending.get("tool_identity_fingerprint") or "")
         identity_builder = getattr(agent, "_tool_identity_fingerprint", None)
         if not identity_fingerprint or not callable(identity_builder):
@@ -2036,8 +2096,12 @@ class AgentRuntime:
         expires_at = pending.get("expires_at")
         if expires_at is not None and float(expires_at) <= time.time():
             raise ValueError("operation approval has expired")
-        if pending.get("tool_identity_schema_version", 1) != 1:
-            raise ValueError("operation tool identity schema is unsupported")
+        try:
+            validate_tool_identity_schema_version(
+                pending.get("tool_identity_schema_version", CURRENT_TOOL_IDENTITY_SCHEMA_VERSION)
+            )
+        except RecoverySchemaError as error:
+            raise ValueError("operation tool identity schema is unsupported") from error
         operation = pending.get("operation")
         if not isinstance(operation, dict) or not operation.get("effect"):
             raise ValueError("operation metadata is required")
@@ -2304,7 +2368,13 @@ class AgentRuntime:
             pending.get("orchestration") is True and self.state.status == RuntimeStatus.WAITING_HUMAN
         ):
             raise Exception("Agent is not waiting for client execution result")
-        self._validate_client_result(pending, success, result_data, error)
+        try:
+            self._validate_client_result(pending, success, result_data, error)
+        except RuntimeError as validation_error:
+            if str(validation_error).startswith("client capability not allowed"):
+                await self._cancel_revoked_client_pending(pending, exec_id)
+                return self.state
+            raise
         self._store_client_result(exec_id, result_data, success, error)
         if pending.get("orchestration") is True:
             if self._orchestration_resume is None:
