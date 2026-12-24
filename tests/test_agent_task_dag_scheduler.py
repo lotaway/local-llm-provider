@@ -473,7 +473,7 @@ def test_scheduler_fails_closed_when_running_snapshot_cannot_be_persisted():
     scheduler = TaskDAGScheduler(max_concurrency=1)
     scheduler.set_state_persister(persist)
 
-    with pytest.raises(TimeoutError):
+    with pytest.raises(RuntimeError, match="snapshot unavailable"):
         asyncio.run(scheduler.execute(dag(task("a")), handler))
 
     assert calls == []
