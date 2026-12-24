@@ -153,6 +153,7 @@ class RedisRuntimeWorkerRegistry:
                     "worker_id": entry.get("worker_id"),
                     "base_url": entry.get("base_url"),
                     "status": "online",
+                    "registered_at": entry.get("registered_at"),
                     "last_seen_at": entry.get("last_seen_at"),
                     "expires_at": entry.get("expires_at"),
                 })
