@@ -178,6 +178,11 @@ class AgentRunManager(AgentRunAcceptanceMixin, AgentRunStoreMixin, AgentRunConve
             from application.runtime.shared_run_store import get_shared_run_store
             from application.runtime.idempotency_reservation import RedisIdempotencyReservations
             self.shared_run_store = get_shared_run_store()
+            from application.runtime.runtime_worker_registry import RedisRuntimeWorkerRegistry
+            self.runtime_worker_registry = RedisRuntimeWorkerRegistry(
+                self.shared_run_store.client,
+                os.getenv("AGENT_HOST_WORKER_REGISTRY_PREFIX", "agent_runtime_worker:").strip() or "agent_runtime_worker:",
+            )
             from application.runtime.client_registry import RedisClientRegistry
             self.shared_client_registry = RedisClientRegistry(
                 self.shared_run_store.client,
@@ -206,6 +211,17 @@ class AgentRunManager(AgentRunAcceptanceMixin, AgentRunStoreMixin, AgentRunConve
             RedisActiveRunAdmission,
         )
 
+        if self.runtime_worker_registry is not None and self.runtime_worker_base_url and self.runtime_worker_lease is None:
+            lease_seconds = self._active_run_limit("AGENT_HOST_WORKER_LEASE_SECONDS", 30, 3600)
+            self.runtime_worker_lease = await asyncio.to_thread(
+                self.runtime_worker_registry.register,
+                self.runtime_worker_id,
+                self.runtime_worker_base_url,
+                max(10, lease_seconds),
+            )
+            self.runtime_worker_heartbeat_task = asyncio.create_task(
+                self._heartbeat_runtime_worker(max(10, lease_seconds))
+            )
         if not isinstance(self.active_run_admission, RedisActiveRunAdmission):
             return
         for record in list(self.runs.values()):
@@ -241,6 +257,33 @@ class AgentRunManager(AgentRunAcceptanceMixin, AgentRunStoreMixin, AgentRunConve
             record["active_run_reservation"] = self._serialize_active_run_reservation(reservation)
             self._start_active_run_lease(record, reservation)
         self._save_store()
+
+    async def _heartbeat_runtime_worker(self, lease_seconds: int) -> None:
+        lease = self.runtime_worker_lease
+        registry = self.runtime_worker_registry
+        if lease is None or registry is None:
+            return
+        interval = min(
+            self._active_run_limit("AGENT_HOST_WORKER_HEARTBEAT_SECONDS", 10, 300),
+            max(1, lease_seconds // 3),
+        )
+        while True:
+            await asyncio.sleep(interval)
+            try:
+                renewed = await asyncio.to_thread(registry.heartbeat, lease)
+            except Exception as error:
+                logger.error(
+                    "Runtime worker heartbeat failed",
+                    extra={"worker_id": self.runtime_worker_id, "error_type": type(error).__name__},
+                )
+                renewed = False
+            if not renewed:
+                logger.error(
+                    "Runtime worker registration lease was lost",
+                    extra={"worker_id": self.runtime_worker_id},
+                )
+                self.runtime_worker_lease = None
+                return
 
     @staticmethod
     def _active_run_limit(name: str, default: int, maximum: int) -> int:
@@ -710,6 +753,7 @@ class AgentRunManager(AgentRunAcceptanceMixin, AgentRunStoreMixin, AgentRunConve
             "state": state,
             "client_id": client_id,
             "owner_id": owner_id or client_id,
+            "runtime_owner_worker_id": self.runtime_worker_id,
             "active_run_reservation": active_run_reservation,
             "decisions": [],
             "client_results": [],
@@ -1480,6 +1524,24 @@ class AgentRunManager(AgentRunAcceptanceMixin, AgentRunStoreMixin, AgentRunConve
             elif not worker_loop.is_closed():
                 worker_loop.call_soon_threadsafe(worker.cancel)
         self._memory_worker_task = None
+        worker_heartbeat = self.runtime_worker_heartbeat_task
+        self.runtime_worker_heartbeat_task = None
+        if worker_heartbeat is not None and worker_heartbeat is not asyncio.current_task() and not worker_heartbeat.done():
+            worker_heartbeat.cancel()
+            try:
+                await worker_heartbeat
+            except asyncio.CancelledError:
+                pass
+        worker_lease = self.runtime_worker_lease
+        self.runtime_worker_lease = None
+        if worker_lease is not None and self.runtime_worker_registry is not None:
+            try:
+                await asyncio.to_thread(self.runtime_worker_registry.unregister, worker_lease)
+            except Exception as error:
+                logger.error(
+                    "Failed to unregister Runtime worker",
+                    extra={"worker_id": self.runtime_worker_id, "error_type": type(error).__name__},
+                )
         self._save_store()
         storage = getattr(self, "_shared_context_storage", None)
         close = getattr(storage, "close", None)
