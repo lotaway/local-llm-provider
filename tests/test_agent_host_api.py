@@ -2162,7 +2162,7 @@ def test_shutdown_and_recovery_preserves_completed_run_and_reconciles_final_mess
     def fail_final_and_shutdown_snapshots():
         nonlocal save_attempts
         save_attempts += 1
-        if save_attempts in {3, 4}:
+        if save_attempts in {4, 5}:
             return False
         return original_save()
 
