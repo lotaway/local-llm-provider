@@ -138,6 +138,7 @@ def test_planner_orchestrator_dispatcher_scheduler_pipeline_runs_parallel_and_re
         )
 
         dag = await orchestrator.plan(data)
+        dag = await orchestrator.validate(data, dag)
         execution = await orchestrator.dispatch(data, dag)
         report = await TaskResultAggregator(dispatcher.result_loader()).aggregate(execution.dag)
 
