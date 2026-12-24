@@ -29,41 +29,65 @@ class SessionDeletionService:
         self._worker_id = str(worker_id or "").strip() or None
 
     async def delete(self, session_id: str, owner_id: str) -> dict[str, Any]:
-        self._sessions.delete(session_id, owner_id)
+        await asyncio.to_thread(self._sessions.delete, session_id, owner_id)
         if self._worker_id:
-            job = self._jobs.enqueue(session_id, owner_id, self._worker_id)
+            job = await asyncio.to_thread(
+                self._jobs.enqueue, session_id, owner_id, self._worker_id
+            )
         else:
-            job = self._jobs.enqueue(session_id, owner_id)
-        await asyncio.to_thread(self.process_next)
-        current = self._jobs.get_for_session(session_id, owner_id) or job
+            job = await asyncio.to_thread(self._jobs.enqueue, session_id, owner_id)
+        await self.process_next_async()
+        current = await asyncio.to_thread(
+            self._jobs.get_for_session, session_id, owner_id
+        ) or job
         return self._public_status(current)
 
     def process_next(self) -> bool:
-        job = self._jobs.claim_next(self._worker_id) if self._worker_id else self._jobs.claim_next()
+        try:
+            asyncio.get_running_loop()
+        except RuntimeError:
+            return asyncio.run(self.process_next_async())
+        raise RuntimeError("Use process_next_async while an event loop is running")
+
+    async def process_next_async(self) -> bool:
+        if self._worker_id:
+            job = await asyncio.to_thread(self._jobs.claim_next, self._worker_id)
+        else:
+            job = await asyncio.to_thread(self._jobs.claim_next)
         if job is None:
             return False
         try:
+            session_id = job["session_id"]
+            owner_id = job["owner_id"]
             if not job.get("runs_cleared"):
-                asyncio.run(
-                    self._run_manager.delete_session_runs(job["session_id"], job["owner_id"])
-                )
-                self._jobs.mark_runs_cleared(job["job_id"])
-            message_ids = self._messages.list_message_ids_for_session(
-                job["session_id"], job["owner_id"]
+                await self._run_manager.delete_session_runs(session_id, owner_id)
+                await asyncio.to_thread(self._jobs.mark_runs_cleared, job["job_id"])
+            message_ids = await asyncio.to_thread(
+                self._messages.list_message_ids_for_session, session_id, owner_id
             )
-            memories = self._memories.list_for_session(
-                job["session_id"], job["owner_id"], message_ids
+            memories = await asyncio.to_thread(
+                self._memories.list_for_session, session_id, owner_id, message_ids
             )
-            memory_ids = [str(item["memory_id"]) for item in memories if item.get("memory_id")]
+            memory_ids = [
+                str(item["memory_id"])
+                for item in memories
+                if item.get("memory_id")
+            ]
             if self._indexer is not None:
-                self._indexer.delete_memory_ids(job["owner_id"], memory_ids)
-                self._indexer.delete_scope(job["owner_id"], job["session_id"])
-            self._memories.delete_by_ids(job["owner_id"], memory_ids)
-            self._memories.delete_for_session(job["session_id"], job["owner_id"])
-            self._memory_jobs.delete_for_session(job["session_id"], job["owner_id"])
-            self._summaries.delete_for_session(job["session_id"], job["owner_id"])
-            self._messages.delete_for_session(job["session_id"], job["owner_id"])
-            self._jobs.complete(job["job_id"])
+                await asyncio.to_thread(
+                    self._indexer.delete_memory_ids, owner_id, memory_ids
+                )
+                await asyncio.to_thread(
+                    self._indexer.delete_scope, owner_id, session_id
+                )
+            await asyncio.to_thread(self._memories.delete_by_ids, owner_id, memory_ids)
+            await asyncio.to_thread(self._memories.delete_for_session, session_id, owner_id)
+            await asyncio.to_thread(self._memory_jobs.delete_for_session, session_id, owner_id)
+            await asyncio.to_thread(self._summaries.delete_for_session, session_id, owner_id)
+            await asyncio.to_thread(self._messages.delete_for_session, session_id, owner_id)
+            await asyncio.to_thread(self._jobs.complete, job["job_id"])
+        except asyncio.CancelledError:
+            raise
         except Exception as error:
             logger.error(
                 "Session deletion worker failed",
@@ -73,7 +97,7 @@ class SessionDeletionService:
                     "error_type": type(error).__name__,
                 },
             )
-            self._jobs.retry(job, type(error).__name__)
+            await asyncio.to_thread(self._jobs.retry, job, type(error).__name__)
         return True
 
     def get_status(self, session_id: str, owner_id: str) -> dict[str, Any]:
