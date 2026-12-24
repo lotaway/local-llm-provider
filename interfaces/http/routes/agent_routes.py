@@ -50,7 +50,7 @@ def _assert_single_process_deployment() -> None:
             raise RuntimeError(f"{name} must be a positive integer")
         if workers > 1:
             raise RuntimeError(
-                "Agent Host coordination is process-local; multi-worker deployment is unsupported"
+                "Agent Host requires one process per instance; use registered single-process instances for horizontal scaling"
             )
 
 
@@ -1681,6 +1681,7 @@ async def _forward_request_to_runtime_worker(request: Request, worker: Dict[str,
         async with httpx.AsyncClient(
             timeout=httpx.Timeout(timeout_seconds, connect=3),
             follow_redirects=False,
+            trust_env=False,
         ) as client:
             response = await client.request(
                 request.method,
