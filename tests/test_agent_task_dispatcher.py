@@ -482,13 +482,14 @@ class FakeTaskExecutionLeaseStore:
         self.completions = []
         self.releases = []
 
-    def claim(self, run_id, task_id, worker_id, lease_seconds=30):
+    def claim(self, run_id, task_id, worker_id, lease_seconds=30, owner_epoch=1):
         self.claims += 1
         if self.record["status"] == "running":
             return None
         self.record["status"] = "running"
         self.record["worker_id"] = worker_id
         self.record["epoch"] += 1
+        self.record["run_owner_epoch"] = owner_epoch
         return SimpleNamespace(
             run_id=run_id,
             task_id=task_id,
@@ -496,6 +497,7 @@ class FakeTaskExecutionLeaseStore:
             token=f"token-{self.record['epoch']}",
             epoch=self.record["epoch"],
             lease_ms=lease_seconds * 1000,
+            run_owner_epoch=owner_epoch,
             checkpoint=self.record["checkpoint"],
             checkpoint_version=self.record["checkpoint_version"],
         )
@@ -515,10 +517,18 @@ class FakeTaskExecutionLeaseStore:
 
     def renew(self, lease):
         self.renewals += 1
-        return self.record["status"] == "running" and self.record["epoch"] == lease.epoch
+        return (
+            self.record["status"] == "running"
+            and self.record["epoch"] == lease.epoch
+            and self.record["run_owner_epoch"] == lease.run_owner_epoch
+        )
 
     def complete(self, lease, result_ref):
-        if self.record["status"] != "running" or self.record["epoch"] != lease.epoch:
+        if (
+            self.record["status"] != "running"
+            or self.record["epoch"] != lease.epoch
+            or self.record["run_owner_epoch"] != lease.run_owner_epoch
+        ):
             return False
         self.record["status"] = "completed"
         self.record["result_ref"] = result_ref
@@ -555,6 +565,7 @@ def test_dispatcher_claims_and_completes_task_execution_lease_with_fencing_conte
         "task_id": "a",
         "worker_id": "worker-a",
         "epoch": 1,
+        "run_owner_epoch": 1,
     }
 
 
