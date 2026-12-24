@@ -168,7 +168,15 @@ class FigmaRestAgent(CallableToolAgent):
             emit("rest_tool_call", provider="figma", tool=name, effect=tool_info["effect"], correlation_id=context.get("request_correlation_id", ""))
             if context.pop("_approved_tool_execution", False):
                 emit("rest_tool_approved", provider="figma", tool=name, status="success")
-            return AgentResult(AgentStatus.SUCCESS, observation, f"Figma REST tool {name} executed", next_agent="verification", tool_calls=[trace])
+            side_effect_state = "committed" if tool_info.get("effect") in {"idempotent_write", "non_idempotent_write"} else "none"
+            return AgentResult(
+                AgentStatus.SUCCESS,
+                observation,
+                f"Figma REST tool {name} executed",
+                next_agent="verification",
+                tool_calls=[trace],
+                metadata={"side_effect_state": side_effect_state},
+            )
         except FigmaAuthRequiredError as error:
             return self._auth_required(name, desc, context, error)
         except FigmaWriteOutcomeUnknown as error:
