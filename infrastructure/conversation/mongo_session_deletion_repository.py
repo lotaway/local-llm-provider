@@ -16,6 +16,8 @@ class MongoSessionDeletionJobRepository:
         self._jobs.create_index([("owner_id", 1), ("session_id", 1)], unique=True)
         self._jobs.create_index([("status", 1), ("next_attempt_at", 1), ("created_at", 1)])
         self._jobs.create_index([("status", 1), ("lease_expires_at", 1)])
+        self._jobs.create_index([("runtime_owner_worker_id", 1), ("status", 1), ("next_attempt_at", 1), ("created_at", 1)])
+        self._jobs.create_index([("runtime_owner_worker_id", 1), ("status", 1), ("lease_expires_at", 1)])
 
     def enqueue(
         self,
