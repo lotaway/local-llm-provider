@@ -6,6 +6,7 @@ from typing import Any, Dict, Optional
 from collections.abc import Mapping
 
 from clients.agents.operation_fingerprint import arguments_fingerprint
+from domain.runtime.recovery_schema import CURRENT_AGENT_CHECKPOINT_SCHEMA_VERSION, RecoverySchemaError, WRITE_EFFECTS, migrate_agent_checkpoint
 from dataclasses import dataclass
 from enum import Enum
 import asyncio
@@ -92,12 +93,18 @@ class BaseAgent(ABC):
         checkpoint = (private_context or {}).get("_agent_task_resume_checkpoint")
         if not isinstance(checkpoint, Mapping):
             return None
+        if checkpoint.get("phase") != "agent_result_completed":
+            return None
+        checkpoint = migrate_agent_checkpoint(checkpoint)
         if (
-            checkpoint.get("phase") != "agent_result_completed"
-            or checkpoint.get("agent_name") != self.name
+            checkpoint.get("agent_name") != self.name
             or checkpoint.get("input_fingerprint") != fingerprint
-            or "result_data" not in checkpoint
         ):
+            if (
+                checkpoint.get("effect") in WRITE_EFFECTS
+                or checkpoint.get("side_effect_state") in {"committed", "uncertain"}
+            ):
+                raise RecoverySchemaError("agent_checkpoint", "Agent checkpoint identity does not match the resumed task")
             return None
         metadata = checkpoint.get("metadata")
         return AgentResult(
@@ -125,6 +132,7 @@ class BaseAgent(ABC):
         )
         await checkpoint({
             "phase": "agent_result_completed",
+            "agent_checkpoint_schema_version": CURRENT_AGENT_CHECKPOINT_SCHEMA_VERSION,
             "effect": effect,
             "side_effect_state": side_effect_state,
             "agent_name": self.name,
