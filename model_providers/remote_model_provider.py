@@ -55,11 +55,13 @@ class RemoteModelProvider(ModelProvider):
         return None
 
     def is_available(self) -> bool:
-        if self._config: return self._config.api_key.strip() != ""
         return self.provider is not None and self.provider.is_available()
 
     def list_models(self) -> List[str]:
-        if self._config: return list(self._config.model_names)
+        if not self.is_available():
+            return []
+        if self._config:
+            return list(self._config.model_names)
         return [self.cur_model_name] if self.cur_model_name else []
 
     def format_messages(self, prompt_content) -> list[dict]:
