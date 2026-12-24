@@ -1519,60 +1519,25 @@ class AgentTaskDispatcher:
                         "worker_lost_during_non_idempotent_write",
                     )
                     record = await asyncio.to_thread(store.get, task.run_id, task.task_id) or {}
-                    checkpoint = record.get("checkpoint")
-            pending_record = checkpoint.get("pending_record")
-            if record.get("status") == "running":
+                    checkpoint = record.get("checkpoint") or {}
+            pending_record = None
+            if record.get("status") == "waiting":
+                pending_record = checkpoint.get("pending_record")
+            elif record.get("status") == "running":
                 resume_checkpoint = checkpoint.get("resume_checkpoint")
-                if isinstance(resume_checkpoint, Mapping):
+                if isinstance(resume_checkpoint, Mapping) and checkpoint.get("effect") == "read":
                     pending_record = resume_checkpoint.get("pending_record")
-                if checkpoint.get("effect") != "read":
-                    pending_record = None
-            elif record.get("status") in {"running", "uncertain"} and checkpoint.get("phase") == "tool_execution_completed":
-                recovered_task = await self._recover_terminal_tool_checkpoint(task, record, checkpoint)
-                if recovered_task is not None:
-                    updates[task.task_id] = recovered_task
-                elif record.get("status") == "uncertain":
-                    pending_record = self._build_uncertain_write_pending_record(task, record)
-                    if isinstance(pending_record, Mapping) and pending_record.get("status") == "pending":
-                        updates[task.task_id] = replace(
-                            task,
-                            status=AgentTaskStatus.WAITING_HUMAN,
-                            error=None,
-                            pending_id=str(pending_record["pending_id"]),
-                            execution_subject=str(pending_record["execution_subject"]),
-                            started_at=task.started_at or now,
-                            finished_at=None,
-                            side_effect_state="uncertain",
-                        )
-                    else:
-                        updates[task.task_id] = replace(
-                            task,
-                            status=AgentTaskStatus.FAILED,
-                            error="uncertain_side_effect_reconciliation_required",
-                            finished_at=now,
-                            side_effect_state="uncertain",
-                        )
-                else:
-                    updates[task.task_id] = replace(
-                        task,
-                        status=AgentTaskStatus.FAILED,
-                        error="uncertain_side_effect_reconciliation_required",
-                        finished_at=now,
-                        side_effect_state="uncertain",
-                    )
-            elif record.get("status") == "uncertain":
+            elif (
+                record.get("status") == "uncertain"
+                and checkpoint.get("phase") == "tool_execution_started"
+                and checkpoint.get("effect") == "non_idempotent_write"
+            ):
                 provider_result = await self._try_provider_reconciliation(task, record)
                 if isinstance(provider_result, Mapping) and provider_result.get("outcome") in {"completed", "not_applied"}:
                     await self._apply_provider_reconciliation(task, record, provider_result)
                     record = await asyncio.to_thread(store.get, task.run_id, task.task_id) or record
-                    checkpoint = record.get("checkpoint")
-                pending_record = (
-                    self._build_uncertain_write_pending_record(task, record)
-                    if record.get("status") == "uncertain"
-                    else None
-                )
-            elif record.get("status") != "waiting":
-                pending_record = None
+                if record.get("status") == "uncertain":
+                    pending_record = self._build_uncertain_write_pending_record(task, record)
             if isinstance(pending_record, Mapping):
                 snapshots.append(dict(pending_record))
         return snapshots
