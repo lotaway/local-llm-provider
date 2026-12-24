@@ -94,20 +94,51 @@ class LocalRAGService(RAGService):
 
         if stream:
             async def stream_generator():
-                async for chunk in rag.generate_answer(query, stream=True):
-                    if chunk:
-                        yield chunk
+                queue = asyncio.Queue()
+                sentinel = object()
+
+                async def on_chunk(chunk):
+                    await queue.put(chunk)
+
+                async def run_generation():
+                    try:
+                        await rag.generate_answer(query, stream_callback=on_chunk)
+                    except BaseException as error:
+                        await queue.put(error)
+                    finally:
+                        await queue.put(sentinel)
+
+                task = asyncio.create_task(run_generation())
+                try:
+                    while True:
+                        item = await queue.get()
+                        if item is sentinel:
+                            break
+                        if isinstance(item, BaseException):
+                            raise item
+                        if item:
+                            yield item
+                    await task
+                finally:
+                    if not task.done():
+                        task.cancel()
+                        try:
+                            await task
+                        except asyncio.CancelledError:
+                            pass
+
             return stream_generator()
-        else:
-            import time
-            start = time.time()
-            answer = await rag.generate_answer(query)
-            return GenerationResult(
-                answer=answer,
-                sources=[],
-                tokens_used=len(answer) // 3,
-                generation_time_ms=(time.time() - start) * 1000,
-            )
+
+        import time
+        start = time.time()
+        result = await rag.generate_answer(query)
+        answer = result.get("answer", "") if isinstance(result, dict) else str(result)
+        return GenerationResult(
+            answer=answer,
+            sources=[],
+            tokens_used=len(answer) // 3,
+            generation_time_ms=(time.time() - start) * 1000,
+        )
 
     async def delete(self, doc_id: str) -> bool:
         count = await self._vector_store.delete_documents([doc_id])
