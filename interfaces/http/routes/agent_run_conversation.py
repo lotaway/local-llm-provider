@@ -30,10 +30,10 @@ class AgentRunConversationMixin:
         if record.get("final_message_id"):
             self._enqueue_memory_extraction_if_available(record)
             return True
-        if self._reconcile_existing_final_message(record):
-            return True
         state = self._final_state(record)
         if not self._is_successful_final_state(state):
+            return True
+        if self._reconcile_existing_final_message(record):
             return True
         content, content_type = self._serialize_final_result(state.get("final_result"))
         if content is None:
