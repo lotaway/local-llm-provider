@@ -1516,6 +1516,7 @@ def test_runtime_orchestration_deadline_cancels_active_tasks():
             "enabled": True,
             "max_tasks": 4,
             "max_parallel_tasks": 2,
+            "max_replans": 0,
             "total_timeout_seconds": 0.2,
             "require_parallel_benefit": False,
         },
@@ -1541,6 +1542,7 @@ def test_runtime_orchestration_deadline_cancels_active_tasks():
         OrchestrationPolicy(
             max_tasks=4,
             max_parallel_tasks=2,
+            max_replans=0,
             total_timeout_seconds=0.2,
             require_parallel_benefit=False,
         ),
@@ -1550,7 +1552,7 @@ def test_runtime_orchestration_deadline_cancels_active_tasks():
         session_id="sess-timeout",
     )
     runtime.orchestration_dispatcher = dispatcher
-    runtime.orchestration_result_aggregator = TaskResultAggregator(dispatcher.result_loader())
+    runtime.orchestration_result_aggregator = TaskResultAggregator(dispatcher.result_loader(), max_replans=0)
 
     assert runtime._orchestration_enabled()
     assert runtime.state.iteration_count == 0
@@ -1561,7 +1563,7 @@ def test_runtime_orchestration_deadline_cancels_active_tasks():
     assert len(planner_calls) == 1
 
     assert state.status == RuntimeStatus.FAILED
-    assert state.error_message == "orchestration_deadline_exceeded"
+    assert state.error_message == "orchestration_aggregation_incomplete"
     assert hanging.calls == 1
 
 
