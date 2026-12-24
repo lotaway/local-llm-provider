@@ -209,6 +209,60 @@ def test_two_host_processes_forward_and_fail_closed_after_owner_crash():
     proxy_process = None
 
     try:
+        database = mongo_client[mongo_db]
+        now = datetime.now(timezone.utc)
+        database["conversation_sessions"].insert_one({
+            "_id": "session-a",
+            "owner_id": "client-a",
+            "owner_type": "client",
+            "status": "active",
+            "created_at": now,
+            "updated_at": now,
+            "legal_hold": False,
+        })
+        database["conversation_messages"].insert_one({
+            "_id": "message-a",
+            "message_id": "message-a",
+            "session_id": "session-a",
+            "owner_id": "client-a",
+            "sequence": 1,
+            "role": "user",
+            "content": "seed message",
+            "content_type": "text",
+            "visibility": "user",
+            "status": "committed",
+            "idempotency_key": "seed-message-a",
+            "created_at": now,
+            "run_id": "seed-run",
+            "metadata": {},
+        })
+        database["session_summaries"].insert_one({
+            "summary_id": "summary-a",
+            "session_id": "session-a",
+            "owner_id": "client-a",
+            "version": 1,
+            "idempotency_key": "seed-summary-a",
+            "coverage_end_sequence": 1,
+        })
+        database["conversation_memories"].insert_one({
+            "memory_id": "memory-a",
+            "owner_id": "client-a",
+            "session_id": "session-a",
+            "visibility": "private",
+            "topic": "seed-topic",
+            "status": "active",
+            "idempotency_key": "seed-memory-a",
+            "source_message_ids": ["message-a"],
+        })
+        database["conversation_memory_extraction_jobs"].insert_one({
+            "job_id": "memory-job-a",
+            "owner_id": "client-a",
+            "session_id": "session-a",
+            "idempotency_key": "seed-memory-job-a",
+            "status": "pending",
+            "next_attempt_at": now,
+            "created_at": now,
+        })
         version = store.save(run_id, {
             "run_id": run_id,
             "client_id": "client-a",
@@ -328,6 +382,11 @@ def test_two_host_processes_forward_and_fail_closed_after_owner_crash():
         assert {item["step"] for item in cleanup_steps} == expected_steps
         assert len(cleanup_steps) == len(expected_steps)
         assert {item["worker_id"] for item in cleanup_steps} == {owner_id}
+        assert database["conversation_sessions"].find_one({"_id": "session-a"})["status"] == "deleted"
+        assert database["conversation_messages"].count_documents({"session_id": "session-a", "owner_id": "client-a"}) == 0
+        assert database["session_summaries"].count_documents({"session_id": "session-a", "owner_id": "client-a"}) == 0
+        assert database["conversation_memories"].count_documents({"session_id": "session-a", "owner_id": "client-a"}) == 0
+        assert database["conversation_memory_extraction_jobs"].count_documents({"session_id": "session-a", "owner_id": "client-a"}) == 0
 
         owner_process.kill()
         owner_process.wait(timeout=5)
