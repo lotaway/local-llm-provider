@@ -439,3 +439,91 @@ def test_uncertain_resolution_can_close_as_failed_when_provider_confirms_not_app
     record = store.get("run-1", "task-1")
     assert record["status"] == "failed"
     assert record["checkpoint"]["phase"] == "reconciled_failed"
+
+
+def test_legacy_v1_read_checkpoint_migrates_and_persists_replay_disposition():
+    redis = FakeRedis()
+    store = RedisTaskExecutionLeaseStore(redis)
+    key = store._key("run-legacy", "task-legacy")
+    redis.values[key] = json.dumps({
+        "run_id": "run-legacy",
+        "task_id": "task-legacy",
+        "worker_id": "worker-old",
+        "token": "old-token",
+        "epoch": 1,
+        "run_owner_epoch": 1,
+        "schema_version": 1,
+        "checkpoint_schema_version": 1,
+        "status": "running",
+        "expires_at": redis.now + 10,
+        "checkpoint_version": 1,
+        "checkpoint": {
+            "phase": "tool_execution_started",
+            "effect": "read",
+            "tool_name": "search_records",
+        },
+    })
+
+    record = store.get("run-legacy", "task-legacy")
+
+    assert record["checkpoint_schema_version"] == 2
+    assert record["checkpoint_migrated_from_schema_version"] == 1
+    assert record["checkpoint"]["recovery_disposition"] == "replay_read"
+
+    lease = store.claim("run-legacy", "task-legacy", "worker-new", owner_epoch=2)
+
+    assert lease.checkpoint["recovery_disposition"] == "replay_read"
+    persisted = json.loads(redis.values[key])
+    assert persisted["checkpoint_schema_version"] == 2
+    assert persisted["checkpoint"]["legacy_checkpoint_schema_version"] == 1
+
+
+def test_legacy_v1_non_idempotent_write_checkpoint_migrates_fail_closed():
+    redis = FakeRedis()
+    store = RedisTaskExecutionLeaseStore(redis)
+    key = store._key("run-legacy", "task-write")
+    redis.values[key] = json.dumps({
+        "run_id": "run-legacy",
+        "task_id": "task-write",
+        "worker_id": "worker-old",
+        "token": "old-token",
+        "epoch": 1,
+        "run_owner_epoch": 1,
+        "schema_version": 1,
+        "checkpoint_schema_version": 1,
+        "status": "running",
+        "expires_at": redis.now + 10,
+        "checkpoint_version": 1,
+        "checkpoint": {
+            "phase": "tool_execution_started",
+            "effect": "non_idempotent_write",
+            "tool_name": "write_record",
+        },
+    })
+
+    record = store.get("run-legacy", "task-write")
+
+    assert record["checkpoint"]["recovery_disposition"] == "fail_closed"
+
+    lease = store.claim("run-legacy", "task-write", "worker-new", owner_epoch=2)
+
+    assert lease.checkpoint["recovery_disposition"] == "fail_closed"
+    persisted = json.loads(redis.values[key])
+    assert persisted["checkpoint_schema_version"] == 2
+
+
+def test_unknown_task_checkpoint_schema_version_is_rejected():
+    redis = FakeRedis()
+    store = RedisTaskExecutionLeaseStore(redis)
+    key = store._key("run-legacy", "task-unknown")
+    redis.values[key] = json.dumps({
+        "run_id": "run-legacy",
+        "task_id": "task-unknown",
+        "schema_version": 1,
+        "checkpoint_schema_version": 3,
+        "status": "failed",
+        "checkpoint": {"phase": "result_persisted"},
+    })
+
+    with pytest.raises(ValueError, match="unsupported task execution checkpoint schema"):
+        store.get("run-legacy", "task-unknown")
