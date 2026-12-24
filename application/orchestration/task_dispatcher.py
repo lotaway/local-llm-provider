@@ -518,6 +518,7 @@ class AgentTaskDispatcher:
             checkpoint_phase == "tool_execution_completed"
             and checkpoint_effect in {"idempotent_write", "non_idempotent_write"}
             and checkpoint.get("side_effect_state") == "committed"
+            and checkpoint.get("task_result_terminal") is True
             and "observation" in checkpoint
         )
         if checkpoint_phase in {"agent_execution_started", "resume_execution_started", "tool_execution_started", "tool_execution_completed", "agent_checkpoint"} and checkpoint_effect != "read" and not completed_write_checkpoint:
@@ -959,6 +960,7 @@ class AgentTaskDispatcher:
             checkpoint_phase == "tool_execution_completed"
             and checkpoint_effect in {"idempotent_write", "non_idempotent_write"}
             and checkpoint.get("side_effect_state") == "committed"
+            and checkpoint.get("task_result_terminal") is True
             and "observation" in checkpoint
         )
         if checkpoint_phase in {"agent_execution_started", "resume_execution_started", "tool_execution_started", "tool_execution_completed", "agent_checkpoint"} and checkpoint_effect != "read" and not completed_write_checkpoint:
@@ -1445,6 +1447,7 @@ class AgentTaskDispatcher:
                 and checkpoint.get("phase") == "tool_execution_completed"
                 and checkpoint.get("effect") in {"idempotent_write", "non_idempotent_write"}
                 and checkpoint.get("side_effect_state") == "committed"
+            and checkpoint.get("task_result_terminal") is True
                 and "observation" in checkpoint
             ):
                 updates[task.task_id] = replace(
@@ -1602,6 +1605,7 @@ class AgentTaskDispatcher:
             and checkpoint.get("phase") == "tool_execution_completed"
             and checkpoint.get("effect") in {"idempotent_write", "non_idempotent_write"}
             and checkpoint.get("side_effect_state") == "committed"
+            and checkpoint.get("task_result_terminal") is True
             and "observation" in checkpoint
         )
 
