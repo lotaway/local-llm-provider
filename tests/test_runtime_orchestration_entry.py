@@ -517,10 +517,12 @@ def test_runtime_replans_failed_required_task_and_preserves_completed_output():
 
     class BudgetedAgent(FakeAgent):
         async def execute(self, input_data, context, private_context, stream_callback=None):
+            self.calls += 1
             assert tool_budget.reserve()
             return await super().execute(input_data, context, private_context, stream_callback)
 
     llm = BudgetedAgent("task_llm", "llm-output")
+    llm.calls = 0
     rag = ProviderFailureAgent(tool_budget)
     runtime.llm_budget = llm_budget
     runtime.tool_call_budget = tool_budget
@@ -1531,8 +1533,8 @@ def test_runtime_orchestration_deadline_cancels_active_tasks():
     async def planner(request):
         planner_calls.append(request)
         return PlanOutput({"completed": False, "plan": [
-            {"task_id": "T1", "description": "hang", "agent_type": "llm", "dependencies": [], "timeout_seconds": 60, "output_schema": {"type": "string"}},
-            {"task_id": "T2", "description": "other", "agent_type": "rag", "dependencies": [], "timeout_seconds": 60, "output_schema": {"type": "string"}},
+            {"task_id": "T1", "description": "hang", "agent_type": "llm", "dependencies": [], "timeout_seconds": 0.1, "output_schema": {"type": "string"}},
+            {"task_id": "T2", "description": "other", "agent_type": "rag", "dependencies": [], "timeout_seconds": 0.1, "output_schema": {"type": "string"}},
         ]})
 
     runtime.orchestrator = MultiAgentOrchestrator(
