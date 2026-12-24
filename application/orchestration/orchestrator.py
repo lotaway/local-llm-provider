@@ -1291,7 +1291,10 @@ class MultiAgentOrchestrator:
                     )
                 if (
                     (tool_name is not None and bound.get("name") != tool_name)
-                    or (expected_kind is not None and bound.get("kind") != expected_kind)
+                    or (
+                        expected_kind is not None
+                        and str(bound.get("kind") or "").lower() != expected_kind
+                    )
                 ):
                     raise PlanValidationError(
                         "task tool identity does not match the registered capability",
