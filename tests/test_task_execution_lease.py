@@ -21,7 +21,7 @@ class FakeRedis:
             run_id, task_id, lease_ms, worker_id, token, owner_epoch = args
             if record and record.get("schema_version", 1) != 1:
                 return None
-            if record and record.get("checkpoint_schema_version", 0) not in {0, 1}:
+            if record and record.get("checkpoint_schema_version", 0) not in {0, 1, 2}:
                 return None
             if record and record["status"] in {"completed", "failed", "uncertain"}:
                 return None
