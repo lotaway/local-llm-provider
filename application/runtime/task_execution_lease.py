@@ -389,8 +389,12 @@ class RedisTaskExecutionLeaseStore:
         evidence_ref = reconciliation.get("evidence_ref")
         if source not in {"provider", "operator"}:
             raise ValueError("reconciliation source is invalid")
-        expected_outcome = "not_applied" if resolution == "retry" else "completed" if resolution == "completed" else "failed"
-        if outcome != expected_outcome:
+        expected_outcomes = {
+            "retry": {"not_applied"},
+            "completed": {"completed"},
+            "failed": {"failed", "not_applied", "unknown"},
+        }
+        if outcome not in expected_outcomes[resolution]:
             raise ValueError("reconciliation outcome does not match resolution")
         self._required_text(evidence_ref, "evidence_ref")
         if source == "operator":
@@ -406,6 +410,8 @@ class RedisTaskExecutionLeaseStore:
                 raise ValueError("completed resolution requires a result_persisted checkpoint")
             if "value" not in checkpoint or checkpoint.get("side_effect_state") != "committed":
                 raise ValueError("completed resolution requires a committed result checkpoint")
+        if resolution == "failed" and checkpoint.get("phase") != "reconciled_failed":
+            raise ValueError("failed resolution requires a reconciled_failed checkpoint")
         resolution_data = redact_persisted_data({
             "evidence": dict(reconciliation),
             "checkpoint": dict(checkpoint),
