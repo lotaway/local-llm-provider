@@ -101,6 +101,8 @@ jobs:
             tests/test_redis_client_registry.py \
             tests/test_distributed_semaphore.py \
             tests/test_task_execution_lease.py \
+            tests/test_runtime_worker_takeover.py \
+            tests/test_agent_task_dag_scheduler.py \
             tests/test_agent_task_pending.py \
             tests/test_agent_result_aggregator.py \
             tests/test_agent_task_cancellation.py \
