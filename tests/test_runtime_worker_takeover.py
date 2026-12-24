@@ -255,6 +255,7 @@ def test_single_agent_persistence_callback_rejects_stale_owner_epoch():
         shared_run_store=shared,
         _store_versions={},
         _save_store=lambda: saves.append(True) or True,
+        _save_owned_run_checkpoint=lambda run_id: saves.append(True) or True,
         _store_lock=None,
         _serialize_task_event=lambda event: {},
     )
