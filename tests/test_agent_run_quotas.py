@@ -255,7 +255,7 @@ def test_terminal_run_releases_persisted_active_run_lease():
 
         def eval(self, script, key_count, *values):
             self.calls.append((script, key_count, values))
-            return 1
+            return 0 if "ZREMRANGEBYSCORE" in script else 1
 
     redis = RedisStub()
     admission = RedisActiveRunAdmission(redis, lease_seconds=30)
