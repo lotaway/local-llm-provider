@@ -470,7 +470,7 @@ class AgentRuntime:
             isinstance(owner_epoch, bool)
             or not isinstance(owner_epoch, int)
             or owner_epoch < 1
-            or owner_epoch > self.runtime_owner_epoch
+            or owner_epoch != self.runtime_owner_epoch
             or checkpoint.get("runtime_owner_worker_id", "") != str(self.runtime_owner_worker_id or "")
         ):
             self._mark_recovery_failed("single_agent_checkpoint_owner_epoch_invalid")
@@ -525,8 +525,8 @@ class AgentRuntime:
             raise RuntimeError("single_agent_checkpoint_task_epoch_invalid")
         if isinstance(owner_epoch, bool) or not isinstance(owner_epoch, int) or owner_epoch < 1:
             raise RuntimeError("single_agent_checkpoint_owner_epoch_invalid")
-        if owner_epoch > self.runtime_owner_epoch:
-            raise RuntimeError("single_agent_checkpoint_owner_epoch_is_from_the_future")
+        if owner_epoch != self.runtime_owner_epoch:
+            raise RuntimeError("single_agent_checkpoint_owner_epoch_mismatch")
         deadline_at_unix = checkpoint.get("deadline_at_unix")
         if deadline_at_unix != self.state.context.get("run_deadline_at_unix"):
             self._mark_recovery_failed("single_agent_run_deadline_snapshot_mismatch")
