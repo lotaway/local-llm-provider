@@ -29,6 +29,7 @@ from clients.agents.execution_policy import client_capability_allowed
 from domain.runtime.task_dag import AgentTask, AgentTaskDAG, AgentTaskStatus
 from domain.runtime.task_result import TaskResult
 from domain.sensitive_data import redact_persisted_data, redact_persisted_text
+from domain.runtime.recovery_schema import WRITE_EFFECTS
 
 from .orchestrator import AgentDescriptor
 
@@ -1886,7 +1887,7 @@ class AgentTaskDispatcher:
         if not isinstance(checkpoint, Mapping):
             return False
         if (
-            checkpoint.get("effect") not in {"idempotent_write", "non_idempotent_write"}
+            checkpoint.get("effect") not in WRITE_EFFECTS
             or checkpoint.get("side_effect_state") != "committed"
         ):
             return False
