@@ -48,7 +48,7 @@ def test_agent_host_rejects_multi_worker_deployment(monkeypatch, name):
 
     monkeypatch.setenv(name, "2")
 
-    with pytest.raises(RuntimeError, match="multi-worker deployment is unsupported"):
+    with pytest.raises(RuntimeError, match="one process per instance"):
         _assert_single_process_deployment()
 
 
