@@ -924,6 +924,7 @@ def test_llm_task_agent_restores_completed_result_without_repeating_model_call()
         assert restored.data == "completed answer"
         assert model.calls == 1
         assert checkpoints[-1]["phase"] == "agent_result_completed"
+        assert checkpoints[-1]["agent_checkpoint_schema_version"] == 1
         assert checkpoints[-1]["input_fingerprint"]
 
     asyncio.run(run())
