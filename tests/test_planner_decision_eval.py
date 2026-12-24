@@ -125,3 +125,38 @@ def test_invalid_agent_type_is_rejected():
 
     with pytest.raises(PlanValidationError, match="agent_type"):
         evaluate_response(case, response)
+
+
+def test_run_evaluation_keeps_all_cases_when_one_endpoint_request_fails(monkeypatch):
+    from scripts import planner_decision_eval
+
+    calls = {"count": 0}
+    response = json.dumps({
+        "completed": True,
+        "clarification_required": False,
+        "decision_reason": "direct_answer",
+        "final_answer": "Completed directly.",
+    })
+
+    def request_completion(*args):
+        calls["count"] += 1
+        if calls["count"] == 2:
+            raise TimeoutError("endpoint timeout")
+        return response
+
+    monkeypatch.setattr(planner_decision_eval, "_request_completion", request_completion)
+
+    results = planner_decision_eval.run_evaluation(
+        "http://localhost:8000/v1",
+        "test-model",
+        "",
+        CASES[:2],
+        1,
+    )
+
+    assert len(results) == 2
+    assert results[0]["passed"] is True
+    assert results[1]["passed"] is False
+    assert results[1]["actual_mode"] == "request_error"
+    assert results[1]["raw_response"] is None
+    assert results[1]["validation_error"] == "TimeoutError: endpoint timeout"
