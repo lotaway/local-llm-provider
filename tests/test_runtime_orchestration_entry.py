@@ -372,7 +372,7 @@ def test_live_runtime_reconciles_expired_pending_records_before_resume():
 
         assert resume["dag"] is dag
         assert len(reconciled) == 1
-        assert reconciled[0].status == "expired"
+        assert reconciled[0]["status"] == "expired"
         assert runtime.state.context["task_pending_records"][0]["status"] == "expired"
 
     asyncio.run(run())
