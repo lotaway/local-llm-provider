@@ -515,7 +515,7 @@ class AgentTaskDispatcher:
         execution_checkpoint = {
             "phase": "resume_execution_started",
             "decision": str(decision),
-            "effect": str(task.input.get("effect") or checkpoint_effect or "read"),
+            "effect": str(task.input.get("effect") or checkpoint_effect or "unknown"),
             "retry_count": task.retry_count,
             **({"resume_checkpoint": dict(resume_checkpoint)} if isinstance(resume_checkpoint, Mapping) else {}),
         }
@@ -789,7 +789,7 @@ class AgentTaskDispatcher:
             raise RuntimeError("interrupted write task requires side-effect reconciliation before retry")
         execution_checkpoint = {
             "phase": "agent_execution_started",
-            "effect": str(task.input.get("effect") or checkpoint_effect or "read"),
+            "effect": str(task.input.get("effect") or checkpoint_effect or "unknown"),
             "retry_count": task.retry_count,
         }
         if isinstance(resume_checkpoint, Mapping):
@@ -1024,7 +1024,7 @@ class AgentTaskDispatcher:
             elif (
                 record.get("status") in {"running", "uncertain"}
                 and isinstance(checkpoint, dict)
-                and (checkpoint.get("effect") or task.input.get("effect") or "read") != "read"
+                and (checkpoint.get("effect") or task.input.get("effect") or "unknown") != "read"
             ):
                 updates[task.task_id] = replace(
                     task,
