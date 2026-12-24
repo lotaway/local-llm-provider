@@ -1642,7 +1642,11 @@ class AgentRunManager(AgentRunAcceptanceMixin, AgentRunStoreMixin, AgentRunConve
 manager = AgentRunManager()
 
 
-def get_manager() -> AgentRunManager:
+def get_manager(request: Optional[Request] = None) -> AgentRunManager:
+    if request is not None:
+        app_manager = getattr(request.app.state, "agent_run_manager", None)
+        if app_manager is not None:
+            return app_manager
     return manager
 
 
@@ -1684,7 +1688,7 @@ async def _forward_request_to_runtime_worker(request: Request, worker: Dict[str,
         if key.lower() not in _HOP_BY_HOP_HEADERS and key.lower() != "x-agent-host-forwarded-by"
     }
     headers["X-Agent-Host-Forwarded"] = "1"
-    headers["X-Agent-Host-Forwarded-By"] = get_manager().runtime_worker_id
+    headers["X-Agent-Host-Forwarded-By"] = get_manager(request).runtime_worker_id
     try:
         timeout_seconds = float(os.getenv("AGENT_HOST_FORWARD_TIMEOUT_SECONDS", "120"))
     except (TypeError, ValueError):
