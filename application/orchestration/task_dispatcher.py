@@ -1649,6 +1649,8 @@ class AgentTaskDispatcher:
                 record.get("status") in {"running", "available", "uncertain"}
                 and isinstance(checkpoint, dict)
                 and checkpoint.get("phase") == "tool_execution_completed"
+                and checkpoint.get("task_result_terminal") is True
+                and "observation" in checkpoint
             ):
                 recovered_task = await self._recover_terminal_tool_checkpoint(task, record, checkpoint)
                 if recovered_task is not None:
