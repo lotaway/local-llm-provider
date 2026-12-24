@@ -1642,12 +1642,15 @@ class AgentRunManager(AgentRunAcceptanceMixin, AgentRunStoreMixin, AgentRunConve
 manager = AgentRunManager()
 
 
-def get_manager(request: Optional[Request] = None) -> AgentRunManager:
-    if request is not None:
-        app_manager = getattr(request.app.state, "agent_run_manager", None)
-        if app_manager is not None:
-            return app_manager
+def get_manager() -> AgentRunManager:
     return manager
+
+
+def _manager_for_request(request: Request) -> AgentRunManager:
+    app = getattr(request, "app", None)
+    app_state = getattr(app, "state", None)
+    app_manager = getattr(app_state, "agent_run_manager", None)
+    return app_manager if app_manager is not None else get_manager()
 
 
 def _client_identity(request: Request) -> Dict[str, Any]:
@@ -1688,7 +1691,7 @@ async def _forward_request_to_runtime_worker(request: Request, worker: Dict[str,
         if key.lower() not in _HOP_BY_HOP_HEADERS and key.lower() != "x-agent-host-forwarded-by"
     }
     headers["X-Agent-Host-Forwarded"] = "1"
-    headers["X-Agent-Host-Forwarded-By"] = get_manager(request).runtime_worker_id
+    headers["X-Agent-Host-Forwarded-By"] = _manager_for_request(request).runtime_worker_id
     try:
         timeout_seconds = float(os.getenv("AGENT_HOST_FORWARD_TIMEOUT_SECONDS", "120"))
     except (TypeError, ValueError):
@@ -1718,7 +1721,7 @@ async def _forward_request_to_runtime_worker(request: Request, worker: Dict[str,
 
 
 async def _forward_run_if_remote_owner(run_id: str, request: Request):
-    manager = get_manager(request)
+    manager = _manager_for_request(request)
     worker = manager.get_runtime_owner_worker(
         run_id,
         client_id=_client_id(request),
@@ -1730,7 +1733,7 @@ async def _forward_run_if_remote_owner(run_id: str, request: Request):
 
 
 async def _forward_session_if_remote_owner(session_id: str, request: Request):
-    manager = get_manager(request)
+    manager = _manager_for_request(request)
     worker = manager.get_session_runtime_owner_worker(
         session_id,
         client_id=_client_id(request),
@@ -1756,7 +1759,7 @@ async def create_run(
     idempotency_key: Optional[str] = Header(default=None, alias="Idempotency-Key"),
 ):
     identity = _client_identity(request)
-    manager = get_manager(request)
+    manager = _manager_for_request(request)
     if identity:
         return await create_run_with_conversation(req, identity, idempotency_key, manager)
     return await manager.start_run(req, client_identity=identity)
@@ -1768,7 +1771,7 @@ async def get_run_context(run_id: str, request: Request):
     if forwarded is not None:
         return forwarded
     identity = _client_identity(request)
-    return get_manager(request).get_context_metadata(
+    return _manager_for_request(request).get_context_metadata(
         run_id, client_id=_client_id(request), client_identity=identity
     )
 
@@ -1784,7 +1787,7 @@ async def get_run_events(
     if forwarded is not None:
         return forwarded
     identity = _client_identity(request)
-    return get_manager(request).get_run_events(
+    return _manager_for_request(request).get_run_events(
         run_id,
         client_id=_client_id(request),
         client_identity=identity,
@@ -1799,7 +1802,7 @@ async def get_run(run_id: str, request: Request):
     if forwarded is not None:
         return forwarded
     identity = _client_identity(request)
-    return get_manager(request).get_run(
+    return _manager_for_request(request).get_run(
         run_id, client_id=_client_id(request), client_identity=identity
     )
 
@@ -1810,7 +1813,7 @@ async def decide_run(run_id: str, req: DecisionRequest, request: Request):
     if forwarded is not None:
         return forwarded
     identity = _client_identity(request)
-    return await get_manager(request).decide(
+    return await _manager_for_request(request).decide(
         run_id, req, client_id=_client_id(request), client_identity=identity
     )
 
@@ -1821,7 +1824,7 @@ async def submit_client_result(run_id: str, req: ClientExecutionResultRequest, r
     if forwarded is not None:
         return forwarded
     identity = _client_identity(request)
-    return await get_manager(request).submit_client_result(
+    return await _manager_for_request(request).submit_client_result(
         run_id, req, client_id=_client_id(request), client_identity=identity
     )
 
@@ -1832,7 +1835,7 @@ async def session_status(session_id: str, request: Request):
     if forwarded is not None:
         return forwarded
     identity = _client_identity(request)
-    return get_manager(request).get_session_status(
+    return _manager_for_request(request).get_session_status(
         session_id, client_id=_client_id(request), client_identity=identity
     )
 
@@ -1843,7 +1846,7 @@ async def cancel_run(run_id: str, request: Request):
     if forwarded is not None:
         return forwarded
     identity = _client_identity(request)
-    return await get_manager(request).cancel_run(
+    return await _manager_for_request(request).cancel_run(
         run_id, client_id=_client_id(request), client_identity=identity
     )
 
@@ -1851,23 +1854,23 @@ async def cancel_run(run_id: str, request: Request):
 @router.post("/clients/register")
 async def register_client(req: ClientRegistrationRequest, request: Request):
     identity = _client_identity(request)
-    return get_manager(request).register_client(_client_id(request), identity, req)
+    return _manager_for_request(request).register_client(_client_id(request), identity, req)
 
 
 @router.post("/clients/heartbeat")
 async def heartbeat_client(request: Request):
-    return get_manager(request).heartbeat_client(_client_id(request))
+    return _manager_for_request(request).heartbeat_client(_client_id(request))
 
 
 @router.post("/clients/disconnect")
 async def disconnect_client(request: Request):
-    return get_manager(request).disconnect_client(_client_id(request))
+    return _manager_for_request(request).disconnect_client(_client_id(request))
 
 
 @router.get("/clients/me")
 async def get_client_me(request: Request):
     identity = _client_identity(request)
-    return get_manager(request).get_client_registration(_client_id(request), identity)
+    return _manager_for_request(request).get_client_registration(_client_id(request), identity)
 
 
 class MemoryCorrectionRequest(BaseModel):
@@ -1882,7 +1885,7 @@ async def forget_memory(memory_id: str, request: Request):
     owner_id = _client_id(request)
     if not owner_id:
         raise HTTPException(status_code=401, detail="Authenticated owner is required")
-    service = get_manager(request)._memory_extraction_service()
+    service = _manager_for_request(request)._memory_extraction_service()
     invalidated = service.forget(memory_id, owner_id)
     return {"invalidated": invalidated}
 
@@ -1892,7 +1895,7 @@ async def correct_memory(memory_id: str, payload: MemoryCorrectionRequest, reque
     owner_id = _client_id(request)
     if not owner_id:
         raise HTTPException(status_code=401, detail="Authenticated owner is required")
-    corrected = get_manager(request)._memory_extraction_service().correct(
+    corrected = _manager_for_request(request)._memory_extraction_service().correct(
         memory_id, owner_id, payload.content, payload.source_message_id, payload.run_id
     )
     if corrected is None:
@@ -1910,5 +1913,5 @@ async def list_memories(request: Request, limit: int = Query(default=50, ge=1, l
     owner_id = _client_id(request)
     if not owner_id:
         raise HTTPException(status_code=401, detail="Authenticated owner is required")
-    memories = get_manager(request)._memory_extraction_service().list_active(owner_id, limit)
+    memories = _manager_for_request(request)._memory_extraction_service().list_active(owner_id, limit)
     return {"items": memories}
