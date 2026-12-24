@@ -536,6 +536,7 @@
   - 已覆盖 Host 重建后重新绑定 Orchestrator/Dispatcher/ResultAggregator，以及不兼容 Runtime snapshot schema 的 fail-closed 回归测试。
   - 新增 Host HTTP 故障注入：Host 重启后 Agent factory 不可用时，恢复请求返回 409 并持久化 failed 状态，不留下可重试的半恢复 Runtime。
   - 新增 Host HTTP 权限撤销测试：Pending 创建时具备 filesystem，Host 重启后权限被撤销，Client result 回调返回 403 且 Pending 保持 waiting_client。
+  - 最新 CI 回归修复：Shared Redis 幂等查询兼容 Run Store 的 canonical `response` 快照字段；补齐输出修复测试所需 input schema；Worker directory 保留 registered_at；Worker 转发测试补充 ASGI app scope。
   - 新增同一 Run 两个并发 decision 请求的恢复锁竞争测试：只创建一个恢复 Runtime、只执行一次恢复 Agent，并通过原 decision_id 幂等返回同一 completed 状态。
   - CI run #2222 曾出现 54 项失败、1143 项通过；PR #104 后 run #2223 下降到 25 项失败。当前修复分支继续处理工具 fencing key、Run capability denial、输出验证重试、Pending 恢复/过期、决策与客户端结果幂等重放、Conversation ack-loss reconciliation 和 Host shutdown/cancellation 测试；新增安全错误位置日志以定位剩余 Runtime resume/finalize AttributeError。
   - PR #105、#106、#108、#109、#111、#112、#113、#114、#115、#116、#117 已合并。PR #115 的 CI run #2248 中，Runtime client-Pending resume 已通过；Host 多 Pending 测试 Agent 需要消费 last_client_execution，取消清理需统一清空 orchestration_pending_tasks。Conversation 重放计数与 foreground snapshot 失败注入已在 PR #116 调整。output-validation repair 仍需根据新增诊断确认真实状态。
@@ -568,6 +569,7 @@
   - 新增 Host 级恢复后取消测试：多个 Pending 一并取消，claimed 写操作保留 `side_effect_uncertain`，不会被错误显示为普通取消或允许重试。
   - 修复 Host 对 live Runtime 的取消路径：先调用 `AgentRuntime.cancel()`，确保非编排 Pending 也被清理，再关闭 Runtime；新增 Host API 回归测试验证 Pending 投影清空且保持既有 failed 终态 API 契约。
   - 新增 Host 级并发取消与外部副作用提交边界测试：background Run 正在执行 non-idempotent write 时发起取消，Host 等待 Agent cleanup，Task 标记为 cancelled/side_effect_uncertain，Run 保持 failed API 终态且清空 Pending 投影。
+  - 修复 Run Task 被取消先行标记为 failed 时的清理竞态：后续 Host cancel 仍清空 human/client/orchestration Pending 投影，并保留原有 failed 终态。
   - Run cancel、deadline、Host shutdown 和 Runtime cleanup 均传播到 Orchestrator、Scheduler 和所有子任务。
   - 取消流程等待子任务退出并释放 task-scoped Agent、锁、MCP/Skill 资源和回调。
   - 已发生或状态未知的外部副作用必须保留结果记录，不得因协程取消将其标记为未执行。
