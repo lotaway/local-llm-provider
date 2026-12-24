@@ -2032,7 +2032,7 @@ def test_conversation_commit_acknowledgement_loss_reconciles_after_restart(monke
     recovered_record = next(iter(recovered_manager.runs.values()))
     assert recovered_record["runtime_state"]["status"] == "completed"
     assert recovered_record["runtime_state"]["final_result_available"] is True
-    assert recovered_record["runtime_state"]["final_result"] == "ok"
+    assert "final_result" not in recovered_record["runtime_state"]
 
     replay_client, recovered_manager = _client(
         monkeypatch,
