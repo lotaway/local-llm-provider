@@ -374,3 +374,6 @@ python scripts/planner_decision_eval.py --base-url http://127.0.0.1:8000/v1 --mo
 ```
 
 Set `OPENAI_BASE_URL` and `OPENAI_API_KEY` to use environment configuration. Override the corpus or output path with `--cases` and `--output`. The default corpus covers direct answers, clarification, independent parallel work, and dependency-driven plans. A passing harness run is required before recording real-model regression samples as accepted; fixture-based unit tests do not count as real-model evaluation.
+
+
+Write tools using Redis resource leases must implement the [Provider Atomic Fencing Contract](provider-fencing-contract.md). The Host rejects providers that do not declare and implement atomic fenced execution.
