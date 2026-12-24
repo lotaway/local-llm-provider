@@ -912,3 +912,22 @@ def test_pending_registry_rejects_unknown_snapshot_schema_version():
             }])
 
     asyncio.run(run())
+
+
+def test_cancel_pending_marks_revoked_client_action_cancelled():
+    registry = TaskPendingRegistry()
+    asyncio.run(registry.register(
+        "run-1",
+        "task-1",
+        "task_mcp",
+        "pending-1",
+        "browser",
+        "client_execution",
+        {"required_capability": "filesystem"},
+        expires_at=time.time() + 600,
+    ))
+
+    cancelled = asyncio.run(registry.cancel_pending("pending-1"))
+
+    assert cancelled.status == "cancelled"
+    assert asyncio.run(registry.get("pending-1")).status == "cancelled"
