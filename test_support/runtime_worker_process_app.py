@@ -146,7 +146,14 @@ class TestMemoryJobRepository:
 class TestRunManager:
     async def delete_session_runs(self, session_id, owner_id):
         record_cleanup("run_delete", session_id)
-        return []
+        deleted = []
+        for actual_run_id, version, record in run_store.list():
+            record_owner = str(record.get("owner_id") or record.get("client_id") or "")
+            if record.get("session_id") != session_id or record_owner != owner_id:
+                continue
+            if run_store.delete(actual_run_id, version):
+                deleted.append(actual_run_id)
+        return deleted
 
 
 mongo_client = MongoClient(os.environ["TEST_MONGODB_URL"], serverSelectionTimeoutMS=5000)
