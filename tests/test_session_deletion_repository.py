@@ -107,3 +107,65 @@ def test_failed_session_deletion_job_can_be_requeued_by_owner():
     assert result["status"] == "pending"
     assert jobs.update_one.call_args.args[0] == {"job_id": "job-1", "status": "failed"}
     assert jobs.update_one.call_args.args[1]["$set"]["attempts"] == 0
+
+
+def test_expired_deletion_lease_is_reclaimed_only_by_same_runtime_worker():
+    from copy import deepcopy
+    from datetime import timedelta
+
+    class Collection:
+        def __init__(self, document):
+            self.document = deepcopy(document)
+
+        def create_index(self, *args, **kwargs):
+            return None
+
+        def _matches(self, document, query):
+            for key, expected in query.items():
+                if key == "$and":
+                    if not all(self._matches(document, item) for item in expected):
+                        return False
+                    continue
+                if key == "$or":
+                    if not any(self._matches(document, item) for item in expected):
+                        return False
+                    continue
+                actual = document.get(key)
+                if isinstance(expected, dict):
+                    if "$exists" in expected and (key in document) != expected["$exists"]:
+                        return False
+                    if "$lte" in expected and not (actual is not None and actual <= expected["$lte"]):
+                        return False
+                elif actual != expected:
+                    return False
+            return True
+
+        def find_one_and_update(self, query, update, **kwargs):
+            if not self._matches(self.document, query):
+                return None
+            self.document.update(deepcopy(update.get("$set", {})))
+            for key, value in update.get("$inc", {}).items():
+                self.document[key] = int(self.document.get(key) or 0) + value
+            return deepcopy(self.document)
+
+    now = datetime.now(timezone.utc)
+    collection = Collection({
+        "job_id": "job-1",
+        "session_id": "session-1",
+        "owner_id": "owner-a",
+        "runtime_owner_worker_id": "worker-a",
+        "status": "processing",
+        "attempts": 1,
+        "lease_expires_at": now - timedelta(seconds=1),
+        "created_at": now - timedelta(minutes=1),
+    })
+    repository = MongoSessionDeletionJobRepository({"conversation_session_deletion_jobs": collection})
+
+    assert repository.claim_next("worker-b") is None
+
+    reclaimed = repository.claim_next("worker-a")
+
+    assert reclaimed["runtime_owner_worker_id"] == "worker-a"
+    assert reclaimed["status"] == "processing"
+    assert reclaimed["attempts"] == 2
+    assert reclaimed["lease_expires_at"] > now
