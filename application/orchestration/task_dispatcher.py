@@ -509,7 +509,13 @@ class AgentTaskDispatcher:
         if checkpoint_phase == "result_persisted":
             await asyncio.to_thread(store.release, lease, "uncertain", "resumed_result_checkpoint_requires_dag_reconciliation")
             raise RuntimeError("persisted resumed result must be reconciled with the Run DAG")
-        if checkpoint_phase in {"agent_execution_started", "resume_execution_started", "tool_execution_started", "tool_execution_completed", "agent_checkpoint"} and checkpoint_effect != "read":
+        completed_write_checkpoint = (
+            checkpoint_phase == "tool_execution_completed"
+            and checkpoint_effect in {"idempotent_write", "non_idempotent_write"}
+            and checkpoint.get("side_effect_state") == "committed"
+            and "observation" in checkpoint
+        )
+        if checkpoint_phase in {"agent_execution_started", "resume_execution_started", "tool_execution_started", "tool_execution_completed", "agent_checkpoint"} and checkpoint_effect != "read" and not completed_write_checkpoint:
             await asyncio.to_thread(store.release, lease, "uncertain", "worker_lost_during_non_idempotent_resume")
             raise RuntimeError("interrupted resumed write requires side-effect reconciliation")
         execution_checkpoint = {
@@ -784,7 +790,13 @@ class AgentTaskDispatcher:
         if checkpoint_phase == "waiting":
             await asyncio.to_thread(store.release, lease, "waiting", "pending_decision_required")
             raise RuntimeError("task is waiting for an external decision")
-        if checkpoint_phase in {"agent_execution_started", "resume_execution_started", "tool_execution_started", "tool_execution_completed", "agent_checkpoint"} and checkpoint_effect != "read":
+        completed_write_checkpoint = (
+            checkpoint_phase == "tool_execution_completed"
+            and checkpoint_effect in {"idempotent_write", "non_idempotent_write"}
+            and checkpoint.get("side_effect_state") == "committed"
+            and "observation" in checkpoint
+        )
+        if checkpoint_phase in {"agent_execution_started", "resume_execution_started", "tool_execution_started", "tool_execution_completed", "agent_checkpoint"} and checkpoint_effect != "read" and not completed_write_checkpoint:
             await asyncio.to_thread(store.release, lease, "uncertain", "worker_lost_during_write_execution")
             raise RuntimeError("interrupted write task requires side-effect reconciliation before retry")
         execution_checkpoint = {
