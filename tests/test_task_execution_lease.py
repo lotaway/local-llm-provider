@@ -106,6 +106,7 @@ class FakeRedis:
                 record["result_ref"] = result_ref
             record["reconciliation"] = resolution_data["evidence"]
             record["checkpoint"] = resolution_data["checkpoint"]
+            record["checkpoint_schema_version"] = 2
             record["checkpoint_version"] += 1
             record["resolved_at"] = self.now
             record["expires_at"] = self.now + int(retention_ms) / 1000
@@ -267,7 +268,15 @@ def test_uncertain_resolution_rejects_stale_epoch():
 
     assert store.resolve_uncertain("run-1", "task-1", first.epoch + 1, "retry", expected_owner_epoch=first.run_owner_epoch, reconciliation={"source": "operator", "outcome": "not_applied", "evidence_ref": "decision-1", "decision_id": "decision-1"}, checkpoint={"phase": "reconciled_retry", "effect": "non_idempotent_write", "retry_count": 1}) is False
     with pytest.raises(ValueError, match="resolution is invalid"):
-        store.resolve_uncertain("run-1", "task-1", first.epoch, "invalid")
+        store.resolve_uncertain(
+            "run-1",
+            "task-1",
+            first.epoch,
+            "invalid",
+            expected_owner_epoch=first.run_owner_epoch,
+            reconciliation={"source": "operator", "outcome": "not_applied", "evidence_ref": "decision-1", "decision_id": "decision-1"},
+            checkpoint={"phase": "reconciled_retry"},
+        )
 
 
 def test_task_checkpoint_redacts_credentials_and_get_hides_lease_token():
