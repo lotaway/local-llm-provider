@@ -458,6 +458,43 @@ class AgentRuntime:
         if metadata is not None and not isinstance(metadata, dict):
             raise TypeError("context_snapshot must be a dictionary")
 
+    def _restore_single_agent_checkpoint_state(self) -> None:
+        checkpoint = self.state.context.get("single_agent_checkpoint")
+        if not isinstance(checkpoint, dict):
+            return
+        if checkpoint.get("schema_version") != CURRENT_SINGLE_AGENT_CHECKPOINT_SCHEMA_VERSION:
+            self._mark_recovery_failed("single_agent_checkpoint_schema_unsupported")
+            raise RuntimeError("single_agent_checkpoint_schema_unsupported")
+        owner_epoch = checkpoint.get("run_owner_epoch")
+        if (
+            isinstance(owner_epoch, bool)
+            or not isinstance(owner_epoch, int)
+            or owner_epoch < 1
+            or owner_epoch > self.runtime_owner_epoch
+        ):
+            self._mark_recovery_failed("single_agent_checkpoint_owner_epoch_invalid")
+            raise RuntimeError("single_agent_checkpoint_owner_epoch_invalid")
+        deadline_at_unix = checkpoint.get("deadline_at_unix")
+        if deadline_at_unix != self.state.context.get("run_deadline_at_unix"):
+            self._mark_recovery_failed("single_agent_run_deadline_snapshot_mismatch")
+            raise RuntimeError("single_agent_run_deadline_snapshot_mismatch")
+        if deadline_at_unix is not None:
+            if (
+                isinstance(deadline_at_unix, bool)
+                or not isinstance(deadline_at_unix, (int, float))
+                or not math.isfinite(deadline_at_unix)
+            ):
+                self._mark_recovery_failed("single_agent_run_deadline_invalid")
+                raise RuntimeError("single_agent_run_deadline_invalid")
+            if time.time() >= float(deadline_at_unix):
+                self._mark_recovery_failed("single_agent_run_deadline_exceeded")
+                raise RuntimeError("single_agent_run_deadline_exceeded")
+        try:
+            self._restore_orchestration_budget_snapshot(checkpoint.get("budgets"))
+        except ValueError as error:
+            self._mark_recovery_failed("single_agent_budget_snapshot_incompatible")
+            raise RuntimeError("single_agent_budget_snapshot_incompatible") from error
+
     def _single_agent_resume_checkpoint(self, current_input: Any = None) -> Optional[Dict[str, Any]]:
         checkpoint = self.state.context.get("single_agent_checkpoint")
         if not isinstance(checkpoint, dict):
@@ -504,11 +541,6 @@ class AgentRuntime:
             if time.time() >= float(deadline_at_unix):
                 self._mark_recovery_failed("single_agent_run_deadline_exceeded")
                 raise RuntimeError("single_agent_run_deadline_exceeded")
-        try:
-            self._restore_orchestration_budget_snapshot(checkpoint.get("budgets"))
-        except ValueError as error:
-            self._mark_recovery_failed("single_agent_budget_snapshot_incompatible")
-            raise RuntimeError("single_agent_budget_snapshot_incompatible") from error
         if task_epoch != self.state.iteration_count:
             return None
         if current_input is not None and checkpoint.get("phase") != "pending" and not completed_result:
@@ -617,6 +649,7 @@ class AgentRuntime:
             orchestrated = await self._maybe_run_orchestration(current_input, stream_callback)
             if orchestrated is not None:
                 return orchestrated
+            self._restore_single_agent_checkpoint_state()
             while self.state.status == RuntimeStatus.RUNNING:
                 deadline_at_unix = self.state.context.get("run_deadline_at_unix")
                 if deadline_at_unix is not None:
