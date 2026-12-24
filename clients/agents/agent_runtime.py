@@ -2343,6 +2343,10 @@ class AgentRuntime:
             result = await self._run_loop(current_input)
         else:
             result = self.state
+        if callable(self._persist_callback):
+            persisted = await asyncio.to_thread(self._persist_callback)
+            if persisted is False:
+                raise RuntimeError("run_owner_fence_lost")
         self._save_current_state()
         return result
 
