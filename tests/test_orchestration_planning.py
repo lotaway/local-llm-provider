@@ -15,6 +15,7 @@ from application.orchestration.orchestrator import (
 from application.orchestration.planning import (
     PlanOutput,
     PlanRequest,
+    PlanGenerationError,
     normalize_plan_output,
     serialize_dag,
     deserialize_dag,
@@ -489,7 +490,7 @@ def test_deserialize_dag_migrates_unversioned_legacy_snapshot():
 
 
 def test_deserialize_dag_rejects_unknown_snapshot_schema_version():
-    with pytest.raises(OrchestrationError):
+    with pytest.raises(PlanGenerationError):
         deserialize_dag({
             "schema_version": 2,
             "run_id": "run-1",
