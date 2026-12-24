@@ -70,9 +70,24 @@ async def cancel_run(actual_run_id, **kwargs):
 manager.decide = decide
 manager.submit_client_result = submit_client_result
 manager.cancel_run = cancel_run
-manager.get_session_runtime_owner_worker = lambda session_id, client_id="", client_identity=None: (
-    manager.get_runtime_owner_worker(run_id, client_id, client_identity)
-)
+def get_session_runtime_owner_worker(
+    actual_session_id,
+    client_id="",
+    client_identity=None,
+    allow_offline=False,
+):
+    for actual_run_id, _, snapshot in run_store.list():
+        if snapshot.get("session_id") == actual_session_id:
+            return manager.get_runtime_owner_worker(
+                actual_run_id,
+                client_id,
+                client_identity,
+                allow_offline=allow_offline,
+            )
+    return None
+
+
+manager.get_session_runtime_owner_worker = get_session_runtime_owner_worker
 manager.get_session_status = lambda session_id, *args, **kwargs: response_for("session-status")
 
 
