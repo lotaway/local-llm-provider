@@ -175,7 +175,7 @@ class CallableToolAgent(BaseAgent):
         if (
             isinstance(resume_checkpoint, dict)
             and resume_checkpoint.get("phase") == "tool_execution_completed"
-            and resume_checkpoint.get("effect") in {"idempotent_write", "non_idempotent_write"}
+            and resume_checkpoint.get("effect") in WRITE_EFFECTS
             and resume_checkpoint.get("side_effect_state") == "committed"
             and not resume_matches
         ):
