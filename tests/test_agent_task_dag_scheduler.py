@@ -455,9 +455,10 @@ def test_scheduler_persists_running_and_terminal_dag_snapshots():
     result = asyncio.run(scheduler.execute(dag(task("a")), handler))
 
     assert result.completed
-    assert len(snapshots) == 2
+    assert len(snapshots) == 3
     assert snapshots[0].task_map["a"].status == AgentTaskStatus.RUNNING
     assert snapshots[1].task_map["a"].status == AgentTaskStatus.SUCCEEDED
+    assert snapshots[2].task_map["a"].status == AgentTaskStatus.SUCCEEDED
 
 
 def test_scheduler_fails_closed_when_running_snapshot_cannot_be_persisted():
