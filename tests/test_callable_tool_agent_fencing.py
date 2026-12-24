@@ -595,3 +595,44 @@ def test_interrupted_write_checkpoint_fails_closed_without_tool_replay():
     assert result.message == "tool_checkpoint_interrupted_write_requires_reconciliation"
     assert calls == []
     assert reservations == []
+
+
+def test_single_agent_write_requires_resource_lock_and_atomic_provider_fencing():
+    agent = CallableToolAgent()
+    agent.register_tool(
+        "write_record",
+        FencedProvider(),
+        effect="non_idempotent_write",
+        provider="test-provider",
+        provider_fencing="atomic",
+        operation_builder=lambda arguments: {"resource": arguments["record_id"]},
+    )
+    agent._check_permissions = lambda name, desc, context: None
+    calls = []
+
+    async def invoke(name, description, context):
+        calls.append(name)
+        return AgentResult(AgentStatus.SUCCESS, {"applied": True})
+
+    agent._invoke_tool = invoke
+
+    result = asyncio.run(agent.execute(
+        {
+            "tool_name": "write_record",
+            "description": "update record",
+            "arguments": {"record_id": "record-1"},
+        },
+        {
+            "run_id": "run-1",
+            "task_id": "run-1:single-agent:1",
+            "task_epoch": 1,
+            "run_owner_epoch": 2,
+            "single_agent_run": True,
+        },
+        {},
+    ))
+
+    assert result.status == AgentStatus.FAILURE
+    assert result.message == "single_agent_write_requires_atomic_provider_fencing"
+    assert result.metadata["side_effect_state"] == "none"
+    assert calls == []
