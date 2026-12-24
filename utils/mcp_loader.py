@@ -595,6 +595,84 @@ def _build_tool_callable(conn: MCPConnection, spec: MCPToolSpec):
             meta = {"agent_fencing": fencing}
             return self._invoke(query, task, context, meta=meta)
 
+        def reconcile_fenced(
+            self,
+            *,
+            operation_id: str,
+            resource_key: str,
+            run_id: str,
+            task_id: str,
+            run_owner_epoch: int,
+            task_epoch: int,
+            context: Optional[Dict[str, Any]],
+            operation: Optional[Dict[str, Any]] = None,
+        ):
+            status_tool_name = str(
+                (spec.annotations or {}).get("x-agent-reconciliation-tool") or ""
+            ).strip()
+            if not status_tool_name:
+                return None
+            if conn.status not in {ConnectionStatus.READY, ConnectionStatus.DEGRADED} or not _heartbeat(conn):
+                raise RuntimeError("mcp_connection_unavailable")
+            status_spec = conn.tool_specs.get(status_tool_name)
+            if (
+                status_spec is None
+                or status_spec is spec
+                or status_spec.effect != "read"
+                or is_dangerous_tool(status_spec)
+            ):
+                raise RuntimeError("mcp_reconciliation_tool_must_be_registered_read_only")
+            task_fencing = (context or {}).get("agent_fencing")
+            if (
+                not isinstance(task_fencing, dict)
+                or str(task_fencing.get("run_id") or "") != run_id
+                or str(task_fencing.get("task_id") or "") != task_id
+                or task_fencing.get("run_owner_epoch") != run_owner_epoch
+                or task_fencing.get("epoch") != task_epoch
+            ):
+                raise RuntimeError("mcp_reconciliation_task_fencing_mismatch")
+            arguments = {
+                "operation_id": operation_id,
+                "resource_key": resource_key,
+                "run_id": run_id,
+                "task_id": task_id,
+                "run_owner_epoch": run_owner_epoch,
+                "task_epoch": task_epoch,
+            }
+            properties = (status_spec.input_schema or {}).get("properties") or {}
+            if "operation" in properties:
+                arguments["operation"] = dict(operation or {})
+            if status_spec.input_schema:
+                from application.runtime.skill_execution import SkillExecutionService
+                SkillExecutionService._validate_schema(arguments, status_spec.input_schema)
+            meta = {
+                "agent_fencing": {
+                    "operation_id": operation_id,
+                    "resource_key": resource_key,
+                    "task_execution": {
+                        "run_id": run_id,
+                        "task_id": task_id,
+                        "worker_id": str(task_fencing.get("worker_id") or ""),
+                        "run_owner_epoch": run_owner_epoch,
+                        "epoch": task_epoch,
+                    },
+                }
+            }
+            result = conn.transport.call_tool(status_spec.as_payload(), arguments, meta=meta)
+            if not isinstance(result, dict):
+                raise RuntimeError("mcp_reconciliation_result_is_invalid")
+            outcome = result.get("outcome")
+            if outcome not in {"completed", "not_applied", "unknown"}:
+                raise RuntimeError("mcp_reconciliation_outcome_is_invalid")
+            if outcome == "unknown":
+                return {"outcome": "unknown"}
+            evidence_ref = result.get("evidence_ref")
+            if not isinstance(evidence_ref, str) or not evidence_ref.strip():
+                raise RuntimeError("mcp_reconciliation_evidence_ref_missing")
+            if outcome == "completed" and "result" not in result:
+                return {"outcome": "unknown"}
+            return result
+
         def _invoke(self, query, task, context=None, meta=None):
             if conn.status not in {ConnectionStatus.READY, ConnectionStatus.DEGRADED} or not _heartbeat(conn):
                 raise RuntimeError("mcp_connection_unavailable")
