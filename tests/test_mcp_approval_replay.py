@@ -798,3 +798,26 @@ def test_mcp_tool_trace_redacts_credentials_from_arguments():
     assert "api-secret" not in serialized
     assert "inline-secret" not in serialized
     assert result.tool_calls[0].arguments["api_key"] == "[REDACTED]"
+
+
+def test_provider_fencing_contract_change_invalidates_tool_identity():
+    agent, _, _ = _agent(effect="idempotent_write")
+    tool = agent.tools["push_files"]
+    unfenced_identity = agent._tool_identity_fingerprint(tool)
+
+    tool["provider_fencing"] = "atomic"
+    fenced_identity = agent._tool_identity_fingerprint(tool)
+
+    assert fenced_identity != unfenced_identity
+
+
+def test_unknown_provider_fencing_declaration_is_rejected():
+    agent = MCPTaskAgent(None)
+
+    with pytest.raises(ValueError, match="provider_fencing"):
+        agent.register_tool(
+            "unsafe",
+            lambda **kwargs: None,
+            "mcp.push_files",
+            provider_fencing="best_effort",
+        )
