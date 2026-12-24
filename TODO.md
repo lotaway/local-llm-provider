@@ -721,6 +721,7 @@
 ## 待执行测试与外部验收（不代表开发未完成）
 
 - [ ] **AGTEST-RECOVERY-SCHEMA**：执行 Run/DAG/Lease/Agent/Tool/Pending schema migration、legacy write fail-closed、tool identity drift、capability revocation、budget mismatch 和 old/new Worker compatibility suites。
+- [ ] **AGTEST-SINGLE-AGENT-RECOVERY**：执行 tests/test_single_agent_run_recovery.py、单 Agent Host takeover、Agent/Tool/Pending/Client continuation、预算/deadline 恢复、非幂等写 uncertain reconciliation、Provider identity drift 和旧 Worker 延迟写入故障注入。
 - [ ] **AGTEST-REAL-PLANNER**：执行 scripts/planner_decision_eval.py 的 8 个真实模型场景；记录 endpoint/model、原始响应、decision_reason、计划拓扑及人工评估结果。需要真实 OpenAI-compatible Endpoint 和凭证。
 - [ ] **AGTEST-ORCH-LIFECYCLE**：执行 AGORCH-013/020/021/022/023 的 targeted suites 和完整 Host/Runtime 故障矩阵，确认聚合提交、Pending 恢复、重规划、取消、deadline、shutdown、uncertain side effect 行为。
 - [ ] **AGTEST-BUDGET-SECURITY**：执行 AGORCH-041/053 的 targeted suites 和多实例 Redis 竞争场景，确认 Run/user/Session 配额、并发、权限撤销和 provider fencing token 约束。
