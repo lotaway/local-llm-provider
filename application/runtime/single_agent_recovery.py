@@ -183,6 +183,8 @@ class SingleAgentRunRecovery:
             "agent": agent.name,
             "agent_name": agent.name,
             "recovery_checkpoint": True,
+            "tool_identity_schema_version": 1,
+            "expires_at": __import__("time").time() + 600,
         }
         return AgentResult(
             AgentStatus.NEEDS_HUMAN,
