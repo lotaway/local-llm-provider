@@ -173,9 +173,10 @@ class CallableToolAgent(BaseAgent):
         checkpoint_task_id = resume_checkpoint.get("task_id") if isinstance(resume_checkpoint, dict) else None
         checkpoint_task_epoch = resume_checkpoint.get("task_epoch") if isinstance(resume_checkpoint, dict) else None
         checkpoint_owner_epoch = resume_checkpoint.get("run_owner_epoch") if isinstance(resume_checkpoint, dict) else None
-        expected_task_id = context.get("task_id")
-        expected_task_epoch = context.get("task_epoch")
-        expected_owner_epoch = context.get("run_owner_epoch")
+        fencing = context.get("agent_fencing") if isinstance(context.get("agent_fencing"), Mapping) else {}
+        expected_task_id = context.get("task_id") or fencing.get("task_id")
+        expected_task_epoch = context.get("task_epoch") or fencing.get("epoch")
+        expected_owner_epoch = context.get("run_owner_epoch") or fencing.get("run_owner_epoch")
         fencing_identity_matches = (
             (expected_task_id is None or checkpoint_task_id == expected_task_id)
             and (expected_task_epoch is None or checkpoint_task_epoch == expected_task_epoch)
@@ -255,9 +256,15 @@ class CallableToolAgent(BaseAgent):
             }
             if operation is not None:
                 checkpoint_payload["operation"] = operation
-            for field in ("task_id", "task_epoch", "run_owner_epoch"):
-                if context.get(field) is not None:
-                    checkpoint_payload[field] = context[field]
+            checkpoint_fencing = context.get("agent_fencing") if isinstance(context.get("agent_fencing"), Mapping) else {}
+            checkpoint_identity = {
+                "task_id": context.get("task_id") or checkpoint_fencing.get("task_id"),
+                "task_epoch": context.get("task_epoch") or checkpoint_fencing.get("epoch"),
+                "run_owner_epoch": context.get("run_owner_epoch") or checkpoint_fencing.get("run_owner_epoch"),
+            }
+            for field, value in checkpoint_identity.items():
+                if value is not None:
+                    checkpoint_payload[field] = value
             if callable(checkpoint):
                 await checkpoint(checkpoint_payload)
             previous_operation_id = context.get("operation_id")
@@ -293,9 +300,15 @@ class CallableToolAgent(BaseAgent):
                 }
                 if operation is not None:
                     checkpoint_payload["operation"] = operation
-                for field in ("task_id", "task_epoch", "run_owner_epoch"):
-                    if context.get(field) is not None:
-                        checkpoint_payload[field] = context[field]
+                checkpoint_fencing = context.get("agent_fencing") if isinstance(context.get("agent_fencing"), Mapping) else {}
+                checkpoint_identity = {
+                    "task_id": context.get("task_id") or checkpoint_fencing.get("task_id"),
+                    "task_epoch": context.get("task_epoch") or checkpoint_fencing.get("epoch"),
+                    "run_owner_epoch": context.get("run_owner_epoch") or checkpoint_fencing.get("run_owner_epoch"),
+                }
+                for field, value in checkpoint_identity.items():
+                    if value is not None:
+                        checkpoint_payload[field] = value
                 await checkpoint(checkpoint_payload)
         return result
 
