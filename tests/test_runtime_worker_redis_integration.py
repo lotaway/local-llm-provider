@@ -123,6 +123,7 @@ def _start_worker_process(worker_id, port, run_id, run_prefix, worker_prefix, se
         "TEST_MONGO_DB": mongo_db,
         "TEST_WORKER_ID": worker_id,
         "TEST_RUN_ID": run_id,
+        "TEST_SESSION_ID": "session-a",
         "TEST_WORKER_PUBLIC_URL": public_url,
         "TEST_RUN_STORE_PREFIX": run_prefix,
         "TEST_WORKER_REGISTRY_PREFIX": worker_prefix,
@@ -307,6 +308,25 @@ def test_two_host_processes_forward_and_fail_closed_after_owner_crash():
         assert job["runtime_owner_worker_id"] == owner_id
         assert job["status"] == "completed"
         assert job["attempts"] == 1
+
+        cleanup_steps = list(
+            mongo_client[mongo_db]["session_deletion_cleanup_steps"].find({
+                "session_id": "session-a",
+            })
+        )
+        expected_steps = {
+            "session",
+            "run_delete",
+            "message_list",
+            "memory_list",
+            "memory_delete_by_ids",
+            "memory_delete",
+            "memory_job_delete",
+            "summary_delete",
+            "message_delete",
+        }
+        assert {item["step"] for item in cleanup_steps} == expected_steps
+        assert {item["worker_id"] for item in cleanup_steps} == {owner_id}
 
         owner_process.kill()
         owner_process.wait(timeout=5)
