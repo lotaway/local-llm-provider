@@ -2716,7 +2716,50 @@ class AgentRuntime:
             self.state.status = RuntimeStatus.RUNNING
             context["request_correlation_id"] = correlation_id
         task = {"tool_name": tool, "description": pending.get("task", ""), "arguments": arguments}
-        result = await execute(task, context, self.state.private_contexts.get(agent_name, {}), None)
+        private = self.state.private_contexts.setdefault(agent_name, {})
+        if not isinstance(private, dict):
+            private = dict(private)
+            self.state.private_contexts[agent_name] = private
+        checkpoint_callback = None
+        if context.get("single_agent_run"):
+            task_id = str(context.get("task_id") or "")
+            task_epoch = context.get("task_epoch")
+            if not task_id or isinstance(task_epoch, bool) or not isinstance(task_epoch, int) or task_epoch < 1:
+                raise ValueError("Single-Agent replay task identity is invalid")
+            owner_epoch = int(self.runtime_owner_epoch or 1)
+            current_checkpoint = self.state.context.get("single_agent_checkpoint") or {}
+            input_fingerprint = str(
+                current_checkpoint.get("input_fingerprint")
+                or arguments_fingerprint({"input": self.state.context.get("single_agent_current_input")})
+            )
+
+            async def checkpoint_callback(payload):
+                normalized = dict(payload)
+                normalized.setdefault("task_id", task_id)
+                normalized.setdefault("task_epoch", task_epoch)
+                normalized.setdefault("run_owner_epoch", owner_epoch)
+                normalized.setdefault("agent_name", agent_name)
+                private.pop("_agent_task_checkpoint", None)
+                private["_agent_task_resume_checkpoint"] = normalized
+                try:
+                    await self._persist_single_agent_checkpoint(
+                        agent_name,
+                        task_id,
+                        task_epoch,
+                        input_fingerprint,
+                        str(normalized.get("phase") or "agent_execution_started"),
+                        checkpoint=normalized,
+                    )
+                finally:
+                    private["_agent_task_checkpoint"] = checkpoint_callback
+                return 1
+
+            private["_agent_task_checkpoint"] = checkpoint_callback
+        try:
+            result = await execute(task, context, private, None)
+        finally:
+            if checkpoint_callback is not None:
+                private.pop("_agent_task_checkpoint", None)
         self.state.context.pop("_active_operation_approval", None)
         if recovery_pending is not None:
             self.state.context.pop("pending_human_tool", None)
@@ -2730,6 +2773,22 @@ class AgentRuntime:
             self.state.context["pending_human_tool"] = self._pending_payload(agent_name, result)
             self.state.status = RuntimeStatus.WAITING_HUMAN
         self.state.add_to_history(agent_name, result)
+        if context.get("single_agent_run"):
+            current_checkpoint = self.state.context.get("single_agent_checkpoint") or {}
+            input_fingerprint = str(
+                current_checkpoint.get("input_fingerprint")
+                or arguments_fingerprint({"input": self.state.context.get("single_agent_current_input")})
+            )
+            await self._persist_single_agent_checkpoint(
+                agent_name,
+                str(context["task_id"]),
+                int(context["task_epoch"]),
+                input_fingerprint,
+                "agent_result_completed",
+                history_index=len(self.state.history) - 1,
+                next_agent=result.next_agent,
+                result_status=result.status.value,
+            )
         event = "replay_succeeded" if result.status != AgentStatus.FAILURE else "replay_failed"
         emit(event, tool=tool, agent=agent_name, status=result.status.value)
         return self._after_replay(result, data, context)
