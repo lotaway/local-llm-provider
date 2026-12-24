@@ -1049,7 +1049,7 @@ class AgentRuntime:
             )
             self._orchestration_resume["dag"] = execution.dag
             from application.orchestration.planning import serialize_dag
-            registry = orchestrator._pending_registry
+            registry = self._orchestration_pending_registry()
             self.state.context["orchestration_resume_snapshot"] = {
                 "schema_version": 2,
                 "dag": serialize_dag(execution.dag, len(orchestrator.plan_records) or 1),
