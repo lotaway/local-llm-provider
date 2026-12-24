@@ -96,7 +96,7 @@ class TaskFailurePolicy:
             category = TaskFailureCategory.PERMANENT
         write_effect = effect in {"idempotent_write", "non_idempotent_write"}
         attempts_remain = task.retry_count < task.retry_policy.max_attempts
-        if write_effect and task.side_effect_state == "uncertain" and not (
+        if task.side_effect_state == "uncertain" and not (
             idempotent
             and category in {TaskFailureCategory.RETRYABLE, TaskFailureCategory.PROVIDER_FAULT}
             and attempts_remain
