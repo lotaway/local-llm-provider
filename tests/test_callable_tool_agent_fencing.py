@@ -38,6 +38,7 @@ class FencedProvider:
         context,
         resource_key,
         fencing_token,
+        operation_id="",
         run_id="",
         task_id="",
         run_owner_epoch=None,
@@ -49,6 +50,7 @@ class FencedProvider:
             "context": dict(context),
             "resource_key": resource_key,
             "fencing_token": fencing_token,
+            "operation_id": operation_id,
             "run_id": run_id,
             "task_id": task_id,
             "run_owner_epoch": run_owner_epoch,
@@ -87,6 +89,7 @@ def test_atomic_provider_receives_validated_resource_fencing_context():
             "epoch": 8,
             "run_owner_epoch": 3,
         },
+        "operation_id": "operation-1",
     }
 
     result = asyncio.run(
@@ -103,6 +106,7 @@ def test_atomic_provider_receives_validated_resource_fencing_context():
     assert lock_manager.validated == [("callable:test-provider:record-1", 19)]
     assert provider.calls[0]["resource_key"] == "callable:test-provider:record-1"
     assert provider.calls[0]["fencing_token"] == 19
+    assert provider.calls[0]["operation_id"] == "operation-1"
     assert provider.calls[0]["run_id"] == "run-1"
     assert provider.calls[0]["task_id"] == "task-1"
     assert provider.calls[0]["run_owner_epoch"] == 3
