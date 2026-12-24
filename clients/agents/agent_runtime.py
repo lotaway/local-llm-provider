@@ -451,9 +451,13 @@ class AgentRuntime:
         current_task = asyncio.current_task()
         self._active_run_task = current_task
         try:
-            orchestrated = await self._maybe_run_orchestration(current_input, stream_callback)
-            if orchestrated is not None:
-                return orchestrated
+            if not isinstance(self.state.context.get("single_agent_resume"), dict):
+                orchestrated = await self._maybe_run_orchestration(current_input, stream_callback)
+                if orchestrated is not None:
+                    return orchestrated
+            resume = self.state.context.get("single_agent_resume")
+            if isinstance(resume, dict) and "input_data" in resume:
+                current_input = resume["input_data"]
             while self.state.status == RuntimeStatus.RUNNING:
                 if self.state.iteration_count >= self.state.max_iterations:
                     self._handle_iteration_limit()
@@ -484,6 +488,7 @@ class AgentRuntime:
                 "task_id": task_id,
                 "agent_name": agent.name,
                 "iteration_count": self.state.iteration_count,
+                "input_data": current_input,
             }
             if callable(self._persist_callback) and not self._persist_callback():
                 self.state.context.pop("single_agent_resume", None)
@@ -1811,6 +1816,17 @@ class AgentRuntime:
         handler = handlers.get(result.status)
         processed = await handler(result) if handler else result.data
         self.state.context.pop("single_agent_resume", None)
+        if (
+            self.state.status == RuntimeStatus.RUNNING
+            and self.single_agent_recovery is not None
+        ):
+            next_iteration = self.state.iteration_count + 1
+            self.state.context["single_agent_resume"] = {
+                "task_id": f"single-agent-step-{next_iteration}",
+                "agent_name": self.state.current_agent or "",
+                "iteration_count": next_iteration,
+                "input_data": processed,
+            }
         if callable(self._persist_callback) and not self._persist_callback():
             raise RuntimeError("Single-agent Run state could not be persisted")
         return processed
