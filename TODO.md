@@ -14,7 +14,7 @@
 - [x] 生命周期基础完善（run lock、cancel 接口、shutdown 等待超时、run 级 MCP registry 清理）
 - [x] Client capability 基础绑定（identity 凭证能力校验；admin/* 兼容；未声明能力默认拒绝显式请求能力）
 - [x] 核心回归测试补齐（状态脱敏/非法决策/空ID/授权不丢pending/跨client隔离/并发session/冲突决策/取消/重启后 waiting_human+waiting_client 恢复）
-- Active Runtime / Task 跨 Worker 故障接管开发任务见文末 AGHOST-001；当前 owner 丢失时仍 fail closed。
+- [x] Active Runtime / Task 跨 Worker 故障接管、普通 AgentRuntime 单 Agent 接管及 uncertain write reconciliation 已实现；AGHOST-001/002/003 开发项均已完成，测试与 Provider conformance 验收见 AGTEST。
 - [x] 能力声明改为凭证/握手注册唯一来源（identity=身份，authorized_capabilities=授权，registered capabilities=声明；注册/心跳/断开；离线不可委派；多客户端独立）
 
 ## Agent Session Context / Conversation Continuity（P0）
