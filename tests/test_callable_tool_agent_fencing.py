@@ -4,7 +4,7 @@ from contextlib import asynccontextmanager
 import pytest
 
 from clients.agents.callable_tool_agent import CallableToolAgent
-from clients.agents.agent_base import AgentStatus
+from clients.agents.agent_base import AgentResult, AgentStatus
 
 
 class FakeResourceLockManager:
@@ -345,3 +345,68 @@ def test_invalid_run_task_epochs_fail_closed_before_provider_execution():
         )
 
     assert provider.calls == []
+
+
+def test_completed_write_tool_checkpoint_restores_provider_result_without_replay():
+    agent = CallableToolAgent()
+    agent.register_tool(
+        "write_record",
+        FencedProvider(),
+        effect="non_idempotent_write",
+        provider="test-provider",
+        provider_fencing="atomic",
+        operation_builder=lambda arguments: {"resource": arguments["record_id"]},
+    )
+    agent._check_permissions = lambda name, desc, context: None
+    agent._reserve_tool_call = lambda context: True
+    calls = []
+
+    async def invoke(name, description, context):
+        calls.append(context["operation_id"])
+        return AgentResult(
+            AgentStatus.SUCCESS,
+            {"applied": True},
+            metadata={"side_effect_state": "committed"},
+        )
+
+    agent._invoke_tool = invoke
+    checkpoints = []
+
+    async def checkpoint(value):
+        checkpoints.append(dict(value))
+        return len(checkpoints)
+
+    task_input = {
+        "tool_name": "write_record",
+        "description": "update record",
+        "arguments": {"record_id": "record-1"},
+    }
+    context = {
+        "run_id": "run-1",
+        "task_id": "task-1",
+        "original_query": "update record",
+    }
+
+    first = asyncio.run(
+        agent.execute(
+            task_input,
+            dict(context),
+            {"_agent_task_checkpoint": checkpoint},
+        )
+    )
+    restored = asyncio.run(
+        agent.execute(
+            task_input,
+            dict(context),
+            {"_agent_task_resume_checkpoint": checkpoints[-1]},
+        )
+    )
+
+    assert first.status == AgentStatus.SUCCESS
+    assert restored.status == AgentStatus.SUCCESS
+    assert restored.data == {"applied": True}
+    assert calls == [checkpoints[0]["operation_id"]]
+    assert checkpoints[0]["phase"] == "tool_execution_started"
+    assert checkpoints[-1]["phase"] == "tool_execution_completed"
+    assert checkpoints[-1]["side_effect_state"] == "committed"
+    assert checkpoints[-1]["operation_id"] == checkpoints[0]["operation_id"]
