@@ -126,6 +126,9 @@ class SharedRunStore:
     def list(self):
         return self.records
 
+    def get(self, run_id):
+        return next(((version, snapshot) for current_id, version, snapshot in self.records if current_id == run_id), None)
+
 
 def test_run_lookup_refreshes_accepted_idempotent_run_from_shared_store():
     manager = AgentRunManager()
