@@ -282,11 +282,28 @@ class AgentRunStoreMixin:
             raise HTTPException(status_code=503, detail="Active Run owner is not recorded")
         local_record = (getattr(self, "runs", {}) or {}).get(run_id)
         local_task = (getattr(self, "tasks", {}) or {}).get(run_id)
-        local_runtime_available = (
-            isinstance(local_record, dict) and local_record.get("runtime") is not None
-        ) or (local_task is not None and not local_task.done())
-        if owner_id == self.runtime_worker_id and local_runtime_available:
-            return False
+        if owner_id == self.runtime_worker_id:
+            if local_task is not None and not local_task.done():
+                return False
+            local_runtime = local_record.get("runtime") if isinstance(local_record, dict) else None
+            if local_runtime is not None:
+                active_runtime_task = getattr(local_runtime, "_active_run_task", None)
+                if active_runtime_task is not None and not active_runtime_task.done():
+                    return False
+                if (
+                    status == "running"
+                    and self._is_resumable_state({"stored_response": response}, runtime_state)
+                ):
+                    local_runtime._run_prepared = True
+                    local_runtime.runtime_owner_epoch = int(local_record.get("runtime_owner_epoch") or 1)
+                    self._start_background(
+                        local_record,
+                        local_runtime.state.context.get("initial_input"),
+                        local_runtime.state.current_agent or "qa",
+                        local_runtime.state.context,
+                    )
+                    return True
+                return False
         registry = getattr(self, "runtime_worker_registry", None)
         if registry is None:
             raise HTTPException(status_code=503, detail="Runtime worker registry is unavailable")
@@ -364,6 +381,19 @@ class AgentRunStoreMixin:
             except ActiveRunLimitExceeded as error:
                 raise HTTPException(status_code=503, detail="Recovered Run exceeds active admission limits") from error
         record["active_run_reservation"] = self._serialize_active_run_reservation(reservation)
+        snapshot_payload = self._snapshot_record(record)
+        if snapshot_payload is None:
+            raise HTTPException(status_code=503, detail="Recovered Run snapshot could not be serialized")
+        try:
+            new_version = await asyncio.to_thread(
+                self.shared_run_store.save,
+                run_id,
+                snapshot_payload,
+                self._store_versions[run_id],
+            )
+        except Exception as error:
+            raise HTTPException(status_code=503, detail="Recovered Run ownership could not be persisted") from error
+        self._store_versions[run_id] = new_version
         self._start_active_run_lease(record, reservation)
         if status == "running":
             initial_input = runtime.state.context.get("initial_input")
@@ -375,8 +405,6 @@ class AgentRunStoreMixin:
                 runtime.state.current_agent or "qa",
                 runtime.state.context,
             )
-        if not self._save_store():
-            raise HTTPException(status_code=503, detail="Recovered Run ownership could not be persisted")
         return True
 
     @staticmethod
