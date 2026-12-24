@@ -106,9 +106,9 @@ class Indexer:
         return {"milvus": 1, "elasticsearch": 1, "neo4j": 1}
 
 
-def build_service(indexer=None, messages=None, worker_id=None):
+def build_service(indexer=None, messages=None, worker_id=None, jobs=None):
     sessions = Sessions()
-    jobs = Jobs()
+    jobs = jobs or Jobs()
     run_manager = RunManager()
     summaries = Repository()
     memories = Repository()
@@ -166,12 +166,15 @@ def test_session_deletion_is_idempotent_for_completed_jobs():
 
 
 def test_session_deletion_job_is_claimed_only_by_assigned_runtime_worker():
-    service, sessions, jobs, runs, *_ = build_service(worker_id="worker-a")
+    jobs = Jobs()
+    owner_service, *_ = build_service(worker_id="worker-a", jobs=jobs)
+    other_service, *_ = build_service(worker_id="worker-b", jobs=jobs)
+    jobs.enqueue("session-1", "owner-1", "worker-a")
 
-    result = asyncio.run(service.delete("session-1", "owner-1"))
-
-    assert result["status"] == "completed"
+    assert other_service.process_next() is False
+    assert owner_service.process_next() is True
     assert jobs.job["runtime_owner_worker_id"] == "worker-a"
+    assert jobs.job["status"] == "completed"
 
 
 
