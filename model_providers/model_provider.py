@@ -360,6 +360,8 @@ class LocalLLModel:
                 t = await q.get()
                 if t is None:
                     break
+                if isinstance(t, Exception):
+                    raise t
                 yield cast(str, t)
         finally:
             await self.scheduler.quit(rid)
