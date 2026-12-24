@@ -861,7 +861,18 @@ class AgentRuntime:
         if version == 2:
             self._restore_orchestration_budget_snapshot(snapshot.get("budgets"))
         registry = self._orchestration_pending_registry()
-        restored_pending = await registry.restore_run(run_id, snapshot.get("task_pending_records") or [])
+        pending_snapshots = list(snapshot.get("task_pending_records") or [])
+        known_pending_ids = {
+            str(item.get("pending_id") or "")
+            for item in pending_snapshots
+            if isinstance(item, dict)
+        }
+        for item in await self.orchestration_dispatcher.recover_task_pending_snapshots(dag):
+            pending_id = str(item.get("pending_id") or "")
+            if pending_id and pending_id not in known_pending_ids:
+                pending_snapshots.append(item)
+                known_pending_ids.add(pending_id)
+        restored_pending = await registry.restore_run(run_id, pending_snapshots)
         await self.orchestration_dispatcher.restore_result_snapshot(snapshot.get("task_result_records") or [])
         dag = await self.orchestration_dispatcher.reconcile_task_execution_leases(dag)
         input_data = self._build_orchestration_input(
