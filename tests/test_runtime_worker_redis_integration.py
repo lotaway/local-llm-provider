@@ -9,7 +9,9 @@ from fastapi import HTTPException
 
 from application.runtime.runtime_worker_registry import RedisRuntimeWorkerRegistry
 from application.runtime.shared_run_store import RedisRunStore
-from infrastructure.conversation.mongo_session_deletion_repository import MongoSessionDeletionJobRepository
+from infrastructure.conversation.mongo_session_deletion_repository import (
+    MongoSessionDeletionJobRepository,
+)
 from interfaces.http.routes.agent_routes import AgentRunManager
 
 
