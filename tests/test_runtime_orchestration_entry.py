@@ -1496,7 +1496,7 @@ def test_runtime_cancel_propagates_to_orchestration_pending_tasks():
     assert asyncio.run(runtime.task_pending_registry.list_pending("run-cancel")) == ()
 
 
-def test_runtime_orchestration_deadline_cancels_active_tasks():
+def test_runtime_task_deadline_cancels_active_tasks():
     class HangingAgent:
         def __init__(self):
             self.calls = 0
@@ -1517,6 +1517,7 @@ def test_runtime_orchestration_deadline_cancels_active_tasks():
             "max_tasks": 4,
             "max_parallel_tasks": 2,
             "max_replans": 0,
+            "max_validation_repairs": 0,
             "total_timeout_seconds": 0.2,
             "require_parallel_benefit": False,
         },
@@ -1543,6 +1544,7 @@ def test_runtime_orchestration_deadline_cancels_active_tasks():
             max_tasks=4,
             max_parallel_tasks=2,
             max_replans=0,
+            max_validation_repairs=0,
             total_timeout_seconds=0.2,
             require_parallel_benefit=False,
         ),
