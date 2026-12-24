@@ -637,3 +637,66 @@ def test_single_agent_write_requires_resource_lock_and_atomic_provider_fencing()
     assert result.message == "single_agent_write_requires_atomic_provider_fencing"
     assert result.metadata["side_effect_state"] == "none"
     assert calls == []
+
+
+def test_interrupted_single_agent_write_creates_outcome_confirmation_pending():
+    agent = CallableToolAgent()
+    agent.register_tool(
+        "write_record",
+        FencedProvider(),
+        effect="non_idempotent_write",
+        provider="test-provider",
+        provider_fencing="atomic",
+        operation_builder=lambda arguments: {
+            "effect": "non_idempotent_write",
+            "resource": arguments["record_id"],
+        },
+    )
+    agent._check_permissions = lambda name, desc, context: None
+    agent._reserve_tool_call = lambda context: True
+    private = {
+        "_agent_task_resume_checkpoint": {
+            "phase": "tool_execution_started",
+            "tool_checkpoint_schema_version": 1,
+            "tool_identity_schema_version": 1,
+            "tool_name": "write_record",
+            "effect": "non_idempotent_write",
+            "provider": "test-provider",
+            "transport": "callable",
+            "tool_schema_version": "1",
+            "tool_identity_fingerprint": agent._tool_identity_fingerprint(agent.tools["write_record"]),
+            "arguments_fingerprint": arguments_fingerprint({"record_id": "record-1"}),
+            "operation_id": "operation-1",
+            "operation": {
+                "effect": "non_idempotent_write",
+                "resource": "record-1",
+            },
+            "task_id": "run-1:single-agent:1",
+            "task_epoch": 1,
+            "run_owner_epoch": 2,
+        }
+    }
+
+    result = asyncio.run(agent.execute(
+        {
+            "tool_name": "write_record",
+            "description": "update record",
+            "arguments": {"record_id": "record-1"},
+        },
+        {
+            "run_id": "run-1",
+            "task_id": "run-1:single-agent:1",
+            "task_epoch": 1,
+            "run_owner_epoch": 2,
+            "single_agent_run": True,
+            "single_agent_cross_worker_fencing": False,
+        },
+        private,
+    ))
+
+    assert result.status == AgentStatus.NEEDS_HUMAN
+    assert result.data["kind"] == "write_outcome_confirmation"
+    assert result.data["operation_id"] == "operation-1"
+    assert result.data["task_id"] == "run-1:single-agent:1"
+    assert result.data["task_epoch"] == 1
+    assert result.data["run_owner_epoch"] == 2
