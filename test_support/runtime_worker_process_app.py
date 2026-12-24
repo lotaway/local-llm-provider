@@ -32,9 +32,9 @@ def response_for(endpoint):
     }
 
 
-manager.get_run = lambda actual_run_id, **kwargs: response_for("run")
-manager.get_context_metadata = lambda actual_run_id, **kwargs: response_for("context")
-manager.get_run_events = lambda actual_run_id, **kwargs: response_for("events")
+manager.get_run = lambda actual_run_id, *args, **kwargs: response_for("run")
+manager.get_context_metadata = lambda actual_run_id, *args, **kwargs: response_for("context")
+manager.get_run_events = lambda actual_run_id, *args, **kwargs: response_for("events")
 
 
 async def decide(actual_run_id, request, **kwargs):
@@ -59,7 +59,7 @@ manager.cancel_run = cancel_run
 manager.get_session_runtime_owner_worker = lambda session_id, client_id="", client_identity=None: (
     manager.get_runtime_owner_worker(run_id, client_id, client_identity)
 )
-manager.get_session_status = lambda session_id, **kwargs: response_for("session-status")
+manager.get_session_status = lambda session_id, *args, **kwargs: response_for("session-status")
 
 
 async def delete_session(session_id, owner_id):
