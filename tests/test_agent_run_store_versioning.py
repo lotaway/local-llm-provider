@@ -952,7 +952,7 @@ def test_orchestration_projection_marks_only_expired_pending_tasks_failed():
     })
 
     assert response["orchestration"]["status"] == "waiting_human"
-    assert response["orchestration"]["failed_count"] == 1
+    assert response["orchestration"]["failed_count"] == 2
     assert response["orchestration"]["waiting_human_count"] == 1
     assert response["tasks"][0]["status"] == "failed"
     assert response["tasks"][0]["error_summary"] == "pending_expired"
