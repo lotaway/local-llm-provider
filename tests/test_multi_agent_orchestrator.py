@@ -790,3 +790,101 @@ def test_replan_budget_counts_started_tasks_cancelled_without_failure():
     asyncio.run(run())
 
     assert len(calls) == 1
+
+
+def test_parallel_child_agents_share_one_run_llm_request_budget():
+    from application.runtime.llm_budget import LLMCallBudget
+
+    class TokenCounter:
+        def count_messages(self, messages, model_id=None):
+            return 2
+
+        def count_text(self, value, model_id=None):
+            return 2
+
+    class BudgetAgent:
+        async def execute(self, input_data, context, private_context, stream_callback=None):
+            budget = context["llm_budget"]
+            task_id = context["task_execution_request"]["task_id"]
+
+            async def invoke():
+                await asyncio.sleep(0.01)
+                return task_id
+
+            response = await budget.execute(
+                [{"role": "user", "content": task_id}],
+                invoke,
+                "model-a",
+            )
+            return AgentResult(AgentStatus.SUCCESS, {"response": response})
+
+    async def run():
+        budget = LLMCallBudget(
+            TokenCounter(),
+            allowed_model_ids=["model-a"],
+            max_requests=2,
+            max_total_tokens=32,
+            max_concurrency=2,
+            max_output_tokens=4,
+        )
+        dispatcher = AgentTaskDispatcher(
+            "run-budget",
+            {"task_llm": BudgetAgent(), "task_rag": BudgetAgent()},
+            session_id="session-budget",
+            runtime_context={
+                "run_id": "run-budget",
+                "session_id": "session-budget",
+                "authorized_capabilities": [],
+            },
+            llm_budget=budget,
+        )
+        planner = lambda request: PlanOutput({"completed": False, "plan": [
+            {
+                "task_id": "T1",
+                "description": "first independent model task",
+                "agent_type": "llm",
+                "dependencies": [],
+                "timeout_seconds": 60,
+                "output_schema": {"type": "object", "properties": {"response": {"type": "string"}}, "required": ["response"]},
+            },
+            {
+                "task_id": "T2",
+                "description": "second independent model task",
+                "agent_type": "rag",
+                "dependencies": [],
+                "timeout_seconds": 60,
+                "output_schema": {"type": "object", "properties": {"response": {"type": "string"}}, "required": ["response"]},
+            },
+        ]})
+        data = _input(
+            run_id="run-budget",
+            session_id="session-budget",
+            context_snapshot=_snapshot("run-budget", "session-budget"),
+            available_agents=(
+                AgentDescriptor(name="task_llm", capabilities=("llm",)),
+                AgentDescriptor(name="task_rag", capabilities=("rag",)),
+            ),
+            policy=OrchestrationPolicy(
+                max_tasks=2,
+                max_parallel_tasks=2,
+                max_parallel_tasks_per_agent=1,
+                require_parallel_benefit=True,
+            ),
+        )
+        orchestrator = MultiAgentOrchestrator(
+            data.policy,
+            planner=planner,
+            dispatcher=dispatcher,
+            pending_registry=TaskPendingRegistry(),
+        )
+
+        dag = await orchestrator.plan(data)
+        dag = await orchestrator.validate(data, dag)
+        execution = await orchestrator.dispatch(data, dag)
+
+        assert all(execution.dag.task_map[task_id].status == AgentTaskStatus.SUCCEEDED for task_id in ("T1", "T2"))
+        assert budget.snapshot()["requests"] == 2
+        assert budget.snapshot()["used_tokens"] == 8
+        assert budget.snapshot()["active_calls"] == 0
+
+    asyncio.run(run())
