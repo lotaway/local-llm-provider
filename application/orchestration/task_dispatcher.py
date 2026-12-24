@@ -912,10 +912,20 @@ class AgentTaskDispatcher:
         snapshots = []
         for task in dag.tasks:
             record = await asyncio.to_thread(store.get, task.run_id, task.task_id)
-            if not isinstance(record, dict) or record.get("status") != "waiting":
+            if not isinstance(record, dict):
                 continue
             checkpoint = record.get("checkpoint")
-            pending_record = checkpoint.get("pending_record") if isinstance(checkpoint, dict) else None
+            if not isinstance(checkpoint, dict):
+                continue
+            pending_record = checkpoint.get("pending_record")
+            if record.get("status") == "running":
+                resume_checkpoint = checkpoint.get("resume_checkpoint")
+                if isinstance(resume_checkpoint, Mapping):
+                    pending_record = resume_checkpoint.get("pending_record")
+                if checkpoint.get("effect") != "read":
+                    pending_record = None
+            elif record.get("status") != "waiting":
+                pending_record = None
             if isinstance(pending_record, Mapping):
                 snapshots.append(dict(pending_record))
         return snapshots
