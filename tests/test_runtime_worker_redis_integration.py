@@ -118,6 +118,8 @@ def _start_worker_process(worker_id, port, run_prefix, worker_prefix, secret, re
         "GLOBAL_CONCURRENCY_BACKEND": "memory",
         "RUN_QUOTA_BACKEND": "memory",
         "WEB_CONCURRENCY": "1",
+        "UVICORN_WORKERS": "1",
+        "GUNICORN_WORKERS": "1",
     })
     process = subprocess.Popen(
         [
@@ -134,8 +136,6 @@ def _start_worker_process(worker_id, port, run_prefix, worker_prefix, secret, re
         ],
         cwd=repo_root,
         env=env,
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
     )
     return process, public_url
 
