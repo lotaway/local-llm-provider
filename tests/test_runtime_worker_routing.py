@@ -70,6 +70,7 @@ def make_request(path="/v1/agents/runs/run-1", headers=None, body=b"{}"):
             "headers": request_headers,
             "client": ("127.0.0.1", 12345),
             "server": ("public-host", 80),
+            "app": SimpleNamespace(state=SimpleNamespace()),
         },
         receive,
     )
