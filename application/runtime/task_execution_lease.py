@@ -42,7 +42,7 @@ local record = {
     checkpoint = checkpoint,
     checkpoint_version = checkpoint_version
 }
-redis.call("SET", KEYS[1], cjson.encode(record), "PX", ARGV[3])
+redis.call("SET", KEYS[1], cjson.encode(record), "PX", 604800000)
 return cjson.encode(record)
 """
 
@@ -58,7 +58,7 @@ if record.status ~= "running" or record.worker_id ~= ARGV[1] or record.token ~= 
     return false
 end
 record.expires_at = now + tonumber(ARGV[4]) / 1000
-redis.call("SET", KEYS[1], cjson.encode(record), "PX", ARGV[4])
+redis.call("SET", KEYS[1], cjson.encode(record), "PX", 604800000)
 return cjson.encode(record)
 """
 
@@ -81,7 +81,7 @@ end
 record.checkpoint = cjson.decode(ARGV[5])
 record.checkpoint_version = version + 1
 record.updated_at = now
-redis.call("SET", KEYS[1], cjson.encode(record), "PX", math.max(1, math.floor((tonumber(record.expires_at) - now) * 1000)))
+redis.call("SET", KEYS[1], cjson.encode(record), "PX", 604800000)
 return cjson.encode(record)
 """
 
