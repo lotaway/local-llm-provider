@@ -1681,7 +1681,7 @@ async def session_status(session_id: str, request: Request):
     identity = _client_identity(request)
     manager = get_manager()
     if manager.run_store_backend == "redis":
-        manager._refresh_shared_session_latest()
+        await asyncio.to_thread(manager._refresh_shared_session_latest)
     run_id = manager.session_latest.get(session_id)
     if run_id:
         forwarded = await forward_run_request(request, run_id, manager)
