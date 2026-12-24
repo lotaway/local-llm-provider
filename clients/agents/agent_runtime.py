@@ -2069,7 +2069,7 @@ class AgentRuntime:
             "expires_at": None,
             "resume_strategy": "resume_after_decision",
         }
-        for key in ("action", "provider", "resource_metadata", "safety", "scope", "scopes", "authorize_url", "state", "redirect_uri", "effect", "operation", "arguments_fingerprint", "tool_schema_version", "tool_identity_fingerprint", "tool_identity_schema_version", "expires_at", "request_correlation_id"):
+        for key in ("action", "provider", "resource_metadata", "safety", "scope", "scopes", "authorize_url", "state", "redirect_uri", "effect", "operation", "operation_id", "arguments_fingerprint", "tool_schema_version", "tool_identity_fingerprint", "tool_identity_schema_version", "task_id", "task_epoch", "run_owner_epoch", "side_effect_state", "expires_at", "request_correlation_id"):
             if key in data and data.get(key) not in (None, ""):
                 payload[key] = data[key]
         agent = self.agents.get(name)
