@@ -975,10 +975,21 @@ class AgentRuntime:
         async def execute_resumed(task, registered_pending, action, result_payload, agent, request):
             if registered_pending.kind == "client_execution_required":
                 if result_payload.get("success"):
-                    metadata = {"quality_score": 1.0}
-                    if task.input.get("effect") in {"idempotent_write", "non_idempotent_write"}:
-                        metadata["side_effect_state"] = "committed"
-                    return AgentResult(AgentStatus.SUCCESS, result_payload.get("data"), metadata=metadata)
+                    client_result = {
+                        "success": True,
+                        "data": result_payload.get("data"),
+                        "error": "",
+                    }
+                    context = dict(request.context)
+                    context["last_client_execution"] = client_result
+                    context["client_execution_result"] = client_result
+                    value = agent.execute(
+                        dict(request.task_input),
+                        context,
+                        request.private_context,
+                        None,
+                    )
+                    return await value if inspect.isawaitable(value) else value
                 error_code = "client_offline" if "offline" in str(result_payload.get("error") or "").lower() else "client_execution_failed"
                 return AgentResult(
                     AgentStatus.FAILURE,

@@ -2022,7 +2022,7 @@ def test_conversation_commit_acknowledgement_loss_reconciles_after_restart(monke
     first = client.post("/v1/agents/runs", json=payload)
 
     assert first.status_code == 200
-    assert append_attempts == 3
+    assert append_attempts == 2
     assert len([item for item in messages.messages.values() if item.role.value == "assistant"]) == 1
     original_message_id = [item for item in messages.messages.values() if item.role.value == "assistant"][0].message_id
 
@@ -2119,7 +2119,7 @@ def test_shutdown_during_conversation_append_preserves_idempotent_recovery(monke
 
     assert request_thread.is_alive() is False
     assert responses[0].status_code == 503
-    assert append_attempts == 3
+    assert append_attempts == 2
     assert len([item for item in messages.messages.values() if item.role.value == "assistant"]) == 1
     original_message_id = [item for item in messages.messages.values() if item.role.value == "assistant"][0].message_id
 
@@ -2136,7 +2136,7 @@ def test_shutdown_during_conversation_append_preserves_idempotent_recovery(monke
     assert replay.status_code == 200
     assert replay.json()["status"] == "completed"
     assert replay.json()["final_message_id"] == original_message_id
-    assert append_attempts == 3
+    assert append_attempts == 2
     assert len([item for item in messages.messages.values() if item.role.value == "assistant"]) == 1
 
 

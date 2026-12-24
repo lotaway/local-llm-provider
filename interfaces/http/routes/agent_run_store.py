@@ -843,8 +843,11 @@ class AgentRunStoreMixin:
                 or task_error == "pending_interrupted"
                 or isinstance(pending_outcome, dict) and pending_outcome.get("error") == "claimed_action_interrupted"
             )
+            side_effect_uncertain = getattr(task, "side_effect_state", "") == "uncertain"
             error_code = (
-                "pending_interrupted"
+                "side_effect_uncertain"
+                if status == "cancelled" and side_effect_uncertain
+                else "pending_interrupted"
                 if status == "failed" and interrupted
                 else "pending_expired"
                 if status == "failed" and pending_expired
