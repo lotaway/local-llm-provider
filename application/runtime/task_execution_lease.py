@@ -17,10 +17,15 @@ local now = tonumber(now_parts[1]) + tonumber(now_parts[2]) / 1000000
 local previous = nil
 if current then
     previous = cjson.decode(current)
+    local previous_owner_epoch = tonumber(previous.run_owner_epoch or 0)
+    local incoming_owner_epoch = tonumber(ARGV[6])
     if previous.status == "completed" or previous.status == "failed" or previous.status == "uncertain" then
         return false
     end
-    if previous.status == "running" and tonumber(previous.expires_at or 0) > now then
+    if previous_owner_epoch > incoming_owner_epoch then
+        return false
+    end
+    if previous.status == "running" and previous_owner_epoch >= incoming_owner_epoch and tonumber(previous.expires_at or 0) > now then
         return false
     end
 end
@@ -39,6 +44,7 @@ local record = {
     worker_id = ARGV[4],
     token = ARGV[5],
     epoch = epoch,
+    run_owner_epoch = tonumber(ARGV[6]),
     status = "running",
     expires_at = now + lease_seconds,
     checkpoint = checkpoint,
@@ -56,7 +62,7 @@ end
 local record = cjson.decode(current)
 local now_parts = redis.call("TIME")
 local now = tonumber(now_parts[1]) + tonumber(now_parts[2]) / 1000000
-if record.status ~= "running" or record.worker_id ~= ARGV[1] or record.token ~= ARGV[2] or tonumber(record.epoch) ~= tonumber(ARGV[3]) or tonumber(record.expires_at) <= now then
+if record.status ~= "running" or record.worker_id ~= ARGV[1] or record.token ~= ARGV[2] or tonumber(record.epoch) ~= tonumber(ARGV[3]) or tonumber(record.expires_at) <= now or tonumber(record.run_owner_epoch or 0) ~= tonumber(ARGV[5]) then
     return false
 end
 record.expires_at = now + tonumber(ARGV[4]) / 1000
@@ -72,7 +78,7 @@ end
 local record = cjson.decode(current)
 local now_parts = redis.call("TIME")
 local now = tonumber(now_parts[1]) + tonumber(now_parts[2]) / 1000000
-if record.status ~= "running" or record.worker_id ~= ARGV[1] or record.token ~= ARGV[2] or tonumber(record.epoch) ~= tonumber(ARGV[3]) or tonumber(record.expires_at) <= now then
+if record.status ~= "running" or record.worker_id ~= ARGV[1] or record.token ~= ARGV[2] or tonumber(record.epoch) ~= tonumber(ARGV[3]) or tonumber(record.expires_at) <= now or tonumber(record.run_owner_epoch or 0) ~= tonumber(ARGV[6]) then
     return false
 end
 local expected = tonumber(ARGV[4])
@@ -95,7 +101,7 @@ end
 local record = cjson.decode(current)
 local now_parts = redis.call("TIME")
 local now = tonumber(now_parts[1]) + tonumber(now_parts[2]) / 1000000
-if record.status ~= "running" or record.worker_id ~= ARGV[1] or record.token ~= ARGV[2] or tonumber(record.epoch) ~= tonumber(ARGV[3]) or tonumber(record.expires_at) <= now then
+if record.status ~= "running" or record.worker_id ~= ARGV[1] or record.token ~= ARGV[2] or tonumber(record.epoch) ~= tonumber(ARGV[3]) or tonumber(record.expires_at) <= now or tonumber(record.run_owner_epoch or 0) ~= tonumber(ARGV[6]) then
     return false
 end
 record.status = "completed"
@@ -115,7 +121,7 @@ end
 local record = cjson.decode(current)
 local now_parts = redis.call("TIME")
 local now = tonumber(now_parts[1]) + tonumber(now_parts[2]) / 1000000
-if record.status ~= "running" or record.worker_id ~= ARGV[1] or record.token ~= ARGV[2] or tonumber(record.epoch) ~= tonumber(ARGV[3]) or tonumber(record.expires_at) <= now then
+if record.status ~= "running" or record.worker_id ~= ARGV[1] or record.token ~= ARGV[2] or tonumber(record.epoch) ~= tonumber(ARGV[3]) or tonumber(record.expires_at) <= now or tonumber(record.run_owner_epoch or 0) ~= tonumber(ARGV[7]) then
     return false
 end
 local next_status = ARGV[4]
@@ -173,6 +179,7 @@ class TaskExecutionLease:
     token: str
     epoch: int
     lease_ms: int
+    run_owner_epoch: int = 1
     checkpoint: dict[str, Any] | None = None
     checkpoint_version: int = 0
 
@@ -200,12 +207,15 @@ class RedisTaskExecutionLeaseStore:
         task_id: str,
         worker_id: str,
         lease_seconds: int = 30,
+        owner_epoch: int = 1,
     ) -> TaskExecutionLease | None:
         run_id = self._required_text(run_id, "run_id")
         task_id = self._required_text(task_id, "task_id")
         worker_id = self._required_text(worker_id, "worker_id")
         if isinstance(lease_seconds, bool) or not isinstance(lease_seconds, int) or not 5 <= lease_seconds <= 3600:
             raise ValueError("lease_seconds must be between 5 and 3600")
+        if isinstance(owner_epoch, bool) or not isinstance(owner_epoch, int) or owner_epoch < 1:
+            raise ValueError("owner_epoch must be a positive integer")
         token = uuid.uuid4().hex
         result = self.client.eval(
             _CLAIM_SCRIPT,
@@ -216,6 +226,7 @@ class RedisTaskExecutionLeaseStore:
             lease_seconds * 1000,
             worker_id,
             token,
+            owner_epoch,
         )
         if not result:
             return None
@@ -227,6 +238,7 @@ class RedisTaskExecutionLeaseStore:
             token,
             int(record["epoch"]),
             lease_seconds * 1000,
+            int(record.get("run_owner_epoch") or owner_epoch),
             record.get("checkpoint") if isinstance(record.get("checkpoint"), dict) else None,
             int(record.get("checkpoint_version") or 0),
         )
@@ -240,6 +252,7 @@ class RedisTaskExecutionLeaseStore:
             lease.token,
             lease.epoch,
             lease.lease_ms,
+            lease.run_owner_epoch,
         )
         return bool(result)
 
@@ -266,6 +279,7 @@ class RedisTaskExecutionLeaseStore:
             lease.epoch,
             expected_version,
             payload,
+            lease.run_owner_epoch,
         )
         if not result:
             return None
@@ -283,6 +297,7 @@ class RedisTaskExecutionLeaseStore:
             lease.epoch,
             result_ref,
             completed_retention_ms,
+            lease.run_owner_epoch,
         )
         return bool(result)
 
@@ -306,6 +321,7 @@ class RedisTaskExecutionLeaseStore:
             next_status,
             self.completed_retention_seconds * 1000,
             error_code,
+            lease.run_owner_epoch,
         )
         return bool(result)
 
