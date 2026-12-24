@@ -912,3 +912,44 @@ def test_pending_registry_rejects_unknown_snapshot_schema_version():
             }])
 
     asyncio.run(run())
+
+
+def test_cancel_pending_marks_revoked_client_action_cancelled():
+    registry = TaskPendingRegistry()
+    asyncio.run(registry.register(
+        "run-1",
+        "task-1",
+        "task_mcp",
+        "pending-1",
+        "browser",
+        "client_execution",
+        {"required_capability": "filesystem"},
+        expires_at=time.time() + 600,
+    ))
+
+    cancelled = asyncio.run(registry.cancel_pending("pending-1"))
+
+    assert cancelled.status == "cancelled"
+    assert asyncio.run(registry.get("pending-1")).status == "cancelled"
+
+
+def test_pending_snapshot_versions_nested_tool_identity():
+    registry = TaskPendingRegistry()
+    asyncio.run(registry.register(
+        "run-1",
+        "task-1",
+        "task_mcp",
+        "pending-identity",
+        "browser",
+        "tool_approval",
+        {"tool_identity_fingerprint": "identity"},
+        expires_at=time.time() + 600,
+    ))
+
+    snapshot = asyncio.run(registry.snapshot_run("run-1"))
+
+    assert snapshot[0]["payload"]["tool_identity_schema_version"] == 1
+
+    restored = asyncio.run(TaskPendingRegistry().restore_run("run-1", snapshot))
+
+    assert restored[0].payload["tool_identity_schema_version"] == 1
