@@ -19,6 +19,12 @@ class RecoverySchemaError(ValueError):
         self.schema_name = schema_name
 
 
+def validate_tool_identity_schema_version(value: Any) -> int:
+    if isinstance(value, bool) or not isinstance(value, int) or value != CURRENT_TOOL_IDENTITY_SCHEMA_VERSION:
+        raise RecoverySchemaError("tool_identity", "Tool identity schema version is unsupported")
+    return value
+
+
 def _copy_mapping(value: Any, schema_name: str) -> dict[str, Any]:
     if not isinstance(value, Mapping):
         raise RecoverySchemaError(schema_name, f"{schema_name} payload must be an object")
