@@ -1985,6 +1985,8 @@ class AgentRuntime:
         schema_version = str(tool_info.get("schema_version") or "1")
         if schema_version != str(pending.get("tool_schema_version") or "1"):
             raise ValueError("registered tool schema changed while pending")
+        if pending.get("tool_identity_schema_version", 1) != 1:
+            raise ValueError("pending tool identity schema is unsupported")
         identity_fingerprint = str(pending.get("tool_identity_fingerprint") or "")
         identity_builder = getattr(agent, "_tool_identity_fingerprint", None)
         if not identity_fingerprint or not callable(identity_builder):
@@ -2034,6 +2036,8 @@ class AgentRuntime:
         expires_at = pending.get("expires_at")
         if expires_at is not None and float(expires_at) <= time.time():
             raise ValueError("operation approval has expired")
+        if pending.get("tool_identity_schema_version", 1) != 1:
+            raise ValueError("operation tool identity schema is unsupported")
         operation = pending.get("operation")
         if not isinstance(operation, dict) or not operation.get("effect"):
             raise ValueError("operation metadata is required")
