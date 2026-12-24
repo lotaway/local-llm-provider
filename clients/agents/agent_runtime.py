@@ -842,7 +842,7 @@ class AgentRuntime:
         uncertain = was_claimed or str(pending.get("effect") or "unknown") != "read"
         if pending.get("orchestration") is True:
             registry = self._orchestration_pending_registry()
-            await registry.cancel_pending(execution_id)
+            await registry.cancel_pending(execution_id, uncertain=uncertain)
             if self._orchestration_resume is None:
                 await self._restore_orchestration_resume(pending)
             elif self.orchestrator is not None:
