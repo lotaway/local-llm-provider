@@ -396,6 +396,7 @@ class RuntimeFactory:
                 observability=runtime.task_observability,
                 resource_locks=get_global_resource_lock_manager(),
                 session_id=session_id,
+                state_persister=runtime._persist_orchestration_checkpoint,
             )
             runtime.orchestrator = orchestrator
             runtime.orchestration_dispatcher = dispatcher
