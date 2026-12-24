@@ -2085,7 +2085,7 @@ def test_shutdown_during_conversation_append_preserves_idempotent_recovery(monke
     def fail_after_concurrent_append():
         nonlocal save_attempts
         save_attempts += 1
-        if save_attempts == 3:
+        if save_attempts in {3, 4}:
             return False
         return original_save()
 
@@ -2118,7 +2118,7 @@ def test_shutdown_during_conversation_append_preserves_idempotent_recovery(monke
     request_thread.join(timeout=5)
 
     assert request_thread.is_alive() is False
-    assert responses[0].status_code == 200
+    assert responses[0].status_code == 503
     assert append_attempts == 2
     assert len([item for item in messages.messages.values() if item.role.value == "assistant"]) == 1
     original_message_id = [item for item in messages.messages.values() if item.role.value == "assistant"][0].message_id
@@ -2138,6 +2138,71 @@ def test_shutdown_during_conversation_append_preserves_idempotent_recovery(monke
     assert replay.json()["final_message_id"] == original_message_id
     assert append_attempts == 2
     assert len([item for item in messages.messages.values() if item.role.value == "assistant"]) == 1
+
+
+
+
+
+def test_shutdown_and_recovery_preserves_completed_run_and_reconciles_final_message(monkeypatch, tmp_path):
+    messages = _stub_session_service(monkeypatch)
+    store_path = tmp_path / "agent-runs.json"
+    monkeypatch.setenv("AGENT_RUN_STORE_ENABLED", "true")
+    monkeypatch.setenv("AGENT_RUN_STORE_PATH", str(store_path))
+    identity = {"client_id": "admin", "token_id": "admin", "role": "admin"}
+
+    def runtime_factory(session_id):
+        runtime = AgentRuntime(None, max_iterations=3)
+        runtime.register_agent("qa", CompleteAgent())
+        return runtime
+
+    client, manager = _client(monkeypatch, runtime_factory, messages, identity)
+    save_attempts = 0
+    original_save = manager._save_store
+
+    def fail_final_and_shutdown_snapshots():
+        nonlocal save_attempts
+        save_attempts += 1
+        if save_attempts in {3, 4}:
+            return False
+        return original_save()
+
+    monkeypatch.setattr(manager, "_save_store", fail_final_and_shutdown_snapshots)
+    payload = {
+        "query": "complete request",
+        "session_id": "shutdown-final-message-recovery",
+        "background": False,
+        "idempotency_key": "shutdown-final-message-recovery-key",
+    }
+
+    first = client.post("/v1/agents/runs", json=payload)
+
+    assert first.status_code == 503
+    assert len([item for item in messages.messages.values() if item.role.value == "assistant"]) == 1
+    original_message_id = [item for item in messages.messages.values() if item.role.value == "assistant"][0].message_id
+
+    asyncio.run(manager.shutdown())
+
+    recovered_manager = agent_routes.AgentRunManager()
+    assert recovered_manager.runs
+    recovered_record = next(iter(recovered_manager.runs.values()))
+    assert recovered_record["runtime"] is None
+    assert recovered_record["runtime_state"]["status"] == "completed"
+
+    replay_client, recovered_manager = _client(
+        monkeypatch,
+        lambda session_id: (_ for _ in ()).throw(AssertionError("replay must not create a new Runtime")),
+        messages,
+        identity,
+        manager=recovered_manager,
+    )
+    replay = replay_client.post("/v1/agents/runs", json=payload)
+
+    assert replay.status_code == 200
+    assert replay.json()["status"] == "completed"
+    assert replay.json()["final_message_id"] == original_message_id
+    assert recovered_manager.runs[recovered_record["run_id"]]["final_message_id"] == original_message_id
+    assert len([item for item in messages.messages.values() if item.role.value == "assistant"]) == 1
+
 
 
 

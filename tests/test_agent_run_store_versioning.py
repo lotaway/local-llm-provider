@@ -64,6 +64,28 @@ def test_legacy_run_store_payload_migrates_to_current_schema():
     assert migrated["runs"][0]["runtime_state_schema_version"] == AGENT_RUNTIME_STATE_SCHEMA_VERSION
 
 
+
+def test_run_store_roundtrips_final_message_outbox_state():
+    store = Store("unused")
+    store.runs["run-outbox"] = {
+        "run_id": "run-outbox",
+        "session_id": "session-outbox",
+        "client_id": "client-outbox",
+        "runtime": None,
+        "runtime_state": {"status": "completed", "final_result": "answer"},
+        "final_message_pending": True,
+    }
+
+    snapshot = store._build_snapshot(store.runs["run-outbox"])
+    restored = store._restore_run_record(snapshot)
+
+    assert snapshot["final_message_pending"] is True
+    assert snapshot["runtime_state"]["final_result"] == "answer"
+    assert restored["final_message_pending"] is True
+    assert restored["runtime_state"]["final_result"] == "answer"
+
+
+
 def test_run_store_loads_legacy_waiting_run_without_losing_pending_state(tmp_path):
     store = Store(tmp_path / "runs.json")
     legacy = {

@@ -127,6 +127,84 @@ def test_final_message_append_failure_can_be_retried(monkeypatch):
     assert record["final_message_id"] == "message-1"
 
 
+
+def test_final_message_outbox_is_persisted_before_conversation_append(monkeypatch):
+    service = MemoryMessageService()
+    monkeypatch.setattr(session_routes, "_message_service", lambda: service)
+    record = build_record(StubRuntime(RuntimeStatus.COMPLETED, "final answer"))
+    saved_pending = []
+
+    class Manager(RunConversationManager):
+        store_enabled = True
+
+        def _save_store(self):
+            saved_pending.append(record["final_message_pending"])
+            return True
+
+    original_append = service.append
+
+    def append(draft):
+        assert saved_pending == [True]
+        assert record["final_message_pending"] is True
+        return original_append(draft)
+
+    service.append = append
+
+    assert Manager()._persist_final_message(record) is True
+    assert saved_pending == [True]
+    assert record["final_message_pending"] is False
+    assert record["final_message_id"] == "message-1"
+
+
+def test_final_message_outbox_reconciles_committed_message_after_restart(monkeypatch):
+    service = MemoryMessageService()
+    monkeypatch.setattr(session_routes, "_message_service", lambda: service)
+    manager = RunConversationManager()
+    original = build_record(StubRuntime(RuntimeStatus.COMPLETED, "final answer"))
+    draft = manager._final_message_draft(
+        original,
+        original["client_id"],
+        "final answer",
+        ConversationMessageContentType.TEXT,
+    )
+    committed = service.append(draft)
+    recovered = build_record(
+        runtime_state={"status": "completed", "final_result": "final answer"}
+    )
+    recovered["final_message_pending"] = True
+
+    assert manager._persist_final_message(recovered) is True
+    assert recovered["final_message_id"] == committed.message_id
+    assert recovered["final_message_pending"] is False
+    assert len(service.messages) == 1
+
+
+def test_final_message_outbox_remains_pending_when_append_and_reconciliation_fail(monkeypatch):
+    monkeypatch.setattr(
+        session_routes,
+        "_message_service",
+        lambda: SimpleNamespace(
+            append=lambda draft: (_ for _ in ()).throw(RuntimeError("storage unavailable")),
+            get_by_idempotency_key=lambda *args: None,
+        ),
+    )
+    record = build_record(StubRuntime(RuntimeStatus.COMPLETED, "final answer"))
+    saved_pending = []
+
+    class Manager(RunConversationManager):
+        store_enabled = True
+
+        def _save_store(self):
+            saved_pending.append(record["final_message_pending"])
+            return True
+
+    assert Manager()._persist_final_message(record) is False
+    assert saved_pending == [True]
+    assert record["final_message_pending"] is True
+    assert "final_message_id" not in record
+
+
+
 def test_memory_extraction_enqueue_failure_does_not_fail_final_message_commit(monkeypatch):
     service = MemoryMessageService()
     monkeypatch.setattr(session_routes, "_message_service", lambda: service)

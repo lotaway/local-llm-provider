@@ -28,17 +28,37 @@ class AgentRunConversationMixin:
 
     def _persist_final_message(self, record: Dict[str, Any]) -> bool:
         if record.get("final_message_id"):
+            record["final_message_pending"] = False
             self._enqueue_memory_extraction_if_available(record)
             return True
-        if self._reconcile_existing_final_message(record):
-            return True
         state = self._final_state(record)
-        if not self._is_successful_final_state(state):
+        if not isinstance(state, dict):
+            return True
+        successful = self._is_successful_final_state(state)
+        pending = bool(record.get("final_message_pending"))
+        if pending:
+            if self._reconcile_existing_final_message(record):
+                record["final_message_pending"] = False
+                return True
+            if not successful:
+                return True
+        elif not successful:
+            if state.get("status") == "failed" and self._reconcile_existing_final_message(record):
+                return True
+            return True
+        elif self._reconcile_existing_final_message(record):
             return True
         content, content_type = self._serialize_final_result(state.get("final_result"))
         if content is None:
             return True
-        return self._append_final_message(record, content, content_type)
+        record["final_message_pending"] = True
+        save_store = getattr(self, "_save_store", None)
+        if getattr(self, "store_enabled", False) and callable(save_store) and not save_store():
+            return False
+        persisted = self._append_final_message(record, content, content_type)
+        if persisted:
+            record["final_message_pending"] = False
+        return persisted
 
     def _reconcile_existing_final_message(self, record: Dict[str, Any]) -> bool:
         owner_id = str(record.get("client_id") or "")
