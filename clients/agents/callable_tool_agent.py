@@ -123,7 +123,26 @@ class CallableToolAgent(BaseAgent):
             return permission_error
         if not self._reserve_tool_call(context):
             return AgentResult(AgentStatus.FAILURE, None, "tool_call_budget_exhausted")
-        return await self._invoke_tool(name, desc, context)
+        checkpoint = (private_context or {}).get("_agent_task_checkpoint")
+        tool = self.tools[name]
+        effect = str(tool.get("effect") or "unknown")
+        fingerprint = arguments_fingerprint(context.get("tool_arguments") or {})
+        if callable(checkpoint):
+            await checkpoint({
+                "phase": "tool_execution_started",
+                "tool_name": name,
+                "effect": effect,
+                "arguments_fingerprint": fingerprint,
+            })
+        result = await self._invoke_tool(name, desc, context)
+        if callable(checkpoint) and result.status == AgentStatus.SUCCESS:
+            await checkpoint({
+                "phase": "tool_execution_completed",
+                "tool_name": name,
+                "effect": effect,
+                "arguments_fingerprint": fingerprint,
+            })
+        return result
 
     def _reserve_tool_call(self, context):
         budget = getattr(self, "tool_call_budget", None) or context.get("tool_call_budget")
