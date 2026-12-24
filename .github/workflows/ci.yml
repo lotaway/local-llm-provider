@@ -170,3 +170,34 @@ jobs:
         if: always()
         run: python scripts/todo_guard.py --report todo_junit.xml
 
+  runtime-worker-redis-integration:
+    name: Runtime worker Redis integration
+    runs-on: ubuntu-latest
+    services:
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    env:
+      REDIS_URL: redis://localhost:6379/0
+    steps:
+      - uses: actions/checkout@v4
+      - name: Init StyleTTS2 vendor submodule
+        run: git submodule update --init --depth 1 third_party/StyleTTS2
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Install CPU torch first
+        run: pip install torch torchaudio --index-url https://download.pytorch.org/whl/cpu
+      - name: Pin the installed torch build
+        run: python scripts/check_torch_build.py --constraints torch-constraints.txt
+      - name: Install project
+        run: pip install --upgrade-strategy only-if-needed -c torch-constraints.txt -e ".[tts,auth]" pytest pytest-asyncio
+      - name: Run real Redis Runtime worker integration
+        run: python -m pytest -q tests/test_runtime_worker_redis_integration.py
+
