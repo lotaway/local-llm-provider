@@ -700,6 +700,7 @@ def test_output_validation_repair_does_not_consume_task_retry_attempts():
             run_id="run-validation",
             agent_name="task_llm",
             input={"required": True},
+            input_schema={"type": "object"},
             status=AgentTaskStatus.SUCCEEDED,
             result_ref="result://T1",
             retry_policy=TaskRetryPolicy(max_attempts=1),
