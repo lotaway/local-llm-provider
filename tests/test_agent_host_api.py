@@ -2512,6 +2512,7 @@ def test_host_cancel_racing_with_non_idempotent_write_preserves_uncertain_outcom
         llm = SlowWriteAgent()
         runtime.register_agent("qa", CompleteAgent())
         runtime.register_agent("task_llm", llm)
+        runtime.register_agent("task_rag", CompleteAgent())
         runtime.initialize({
             "enable_multi_agent_orchestration": True,
             "orchestration_policy": {
