@@ -647,7 +647,7 @@ class AgentTaskDispatcher:
             task_input=request.task_input,
             context=context,
             private_context={
-                **dict(request.private_context),
+                **dict(request.private_context or {}),
                 **({"_agent_task_checkpoint": checkpoint_callback} if checkpoint_callback is not None else {}),
             },
             context_snapshot=request.context_snapshot,
@@ -1026,7 +1026,7 @@ class AgentTaskDispatcher:
         task_context = self._context_factory.create(task, dependency_results=dependency_results)
         request = self._build_request(task, task_context)
         if checkpoint_callback is not None:
-            private_context = dict(request.private_context)
+            private_context = dict(request.private_context or {})
             private_context["_agent_task_checkpoint"] = checkpoint_callback
             request = replace(request, private_context=private_context)
         if fencing is not None:
