@@ -9,6 +9,7 @@ import uuid
 from typing import Dict, Any, Mapping, Optional
 
 from domain.runtime.recovery_schema import CURRENT_RUN_SNAPSHOT_SCHEMA_VERSION, migrate_run_snapshot
+from domain.runtime.recovery_schema import CURRENT_TOOL_IDENTITY_SCHEMA_VERSION
 from infrastructure.external_auth.audit import emit
 from application.conversation.session_context import SessionContextService
 from .agent_base import BaseAgent, AgentResult, AgentStatus
@@ -1644,7 +1645,7 @@ class AgentRuntime:
             "expires_at": None,
             "resume_strategy": "resume_after_decision",
         }
-        for key in ("action", "provider", "resource_metadata", "safety", "scope", "scopes", "authorize_url", "state", "redirect_uri", "effect", "operation", "arguments_fingerprint", "tool_schema_version", "tool_identity_fingerprint", "expires_at", "request_correlation_id"):
+        for key in ("action", "provider", "resource_metadata", "safety", "scope", "scopes", "authorize_url", "state", "redirect_uri", "effect", "operation", "arguments_fingerprint", "tool_schema_version", "tool_identity_fingerprint", "tool_identity_schema_version", "expires_at", "request_correlation_id"):
             if key in data and data.get(key) not in (None, ""):
                 payload[key] = data[key]
         agent = self.agents.get(name)
@@ -1654,6 +1655,7 @@ class AgentRuntime:
         if isinstance(tool_info, dict) and callable(identity_builder):
             payload["tool_identity_fingerprint"] = identity_builder(tool_info)
             payload.setdefault("tool_schema_version", str(tool_info.get("schema_version") or "1"))
+            payload.setdefault("tool_identity_schema_version", CURRENT_TOOL_IDENTITY_SCHEMA_VERSION)
         if "scope" not in payload and "scopes" in payload:
             payload["scope"] = payload.pop("scopes")
         else:
@@ -1986,6 +1988,8 @@ class AgentRuntime:
         schema_version = str(tool_info.get("schema_version") or "1")
         if schema_version != str(pending.get("tool_schema_version") or "1"):
             raise ValueError("registered tool schema changed while pending")
+        if pending.get("tool_identity_schema_version", CURRENT_TOOL_IDENTITY_SCHEMA_VERSION) != CURRENT_TOOL_IDENTITY_SCHEMA_VERSION:
+            raise ValueError("pending tool identity schema version is unsupported")
         identity_fingerprint = str(pending.get("tool_identity_fingerprint") or "")
         identity_builder = getattr(agent, "_tool_identity_fingerprint", None)
         if not identity_fingerprint or not callable(identity_builder):
@@ -2121,6 +2125,8 @@ class AgentRuntime:
             raise ValueError("pending tool identity is missing or cannot be verified")
         if identity_builder(tool_info) != identity_fingerprint:
             raise ValueError("registered tool identity changed while pending")
+        if pending.get("tool_identity_schema_version", CURRENT_TOOL_IDENTITY_SCHEMA_VERSION) != CURRENT_TOOL_IDENTITY_SCHEMA_VERSION:
+            raise ValueError("pending tool identity schema version is unsupported")
         if str(tool_info.get("effect") or "unknown") != str(pending.get("effect") or "unknown"):
             raise ValueError("registered tool effect changed while pending")
         if str(tool_info.get("schema_version") or "1") != str(pending.get("tool_schema_version") or "1"):
