@@ -553,6 +553,7 @@ def _build_tool_callable(conn: MCPConnection, spec: MCPToolSpec):
             context: Optional[Dict[str, Any]],
             resource_key: str,
             fencing_token: int,
+            operation_id: str = "",
             run_id: str = "",
             task_id: str = "",
             run_owner_epoch: Optional[int] = None,
@@ -564,13 +565,16 @@ def _build_tool_callable(conn: MCPConnection, spec: MCPToolSpec):
                 "resource_key": resource_key,
                 "token": fencing_token,
             }
-            operation_id = str(
+            context_operation_id = str(
                 (context or {}).get("operation_id")
                 or (context or {}).get("request_correlation_id")
                 or ""
             )
-            if operation_id:
-                fencing["operation_id"] = operation_id
+            if operation_id and context_operation_id and operation_id != context_operation_id:
+                raise RuntimeError("mcp_operation_id_fencing_mismatch")
+            resolved_operation_id = operation_id or context_operation_id
+            if resolved_operation_id:
+                fencing["operation_id"] = resolved_operation_id
             task_fencing = (context or {}).get("agent_fencing")
             if task_fencing is not None:
                 if (
