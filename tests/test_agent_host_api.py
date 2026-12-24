@@ -1529,6 +1529,8 @@ def test_get_run_persists_all_expired_pending_cleanup_after_host_restart(monkeyp
     assert manager._save_store()
 
     recovered = agent_routes.AgentRunManager()
+    recovered.create_runtime = lambda session_id: AgentRuntime(None, max_iterations=3)
+    recovered._bind_runtime_persistence = lambda runtime: None
     response = recovered.get_run(record["run_id"], client_id=record["client_id"])
 
     assert response["status"] == "failed"
