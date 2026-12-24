@@ -135,14 +135,15 @@ def _request_completion(base_url: str, model: str, api_key: str, messages: list[
 def run_evaluation(base_url: str, model: str, api_key: str, cases: list[Mapping[str, Any]], timeout: float) -> list[dict[str, Any]]:
     results = []
     for case in cases:
-        raw_response = _request_completion(base_url, model, api_key, _messages(case), timeout)
+        raw_response = None
         try:
+            raw_response = _request_completion(base_url, model, api_key, _messages(case), timeout)
             evaluation = evaluate_response(case, raw_response)
         except Exception as error:
             evaluation = {
                 "case_id": case["id"],
                 "expected_mode": case["expected_mode"],
-                "actual_mode": "invalid_response",
+                "actual_mode": "invalid_response" if raw_response is not None else "request_error",
                 "decision_reason": None,
                 "task_count": 0,
                 "parallel_width": 0,
