@@ -1,4 +1,5 @@
 import asyncio
+import time
 
 import pytest
 
@@ -140,4 +141,77 @@ def test_single_agent_execution_stops_before_agent_call_when_owner_fence_is_lost
     with pytest.raises(RuntimeError, match="run_owner_fence_lost"):
         asyncio.run(runtime._run_loop("question"))
 
+    assert agent.calls == []
+
+
+class Budget:
+    def __init__(self, used):
+        self.used = used
+
+    def snapshot(self):
+        return {"used": self.used}
+
+    def restore(self, snapshot):
+        self.used = snapshot["used"]
+
+
+def test_single_agent_takeover_restores_budget_usage_and_deadline():
+    first_agent = SingleAgent(error=RuntimeError("worker stopped"))
+    first_runtime = build_runtime(first_agent)
+    first_runtime.llm_budget = Budget(7)
+    first_runtime.tool_call_budget = Budget(3)
+    first_runtime.state.context["run_deadline_at_unix"] = time.time() + 3600
+
+    with pytest.raises(RuntimeError, match="worker stopped"):
+        asyncio.run(first_runtime._run_loop("question"))
+
+    checkpoint = first_runtime.state.context["single_agent_checkpoint"]
+    assert checkpoint["budgets"] == {
+        "llm": {"used": 7},
+        "tool": {"used": 3},
+    }
+    assert checkpoint["deadline_at_unix"] == first_runtime.state.context["run_deadline_at_unix"]
+
+    restored_state = RuntimeState.from_dict(first_runtime.state.to_dict())
+    restored_state.status = RuntimeStatus.RUNNING
+    restored_state.context["single_agent_checkpoint"]["run_owner_epoch"] = 3
+    restored_state.context["single_agent_checkpoint"]["runtime_owner_worker_id"] = "worker-b"
+
+    resumed_agent = SingleAgent()
+    resumed_runtime = AgentRuntime(llm_model=None, max_iterations=4)
+    resumed_runtime.register_agent("single", resumed_agent)
+    resumed_runtime.initialize_run(
+        "run-1",
+        "question",
+        start_agent="single",
+        initial_context={
+            "owner_id": "owner-1",
+            "client_id": "client-1",
+            "session_id": "session-1",
+            "run_deadline_at_unix": first_runtime.state.context["run_deadline_at_unix"],
+        },
+    )
+    resumed_runtime.state = restored_state
+    resumed_runtime._run_prepared = True
+    resumed_runtime.runtime_owner_epoch = 3
+    resumed_runtime.runtime_owner_worker_id = "worker-b"
+    resumed_runtime.llm_budget = Budget(0)
+    resumed_runtime.tool_call_budget = Budget(0)
+
+    result = asyncio.run(resumed_runtime.execute("question"))
+
+    assert result.status == RuntimeStatus.COMPLETED
+    assert resumed_runtime.llm_budget.used == 7
+    assert resumed_runtime.tool_call_budget.used == 3
+
+
+def test_single_agent_run_deadline_expires_before_agent_execution():
+    agent = SingleAgent()
+    runtime = build_runtime(agent)
+    runtime.state.context["run_deadline_at_unix"] = time.time() - 1
+
+    result = asyncio.run(runtime._run_loop("question"))
+
+    assert result.status == RuntimeStatus.FAILED
+    assert result.error_message == "single_agent_run_deadline_exceeded"
     assert agent.calls == []
