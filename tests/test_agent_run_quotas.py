@@ -104,6 +104,7 @@ def test_runtime_initialization_scopes_llm_and_tool_budgets_to_owner_and_session
             self.scopes = tuple(scopes)
 
     runtime = AgentRuntime(None, max_iterations=3)
+    runtime.agents["qa"] = object()
     llm_budget = ScopedBudget()
     tool_budget = ScopedBudget()
     runtime.llm_budget = llm_budget
@@ -208,7 +209,7 @@ def test_host_startup_renews_persisted_active_run_admission_lease():
 
         def eval(self, script, key_count, *values):
             self.calls.append((script, key_count, values))
-            return 1
+            return 0 if "ZREMRANGEBYSCORE" in script else 1
 
     redis = RedisStub()
     admission = RedisActiveRunAdmission(redis, lease_seconds=30)
