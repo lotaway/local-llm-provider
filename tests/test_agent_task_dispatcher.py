@@ -692,3 +692,20 @@ def test_dispatcher_restores_waiting_task_and_pending_record_from_lease_checkpoi
     assert recovered.task_map["a"].status == AgentTaskStatus.WAITING_HUMAN
     assert recovered.task_map["a"].pending_id == "pending-1"
     assert recovered.task_map["a"].execution_subject == "client-1"
+
+
+def test_dispatcher_claims_lease_with_current_run_owner_epoch():
+    agent = FakeAgent()
+    lease_store = FakeTaskExecutionLeaseStore()
+    dispatcher = dispatcher_for(
+        agent,
+        task_execution_lease_store=lease_store,
+        worker_id="worker-b",
+        run_owner_epoch=9,
+    )
+
+    result = asyncio.run(dispatcher.execute(task()))
+
+    assert result.outcome.status == AgentTaskStatus.SUCCEEDED
+    assert lease_store.record["run_owner_epoch"] == 9
+    assert agent.calls[0][1]["agent_fencing"]["run_owner_epoch"] == 9
