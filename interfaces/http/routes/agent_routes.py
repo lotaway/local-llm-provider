@@ -1818,8 +1818,17 @@ async def _forward_session_if_remote_owner(session_id: str, request: Request):
         session_id,
         client_id=_client_id(request),
         client_identity=_client_identity(request),
+        allow_offline=True,
     )
     if worker is None:
+        await asyncio.to_thread(manager._refresh_shared_session_latest)
+        run_id = manager.session_latest.get(session_id)
+        if run_id:
+            await manager.takeover_offline_runtime(
+                str(run_id),
+                client_id=_client_id(request),
+                client_identity=_client_identity(request),
+            )
         return None
     return await _forward_request_to_runtime_worker(request, worker)
 
