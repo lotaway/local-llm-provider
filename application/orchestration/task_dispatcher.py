@@ -334,6 +334,9 @@ class AgentTaskDispatcher:
         result_store: TaskResultStore | None = None,
         authorization_checker: Callable[[AgentTask, Mapping[str, Any]], bool | Awaitable[bool]] | None = None,
         stream_callback: Callable[[str], Any | Awaitable[Any]] | None = None,
+        task_execution_lease_store: Any = None,
+        worker_id: str = "",
+        task_execution_lease_seconds: int = 30,
     ):
         _require_text(run_id, "run_id")
         self._run_id = run_id
@@ -367,6 +370,13 @@ class AgentTaskDispatcher:
         self._results = result_store or TaskResultStore()
         self._authorization_checker = authorization_checker
         self._stream_callback = stream_callback
+        self._task_execution_lease_store = task_execution_lease_store
+        self._worker_id = str(worker_id or "").strip()
+        if task_execution_lease_store is not None and not self._worker_id:
+            raise ValueError("worker_id is required when task execution leases are enabled")
+        if isinstance(task_execution_lease_seconds, bool) or not isinstance(task_execution_lease_seconds, int) or not 5 <= task_execution_lease_seconds <= 3600:
+            raise ValueError("task_execution_lease_seconds must be between 5 and 3600")
+        self._task_execution_lease_seconds = task_execution_lease_seconds
         self._locks: dict[str, asyncio.Lock] = {}
         self._cleanups: list[Any] = []
         self._cleanup_errors: list[dict[str, str]] = []
@@ -522,6 +532,102 @@ class AgentTaskDispatcher:
         stream_callback: Callable[[str], Any | Awaitable[Any]] | None = None,
     ) -> TaskDispatchResult:
         self._assert_task(task)
+        store = self._task_execution_lease_store
+        if store is None:
+            return await self._execute_unleased(task, stream_callback=stream_callback)
+        lease = store.claim(
+            task.run_id,
+            task.task_id,
+            self._worker_id,
+            lease_seconds=self._task_execution_lease_seconds,
+        )
+        if lease is None:
+            record = store.get(task.run_id, task.task_id) or {}
+            status = str(record.get("status") or "unknown")
+            raise RuntimeError(f"task execution lease is not available: {status}")
+        checkpoint_version = lease.checkpoint_version
+        checkpoint = lease.checkpoint or {}
+        if checkpoint.get("phase") == "agent_execution_started":
+            if task.input.get("effect") == "non_idempotent_write":
+                store.release(lease, "uncertain", "worker_lost_during_non_idempotent_write")
+                raise RuntimeError("non-idempotent task requires side-effect reconciliation before retry")
+        checkpoint_version = store.save_checkpoint(
+            lease,
+            {
+                "phase": "agent_execution_started",
+                "effect": str(task.input.get("effect") or "read"),
+                "retry_count": task.retry_count,
+            },
+            checkpoint_version,
+        )
+        if checkpoint_version is None:
+            store.release(lease, "uncertain", "task_checkpoint_write_failed")
+            raise RuntimeError("task execution checkpoint could not be persisted")
+        execution_task = asyncio.create_task(
+            self._execute_unleased(
+                task,
+                stream_callback=stream_callback,
+                fencing={
+                    "run_id": task.run_id,
+                    "task_id": task.task_id,
+                    "worker_id": lease.worker_id,
+                    "epoch": lease.epoch,
+                },
+            )
+        )
+        heartbeat_task = asyncio.create_task(self._renew_task_execution_lease(lease))
+        try:
+            done, _ = await asyncio.wait(
+                {execution_task, heartbeat_task},
+                return_when=asyncio.FIRST_COMPLETED,
+            )
+            if heartbeat_task in done:
+                renewed = heartbeat_task.result()
+                if not renewed:
+                    execution_task.cancel()
+                    await asyncio.gather(execution_task, return_exceptions=True)
+                    raise RuntimeError("task execution lease was lost while the agent was running")
+            result = await execution_task
+            if result.outcome.status == AgentTaskStatus.SUCCEEDED:
+                if not store.complete(lease, result.outcome.result_ref or ""):
+                    raise RuntimeError("task result was produced after execution lease ownership was lost")
+            elif result.outcome.status in {AgentTaskStatus.WAITING_HUMAN, AgentTaskStatus.WAITING_CLIENT}:
+                if not store.release(lease, "waiting", "task_waiting_for_external_input"):
+                    raise RuntimeError("task waiting state could not be committed to its execution lease")
+            elif result.outcome.side_effect_state == "uncertain" or task.input.get("effect") == "non_idempotent_write":
+                store.release(lease, "uncertain", "task_execution_outcome_uncertain")
+            else:
+                store.release(lease, "available", result.task_result.error_code or "task_failed")
+            return result
+        except asyncio.CancelledError:
+            next_status = "uncertain" if task.input.get("effect") == "non_idempotent_write" else "available"
+            store.release(lease, next_status, "task_execution_cancelled")
+            execution_task.cancel()
+            await asyncio.gather(execution_task, return_exceptions=True)
+            raise
+        except Exception:
+            next_status = "uncertain" if task.input.get("effect") == "non_idempotent_write" else "available"
+            store.release(lease, next_status, "task_execution_interrupted")
+            raise
+        finally:
+            heartbeat_task.cancel()
+            await asyncio.gather(heartbeat_task, return_exceptions=True)
+
+    async def _renew_task_execution_lease(self, lease: Any) -> bool:
+        interval = max(1.0, self._task_execution_lease_seconds / 3)
+        while True:
+            await asyncio.sleep(interval)
+            if not self._task_execution_lease_store.renew(lease):
+                return False
+
+    async def _execute_unleased(
+        self,
+        task: AgentTask,
+        *,
+        stream_callback: Callable[[str], Any | Awaitable[Any]] | None = None,
+        fencing: Mapping[str, Any] | None = None,
+    ) -> TaskDispatchResult:
+        self._assert_task(task)
         started_at = task.started_at or datetime.now(timezone.utc)
         binding = self._agents.get(task.agent_name)
         if binding is None:
@@ -570,6 +676,22 @@ class AgentTaskDispatcher:
             return await self._failure(task, started_at, error.code, error.message)
         task_context = self._context_factory.create(task, dependency_results=dependency_results)
         request = self._build_request(task, task_context)
+        if fencing is not None:
+            request_context = dict(request.context)
+            request_context["agent_fencing"] = dict(fencing)
+            request = AgentExecutionRequest(
+                task_id=request.task_id,
+                run_id=request.run_id,
+                session_id=request.session_id,
+                agent_name=request.agent_name,
+                task_input=request.task_input,
+                context=request_context,
+                private_context=request.private_context,
+                context_snapshot=request.context_snapshot,
+                llm_budget=request.llm_budget,
+                model_router=request.model_router,
+                metadata={**dict(request.metadata), "agent_fencing": dict(fencing)},
+            )
         callback = stream_callback if stream_callback is not None else self._stream_callback
         agent = None
         task_scoped = binding.factory is not None
