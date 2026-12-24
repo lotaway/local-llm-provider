@@ -46,7 +46,8 @@ def migrate_run_snapshot(payload: Any, *, budgets_enabled: bool) -> dict[str, An
     if version == 1:
         if budgets_enabled:
             raise RecoverySchemaError("run_snapshot", "legacy run snapshot does not contain Run budget usage")
-        if snapshot.get("budgets") not in {None, {}}:
+        legacy_budgets = snapshot.get("budgets")
+        if legacy_budgets is not None and legacy_budgets != {}:
             raise RecoverySchemaError("run_snapshot", "legacy Run snapshot contains an unsupported budget payload")
         snapshot["schema_version"] = CURRENT_RUN_SNAPSHOT_SCHEMA_VERSION
         snapshot["budgets"] = {"llm": None, "tool": None}
