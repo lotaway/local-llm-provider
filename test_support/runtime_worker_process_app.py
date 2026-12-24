@@ -66,13 +66,6 @@ manager.get_session_runtime_owner_worker = lambda session_id, client_id="", clie
 manager.get_session_status = lambda session_id, *args, **kwargs: response_for("session-status")
 
 
-async def delete_session(session_id, owner_id):
-    response = response_for("session-delete")
-    response["session_id"] = session_id
-    response["status"] = "completed"
-    return response
-
-
 class TestSessionService:
     def delete(self, session_id, owner_id):
         return None
