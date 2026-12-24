@@ -725,6 +725,7 @@ class AgentRuntime:
             "task_result_records": await self.orchestration_dispatcher.result_snapshot(),
             "budgets": self._orchestration_budget_snapshot(),
             "remaining_timeout_seconds": self._remaining_orchestration_timeout(input_data),
+            "deadline_at_unix": time.time() + self._remaining_orchestration_timeout(input_data),
         }
         self.state.context["task_pending_records"] = await registry.snapshot_run(run_id)
         self.state.context["pending_tasks"] = pending_tasks
@@ -1137,6 +1138,7 @@ class AgentRuntime:
                 "task_result_records": await dispatcher.result_snapshot(),
                 "budgets": self._orchestration_budget_snapshot(),
                 "remaining_timeout_seconds": self._remaining_orchestration_timeout(input_data),
+                "deadline_at_unix": time.time() + self._remaining_orchestration_timeout(input_data),
             }
             return await self._continue_orchestration_dag(input_data, execution.dag)
         except asyncio.CancelledError:
