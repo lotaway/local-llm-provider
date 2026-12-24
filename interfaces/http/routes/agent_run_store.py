@@ -280,7 +280,12 @@ class AgentRunStoreMixin:
         owner_id = str(snapshot.get("runtime_owner_worker_id") or "").strip()
         if not owner_id:
             raise HTTPException(status_code=503, detail="Active Run owner is not recorded")
-        if owner_id == self.runtime_worker_id:
+        local_record = (getattr(self, "runs", {}) or {}).get(run_id)
+        local_task = (getattr(self, "tasks", {}) or {}).get(run_id)
+        local_runtime_available = (
+            isinstance(local_record, dict) and local_record.get("runtime") is not None
+        ) or (local_task is not None and not local_task.done())
+        if owner_id == self.runtime_worker_id and local_runtime_available:
             return False
         registry = getattr(self, "runtime_worker_registry", None)
         if registry is None:
@@ -293,7 +298,12 @@ class AgentRunStoreMixin:
             expires_at = float((worker or {}).get("expires_at") or 0)
         except (TypeError, ValueError):
             expires_at = 0
-        if isinstance(worker, dict) and worker.get("status") == "online" and expires_at > time.time():
+        if (
+            owner_id != self.runtime_worker_id
+            and isinstance(worker, dict)
+            and worker.get("status") == "online"
+            and expires_at > time.time()
+        ):
             return False
         if not self._is_resumable_state({"stored_response": response}, runtime_state):
             raise HTTPException(status_code=503, detail="Offline Runtime has no safe recovery checkpoint")
