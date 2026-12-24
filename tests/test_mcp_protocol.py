@@ -129,6 +129,97 @@ class TestToolSpecPriority:
         assert list(selected) == ["configured"]
 
 
+
+def test_stdio_mcp_transport_carries_atomic_fencing_metadata():
+    from unittest.mock import Mock
+
+    transport = object.__new__(JsonRpcTransport)
+    transport.request = Mock(return_value={"content": []})
+    meta = {"agent_fencing": {"resource_key": "mcp:server:resource-1", "token": 9}}
+
+    transport.call_tool(
+        {"name": "write", "inputSchema": {"type": "object"}, "effect": "non_idempotent_write"},
+        {"value": 1},
+        meta=meta,
+    )
+
+    transport.request.assert_called_once_with(
+        "tools/call",
+        {"name": "write", "arguments": {"value": 1}, "_meta": meta},
+        retryable=False,
+    )
+
+
+def test_http_mcp_transport_carries_atomic_fencing_metadata():
+    from infrastructure.mcp_transport.http_transport import HttpMCPTransport
+
+    captured = {}
+
+    class Client:
+        def post(self, url, **kwargs):
+            captured["url"] = url
+            captured["payload"] = kwargs["json"]
+            return httpx.Response(
+                200,
+                json={"jsonrpc": "2.0", "id": 1, "result": {"content": []}},
+            )
+
+    transport = object.__new__(HttpMCPTransport)
+    transport._url = "https://mcp.example.test"
+    transport._headers_provider = lambda: {}
+    transport._client = Client()
+    transport._max_response_chars = None
+    transport._session_header = "Mcp-Session-Id"
+    transport._session_id = ""
+    transport._request_id = 0
+    meta = {"agent_fencing": {"resource_key": "mcp:server:resource-1", "token": 9}}
+
+    transport.call_tool(
+        {"name": "write", "inputSchema": {"type": "object"}},
+        {"value": 1},
+        meta=meta,
+    )
+
+    assert captured["payload"]["params"]["_meta"] == meta
+
+
+def test_mcp_provider_fencing_annotation_reaches_callable_registration(monkeypatch):
+    from types import SimpleNamespace
+
+    import utils.mcp_loader as loader
+
+    class Agent:
+        def __init__(self):
+            self.tools = {}
+            self.permission_manager = None
+
+        def register_tool(self, name, callable_tool, permission, **kwargs):
+            self.tools[name] = {"callable": callable_tool, **kwargs}
+
+    spec = MCPToolSpec(
+        name="write",
+        effect="non_idempotent_write",
+        annotations={"x-agent-fencing": "atomic"},
+        input_schema={"type": "object"},
+    )
+    connection = SimpleNamespace(
+        name="server",
+        policies={},
+        safety={},
+        auth_provider="",
+        tool_specs={"write": spec},
+    )
+    monkeypatch.setattr(loader, "permission_for", lambda *args: ("mcp.write", "HIGH", True))
+    monkeypatch.setattr(loader, "_register_permission", lambda *args: None)
+    monkeypatch.setattr(loader, "_build_tool_callable", lambda *args: object())
+
+    agent = Agent()
+    loader._register_tool(agent, connection, spec)
+
+    assert agent.tools["server.write"]["provider_fencing"] == "atomic"
+
+
+
 def test_unknown_mcp_tool_calls_disable_automatic_transport_retries():
     from unittest.mock import Mock
 
