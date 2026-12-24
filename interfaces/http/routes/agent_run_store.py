@@ -221,6 +221,7 @@ class AgentRunStoreMixin:
             "idempotency_key": record.get("idempotency_key"),
             "idempotency_fingerprint": record.get("idempotency_fingerprint"),
             "final_message_id": record.get("final_message_id"),
+            "final_message_pending": bool(record.get("final_message_pending")),
             "runtime_state": self._snapshot_runtime_state(record),
             "orchestration": self._orchestration_projection(record)["orchestration"],
             "tasks": self._orchestration_projection(record)["tasks"],
