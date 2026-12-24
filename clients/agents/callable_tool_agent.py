@@ -155,8 +155,28 @@ class CallableToolAgent(BaseAgent):
                 "arguments_fingerprint": fingerprint,
             })
         )
+        checkpoint_task_id = resume_checkpoint.get("task_id") if isinstance(resume_checkpoint, dict) else None
+        checkpoint_task_epoch = resume_checkpoint.get("task_epoch") if isinstance(resume_checkpoint, dict) else None
+        checkpoint_owner_epoch = resume_checkpoint.get("run_owner_epoch") if isinstance(resume_checkpoint, dict) else None
+        expected_task_id = context.get("task_id")
+        expected_task_epoch = context.get("task_epoch")
+        expected_owner_epoch = context.get("run_owner_epoch")
+        fencing_identity_matches = (
+            (expected_task_id is None or checkpoint_task_id == expected_task_id)
+            and (expected_task_epoch is None or checkpoint_task_epoch == expected_task_epoch)
+            and (
+                expected_owner_epoch is None
+                or checkpoint_owner_epoch is not None and checkpoint_owner_epoch <= expected_owner_epoch
+            )
+        )
+        if context.get("single_agent_run") and effect in WRITE_EFFECTS:
+            fencing_identity_matches = fencing_identity_matches and all(
+                value is not None
+                for value in (checkpoint_task_id, checkpoint_task_epoch, checkpoint_owner_epoch)
+            )
         resume_matches = (
             isinstance(resume_checkpoint, dict)
+            and fencing_identity_matches
             and resume_checkpoint.get("phase") == "tool_execution_completed"
             and resume_checkpoint.get("tool_name") == name
             and resume_checkpoint.get("effect") == effect
@@ -220,6 +240,9 @@ class CallableToolAgent(BaseAgent):
             }
             if operation is not None:
                 checkpoint_payload["operation"] = operation
+            for field in ("task_id", "task_epoch", "run_owner_epoch"):
+                if context.get(field) is not None:
+                    checkpoint_payload[field] = context[field]
             if callable(checkpoint):
                 await checkpoint(checkpoint_payload)
             previous_operation_id = context.get("operation_id")
@@ -255,6 +278,9 @@ class CallableToolAgent(BaseAgent):
                 }
                 if operation is not None:
                     checkpoint_payload["operation"] = operation
+                for field in ("task_id", "task_epoch", "run_owner_epoch"):
+                    if context.get(field) is not None:
+                        checkpoint_payload[field] = context[field]
                 await checkpoint(checkpoint_payload)
         return result
 
