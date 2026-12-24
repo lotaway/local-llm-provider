@@ -42,7 +42,7 @@ def test_provider_fault_retries_only_with_remaining_attempts():
     assert TaskFailurePolicy.assess(task("provider_timeout")).disposition == TaskFailureDisposition.RETRY
     exhausted = TaskFailurePolicy.assess(task("provider_timeout", attempts=1, retry_count=1))
     assert exhausted.retryable is False
-    assert exhausted.disposition == TaskFailureDisposition.BLOCK
+    assert exhausted.disposition == TaskFailureDisposition.REPLAN
 
 
 def test_non_idempotent_uncertain_side_effect_blocks_retry_and_replan():
