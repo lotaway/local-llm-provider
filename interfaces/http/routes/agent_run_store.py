@@ -290,23 +290,8 @@ class AgentRunStoreMixin:
                 active_runtime_task = getattr(local_runtime, "_active_run_task", None)
                 if active_runtime_task is not None and not active_runtime_task.done():
                     return False
-                if (
-                    status == "running"
-                    and self._is_resumable_state({"stored_response": response}, runtime_state)
-                ):
-                    initial_input = local_runtime.state.context.get("initial_input")
-                    if initial_input is None:
-                        raise HTTPException(status_code=409, detail="Recovered Run has no original input")
-                    local_runtime._run_prepared = True
-                    local_runtime.runtime_owner_epoch = int(local_record.get("runtime_owner_epoch") or 1)
-                    self._start_background(
-                        local_record,
-                        initial_input,
-                        local_runtime.state.current_agent or "qa",
-                        local_runtime.state.context,
-                    )
-                    return True
-                return False
+                if status in {"waiting_human", "waiting_client"}:
+                    return False
         registry = getattr(self, "runtime_worker_registry", None)
         if registry is None:
             raise HTTPException(status_code=503, detail="Runtime worker registry is unavailable")
