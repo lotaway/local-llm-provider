@@ -172,7 +172,11 @@ def test_forward_request_preserves_auth_and_query_and_strips_hop_by_hop_headers(
     monkeypatch.setattr(agent_routes.httpx, "AsyncClient", lambda **kwargs: FakeClient())
     monkeypatch.setattr(agent_routes, "get_manager", lambda request=None: SimpleNamespace(runtime_worker_id="worker-b", runtime_worker_internal_token="s" * 32))
 
-    request = make_request(headers={"x-forwarded-for": "203.0.113.5", "x-real-ip": "203.0.113.5"})
+    request = make_request(headers={
+        "x-forwarded-for": "203.0.113.5",
+        "x-real-ip": "203.0.113.5",
+        "x-agent-host-forwarded": "1",
+    })
     response = asyncio.run(agent_routes._forward_request_to_runtime_worker(
         request,
         {"base_url": "http://worker-a:8000"},
@@ -190,6 +194,7 @@ def test_forward_request_preserves_auth_and_query_and_strips_hop_by_hop_headers(
     assert "connection" not in captured["headers"]
     assert "x-forwarded-for" not in captured["headers"]
     assert "x-real-ip" not in captured["headers"]
+    assert "x-agent-host-forwarded" not in captured["headers"]
     assert captured["content"] == b"{}"
     assert "content-encoding" not in response.headers
 
