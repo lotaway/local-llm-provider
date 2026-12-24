@@ -939,11 +939,11 @@ class AgentRunStoreMixin:
         return {
             "status": state.status.value,
             "current_agent": state.current_agent,
-            "iteration_count": state.iteration_count,
-            "iteration_count_round": state.iteration_count_round,
-            "max_iterations": state.max_iterations,
-            "error_message": state.error_message,
-            "has_final_result": state.final_result is not None,
+            "iteration_count": getattr(state, "iteration_count", 0),
+            "iteration_count_round": getattr(state, "iteration_count_round", 0),
+            "max_iterations": getattr(state, "max_iterations", 0),
+            "error_message": getattr(state, "error_message", "") or "",
+            "has_final_result": getattr(state, "final_result", None) is not None,
         }
 
     @staticmethod
