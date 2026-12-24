@@ -82,6 +82,62 @@ def test_run_record_persists_accepting_runtime_worker_identity(monkeypatch):
     assert restored["runtime_owner_worker_id"] == "worker-test"
 
 
+
+def test_agent_host_registers_and_releases_runtime_worker_lease(monkeypatch):
+    import asyncio
+    import json
+
+    from application.runtime.runtime_worker_registry import RedisRuntimeWorkerRegistry
+    from interfaces.http.routes.agent_routes import AgentRunManager
+
+    class FakeRedis:
+        def __init__(self):
+            self.values = {}
+
+        def get(self, key):
+            return self.values.get(key)
+
+        def eval(self, script, numkeys, key, *args):
+            current = self.values.get(key)
+            if "redis.call(\"SET\", KEYS[1], ARGV[1], \"PX\"" in script:
+                if current is not None:
+                    return 0
+                self.values[key] = args[0]
+                return 1
+            if "entry.last_seen_at = now" in script:
+                if current is None:
+                    return 0
+                entry = json.loads(current)
+                if entry["token"] != args[0]:
+                    return -1
+                entry["last_seen_at"] = float(args[1])
+                entry["expires_at"] = float(args[1]) + float(args[2]) / 1000
+                self.values[key] = json.dumps(entry)
+                return 1
+            if "entry.token ~= ARGV[1]" in script:
+                if current is None or json.loads(current)["token"] != args[0]:
+                    return 0
+                self.values.pop(key)
+                return 1
+            raise AssertionError("unexpected Redis script")
+
+    manager = AgentRunManager()
+    redis = FakeRedis()
+    registry = RedisRuntimeWorkerRegistry(redis)
+    manager.runtime_worker_registry = registry
+    manager.runtime_worker_base_url = "http://127.0.0.1:8000"
+
+    async def run():
+        await manager.startup()
+        assert registry.get(manager.runtime_worker_id)["status"] == "online"
+        await manager.shutdown()
+
+    asyncio.run(run())
+
+    assert registry.get(manager.runtime_worker_id) is None
+
+
+
 def test_runtime_state_round_trips_cancelled_status():
     from clients.agents.runtime_state import RuntimeState, RuntimeStatus
 
