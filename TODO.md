@@ -536,8 +536,8 @@
   - 新增 Host HTTP 故障注入：Host 重启后 Agent factory 不可用时，恢复请求返回 409 并持久化 failed 状态，不留下可重试的半恢复 Runtime。
   - 新增 Host HTTP 权限撤销测试：Pending 创建时具备 filesystem，Host 重启后权限被撤销，Client result 回调返回 403 且 Pending 保持 waiting_client。
   - 新增同一 Run 两个并发 decision 请求的恢复锁竞争测试：只创建一个恢复 Runtime、只执行一次恢复 Agent，并通过原 decision_id 幂等返回同一 completed 状态。
-  - CI run #2222（main `35f60d8`）曾出现 54 项失败、1143 项通过；已修复 RuntimeStatus 缺少 CANCELLED、序列化 Pending 字典恢复、工具 fencing lock key 依赖本地注册表、uncertain side effect 错误允许 replan，以及多项回归测试夹具和 CI 覆盖缺失。该修复分支尚待新 CI 结果确认。
-  - 剩余：继续处理新 CI 中仍失败的 Host/Runtime/Orchestrator 回归，并在完整 targeted suite 通过后关闭验收项。
+  - CI run #2222 曾出现 54 项失败、1143 项通过；PR #104 后 run #2223 下降到 25 项失败。当前修复分支继续处理工具 fencing key、Run capability denial、输出验证重试、Pending 恢复/过期、决策与客户端结果幂等重放、Conversation ack-loss reconciliation 和 Host shutdown/cancellation 测试；新增安全错误位置日志以定位剩余 Runtime resume/finalize AttributeError。
+  - 剩余：新修复分支尚未通过 CI 验证；继续处理剩余 Host/Runtime/Orchestrator 回归，并在完整 targeted suite 通过后关闭验收项。
   - Run 进入 waiting_human / waiting_client、服务关闭或达到可恢复检查点时，持久化 DAG、plan_version、Task 状态、TaskResult 引用、Pending 关联和必要的恢复元数据。
   - 恢复时重建 Orchestrator、Dispatcher 和 Agent 执行环境，不序列化或复用旧 Python Agent、MCP transport、client/process 等运行时对象。
   - 只恢复允许恢复的 Task；对 running 状态的外部副作用先检查幂等执行记录或不确定状态，不得直接盲目重放。
