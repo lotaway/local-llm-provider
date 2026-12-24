@@ -18,7 +18,8 @@ from domain.sensitive_data import (
     redact_persisted_text,
 )
 from .runtime_state import RuntimeState, RuntimeStatus
-from domain.runtime.recovery_schema import CURRENT_RUN_SNAPSHOT_SCHEMA_VERSION, CURRENT_TOOL_IDENTITY_SCHEMA_VERSION, RecoverySchemaError, migrate_run_snapshot, validate_tool_identity_schema_version
+from clients.agents.operation_fingerprint import arguments_fingerprint
+from domain.runtime.recovery_schema import CURRENT_RUN_SNAPSHOT_SCHEMA_VERSION, CURRENT_SINGLE_AGENT_CHECKPOINT_SCHEMA_VERSION, CURRENT_TOOL_IDENTITY_SCHEMA_VERSION, RecoverySchemaError, migrate_run_snapshot, validate_tool_identity_schema_version
 
 CLIENT_FORBIDDEN_CONTEXT_KEYS = frozenset({
     "operation_approvals",
@@ -88,6 +89,8 @@ class AgentRuntime:
         self.human_callback = None
         self._persist_callback = None
         self._active_run_task = None
+        self.runtime_owner_epoch = 1
+        self.runtime_owner_worker_id = ""
         self._stream_event_sink_bound = False
         self._stream_event_sink = None
 
@@ -392,7 +395,12 @@ class AgentRuntime:
         if self.trace_collector:
             self.trace_collector.start_workflow(self.session_id or "default", str(initial_input))
 
-        result = await self._run_loop(initial_input, stream_callback)
+        current_input = initial_input
+        if self._run_prepared and isinstance(self.state.context.get("single_agent_checkpoint"), dict):
+            saved_input = self.state.context.get("single_agent_current_input")
+            if saved_input is not None:
+                current_input = saved_input
+        result = await self._run_loop(current_input, stream_callback)
         self._save_current_state()
         return result
 
@@ -446,6 +454,107 @@ class AgentRuntime:
         if metadata is not None and not isinstance(metadata, dict):
             raise TypeError("context_snapshot must be a dictionary")
 
+    def _single_agent_resume_checkpoint(self, current_input: Any = None) -> Optional[Dict[str, Any]]:
+        checkpoint = self.state.context.get("single_agent_checkpoint")
+        if not isinstance(checkpoint, dict):
+            return None
+        if checkpoint.get("schema_version") != CURRENT_SINGLE_AGENT_CHECKPOINT_SCHEMA_VERSION:
+            return None
+        if checkpoint.get("phase") not in {
+            "agent_execution_started",
+            "tool_execution_started",
+            "tool_execution_completed",
+            "agent_result_completed",
+            "pending",
+        }:
+            return None
+        if checkpoint.get("agent_name") != self.state.current_agent:
+            return None
+        task_id = checkpoint.get("task_id")
+        task_epoch = checkpoint.get("task_epoch")
+        owner_epoch = checkpoint.get("run_owner_epoch")
+        if not isinstance(task_id, str) or not task_id:
+            raise RuntimeError("single_agent_checkpoint_task_identity_missing")
+        if isinstance(task_epoch, bool) or not isinstance(task_epoch, int) or task_epoch < 1:
+            raise RuntimeError("single_agent_checkpoint_task_epoch_invalid")
+        if isinstance(owner_epoch, bool) or not isinstance(owner_epoch, int) or owner_epoch < 1:
+            raise RuntimeError("single_agent_checkpoint_owner_epoch_invalid")
+        if owner_epoch > self.runtime_owner_epoch:
+            raise RuntimeError("single_agent_checkpoint_owner_epoch_is_from_the_future")
+        if task_epoch != self.state.iteration_count:
+            return None
+        if current_input is not None and checkpoint.get("phase") != "pending":
+            expected_fingerprint = arguments_fingerprint({"input": current_input})
+            if checkpoint.get("input_fingerprint") != expected_fingerprint:
+                if checkpoint.get("effect") in {"idempotent_write", "non_idempotent_write"}:
+                    raise RuntimeError("single_agent_checkpoint_input_identity_mismatch")
+                return None
+        return checkpoint
+
+    async def _persist_single_agent_checkpoint(
+        self,
+        agent_name: str,
+        task_id: str,
+        task_epoch: int,
+        input_fingerprint: str,
+        phase: str,
+        checkpoint: Optional[Dict[str, Any]] = None,
+        history_index: Optional[int] = None,
+        next_agent: Optional[str] = None,
+        result_status: Optional[str] = None,
+    ) -> None:
+        record = {
+            "schema_version": CURRENT_SINGLE_AGENT_CHECKPOINT_SCHEMA_VERSION,
+            "phase": phase,
+            "agent_name": agent_name,
+            "task_id": task_id,
+            "task_epoch": task_epoch,
+            "run_owner_epoch": int(self.runtime_owner_epoch or 1),
+            "runtime_owner_worker_id": str(self.runtime_owner_worker_id or ""),
+            "input_fingerprint": input_fingerprint,
+        }
+        if checkpoint:
+            record["checkpoint_phase"] = checkpoint.get("phase")
+            record["effect"] = checkpoint.get("effect")
+            record["side_effect_state"] = checkpoint.get("side_effect_state")
+        if history_index is not None:
+            record["history_index"] = history_index
+        if next_agent is not None:
+            record["next_agent"] = next_agent
+        if result_status is not None:
+            record["result_status"] = result_status
+        self.state.context["single_agent_checkpoint"] = record
+        callback = self._persist_callback
+        if callable(callback):
+            persisted = await asyncio.to_thread(callback)
+            if persisted is False:
+                raise RuntimeError("run_owner_fence_lost")
+        self._save_current_state()
+
+    def _restore_single_agent_result(self, checkpoint: Dict[str, Any], agent_name: str) -> Optional[AgentResult]:
+        history_index = checkpoint.get("history_index")
+        if isinstance(history_index, bool) or not isinstance(history_index, int):
+            return None
+        history = self.state.history
+        if history_index < 0 or history_index >= len(history):
+            raise RuntimeError("single_agent_result_checkpoint_history_missing")
+        item = history[history_index]
+        if not isinstance(item, dict) or item.get("agent") != agent_name:
+            raise RuntimeError("single_agent_result_checkpoint_agent_mismatch")
+        try:
+            status = AgentStatus(str(item.get("status") or ""))
+        except ValueError as error:
+            raise RuntimeError("single_agent_result_checkpoint_status_invalid") from error
+        if item.get("iteration") != checkpoint.get("task_epoch"):
+            raise RuntimeError("single_agent_result_checkpoint_iteration_mismatch")
+        return AgentResult(
+            status=status,
+            data=item.get("data"),
+            message=str(item.get("message") or ""),
+            metadata=dict(item.get("metadata") or {}),
+            next_agent=checkpoint.get("next_agent"),
+        )
+
     async def _run_loop(self, current_input: Any, stream_callback=None) -> RuntimeState:
         current_task = asyncio.current_task()
         self._active_run_task = current_task
@@ -454,30 +563,151 @@ class AgentRuntime:
             if orchestrated is not None:
                 return orchestrated
             while self.state.status == RuntimeStatus.RUNNING:
-                if self.state.iteration_count >= self.state.max_iterations:
+                resume_checkpoint = self._single_agent_resume_checkpoint(current_input)
+                if self.state.iteration_count >= self.state.max_iterations and resume_checkpoint is None:
                     self._handle_iteration_limit()
                     break
 
-                self.state.iteration_count += 1
-                agent = self.agents.get(self.state.current_agent)
+                if resume_checkpoint is None:
+                    self.state.iteration_count += 1
+                    task_epoch = self.state.iteration_count
+                    run_id = str(self.state.context.get("run_id") or "")
+                    task_id = f"{run_id}:single-agent:{task_epoch}"
+                else:
+                    task_epoch = int(resume_checkpoint["task_epoch"])
+                    task_id = str(resume_checkpoint["task_id"])
 
+                agent = self.agents.get(self.state.current_agent)
                 if not agent:
                     self._handle_missing_agent(self.state.current_agent)
                     break
 
-                result = await self._step_agent(agent, current_input, stream_callback)
+                result = await self._step_agent(
+                    agent,
+                    current_input,
+                    stream_callback,
+                    task_id,
+                    task_epoch,
+                    resume_checkpoint,
+                )
                 current_input = await self._process_result(result)
+                self.state.context["single_agent_current_input"] = current_input
+                phase = (
+                    "pending"
+                    if self.state.status in {RuntimeStatus.WAITING_HUMAN, RuntimeStatus.WAITING_CLIENT}
+                    else "step_completed"
+                )
+                await self._persist_single_agent_checkpoint(
+                    agent.name,
+                    task_id,
+                    task_epoch,
+                    arguments_fingerprint({"input": current_input}),
+                    phase,
+                )
 
             return self.state
         finally:
             if self._active_run_task is current_task:
                 self._active_run_task = None
 
-    async def _step_agent(self, agent, current_input, stream_callback) -> AgentResult:
-        private = self.state.private_contexts.get(agent.name, {})
-        result = await agent.execute(
-            current_input, self.state.context, private, stream_callback
+    async def _step_agent(
+        self,
+        agent,
+        current_input,
+        stream_callback,
+        task_id: str,
+        task_epoch: int,
+        resume_checkpoint: Optional[Dict[str, Any]] = None,
+    ) -> AgentResult:
+        run_id = str(self.state.context.get("run_id") or "")
+        owner_epoch = int(self.runtime_owner_epoch or 1)
+        input_fingerprint = arguments_fingerprint({"input": current_input})
+        context = self.state.context
+        context.update({
+            "single_agent_run": True,
+            "task_id": task_id,
+            "task_epoch": task_epoch,
+            "run_owner_epoch": owner_epoch,
+            "runtime_owner_worker_id": self.runtime_owner_worker_id,
+            "agent_fencing": {
+                "run_id": run_id,
+                "task_id": task_id,
+                "epoch": task_epoch,
+                "run_owner_epoch": owner_epoch,
+            },
+            "single_agent_current_input": current_input,
+        })
+        context.pop("operation_id", None)
+
+        private = self.state.private_contexts.setdefault(agent.name, {})
+        if not isinstance(private, dict):
+            private = dict(private)
+            self.state.private_contexts[agent.name] = private
+        stored_checkpoint = private.get("_agent_task_resume_checkpoint")
+        if isinstance(stored_checkpoint, Mapping):
+            stored_task_id = stored_checkpoint.get("task_id")
+            stored_task_epoch = stored_checkpoint.get("task_epoch")
+            stored_owner_epoch = stored_checkpoint.get("run_owner_epoch")
+            if stored_owner_epoch is not None and (
+                isinstance(stored_owner_epoch, bool)
+                or not isinstance(stored_owner_epoch, int)
+                or stored_owner_epoch > owner_epoch
+            ):
+                raise RuntimeError("single_agent_private_checkpoint_owner_epoch_invalid")
+            if stored_task_id != task_id or stored_task_epoch != task_epoch:
+                if (
+                    stored_checkpoint.get("effect") in {"idempotent_write", "non_idempotent_write"}
+                    or stored_checkpoint.get("side_effect_state") in {"committed", "uncertain"}
+                ):
+                    raise RuntimeError("single_agent_private_checkpoint_identity_mismatch")
+                private.pop("_agent_task_resume_checkpoint", None)
+
+        await self._persist_single_agent_checkpoint(
+            agent.name,
+            task_id,
+            task_epoch,
+            input_fingerprint,
+            "agent_execution_started",
         )
+
+        async def persist_agent_checkpoint(payload):
+            normalized = dict(payload)
+            normalized.setdefault("task_id", task_id)
+            normalized.setdefault("task_epoch", task_epoch)
+            normalized.setdefault("run_owner_epoch", owner_epoch)
+            normalized.setdefault("agent_name", agent.name)
+            private.pop("_agent_task_checkpoint", None)
+            private["_agent_task_resume_checkpoint"] = normalized
+            try:
+                await self._persist_single_agent_checkpoint(
+                    agent.name,
+                    task_id,
+                    task_epoch,
+                    input_fingerprint,
+                    str(normalized.get("phase") or "agent_execution_started"),
+                    checkpoint=normalized,
+                )
+            finally:
+                private["_agent_task_checkpoint"] = persist_agent_checkpoint
+            return 1
+
+        if resume_checkpoint and resume_checkpoint.get("phase") == "agent_result_completed" and resume_checkpoint.get("history_index") is not None:
+            result = self._restore_single_agent_result(resume_checkpoint, agent.name)
+            if result is None:
+                raise RuntimeError("single_agent_result_checkpoint_invalid")
+            restored_from_history = True
+        else:
+            private["_agent_task_checkpoint"] = persist_agent_checkpoint
+            restored_from_history = False
+            try:
+                result = await agent.execute(
+                    current_input,
+                    context,
+                    private,
+                    stream_callback,
+                )
+            finally:
+                private.pop("_agent_task_checkpoint", None)
 
         if result.private_data:
             self.state.private_contexts.setdefault(agent.name, {}).update(result.private_data)
@@ -486,8 +716,20 @@ class AgentRuntime:
             self.state.context["pending_human_tool"] = self._pending_payload(agent.name, result)
         if result.status == AgentStatus.NEEDS_CLIENT_EXECUTION:
             self.state.context["pending_client_execution"] = self._client_pending_payload(agent.name, result)
-        self.state.add_to_history(agent.name, result)
-        self._notify_trace_collector(agent.name, current_input, result)
+        if not restored_from_history:
+            self.state.add_to_history(agent.name, result)
+            self._notify_trace_collector(agent.name, current_input, result)
+        history_index = len(self.state.history) - 1
+        await self._persist_single_agent_checkpoint(
+            agent.name,
+            task_id,
+            task_epoch,
+            input_fingerprint,
+            "agent_result_completed",
+            history_index=history_index,
+            next_agent=result.next_agent,
+            result_status=result.status.value,
+        )
         return result
 
     def _bind_orchestration_stream(self, stream_callback) -> None:
