@@ -108,6 +108,8 @@ def test_expired_task_lease_can_be_taken_over_with_incremented_fencing_epoch():
     second = store.claim("run-1", "task-1", "worker-b", lease_seconds=10)
 
     assert second.epoch == first.epoch + 1
+    assert second.checkpoint == {"phase": "provider_response_received"}
+    assert second.checkpoint_version == 1
     assert store.get("run-1", "task-1")["checkpoint"] == {"phase": "provider_response_received"}
     assert store.get("run-1", "task-1")["worker_id"] == "worker-b"
 
