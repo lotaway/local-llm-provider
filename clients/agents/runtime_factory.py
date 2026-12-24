@@ -366,7 +366,7 @@ class RuntimeFactory:
                 return None
             snapshot = runtime.state.context.get("context_snapshot_obj")
             runtime_context = dict(runtime.state.context)
-            worker_id = str(runtime_context.get("runtime_worker_id") or "").strip()
+            worker_id = os.getenv("AGENT_HOST_WORKER_ID", "").strip()
             task_execution_lease_store = None
             if worker_id and os.getenv("AGENT_HOST_PUBLIC_URL", "").strip():
                 from application.runtime.task_execution_lease import get_redis_task_execution_lease_store
