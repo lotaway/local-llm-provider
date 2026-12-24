@@ -74,12 +74,16 @@ class MongoSessionDeletionJobRepository:
         except DuplicateKeyError:
             return self.get_for_session(session_id, owner_id)
 
-    def mark_runs_cleared(self, job_id: str) -> None:
+    def mark_runs_cleared(self, job_id: str, worker_id: str | None = None) -> bool:
         now = datetime.now(timezone.utc)
-        self._jobs.update_one(
-            {"job_id": job_id, "status": "processing"},
+        query = {"job_id": job_id, "status": "processing"}
+        if worker_id:
+            query["runtime_owner_worker_id"] = worker_id
+        result = self._jobs.update_one(
+            query,
             {"$set": {"runs_cleared": True, "updated_at": now}},
         )
+        return result.modified_count == 1
 
     def claim_next(
         self,
@@ -127,10 +131,13 @@ class MongoSessionDeletionJobRepository:
             return_document=ReturnDocument.AFTER,
         )
 
-    def complete(self, job_id: str) -> None:
+    def complete(self, job_id: str, worker_id: str | None = None) -> bool:
         now = datetime.now(timezone.utc)
-        self._jobs.update_one(
-            {"job_id": job_id, "status": "processing"},
+        query = {"job_id": job_id, "status": "processing"}
+        if worker_id:
+            query["runtime_owner_worker_id"] = worker_id
+        result = self._jobs.update_one(
+            query,
             {"$set": {
                 "status": "completed",
                 "completed_at": now,
@@ -139,14 +146,18 @@ class MongoSessionDeletionJobRepository:
                 "last_error_type": None,
             }},
         )
+        return result.modified_count == 1
 
     def retry(self, job: dict[str, Any], error_type: str) -> None:
         attempts = int(job.get("attempts") or 1)
         failed = attempts >= self.MAX_ATTEMPTS
         now = datetime.now(timezone.utc)
         delay = min(3600, 5 * (2 ** min(attempts, 9)))
+        query = {"job_id": job["job_id"], "status": "processing"}
+        if job.get("runtime_owner_worker_id"):
+            query["runtime_owner_worker_id"] = job["runtime_owner_worker_id"]
         self._jobs.update_one(
-            {"job_id": job["job_id"], "status": "processing"},
+            query,
             {"$set": {
                 "status": "failed" if failed else "retry",
                 "next_attempt_at": now + timedelta(seconds=delay),
