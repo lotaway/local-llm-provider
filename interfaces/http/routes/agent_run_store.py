@@ -310,7 +310,7 @@ class AgentRunStoreMixin:
             and expires_at > time.time()
         ):
             return False
-        if not self._is_resumable_state({"stored_response": response}, runtime_state):
+        if not self._is_resumable_state({"stored_response": response, "runtime_owner_epoch": snapshot.get("runtime_owner_epoch")}, runtime_state):
             raise HTTPException(status_code=503, detail="Offline Runtime has no safe recovery checkpoint")
         try:
             owner_epoch = snapshot.get("runtime_owner_epoch", 1)
