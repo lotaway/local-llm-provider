@@ -393,12 +393,40 @@ class CallableToolAgent(BaseAgent):
                 context["_resource_fencing_token"] = fencing_token
                 context["_resource_fencing_key"] = key
                 query = context.get("original_query", "")
+                task_fencing = context.get("agent_fencing")
+                if task_fencing is not None:
+                    if not isinstance(task_fencing, dict):
+                        raise RuntimeError("Run/Task fencing metadata is invalid")
+                    run_id = str(task_fencing.get("run_id") or "")
+                    task_id = str(task_fencing.get("task_id") or "")
+                    run_owner_epoch = task_fencing.get("run_owner_epoch")
+                    task_epoch = task_fencing.get("epoch")
+                    if (
+                        not run_id
+                        or not task_id
+                        or isinstance(run_owner_epoch, bool)
+                        or not isinstance(run_owner_epoch, int)
+                        or run_owner_epoch < 1
+                        or isinstance(task_epoch, bool)
+                        or not isinstance(task_epoch, int)
+                        or task_epoch < 1
+                    ):
+                        raise RuntimeError("Run/Task fencing epochs are invalid")
+                else:
+                    run_id = ""
+                    task_id = ""
+                    run_owner_epoch = None
+                    task_epoch = None
                 kwargs = {
                     "query": query,
                     "task": desc,
                     "context": context,
                     "resource_key": key,
                     "fencing_token": fencing_token,
+                    "run_id": run_id,
+                    "task_id": task_id,
+                    "run_owner_epoch": run_owner_epoch,
+                    "task_epoch": task_epoch,
                 }
                 if inspect.iscoroutinefunction(fenced_executor):
                     return await fenced_executor(**kwargs)
