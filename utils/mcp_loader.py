@@ -567,6 +567,14 @@ def _build_tool_callable(conn: MCPConnection, spec: MCPToolSpec):
             )
             if operation_id:
                 fencing["operation_id"] = operation_id
+            task_fencing = (context or {}).get("agent_fencing")
+            if isinstance(task_fencing, dict):
+                fencing["task_execution"] = {
+                    "run_id": str(task_fencing.get("run_id") or ""),
+                    "task_id": str(task_fencing.get("task_id") or ""),
+                    "worker_id": str(task_fencing.get("worker_id") or ""),
+                    "epoch": int(task_fencing.get("epoch") or 0),
+                }
             meta = {"agent_fencing": fencing}
             return self._invoke(query, task, context, meta=meta)
 
