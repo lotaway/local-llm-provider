@@ -407,6 +407,8 @@ def test_completed_write_tool_checkpoint_restores_provider_result_without_replay
     assert restored.data == {"applied": True}
     assert calls == [checkpoints[0]["operation_id"]]
     assert checkpoints[0]["phase"] == "tool_execution_started"
+    assert checkpoints[0]["tool_checkpoint_schema_version"] == 1
+    assert checkpoints[0]["tool_identity_schema_version"] == 1
     assert checkpoints[-1]["phase"] == "tool_execution_completed"
     assert checkpoints[-1]["side_effect_state"] == "committed"
     assert checkpoints[-1]["operation_id"] == checkpoints[0]["operation_id"]
