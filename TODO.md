@@ -696,14 +696,14 @@
   - 已实现 Run owner takeover：owner worker lease 失效后通过 Shared Run Store CAS 递增 runtime_owner_epoch，支持不同 Worker 和同 Worker ID 进程重启；旧 Worker 的 Run Snapshot CAS 和 Task lease owner epoch 写入会被拒绝。
   - 已实现内置 Agent continuation checkpoint：CallableToolAgent 保存工具开始/完成阶段、tool identity、schema、参数指纹、稳定 operation_id、结果 observation 和 side_effect_state；LLMTaskAgent/RAGTaskAgent 保存输入指纹绑定的最终结果；MCP 客户端执行结果也写入 AgentResult checkpoint。callback 不进入模型提示词，原始敏感参数不写入 checkpoint。
   - 已实现 Provider fencing Host 端接入：fenced callable 接收 resource token、稳定 operation_id，以及可用时的 run_id/task_id/run_owner_epoch/task_epoch；MCP adapter 校验上下文与显式 epoch 一致后，将其传入 _meta.agent_fencing。
-  - 已实现 interrupted non-idempotent write 的人工 reconciliation：owner takeover 后将过期 tool_execution_started lease 转为 uncertain；根据持久化 operation identity 重建 write_outcome_confirmation Pending；mark_completed 必须提供结果数据，confirm_retry 必须通过显式人工决策且剩余 retry budget 允许；Redis Lua 按 task epoch + Run owner epoch CAS 保存 reconciliation evidence/checkpoint，再恢复 TaskResult、DAG 和 Run。仍未知的结果保持 Pending/uncertain，不自动重放。
+  - 已实现 interrupted non-idempotent write 的 Provider-first reconciliation：owner takeover 后将过期 tool_execution_started lease 转为 uncertain；优先调用已授权 Agent 的 reconcile_tool_operation，要求 Provider 提供原子 fenced reconcile_fenced 和 evidence_ref，返回 completed/not_applied/unknown；completed/not_applied 通过 Redis Lua 按 task epoch + Run owner epoch CAS 更新 lease、TaskResult、DAG 和 Run；无查询能力或 outcome=unknown 时回退人工 Pending，仍未知的结果不自动重放。
+  - 已补齐 MCP 客户端执行 AgentResult checkpoint 的 effect/side_effect_state；Dispatcher 恢复时将已提交 AgentResult 恢复为 READY，由 Agent 从 checkpoint 重建结果，避免重复客户端副作用。
   - 当前限制：单 Agent 的 running Run、尚未写入第一份 orchestration checkpoint 的 Run，以及没有兼容恢复快照的 Run 仍 fail closed；LLM/RAG 目前保存最终结果，不保存任意中间推理状态。
   - 尚未完成的开发范围：
-    - 为第三方 Provider 增加可选的只读 operation-status 查询适配接口，使 Host 能在创建人工 Pending 前尝试权威查询；没有查询能力时继续使用人工证据流程。
     - 完善不同版本 Runtime/Agent/Tool schema 的恢复兼容策略；不兼容 checkpoint 必须保持 fail closed，并明确授权变化、capability 撤销、预算恢复失败和外部资源状态冲突的终态语义。
     - 评估并实现单 Agent Run 的跨 Worker 恢复，以及第一份 orchestration checkpoint 写入前的恢复策略；在实现前继续 fail closed。
   - 第三方 Provider 是否在副作用事务内原子比较 resource fencing token 与 (run_owner_epoch, task_epoch)，归入 AGTEST-PROVIDER-FENCING 兼容性测试，不再作为 Host 侧开发未完成项。
-  - 完成标准：Provider 查询适配、跨版本恢复兼容和单 Agent Run 恢复策略有明确实现；已支持的恢复路径必须保持旧 Worker fencing、operation idempotency 和 uncertain outcome 人工核实，不得以测试用例替代开发。
+  - 完成标准：跨版本恢复兼容和单 Agent Run 恢复策略有明确实现；已支持的恢复路径必须保持旧 Worker fencing、operation idempotency 和 uncertain outcome 人工核实，不得以测试用例替代开发。
 
 ## 待执行测试与外部验收（不代表开发未完成）
 
