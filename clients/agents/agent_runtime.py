@@ -2691,6 +2691,44 @@ class AgentRuntime:
         context["tool_arguments"] = arguments if arguments is not None else {"description": pending.get("task", "")}
         context["original_query"] = pending.get("original_query", "")
         context["approval_agent"] = pending.get("agent", "")
+        if context.get("single_agent_run") and pending.get("task_id"):
+            task_id = str(pending["task_id"])
+            task_epoch = pending.get("task_epoch")
+            pending_owner_epoch = pending.get("run_owner_epoch")
+            if isinstance(task_epoch, bool) or not isinstance(task_epoch, int) or task_epoch < 1:
+                raise ValueError("pending Single-Agent task epoch is invalid")
+            if (
+                pending_owner_epoch is not None
+                and (
+                    isinstance(pending_owner_epoch, bool)
+                    or not isinstance(pending_owner_epoch, int)
+                    or pending_owner_epoch > self.runtime_owner_epoch
+                )
+            ):
+                raise ValueError("pending Single-Agent owner epoch is invalid")
+            owner_epoch = int(self.runtime_owner_epoch or 1)
+            context.update({
+                "task_id": task_id,
+                "task_epoch": task_epoch,
+                "run_owner_epoch": owner_epoch,
+                "operation_id": pending.get("operation_id") or context.get("operation_id"),
+                "agent_fencing": {
+                    "run_id": str(context.get("run_id") or ""),
+                    "task_id": task_id,
+                    "epoch": task_epoch,
+                    "worker_id": self.runtime_owner_worker_id,
+                    "run_owner_epoch": owner_epoch,
+                },
+            })
+            self.state.context.update({
+                "task_id": task_id,
+                "task_epoch": task_epoch,
+                "run_owner_epoch": owner_epoch,
+                "agent_fencing": context["agent_fencing"],
+                "operation_id": context.get("operation_id"),
+            })
+        if pending.get("request_correlation_id"):
+            context["request_correlation_id"] = pending["request_correlation_id"]
         return context
 
     def _after_replay(self, result, data: Any, replay_context: Optional[Dict[str, Any]] = None) -> Any:
