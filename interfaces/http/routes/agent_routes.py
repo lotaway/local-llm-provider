@@ -1210,7 +1210,16 @@ class AgentRunManager(AgentRunAcceptanceMixin, AgentRunStoreMixin, AgentRunConve
             or task_epoch != state_dict.get("iteration_count")
         ):
             return False
-        if phase != "step_completed" and checkpoint.get("agent_name") != state_dict.get("current_agent"):
+        if (
+            phase not in {"step_completed", "agent_result_completed"}
+            and checkpoint.get("agent_name") != state_dict.get("current_agent")
+        ):
+            return False
+        if (
+            phase == "agent_result_completed"
+            and checkpoint.get("history_index") is None
+            and checkpoint.get("agent_name") != state_dict.get("current_agent")
+        ):
             return False
         return True
 
