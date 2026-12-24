@@ -135,7 +135,7 @@ class CallableToolAgent(BaseAgent):
                 "arguments_fingerprint": fingerprint,
             })
         result = await self._invoke_tool(name, desc, context)
-        if callable(checkpoint) and result.status == AgentStatus.SUCCESS:
+        if callable(checkpoint) and result.status in {AgentStatus.SUCCESS, AgentStatus.CONTINUE, AgentStatus.COMPLETE}:
             await checkpoint({
                 "phase": "tool_execution_completed",
                 "tool_name": name,
