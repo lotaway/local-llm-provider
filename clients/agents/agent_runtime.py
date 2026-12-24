@@ -508,6 +508,7 @@ class AgentRuntime:
         private = self.state.private_contexts.get(agent.name, {})
         recovery = self.single_agent_recovery
         run_id = str(self.state.context.get("run_id") or "")
+        task_id = None
         try:
             async with asyncio.timeout(self._single_agent_remaining_timeout()):
                 if recovery is not None and run_id:
@@ -544,7 +545,23 @@ class AgentRuntime:
                         current_input, self.state.context, private, stream_callback
                     )
         except TimeoutError:
-            result = AgentResult(AgentStatus.FAILURE, None, "SingleAgentRunDeadlineExceeded")
+            record = (
+                await asyncio.to_thread(recovery.store.get, run_id, task_id)
+                if recovery is not None and run_id and task_id
+                else None
+            )
+            if isinstance(record, dict) and record.get("status") == "uncertain":
+                result = recovery._uncertain_result(
+                    agent,
+                    run_id,
+                    task_id,
+                    int(record.get("run_owner_epoch") or 1),
+                    int(record.get("epoch") or 0),
+                    current_input,
+                    record.get("checkpoint") or {},
+                )
+            else:
+                result = AgentResult(AgentStatus.FAILURE, None, "SingleAgentRunDeadlineExceeded")
         if result.private_data:
             self.state.private_contexts.setdefault(agent.name, {}).update(result.private_data)
         if result.status == AgentStatus.NEEDS_HUMAN:
