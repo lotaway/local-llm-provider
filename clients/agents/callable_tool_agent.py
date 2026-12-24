@@ -227,7 +227,7 @@ class CallableToolAgent(BaseAgent):
                     "effect": effect,
                     "provider": provider,
                     "transport": transport,
-                    "operation": operation,
+                    "operation": operation or {"effect": effect, "arguments_fingerprint": fingerprint, "tool_schema_version": schema_version},
                     "operation_id": operation_id,
                     "arguments_fingerprint": fingerprint,
                     "tool_schema_version": schema_version,
