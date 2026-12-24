@@ -143,13 +143,21 @@ class JsonRpcTransport:
                     time.sleep(self.RETRY_BACKOFF_SECONDS * (attempt + 1))
         raise last_error
 
-    def call_tool(self, tool_spec: Dict[str, Any], arguments: Dict[str, Any]) -> Any:
+    def call_tool(
+        self,
+        tool_spec: Dict[str, Any],
+        arguments: Dict[str, Any],
+        meta: Optional[Dict[str, Any]] = None,
+    ) -> Any:
         schema = tool_spec.get("inputSchema") or tool_spec.get("input_schema") or {}
         validate_arguments(schema, arguments)
         effect = str(tool_spec.get("effect") or "unknown")
+        params = {"name": tool_spec["name"], "arguments": arguments}
+        if meta is not None:
+            params["_meta"] = meta
         result = self.request(
             "tools/call",
-            {"name": tool_spec["name"], "arguments": arguments},
+            params,
             retryable=effect in {"read", "idempotent_write"},
         )
         if isinstance(result, dict) and result.get("isError"):
