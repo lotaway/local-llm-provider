@@ -220,6 +220,7 @@ def test_running_single_agent_run_is_resumable_only_after_owner_checkpoint():
                 "task_id": "run-1:single-agent:2",
                 "task_epoch": 2,
                 "run_owner_epoch": 4,
+                "runtime_owner_worker_id": "worker-a",
                 "input_fingerprint": "fingerprint",
                 "budgets": {"llm": None, "tool": None},
                 "deadline_at_unix": None,
@@ -227,8 +228,8 @@ def test_running_single_agent_run_is_resumable_only_after_owner_checkpoint():
         },
     }
 
-    assert AgentRunManager._is_resumable_state({"runtime_owner_epoch": 4}, state) is True
-    assert AgentRunManager._is_resumable_state({"runtime_owner_epoch": 5}, state) is False
+    assert AgentRunManager._is_resumable_state({"runtime_owner_epoch": 4, "runtime_owner_worker_id": "worker-a"}, state) is True
+    assert AgentRunManager._is_resumable_state({"runtime_owner_epoch": 5, "runtime_owner_worker_id": "worker-a"}, state) is False
 
     state["context"].pop("single_agent_checkpoint")
 
