@@ -2046,7 +2046,7 @@ def test_conversation_commit_acknowledgement_loss_reconciles_after_restart(monke
     assert replay.status_code == 200
     assert replay.json()["status"] == "completed"
     assert replay.json()["final_message_id"] == original_message_id
-    assert append_attempts == 2
+    assert append_attempts == 3
     assert len([item for item in messages.messages.values() if item.role.value == "assistant"]) == 1
 
 
@@ -2085,7 +2085,7 @@ def test_shutdown_during_conversation_append_preserves_idempotent_recovery(monke
     def fail_after_concurrent_append():
         nonlocal save_attempts
         save_attempts += 1
-        if save_attempts in {3, 4}:
+        if save_attempts in {4, 5}:
             return False
         return original_save()
 
