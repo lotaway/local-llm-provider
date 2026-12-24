@@ -9,7 +9,7 @@ from typing import Any, Dict, Optional
 from clients.agents.agent_base import AgentResult, AgentStatus, BaseAgent
 from domain.sensitive_data import redact_persisted_text
 from clients.agents.operation_fingerprint import arguments_fingerprint
-from domain.runtime.recovery_schema import CURRENT_TOOL_CHECKPOINT_SCHEMA_VERSION, CURRENT_TOOL_IDENTITY_SCHEMA_VERSION, migrate_tool_checkpoint
+from domain.runtime.recovery_schema import CURRENT_TOOL_CHECKPOINT_SCHEMA_VERSION, CURRENT_TOOL_IDENTITY_SCHEMA_VERSION, WRITE_EFFECTS, migrate_tool_checkpoint
 from clients.agents.tool_registry import CallableToolRegistry
 from schemas.evolution_trace import ToolCallTrace
 from schemas.permission import PermissionNames
@@ -222,7 +222,7 @@ class CallableToolAgent(BaseAgent):
             if callable(checkpoint) and result.status in {AgentStatus.SUCCESS, AgentStatus.CONTINUE, AgentStatus.COMPLETE}:
                 side_effect_state = str(
                     (result.metadata or {}).get("side_effect_state")
-                    or ("committed" if effect in {"idempotent_write", "non_idempotent_write"} else "none")
+                    or ("committed" if effect in WRITE_EFFECTS else "none")
                 )
                 checkpoint_payload = {
                     "phase": "tool_execution_completed",
@@ -286,7 +286,7 @@ class CallableToolAgent(BaseAgent):
         capability_error = self._validate_authorized_capability(name, tool, context)
         if capability_error:
             return capability_error
-        is_write = effect in {"idempotent_write", "non_idempotent_write"}
+        is_write = effect in WRITE_EFFECTS
         approval_id = str(context.get("_active_operation_approval") or "")
         if not self.permission_manager:
             if is_write or effect == "unknown":
@@ -426,7 +426,7 @@ class CallableToolAgent(BaseAgent):
             context["last_agent_type"] = transport
             context.setdefault("skills_used", []).append(f"{transport}:{name}")
             effect = str(tool.get("effect") or "unknown")
-            side_effect_state = "committed" if effect in {"idempotent_write", "non_idempotent_write"} else "none"
+            side_effect_state = "committed" if effect in WRITE_EFFECTS else "none"
             return AgentResult(
                 AgentStatus.SUCCESS,
                 observation,
