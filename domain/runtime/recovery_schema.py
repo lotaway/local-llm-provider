@@ -60,6 +60,12 @@ def migrate_agent_checkpoint(payload: Any) -> dict[str, Any]:
         raise RecoverySchemaError("agent_checkpoint", "Agent checkpoint schema version is unsupported")
     if any(key not in checkpoint for key in ("agent_name", "input_fingerprint", "result_data")):
         raise RecoverySchemaError("agent_checkpoint", "Agent checkpoint identity or result is incomplete")
+    if "task_id" in checkpoint and (not isinstance(checkpoint["task_id"], str) or not checkpoint["task_id"]):
+        raise RecoverySchemaError("agent_checkpoint", "Agent checkpoint task identity is invalid")
+    for field in ("task_epoch", "run_owner_epoch"):
+        value = checkpoint.get(field)
+        if value is not None and (isinstance(value, bool) or not isinstance(value, int) or value < 1):
+            raise RecoverySchemaError("agent_checkpoint", "Agent checkpoint fencing epoch is invalid")
     effect = str(checkpoint.get("effect") or "read")
     if effect != "read" and effect not in WRITE_EFFECTS:
         raise RecoverySchemaError("agent_checkpoint", "Agent checkpoint effect is unsupported")
@@ -108,6 +114,12 @@ def migrate_tool_checkpoint(payload: Any) -> dict[str, Any]:
         raise RecoverySchemaError("tool_checkpoint", "Tool checkpoint effect is unsupported")
     if not isinstance(checkpoint.get("provider"), str):
         raise RecoverySchemaError("tool_checkpoint", "Tool checkpoint provider identity is invalid")
+    if "task_id" in checkpoint and (not isinstance(checkpoint["task_id"], str) or not checkpoint["task_id"]):
+        raise RecoverySchemaError("tool_checkpoint", "Tool checkpoint task identity is invalid")
+    for field in ("task_epoch", "run_owner_epoch"):
+        value = checkpoint.get(field)
+        if value is not None and (isinstance(value, bool) or not isinstance(value, int) or value < 1):
+            raise RecoverySchemaError("tool_checkpoint", "Tool checkpoint fencing epoch is invalid")
     if phase == "tool_execution_completed":
         if "observation" not in checkpoint:
             raise RecoverySchemaError("tool_checkpoint", "Completed tool checkpoint has no observation")
