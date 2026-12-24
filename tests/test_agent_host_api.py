@@ -1830,7 +1830,7 @@ def test_final_message_store_failure_recovers_on_idempotent_replay(monkeypatch):
     def flaky_save_store():
         nonlocal save_attempts
         save_attempts += 1
-        return save_attempts != 3
+        return save_attempts != 4
 
     monkeypatch.setattr(manager, "_save_store", flaky_save_store)
     payload = {
@@ -1849,7 +1849,7 @@ def test_final_message_store_failure_recovers_on_idempotent_replay(monkeypatch):
 
     assert replay.status_code == 200
     assert replay.json()["final_message_id"]
-    assert save_attempts == 4
+    assert save_attempts == 5
     assert len([item for item in messages.messages.values() if item.role.value == "assistant"]) == 1
 
 
@@ -1873,7 +1873,7 @@ def test_shutdown_and_recovery_reconcile_final_message_without_downgrading_compl
     def fail_final_and_shutdown_snapshots():
         nonlocal save_attempts
         save_attempts += 1
-        if save_attempts in {3, 4}:
+        if save_attempts in {4, 5}:
             return False
         return original_save()
 
