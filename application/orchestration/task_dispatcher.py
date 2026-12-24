@@ -1763,7 +1763,7 @@ class AgentTaskDispatcher:
                         finished_at=None,
                         side_effect_state=task.side_effect_state,
                     )
-            elif record.get("status") == "available" and checkpoint.get("phase") == "reconciled_retry":
+            elif record.get("status") == "available" and isinstance(checkpoint, dict) and checkpoint.get("phase") == "reconciled_retry":
                 checkpoint_retry_count = checkpoint.get("retry_count")
                 if isinstance(checkpoint_retry_count, bool) or not isinstance(checkpoint_retry_count, int) or checkpoint_retry_count < 1:
                     updates[task.task_id] = replace(
@@ -1797,7 +1797,7 @@ class AgentTaskDispatcher:
                             finished_at=None,
                             side_effect_state="not_started",
                         )
-            elif record.get("status") == "failed" and checkpoint.get("phase") == "reconciled_failed":
+            elif record.get("status") == "failed" and isinstance(checkpoint, dict) and checkpoint.get("phase") == "reconciled_failed":
                 retry_count = checkpoint.get("retry_count")
                 error_code = str(checkpoint.get("error_code") or "reconciled_task_failed")
                 side_effect_state = str(checkpoint.get("side_effect_state") or "uncertain")
