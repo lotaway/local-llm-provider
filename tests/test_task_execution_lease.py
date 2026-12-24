@@ -83,6 +83,9 @@ class FakeRedis:
             }[resolution]
             if resolution == "completed":
                 record["result_ref"] = result_ref
+            if resolution == "retry":
+                record["checkpoint"] = {"phase": "reconciled_retry"}
+                record["checkpoint_version"] += 1
             record["resolved_at"] = self.now
             record["expires_at"] = self.now + int(retention_ms) / 1000
             self.values[key] = json.dumps(record)
@@ -272,3 +275,18 @@ def test_task_execution_lease_renewal_extends_only_the_current_owner_lease():
     assert store.renew(lease) is True
     assert store.get("run-1", "task-1")["expires_at"] == redis.now + 10
     assert store.claim("run-1", "task-1", "worker-b", lease_seconds=10) is None
+
+
+def test_explicit_uncertain_retry_resets_interrupted_execution_checkpoint():
+    redis = FakeRedis()
+    store = RedisTaskExecutionLeaseStore(redis)
+    first = store.claim("run-1", "task-1", "worker-a", lease_seconds=10)
+    store.save_checkpoint(first, {"phase": "agent_execution_started"}, 0)
+    store.release(first, "uncertain", "unknown_side_effect")
+
+    assert store.resolve_uncertain("run-1", "task-1", first.epoch, "retry") is True
+
+    second = store.claim("run-1", "task-1", "worker-b", lease_seconds=10)
+
+    assert second.checkpoint == {"phase": "reconciled_retry"}
+    assert second.checkpoint_version == 2
