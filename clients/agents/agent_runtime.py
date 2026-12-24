@@ -18,6 +18,7 @@ from domain.sensitive_data import (
     redact_persisted_text,
 )
 from .runtime_state import RuntimeState, RuntimeStatus
+from domain.runtime.recovery_schema import CURRENT_RUN_SNAPSHOT_SCHEMA_VERSION, CURRENT_TOOL_IDENTITY_SCHEMA_VERSION, RecoverySchemaError, migrate_run_snapshot, validate_tool_identity_schema_version
 
 CLIENT_FORBIDDEN_CONTEXT_KEYS = frozenset({
     "operation_approvals",
@@ -1643,7 +1644,7 @@ class AgentRuntime:
             "expires_at": None,
             "resume_strategy": "resume_after_decision",
         }
-        for key in ("action", "provider", "resource_metadata", "safety", "scope", "scopes", "authorize_url", "state", "redirect_uri", "effect", "operation", "arguments_fingerprint", "tool_schema_version", "tool_identity_fingerprint", "expires_at", "request_correlation_id"):
+        for key in ("action", "provider", "resource_metadata", "safety", "scope", "scopes", "authorize_url", "state", "redirect_uri", "effect", "operation", "arguments_fingerprint", "tool_schema_version", "tool_identity_fingerprint", "tool_identity_schema_version", "expires_at", "request_correlation_id"):
             if key in data and data.get(key) not in (None, ""):
                 payload[key] = data[key]
         agent = self.agents.get(name)
@@ -1653,6 +1654,7 @@ class AgentRuntime:
         if isinstance(tool_info, dict) and callable(identity_builder):
             payload["tool_identity_fingerprint"] = identity_builder(tool_info)
             payload.setdefault("tool_schema_version", str(tool_info.get("schema_version") or "1"))
+            payload.setdefault("tool_identity_schema_version", CURRENT_TOOL_IDENTITY_SCHEMA_VERSION)
         if "scope" not in payload and "scopes" in payload:
             payload["scope"] = payload.pop("scopes")
         else:
@@ -1985,8 +1987,12 @@ class AgentRuntime:
         schema_version = str(tool_info.get("schema_version") or "1")
         if schema_version != str(pending.get("tool_schema_version") or "1"):
             raise ValueError("registered tool schema changed while pending")
-        if pending.get("tool_identity_schema_version", 1) != 1:
-            raise ValueError("pending tool identity schema is unsupported")
+        try:
+            validate_tool_identity_schema_version(
+                pending.get("tool_identity_schema_version", CURRENT_TOOL_IDENTITY_SCHEMA_VERSION)
+            )
+        except RecoverySchemaError as error:
+            raise ValueError("pending tool identity schema is unsupported") from error
         identity_fingerprint = str(pending.get("tool_identity_fingerprint") or "")
         identity_builder = getattr(agent, "_tool_identity_fingerprint", None)
         if not identity_fingerprint or not callable(identity_builder):
@@ -2036,8 +2042,12 @@ class AgentRuntime:
         expires_at = pending.get("expires_at")
         if expires_at is not None and float(expires_at) <= time.time():
             raise ValueError("operation approval has expired")
-        if pending.get("tool_identity_schema_version", 1) != 1:
-            raise ValueError("operation tool identity schema is unsupported")
+        try:
+            validate_tool_identity_schema_version(
+                pending.get("tool_identity_schema_version", CURRENT_TOOL_IDENTITY_SCHEMA_VERSION)
+            )
+        except RecoverySchemaError as error:
+            raise ValueError("operation tool identity schema is unsupported") from error
         operation = pending.get("operation")
         if not isinstance(operation, dict) or not operation.get("effect"):
             raise ValueError("operation metadata is required")
