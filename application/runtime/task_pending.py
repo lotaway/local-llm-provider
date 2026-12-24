@@ -252,10 +252,9 @@ class TaskPendingRegistry:
 
     @staticmethod
     def _migrate_snapshot(item: Mapping[str, Any], run_id: str, now: float) -> dict[str, Any]:
-        try:
-            version = int(item.get("schema_version", 0))
-        except (TypeError, ValueError) as error:
-            raise TaskPendingError("task pending snapshot schema version is invalid") from error
+        version = item.get("schema_version", 0)
+        if isinstance(version, bool) or not isinstance(version, int):
+            raise TaskPendingError("task pending snapshot schema version is invalid")
         if version not in {0, TASK_PENDING_SCHEMA_VERSION}:
             raise TaskPendingError("task pending snapshot schema version is unsupported")
         migrated = dict(item)
