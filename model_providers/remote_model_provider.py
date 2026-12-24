@@ -99,6 +99,25 @@ class RemoteModelProvider(ModelProvider):
         resp = await self.provider.handle_request("chat/completions", None, payload)
         if isinstance(resp, str): yield resp; return
         async for line in resp.aiter_lines():
-            if line.startswith("data: ") and line[6:] != "[DONE]":
-                try: yield json.loads(line[6:])["choices"][0].get("delta", {}).get("content", "")
-                except: continue
+            if not line.startswith("data:"):
+                continue
+            data = line[5:].strip()
+            if data == "[DONE]":
+                break
+            if not data:
+                continue
+            try:
+                chunk = json.loads(data)
+            except json.JSONDecodeError as error:
+                raise RuntimeError("Remote provider returned malformed SSE JSON") from error
+            if not isinstance(chunk, dict):
+                raise RuntimeError("Remote provider returned an invalid SSE payload")
+            if chunk.get("error"):
+                raise RuntimeError(f"Remote provider error: {chunk['error']}")
+            choices = chunk.get("choices")
+            if not choices:
+                continue
+            delta = choices[0].get("delta") or {}
+            content = delta.get("content")
+            if isinstance(content, str) and content:
+                yield content
