@@ -323,7 +323,16 @@ class CallableToolAgent(BaseAgent):
             )
             context["last_agent_type"] = transport
             context.setdefault("skills_used", []).append(f"{transport}:{name}")
-            return AgentResult(AgentStatus.SUCCESS, observation, f"Tool {name} executed", next_agent="verification", tool_calls=[trace])
+            effect = str(tool.get("effect") or "unknown")
+            side_effect_state = "committed" if effect in {"idempotent_write", "non_idempotent_write"} else "none"
+            return AgentResult(
+                AgentStatus.SUCCESS,
+                observation,
+                f"Tool {name} executed",
+                next_agent="verification",
+                tool_calls=[trace],
+                metadata={"side_effect_state": side_effect_state},
+            )
         except Exception as error:
             logger.warning(
                 "agent_tool_call_failed",
