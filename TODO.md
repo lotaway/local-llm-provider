@@ -699,7 +699,7 @@
     - 在 Agent/Tool 的可恢复业务边界持续写入业务 checkpoint；目前恢复粒度是任务级，不能恢复 Agent 内部任意中间步骤。
     - 为每个实际 Provider 实现并验证 (run_owner_epoch, task_epoch) 的事务级原子拒绝旧执行；MCP 已传递 metadata，但下游 Provider 必须在副作用事务边界持久化并比较。
     - 完善不同版本 Runtime/Agent/Tool schema 的恢复兼容策略；授权和 capability 在恢复执行时重新校验，预算快照与外部资源状态的冲突需明确终态处理。
-  - 完成标准：实现跨 Worker takeover 的完整状态机和持久化协议；不能以当前 fail-closed 行为或测试用例替代功能实现。
+  - 完成标准：补齐 Agent/Tool 业务 checkpoint、第三方 Provider 原子 epoch 校验和跨版本恢复兼容；对未支持的恢复状态继续 fail closed，测试验收任务不得代替上述开发工作。
 
 ## 待执行测试与外部验收（不代表开发未完成）
 
