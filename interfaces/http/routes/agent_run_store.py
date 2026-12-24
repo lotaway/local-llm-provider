@@ -454,6 +454,7 @@ class AgentRunStoreMixin:
             "idempotency_key": item.get("idempotency_key"),
             "idempotency_fingerprint": item.get("idempotency_fingerprint"),
             "final_message_id": item.get("final_message_id"),
+            "final_message_pending": bool(item.get("final_message_pending")),
             "runtime": None,
             "state": None,
             "stored_response": response,
