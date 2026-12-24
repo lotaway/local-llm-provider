@@ -167,6 +167,16 @@ class AgentRunManager(AgentRunAcceptanceMixin, AgentRunStoreMixin, AgentRunConve
         self.run_store_backend = os.getenv("AGENT_RUN_STORE_BACKEND", "file").strip().lower()
         if self.run_store_backend not in {"file", "redis"}:
             raise RuntimeError("AGENT_RUN_STORE_BACKEND must be file or redis")
+        configured_worker_id = os.getenv("AGENT_HOST_WORKER_ID", "").strip()
+        self.runtime_worker_id = configured_worker_id or uuid.uuid4().hex
+        self.runtime_worker_base_url = os.getenv("AGENT_HOST_PUBLIC_URL", "").strip().rstrip("/")
+        self.runtime_worker_registry = None
+        self.runtime_worker_lease = None
+        self.runtime_worker_heartbeat_task = None
+        if self.runtime_worker_base_url and not configured_worker_id:
+            raise RuntimeError("AGENT_HOST_WORKER_ID is required when AGENT_HOST_PUBLIC_URL is configured")
+        if self.runtime_worker_base_url and self.run_store_backend != "redis":
+            raise RuntimeError("Runtime worker registration requires AGENT_RUN_STORE_BACKEND=redis")
         self.store_enabled = (
             self.run_store_backend == "redis"
             or os.getenv("AGENT_RUN_STORE_ENABLED", "").lower() in {"1","true","yes"}
