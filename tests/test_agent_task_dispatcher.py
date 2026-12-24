@@ -648,3 +648,47 @@ def test_dispatcher_restores_completed_task_output_from_execution_lease_checkpoi
     assert output.value == {"answer": "recovered"}
     assert output.quality_score == 0.8
     assert agent.calls == []
+
+
+def test_dispatcher_restores_waiting_task_and_pending_record_from_lease_checkpoint():
+    agent = FakeAgent()
+    lease_store = FakeTaskExecutionLeaseStore()
+    pending_record = {
+        "run_id": "run-1",
+        "task_id": "a",
+        "agent_name": "task_llm",
+        "pending_id": "pending-1",
+        "execution_id": "pending-1",
+        "execution_subject": "client-1",
+        "kind": "operation_approval",
+        "payload": {"effect": "write"},
+        "status": "pending",
+        "created_at": 1000.0,
+        "expires_at": 2000.0,
+    }
+    lease_store.record.update({
+        "status": "waiting",
+        "checkpoint": {
+            "phase": "waiting",
+            "pending_record": pending_record,
+            "side_effect_state": "not_started",
+        },
+    })
+    dispatcher = dispatcher_for(
+        agent,
+        task_execution_lease_store=lease_store,
+        worker_id="worker-a",
+    )
+    running = task(status=AgentTaskStatus.RUNNING)
+
+    pending_snapshots = asyncio.run(
+        dispatcher.recover_task_pending_snapshots(AgentTaskDAG("run-1", (running,)))
+    )
+    recovered = asyncio.run(
+        dispatcher.reconcile_task_execution_leases(AgentTaskDAG("run-1", (running,)))
+    )
+
+    assert pending_snapshots == [pending_record]
+    assert recovered.task_map["a"].status == AgentTaskStatus.WAITING_HUMAN
+    assert recovered.task_map["a"].pending_id == "pending-1"
+    assert recovered.task_map["a"].execution_subject == "client-1"
