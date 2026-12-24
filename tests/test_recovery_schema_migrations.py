@@ -139,7 +139,9 @@ def test_unknown_pending_schema_fails_closed():
 def test_run_snapshot_legacy_budget_boundary_is_explicit():
     legacy = {"schema_version": 1, "dag": {}}
 
-    assert migrate_run_snapshot(legacy, budgets_enabled=False)["schema_version"] == 1
+    migrated = migrate_run_snapshot(legacy, budgets_enabled=False)
+    assert migrated["schema_version"] == 2
+    assert migrated["budgets"] == {"llm": None, "tool": None}
 
     with pytest.raises(RecoverySchemaError):
         migrate_run_snapshot(legacy, budgets_enabled=True)
