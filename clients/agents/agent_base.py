@@ -99,9 +99,10 @@ class BaseAgent(ABC):
         effect = checkpoint.get("effect")
         side_effect_state = checkpoint.get("side_effect_state")
         expected_context = context or {}
+        fencing = expected_context.get("agent_fencing") if isinstance(expected_context.get("agent_fencing"), Mapping) else {}
         identity_fields = (
-            ("task_id", expected_context.get("task_id")),
-            ("task_epoch", expected_context.get("task_epoch")),
+            ("task_id", expected_context.get("task_id") or fencing.get("task_id")),
+            ("task_epoch", expected_context.get("task_epoch") or fencing.get("epoch")),
         )
         identity_mismatch = (
             checkpoint.get("agent_name") != self.name
@@ -113,7 +114,7 @@ class BaseAgent(ABC):
                 identity_mismatch = True
             if expected is not None and actual is None and expected_context.get("single_agent_run"):
                 identity_mismatch = True
-        current_owner_epoch = expected_context.get("run_owner_epoch")
+        current_owner_epoch = expected_context.get("run_owner_epoch") or fencing.get("run_owner_epoch")
         checkpoint_owner_epoch = checkpoint.get("run_owner_epoch")
         if current_owner_epoch is not None and checkpoint_owner_epoch is not None:
             if checkpoint_owner_epoch > current_owner_epoch:
