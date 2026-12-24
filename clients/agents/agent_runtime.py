@@ -562,6 +562,7 @@ class AgentRuntime:
             raise RuntimeError("single_agent_pending_task_identity_missing")
         if isinstance(task_epoch, bool) or not isinstance(task_epoch, int) or task_epoch < 1:
             raise RuntimeError("single_agent_pending_task_epoch_invalid")
+        self.state.context["single_agent_current_input"] = current_input
         await self._persist_single_agent_checkpoint(
             str(checkpoint.get("agent_name") or self.state.current_agent),
             task_id,
@@ -2846,11 +2847,17 @@ class AgentRuntime:
             ):
                 raise ValueError("pending Single-Agent owner epoch is invalid")
             owner_epoch = int(self.runtime_owner_epoch or 1)
+            replay_input = {
+                "tool_name": str(pending.get("tool") or ""),
+                "description": str(pending.get("task") or ""),
+                "arguments": arguments if arguments is not None else {},
+            }
             context.update({
                 "task_id": task_id,
                 "task_epoch": task_epoch,
                 "run_owner_epoch": owner_epoch,
                 "operation_id": pending.get("operation_id") or context.get("operation_id"),
+                "single_agent_current_input": replay_input,
                 "agent_fencing": {
                     "run_id": str(context.get("run_id") or ""),
                     "task_id": task_id,
@@ -2863,6 +2870,7 @@ class AgentRuntime:
                 "task_id": task_id,
                 "task_epoch": task_epoch,
                 "run_owner_epoch": owner_epoch,
+                "single_agent_current_input": replay_input,
                 "agent_fencing": context["agent_fencing"],
                 "operation_id": context.get("operation_id"),
             })
