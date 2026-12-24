@@ -97,7 +97,7 @@ def _free_port():
         return server.getsockname()[1]
 
 
-def _start_worker_process(worker_id, port, run_prefix, worker_prefix, secret, redis_url, repo_root):
+def _start_worker_process(worker_id, port, run_id, run_prefix, worker_prefix, secret, redis_url, repo_root):
     import subprocess
     import sys
 
@@ -106,6 +106,7 @@ def _start_worker_process(worker_id, port, run_prefix, worker_prefix, secret, re
     env.update({
         "REDIS_URL": redis_url,
         "TEST_WORKER_ID": worker_id,
+        "TEST_RUN_ID": run_id,
         "TEST_WORKER_PUBLIC_URL": public_url,
         "TEST_RUN_STORE_PREFIX": run_prefix,
         "TEST_WORKER_REGISTRY_PREFIX": worker_prefix,
@@ -193,6 +194,7 @@ def test_two_host_processes_forward_and_fail_closed_after_owner_crash():
         owner_process, owner_url = _start_worker_process(
             owner_id,
             owner_port,
+            run_id,
             run_prefix,
             worker_prefix,
             secret,
@@ -202,6 +204,7 @@ def test_two_host_processes_forward_and_fail_closed_after_owner_crash():
         proxy_process, proxy_url = _start_worker_process(
             proxy_id,
             proxy_port,
+            run_id,
             run_prefix,
             worker_prefix,
             secret,
@@ -212,14 +215,38 @@ def test_two_host_processes_forward_and_fail_closed_after_owner_crash():
         _wait_for_worker(owner_process, owner_url)
         _wait_for_worker(proxy_process, proxy_url)
 
-        response = httpx.get(
-            f"{proxy_url}/v1/agents/runs/{run_id}",
-            headers={"Authorization": "Bearer client-token"},
-            timeout=5,
-        )
+        headers = {"Authorization": "Bearer client-token"}
+        requests = [
+            ("GET", f"/v1/agents/runs/{run_id}", None, "run"),
+            ("GET", f"/v1/agents/runs/{run_id}/context", None, "context"),
+            ("GET", f"/v1/agents/runs/{run_id}/events?after_event_id=event-0&limit=5", None, "events"),
+            (
+                "POST",
+                f"/v1/agents/runs/{run_id}/decisions",
+                {"session_id": "session-a", "pending_id": "pending-1", "decision": "approve"},
+                "decision",
+            ),
+            (
+                "POST",
+                f"/v1/agents/runs/{run_id}/client-results",
+                {"session_id": "session-a", "execution_id": "execution-1", "success": True, "data": {}},
+                "client-result",
+            ),
+            ("POST", f"/v1/agents/runs/{run_id}/cancel", None, "cancel"),
+            ("GET", "/v1/agents/sessions/session-a/status", None, "session-status"),
+        ]
 
-        assert response.status_code == 200
-        assert response.json()["owner_worker_id"] == owner_id
+        for method, path, payload, endpoint in requests:
+            response = httpx.request(
+                method,
+                f"{proxy_url}{path}",
+                headers=headers,
+                json=payload,
+                timeout=5,
+            )
+            assert response.status_code == 200
+            assert response.json()["owner_worker_id"] == owner_id
+            assert response.json()["endpoint"] == endpoint
 
         owner_process.kill()
         owner_process.wait(timeout=5)
