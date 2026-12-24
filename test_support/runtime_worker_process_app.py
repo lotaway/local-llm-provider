@@ -87,7 +87,7 @@ lease_token = None
 @app.on_event("startup")
 async def register_runtime_worker():
     global lease_token
-    lease_token = worker_registry.register(worker_id, public_url, 60)
+    lease_token = worker_registry.register(worker_id, public_url, 300)
 
 
 @app.on_event("shutdown")
