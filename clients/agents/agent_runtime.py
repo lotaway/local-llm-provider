@@ -675,6 +675,7 @@ class AgentRuntime:
                 "run_id": run_id,
                 "task_id": task_id,
                 "epoch": task_epoch,
+                "worker_id": self.runtime_owner_worker_id,
                 "run_owner_epoch": owner_epoch,
             },
             "single_agent_current_input": current_input,
