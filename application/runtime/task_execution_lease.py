@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from typing import Any, Mapping
 
 from domain.sensitive_data import redact_persisted_data
+from domain.runtime.recovery_schema import migrate_task_lease_record
 
 
 _CLAIM_SCRIPT = """
@@ -265,7 +266,7 @@ class RedisTaskExecutionLeaseStore:
         )
         if not result:
             return None
-        record = self._decode(result)
+        record = migrate_task_lease_record(self._decode(result))
         return TaskExecutionLease(
             run_id,
             task_id,
@@ -438,13 +439,9 @@ class RedisTaskExecutionLeaseStore:
         value = self.client.get(self._key(run_id, task_id))
         if value is None:
             return None
-        record = self._decode(value)
+        record = migrate_task_lease_record(self._decode(value))
         if record.get("run_id") != run_id or record.get("task_id") != task_id:
             raise ValueError("task execution lease identity mismatch")
-        if int(record.get("schema_version", 1)) != 1:
-            raise ValueError("task execution lease schema version is unsupported")
-        if int(record.get("checkpoint_schema_version", 0)) not in {0, 1, 2}:
-            raise ValueError("task checkpoint schema version is unsupported")
         record.pop("token", None)
         return record
 
