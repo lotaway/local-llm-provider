@@ -312,17 +312,26 @@ class AgentRunStoreMixin:
             return False
         single_checkpoint = (runtime_state.get("context") or {}).get("single_agent_checkpoint") if isinstance(runtime_state, dict) else None
         deadline_at_unix = single_checkpoint.get("deadline_at_unix") if isinstance(single_checkpoint, dict) else None
-        if (
-            status == "running"
-            and deadline_at_unix is not None
-            and not isinstance(deadline_at_unix, bool)
-            and isinstance(deadline_at_unix, (int, float))
+        deadline_invalid = deadline_at_unix is not None and (
+            isinstance(deadline_at_unix, bool)
+            or not isinstance(deadline_at_unix, (int, float))
+            or not math.isfinite(deadline_at_unix)
+        )
+        deadline_expired = (
+            deadline_at_unix is not None
+            and not deadline_invalid
             and deadline_at_unix <= time.time()
-        ):
+        )
+        if status == "running" and (deadline_invalid or deadline_expired):
+            deadline_error = (
+                "single_agent_run_deadline_invalid"
+                if deadline_invalid
+                else "single_agent_run_deadline_exceeded"
+            )
             runtime_state["status"] = "failed"
-            runtime_state["error_message"] = "single_agent_run_deadline_exceeded"
+            runtime_state["error_message"] = deadline_error
             response["status"] = "failed"
-            response["error"] = "single_agent_run_deadline_exceeded"
+            response["error"] = deadline_error
             expired_snapshot = dict(snapshot)
             expired_snapshot["runtime_state"] = runtime_state
             expired_snapshot["response"] = response
