@@ -492,6 +492,18 @@ class AgentTaskDispatcher:
                 if not await asyncio.to_thread(store.complete, lease, outcome.result_ref or ""):
                     raise RuntimeError("resumed task result was produced after lease ownership was lost")
             elif outcome.status in {AgentTaskStatus.WAITING_HUMAN, AgentTaskStatus.WAITING_CLIENT}:
+                waiting_version = await asyncio.to_thread(
+                    store.save_checkpoint,
+                    lease,
+                    {
+                        "phase": "waiting",
+                        "pending_id": outcome.pending_id,
+                        "pending_kind": outcome.pending_kind,
+                    },
+                    checkpoint_version,
+                )
+                if waiting_version is None:
+                    raise RuntimeError("resumed task waiting checkpoint could not be persisted")
                 if not await asyncio.to_thread(store.release, lease, "waiting", "task_resume_waiting"):
                     raise RuntimeError("resumed task waiting state could not be committed")
             elif outcome.side_effect_state == "uncertain" or task.input.get("effect") == "non_idempotent_write":
