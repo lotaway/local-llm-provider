@@ -837,6 +837,28 @@ class AgentRuntime:
         self.state.context.pop("last_client_execution", None)
         self._save_current_state()
 
+    async def _cancel_revoked_client_pending(self, pending: Mapping[str, Any], execution_id: str) -> None:
+        if pending.get("orchestration") is True:
+            registry = self._orchestration_pending_registry()
+            await registry.cancel_pending(execution_id)
+            if self._orchestration_resume is None:
+                await self._restore_orchestration_resume(pending)
+            elif self.orchestrator is not None:
+                run_id = str(self.state.context.get("run_id") or "")
+                records = await registry.snapshot_run(run_id)
+                resume = self._orchestration_resume
+                resume["dag"] = await self.orchestrator.reconcile_pending_records(
+                    resume["input_data"],
+                    resume["dag"],
+                    records,
+                )
+                self.state.context["task_pending_records"] = records
+        self.state.context.pop("pending_client_execution", None)
+        self.state.context.pop("last_client_execution", None)
+        self.state.status = RuntimeStatus.FAILED
+        self.state.error_message = "client_capability_revoked"
+        self._save_current_state()
+
     async def _restore_orchestration_resume(self, pending=None):
         if isinstance(self._orchestration_resume, dict):
             resume = self._orchestration_resume
@@ -2334,7 +2356,13 @@ class AgentRuntime:
             pending.get("orchestration") is True and self.state.status == RuntimeStatus.WAITING_HUMAN
         ):
             raise Exception("Agent is not waiting for client execution result")
-        self._validate_client_result(pending, success, result_data, error)
+        try:
+            self._validate_client_result(pending, success, result_data, error)
+        except RuntimeError as validation_error:
+            if str(validation_error).startswith("client capability not allowed"):
+                await self._cancel_revoked_client_pending(pending, exec_id)
+                return self.state
+            raise
         self._store_client_result(exec_id, result_data, success, error)
         if pending.get("orchestration") is True:
             if self._orchestration_resume is None:
