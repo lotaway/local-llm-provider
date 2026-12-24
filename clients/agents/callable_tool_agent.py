@@ -1,4 +1,5 @@
 import asyncio
+import inspect
 import logging
 import os
 import time
@@ -37,6 +38,7 @@ class CallableToolAgent(BaseAgent):
         approval_kind: str = "tool_approval",
         skill_version: str = "",
         skill_source: str = "",
+        provider_fencing: str = "",
     ):
         self.tools.register(
             tool_name,
@@ -52,8 +54,16 @@ class CallableToolAgent(BaseAgent):
                 "approval_kind": approval_kind,
                 "skill_version": skill_version,
                 "skill_source": skill_source,
+                "provider_fencing": self._normalize_provider_fencing(provider_fencing),
             },
         )
+
+    @staticmethod
+    def _normalize_provider_fencing(value: str) -> str:
+        normalized = str(value or "").strip().lower()
+        if normalized not in {"", "atomic"}:
+            raise ValueError("provider_fencing must be empty or atomic")
+        return normalized
 
     def get_available_tools(self) -> list:
         return list(self.tools.keys())
@@ -73,6 +83,7 @@ class CallableToolAgent(BaseAgent):
             "skill_source": tool_info.get("skill_source", ""),
             "approval_kind": tool_info.get("approval_kind", "tool_approval"),
             "input_schema": tool_info.get("input_schema"),
+            "provider_fencing": tool_info.get("provider_fencing", ""),
         }
         return arguments_fingerprint(identity)
 
@@ -314,14 +325,33 @@ class CallableToolAgent(BaseAgent):
         async with self.resource_lock_manager.acquire(key) as fencing_token:
             previous_token = context.get("_resource_fencing_token")
             previous_key = context.get("_resource_fencing_key")
-            if fencing_token is not None:
+            try:
+                if fencing_token is None:
+                    return await self._call_tool_callable(tool["callable"], name, desc, context)
                 validator = getattr(self.resource_lock_manager, "validate_fencing_token", None)
                 if not callable(validator) or not await asyncio.to_thread(validator, key, fencing_token):
                     raise RuntimeError("Provider resource fencing token is stale or unsupported")
+                if tool.get("provider_fencing") != "atomic":
+                    raise RuntimeError("Provider does not declare atomic fencing support")
+                fenced_executor = getattr(tool["callable"], "execute_fenced", None)
+                if not callable(fenced_executor):
+                    raise RuntimeError("Provider does not implement atomic fenced execution")
                 context["_resource_fencing_token"] = fencing_token
                 context["_resource_fencing_key"] = key
-            try:
-                return await self._call_tool_callable(tool["callable"], name, desc, context)
+                query = context.get("original_query", "")
+                kwargs = {
+                    "query": query,
+                    "task": desc,
+                    "context": context,
+                    "resource_key": key,
+                    "fencing_token": fencing_token,
+                }
+                if inspect.iscoroutinefunction(fenced_executor):
+                    return await fenced_executor(**kwargs)
+                result = await asyncio.to_thread(fenced_executor, **kwargs)
+                if inspect.isawaitable(result):
+                    return await result
+                return result
             finally:
                 if previous_token is None:
                     context.pop("_resource_fencing_token", None)
