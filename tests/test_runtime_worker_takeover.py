@@ -6,6 +6,7 @@ import pytest
 from fastapi import HTTPException
 
 from interfaces.http.routes.agent_run_store import AgentRunStoreMixin
+from interfaces.http.routes.agent_routes import AgentRunManager
 
 
 class FakeSharedRunStore:
@@ -203,3 +204,74 @@ def test_local_owner_restarts_interrupted_runtime_with_new_owner_epoch():
     assert claimed is True
     assert manager.shared_run_store.snapshot["runtime_owner_epoch"] == 2
     assert manager.started == [("run-1", "resume query", "qa")]
+
+
+def test_running_single_agent_run_is_resumable_only_after_owner_checkpoint():
+    state = {
+        "status": "running",
+        "iteration_count": 2,
+        "current_agent": "mcp",
+        "context": {
+            "initial_input": "create a file",
+            "single_agent_checkpoint": {
+                "schema_version": 1,
+                "phase": "tool_execution_completed",
+                "agent_name": "mcp",
+                "task_id": "run-1:single-agent:2",
+                "task_epoch": 2,
+                "run_owner_epoch": 4,
+                "input_fingerprint": "fingerprint",
+            },
+        },
+    }
+
+    assert AgentRunManager._is_resumable_state({"runtime_owner_epoch": 4}, state) is True
+    assert AgentRunManager._is_resumable_state({"runtime_owner_epoch": 5}, state) is False
+
+    state["context"].pop("single_agent_checkpoint")
+
+    assert AgentRunManager._is_resumable_state({"runtime_owner_epoch": 4}, state) is False
+
+
+def test_single_agent_persistence_callback_rejects_stale_owner_epoch():
+    snapshot = {
+        "runtime_owner_worker_id": "worker-a",
+        "runtime_owner_epoch": 1,
+    }
+    shared = FakeSharedRunStore(snapshot)
+    saves = []
+    record = {
+        "runtime_owner_worker_id": "worker-a",
+        "runtime_owner_epoch": 1,
+    }
+    manager = SimpleNamespace(
+        store_enabled=True,
+        runs={"run-1": record},
+        runtime_worker_id="worker-a",
+        run_store_backend="redis",
+        shared_run_store=shared,
+        _store_versions={},
+        _save_store=lambda: saves.append(True) or True,
+        _store_lock=None,
+        _serialize_task_event=lambda event: {},
+    )
+    runtime = SimpleNamespace(
+        state=SimpleNamespace(context={"run_id": "run-1"}),
+        runtime_owner_epoch=1,
+        runtime_owner_worker_id="worker-a",
+        _host_persistence_bound=False,
+        task_observability=SimpleNamespace(add_event_sink=lambda sink: None),
+    )
+
+    AgentRunManager._bind_runtime_persistence(manager, runtime)
+
+    assert runtime._persist_callback() is True
+    assert len(saves) == 1
+
+    shared.snapshot["runtime_owner_worker_id"] = "worker-b"
+    shared.snapshot["runtime_owner_epoch"] = 2
+
+    with pytest.raises(RuntimeError, match="run_owner_fence_lost"):
+        runtime._persist_callback()
+
+    assert len(saves) == 1
