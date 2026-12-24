@@ -124,7 +124,8 @@ class TaskExecutionCheckpointWriter:
         self._store = store
         self._lease = lease
         self._version = version
-        self._last_checkpoint = dict(initial_checkpoint or {})
+        self._base_checkpoint = dict(initial_checkpoint or {})
+        self._last_checkpoint = dict(self._base_checkpoint)
         self._lock = asyncio.Lock()
 
     @property
@@ -139,16 +140,18 @@ class TaskExecutionCheckpointWriter:
         if not isinstance(checkpoint, Mapping):
             raise TypeError("task checkpoint must be a mapping")
         async with self._lock:
+            payload = {**self._base_checkpoint, **dict(checkpoint)}
             version = await asyncio.to_thread(
                 self._store.save_checkpoint,
                 self._lease,
-                dict(checkpoint),
+                payload,
                 self._version,
             )
             if version is None:
                 raise RuntimeError("task execution checkpoint ownership was lost")
             self._version = version
-            self._last_checkpoint = dict(checkpoint)
+            self._base_checkpoint = payload
+            self._last_checkpoint = dict(payload)
             return version
 
 
@@ -520,7 +523,7 @@ class AgentTaskDispatcher:
         if checkpoint_version is None:
             await asyncio.to_thread(store.release, lease, "uncertain", "resume_checkpoint_write_failed")
             raise RuntimeError("task resume checkpoint could not be persisted")
-        checkpoint_writer = TaskExecutionCheckpointWriter(store, lease, checkpoint_version, resume_checkpoint)
+        checkpoint_writer = TaskExecutionCheckpointWriter(store, lease, checkpoint_version, execution_checkpoint)
         execution_task = asyncio.create_task(
             self._resume_unleased(
                 task,
@@ -795,7 +798,7 @@ class AgentTaskDispatcher:
         if checkpoint_version is None:
             await asyncio.to_thread(store.release, lease, "uncertain", "task_checkpoint_write_failed")
             raise RuntimeError("task execution checkpoint could not be persisted")
-        checkpoint_writer = TaskExecutionCheckpointWriter(store, lease, checkpoint_version, resume_checkpoint)
+        checkpoint_writer = TaskExecutionCheckpointWriter(store, lease, checkpoint_version, resume_execution_checkpoint)
         execution_task = asyncio.create_task(
             self._execute_unleased(
                 task,
