@@ -538,7 +538,9 @@
   - 新增同一 Run 两个并发 decision 请求的恢复锁竞争测试：只创建一个恢复 Runtime、只执行一次恢复 Agent，并通过原 decision_id 幂等返回同一 completed 状态。
   - CI run #2222 曾出现 54 项失败、1143 项通过；PR #104 后 run #2223 下降到 25 项失败。当前修复分支继续处理工具 fencing key、Run capability denial、输出验证重试、Pending 恢复/过期、决策与客户端结果幂等重放、Conversation ack-loss reconciliation 和 Host shutdown/cancellation 测试；新增安全错误位置日志以定位剩余 Runtime resume/finalize AttributeError。
   - PR #105、#106 已合并，run #2232 正在执行；当前分支继续补充 deadline mode preflight、planner fallback reason、serialized Pending assertion、retryable provider error fixture 和 expired Pending 冲突映射诊断。当前仍未宣称 targeted suite 通过。
-  - 剩余：根据 run #2232 / 后续 CI 定位并修复剩余 Host/Runtime/Orchestrator 回归，在完整 targeted suite 通过后关闭验收项。
+  - 已增加 final Conversation message outbox：先将 `final_message_pending` 写入 Run Store，再按稳定 idempotency key append；ack 丢失或 Host restart 后按 key reconcile，Run Store snapshot 保留 outbox 状态和必要的 final_result。
+  - 修正 Task retry 的 total-attempt 语义、output-schema repair 与 task retry budget 分离、Provider error_code 优先级，以及 capability kind 大小写规范化。
+  - 剩余：新修复分支尚未通过 CI 验证；继续处理 Runtime resume/finalize 的剩余异常，并在完整 targeted suite 通过后关闭验收项。
   - Run 进入 waiting_human / waiting_client、服务关闭或达到可恢复检查点时，持久化 DAG、plan_version、Task 状态、TaskResult 引用、Pending 关联和必要的恢复元数据。
   - 恢复时重建 Orchestrator、Dispatcher 和 Agent 执行环境，不序列化或复用旧 Python Agent、MCP transport、client/process 等运行时对象。
   - 只恢复允许恢复的 Task；对 running 状态的外部副作用先检查幂等执行记录或不确定状态，不得直接盲目重放。
