@@ -467,3 +467,31 @@ def test_normalize_plan_output_preserves_decision_reason_from_planning_agent_res
     output = normalize_plan_output(AgentResult(AgentStatus.SUCCESS, current_plan), request)
 
     assert output.data["decision_reason"] == "parallel_independent_work"
+
+
+def test_deserialize_dag_migrates_unversioned_legacy_snapshot():
+    legacy = {
+        "run_id": "run-1",
+        "version": 1,
+        "tasks": [{
+            "task_id": "a",
+            "agent_name": "task_llm",
+            "input": {"description": "legacy task"},
+        }],
+    }
+
+    dag = deserialize_dag(legacy)
+
+    assert dag.run_id == "run-1"
+    assert dag.task_map["a"].status == AgentTaskStatus.PENDING
+    assert dag.task_map["a"].side_effect_state == "none"
+    assert dag.task_map["a"].input_schema == {"type": "object"}
+
+
+def test_deserialize_dag_rejects_unknown_snapshot_schema_version():
+    with pytest.raises(OrchestrationError):
+        deserialize_dag({
+            "schema_version": 2,
+            "run_id": "run-1",
+            "tasks": [],
+        })
