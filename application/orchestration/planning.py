@@ -421,7 +421,7 @@ def serialize_dag(
 ) -> dict[str, Any]:
     plan_id = str(uuid.uuid5(_PLAN_ID_NAMESPACE, f"{dag.run_id}:{version}"))
     return {
-        "schema_version": 1,
+        "schema_version": DAG_SNAPSHOT_SCHEMA_VERSION,
         "plan_id": plan_id,
         "run_id": dag.run_id,
         "version": version,
@@ -465,9 +465,42 @@ def serialize_dag(
     }
 
 
-def deserialize_dag(snapshot: Mapping[str, Any]) -> AgentTaskDAG:
-    if not isinstance(snapshot, Mapping) or snapshot.get("schema_version", 1) != 1:
+def _migrate_dag_snapshot(snapshot: Mapping[str, Any]) -> dict[str, Any]:
+    if not isinstance(snapshot, Mapping):
+        raise PlanGenerationError("invalid_dag_snapshot", "DAG snapshot must be an object")
+    version = snapshot.get("schema_version", 0)
+    if isinstance(version, bool) or not isinstance(version, int) or version not in {0, DAG_SNAPSHOT_SCHEMA_VERSION}:
         raise PlanGenerationError("unsupported_dag_snapshot", "DAG snapshot schema is unsupported")
+    migrated = dict(snapshot)
+    if version == 0:
+        tasks = migrated.get("tasks")
+        if not isinstance(tasks, list):
+            raise PlanGenerationError("invalid_dag_snapshot", "Legacy DAG tasks are invalid")
+        normalized_tasks = []
+        for raw_task in tasks:
+            if not isinstance(raw_task, Mapping):
+                raise PlanGenerationError("invalid_dag_snapshot", "Legacy DAG task is invalid")
+            item = dict(raw_task)
+            item.setdefault("run_id", migrated.get("run_id"))
+            item.setdefault("status", "pending")
+            item.setdefault("retry_count", 0)
+            item.setdefault("priority", 0)
+            item.setdefault("timeout_seconds", 300)
+            item.setdefault("retry_policy", {})
+            item.setdefault("dependencies", [])
+            item.setdefault("resource_tags", [])
+            item.setdefault("input_schema", {"type": "object"})
+            item.setdefault("output_schema", {})
+            item.setdefault("required", True)
+            item.setdefault("side_effect_state", "none")
+            normalized_tasks.append(item)
+        migrated["tasks"] = normalized_tasks
+        migrated["schema_version"] = DAG_SNAPSHOT_SCHEMA_VERSION
+    return migrated
+
+
+def deserialize_dag(snapshot: Mapping[str, Any]) -> AgentTaskDAG:
+    snapshot = _migrate_dag_snapshot(snapshot)
     run_id = snapshot.get("run_id")
     tasks = snapshot.get("tasks")
     if not isinstance(run_id, str) or not run_id.strip() or not isinstance(tasks, list):
