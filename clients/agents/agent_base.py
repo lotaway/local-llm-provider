@@ -101,7 +101,7 @@ class BaseAgent(ABC):
             or checkpoint.get("input_fingerprint") != fingerprint
         ):
             if (
-                checkpoint.get("effect") in {"idempotent_write", "non_idempotent_write"}
+                checkpoint.get("effect") in WRITE_EFFECTS
                 or checkpoint.get("side_effect_state") in {"committed", "uncertain"}
             ):
                 raise RecoverySchemaError("agent_checkpoint", "Agent checkpoint identity does not match the resumed task")
