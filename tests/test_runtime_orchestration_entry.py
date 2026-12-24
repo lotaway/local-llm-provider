@@ -372,7 +372,7 @@ def test_live_runtime_reconciles_expired_pending_records_before_resume():
 
         assert resume["dag"] is dag
         assert len(reconciled) == 1
-        assert reconciled[0].status == "expired"
+        assert reconciled[0]["status"] == "expired"
         assert runtime.state.context["task_pending_records"][0]["status"] == "expired"
 
     asyncio.run(run())
@@ -1526,6 +1526,15 @@ def test_runtime_orchestration_deadline_cancels_active_tasks():
         session_id="sess-timeout",
         runtime_context=dict(runtime.state.context),
     )
+    planner_calls = []
+
+    async def planner(request):
+        planner_calls.append(request)
+        return PlanOutput({"completed": False, "plan": [
+            {"task_id": "T1", "description": "hang", "agent_type": "llm", "dependencies": [], "timeout_seconds": 60, "output_schema": {"type": "string"}},
+            {"task_id": "T2", "description": "other", "agent_type": "rag", "dependencies": [], "timeout_seconds": 60, "output_schema": {"type": "string"}},
+        ]})
+
     runtime.orchestrator = MultiAgentOrchestrator(
         OrchestrationPolicy(
             max_tasks=4,
@@ -1533,10 +1542,7 @@ def test_runtime_orchestration_deadline_cancels_active_tasks():
             total_timeout_seconds=0.05,
             require_parallel_benefit=False,
         ),
-        planner=lambda request: PlanOutput({"completed": False, "plan": [
-            {"task_id": "T1", "description": "hang", "agent_type": "llm", "dependencies": [], "timeout_seconds": 60, "output_schema": {"type": "string"}},
-            {"task_id": "T2", "description": "other", "agent_type": "rag", "dependencies": [], "timeout_seconds": 60, "output_schema": {"type": "string"}},
-        ]}),
+        planner=planner,
         dispatcher=dispatcher,
         pending_registry=runtime.task_pending_registry,
         session_id="sess-timeout",
@@ -1545,7 +1551,12 @@ def test_runtime_orchestration_deadline_cancels_active_tasks():
     runtime.orchestration_result_aggregator = TaskResultAggregator(dispatcher.result_loader())
 
     assert runtime._orchestration_enabled()
+    assert runtime.state.iteration_count == 0
+    input_data = runtime._build_orchestration_input("deadline test")
+    assert set(input_data.allowed_agent_names) == {"task_llm", "task_rag"}
+    assert runtime.orchestrator.select_execution_mode(input_data, input_data.policy.min_tasks_for_orchestration) == "multi_agent"
     state = asyncio.run(runtime.execute("deadline test", start_agent="qa"))
+    assert len(planner_calls) == 1
 
     assert state.status == RuntimeStatus.FAILED
     assert state.error_message == "orchestration_deadline_exceeded"
