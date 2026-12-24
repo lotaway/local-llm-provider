@@ -132,3 +132,11 @@ def test_missing_dependency_result_can_trigger_replanning():
     assert assessment.category == TaskFailureCategory.PERMANENT
     assert assessment.disposition == TaskFailureDisposition.REPLAN
     assert assessment.retryable is False
+
+
+def test_retry_count_tracks_failed_attempts_against_total_attempt_limit():
+    assessment = TaskFailurePolicy.assess(task("provider_timeout", attempts=3, retry_count=2))
+    exhausted = TaskFailurePolicy.assess(task("provider_timeout", attempts=3, retry_count=3))
+
+    assert assessment.retryable is True
+    assert exhausted.retryable is False
