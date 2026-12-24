@@ -16,6 +16,7 @@ class SessionDeletionService:
         memory_job_repository: Any,
         run_manager: Any,
         memory_indexer: Any = None,
+        worker_id: str | None = None,
     ):
         self._sessions = session_service
         self._jobs = deletion_jobs
@@ -25,16 +26,20 @@ class SessionDeletionService:
         self._memory_jobs = memory_job_repository
         self._run_manager = run_manager
         self._indexer = memory_indexer
+        self._worker_id = str(worker_id or "").strip() or None
 
     async def delete(self, session_id: str, owner_id: str) -> dict[str, Any]:
         self._sessions.delete(session_id, owner_id)
-        job = self._jobs.enqueue(session_id, owner_id)
+        if self._worker_id:
+            job = self._jobs.enqueue(session_id, owner_id, self._worker_id)
+        else:
+            job = self._jobs.enqueue(session_id, owner_id)
         await asyncio.to_thread(self.process_next)
         current = self._jobs.get_for_session(session_id, owner_id) or job
         return self._public_status(current)
 
     def process_next(self) -> bool:
-        job = self._jobs.claim_next()
+        job = self._jobs.claim_next(self._worker_id) if self._worker_id else self._jobs.claim_next()
         if job is None:
             return False
         try:
