@@ -1,3 +1,4 @@
+import asyncio
 import uuid
 from typing import Any
 from acp.core import Agent, Client
@@ -86,6 +87,7 @@ class ProtocolBridge(Agent):
         self._store = SessionStore()
         self._responder = PromptResponder(llm)
         self._connection: Client | None = None
+        self._active_prompts: dict[str, asyncio.Task] = {}
 
     def on_connect(self, connection: Client):
         self._connection = connection
@@ -136,24 +138,43 @@ class ProtocolBridge(Agent):
         if not text:
             return PromptResponse(stop_reason="end_turn")
 
-        response = await self._responder.chat(text)
+        if not self._store.has(session_id):
+            raise ValueError(f"Unknown session: {session_id}")
 
-        if self._connection:
-            await self._connection.session_update(
-                session_id=session_id,
-                update=update_agent_message(text_block(response)),
-            )
+        task = asyncio.current_task()
+        if task is None:
+            raise RuntimeError("Prompt must run inside an asyncio task")
+        if session_id in self._active_prompts:
+            raise RuntimeError(f"Session already has an active prompt: {session_id}")
 
-        return PromptResponse(stop_reason="end_turn", user_message_id=message_id)
+        self._active_prompts[session_id] = task
+        try:
+            response = await self._responder.chat(text)
+
+            if self._connection:
+                await self._connection.session_update(
+                    session_id=session_id,
+                    update=update_agent_message(text_block(response)),
+                )
+
+            return PromptResponse(stop_reason="end_turn", user_message_id=message_id)
+        finally:
+            if self._active_prompts.get(session_id) is task:
+                self._active_prompts.pop(session_id, None)
 
     async def close_session(
         self, session_id: str, **kwargs
     ) -> CloseSessionResponse | None:
+        task = self._active_prompts.get(session_id)
+        if task is not None and not task.done():
+            task.cancel()
         self._store.remove(session_id)
         return None
 
     async def cancel(self, session_id: str, **kwargs):
-        pass
+        task = self._active_prompts.get(session_id)
+        if task is not None and not task.done():
+            task.cancel()
 
     async def fork_session(
         self,
@@ -163,6 +184,8 @@ class ProtocolBridge(Agent):
         mcp_servers=None,
         **kwargs,
     ) -> ForkSessionResponse:
+        if not self._store.has(session_id):
+            raise ValueError(f"Unknown session: {session_id}")
         new_id = self._store.create(cwd)
         return ForkSessionResponse(session_id=new_id)
 
