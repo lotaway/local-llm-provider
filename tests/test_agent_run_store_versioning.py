@@ -80,7 +80,9 @@ def test_run_store_roundtrips_final_message_outbox_state():
     restored = store._restore_run_record(snapshot)
 
     assert snapshot["final_message_pending"] is True
+    assert snapshot["runtime_state"]["final_result"] == "answer"
     assert restored["final_message_pending"] is True
+    assert restored["runtime_state"]["final_result"] == "answer"
 
 
 
