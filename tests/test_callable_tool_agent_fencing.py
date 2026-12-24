@@ -197,3 +197,46 @@ def test_builtin_figma_read_remains_available_without_provider_fencing():
 
     assert result == {"id": "user-1"}
     assert client.calls == [("GET", "/v1/me", {"params": {}, "body": None, "effect": "read", "correlation_id": ""})]
+
+
+def test_execute_emits_durable_checkpoints_around_tool_invocation():
+    agent = CallableToolAgent()
+    calls = []
+
+    async def provider(query, task, context):
+        calls.append((query, task, dict(context)))
+        return {"read": True}
+
+    checkpoints = []
+
+    async def checkpoint(value):
+        checkpoints.append(dict(value))
+        return len(checkpoints)
+
+    agent.register_tool(
+        "read_record",
+        provider,
+        effect="read",
+        provider="test-provider",
+    )
+
+    result = asyncio.run(
+        agent.execute(
+            {
+                "tool_name": "read_record",
+                "description": "read record",
+                "arguments": {"record_id": "record-1"},
+            },
+            {"original_query": "read record"},
+            {"_agent_task_checkpoint": checkpoint},
+        )
+    )
+
+    assert result.status == AgentStatus.SUCCESS
+    assert len(calls) == 1
+    assert [item["phase"] for item in checkpoints] == [
+        "tool_execution_started",
+        "tool_execution_completed",
+    ]
+    assert checkpoints[0]["effect"] == "read"
+    assert checkpoints[0]["arguments_fingerprint"] == checkpoints[1]["arguments_fingerprint"]
