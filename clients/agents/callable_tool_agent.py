@@ -423,11 +423,14 @@ class CallableToolAgent(BaseAgent):
                     "context": context,
                     "resource_key": key,
                     "fencing_token": fencing_token,
-                    "run_id": run_id,
-                    "task_id": task_id,
-                    "run_owner_epoch": run_owner_epoch,
-                    "task_epoch": task_epoch,
                 }
+                if task_fencing is not None:
+                    kwargs.update({
+                        "run_id": run_id,
+                        "task_id": task_id,
+                        "run_owner_epoch": run_owner_epoch,
+                        "task_epoch": task_epoch,
+                    })
                 if inspect.iscoroutinefunction(fenced_executor):
                     return await fenced_executor(**kwargs)
                 result = await asyncio.to_thread(fenced_executor, **kwargs)
