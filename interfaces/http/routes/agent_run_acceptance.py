@@ -192,18 +192,32 @@ class AgentRunAcceptanceMixin:
     ) -> Optional[Dict[str, Any]]:
         records = list(self.runs.values())
         if getattr(self, "run_store_backend", "file") == "redis":
+            records = []
             try:
                 from interfaces.http.routes.agent_run_store import SHARED_RUN_STORE_METADATA_ID
-                for local in records:
-                    if local.get("session_id") == session_id and local.get("idempotency_key") == key:
-                        self._refresh_shared_run_record(str(local.get("run_id") or ""))
-                for run_id, _, _ in self.shared_run_store.list():
-                    if run_id == SHARED_RUN_STORE_METADATA_ID or run_id in self.runs:
+                terminal_statuses = {"completed", "failed", "max_iterations", "cancelled"}
+                for run_id, _, snapshot in self.shared_run_store.list():
+                    if run_id == SHARED_RUN_STORE_METADATA_ID or not isinstance(snapshot, dict):
                         continue
+                    if snapshot.get("session_id") != session_id or snapshot.get("idempotency_key") != key:
+                        continue
+                    self._assert_owner(snapshot, client_id)
+                    if snapshot.get("idempotency_fingerprint") != fingerprint:
+                        raise HTTPException(status_code=409, detail="Idempotency payload mismatch")
+                    response = snapshot.get("stored_response")
+                    runtime_state = snapshot.get("runtime_state") or {}
+                    status = str((response or {}).get("status") or runtime_state.get("status") or "")
+                    owner_id = str(snapshot.get("runtime_owner_worker_id") or "").strip()
+                    if status not in terminal_statuses and owner_id and owner_id != self.runtime_worker_id:
+                        if not isinstance(response, dict):
+                            raise HTTPException(status_code=503, detail="Accepted Run response is unavailable")
+                        return dict(response)
+                    if status not in terminal_statuses and not owner_id:
+                        raise HTTPException(status_code=503, detail="Active Run owner is not recorded")
                     record = self._refresh_shared_run_record(run_id)
                     if record is not None:
                         records.append(record)
-                records = list(self.runs.values())
+                        break
             except HTTPException:
                 raise
             except Exception as error:
