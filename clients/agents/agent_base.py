@@ -93,9 +93,12 @@ class BaseAgent(ABC):
         if not isinstance(checkpoint, Mapping):
             return None
         if (
-            checkpoint.get("phase") != "agent_result_completed"
+            checkpoint.get("agent_checkpoint_schema_version", 0) not in {0, 1}
+            or checkpoint.get("phase") != "agent_result_completed"
             or checkpoint.get("agent_name") != self.name
             or checkpoint.get("input_fingerprint") != fingerprint
+            or checkpoint.get("effect", "read") != "read"
+            or checkpoint.get("side_effect_state", "none") != "none"
             or "result_data" not in checkpoint
         ):
             return None
@@ -124,6 +127,7 @@ class BaseAgent(ABC):
             or ("none" if effect == "read" else "uncertain")
         )
         await checkpoint({
+            "agent_checkpoint_schema_version": 1,
             "phase": "agent_result_completed",
             "effect": effect,
             "side_effect_state": side_effect_state,
