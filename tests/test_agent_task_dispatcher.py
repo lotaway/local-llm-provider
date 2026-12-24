@@ -555,6 +555,34 @@ class FakeTaskExecutionLeaseStore:
         self.releases.append((next_status, error_code))
         return True
 
+    def resolve_uncertain(
+        self,
+        run_id,
+        task_id,
+        expected_epoch,
+        resolution,
+        result_ref="",
+        *,
+        expected_owner_epoch=1,
+        reconciliation,
+        checkpoint,
+    ):
+        if (
+            self.record["status"] != "uncertain"
+            or self.record["epoch"] != expected_epoch
+            or self.record["run_owner_epoch"] != expected_owner_epoch
+        ):
+            return False
+        self.record["status"] = {
+            "retry": "available",
+            "failed": "failed",
+            "completed": "completed",
+        }[resolution]
+        self.record["reconciliation"] = dict(reconciliation)
+        self.record["checkpoint"] = dict(checkpoint)
+        self.record["result_ref"] = result_ref or self.record.get("result_ref")
+        return True
+
 
 def test_dispatcher_claims_and_completes_task_execution_lease_with_fencing_context():
     agent = FakeAgent()
@@ -1139,3 +1167,161 @@ def test_dispatcher_fails_closed_when_interrupted_write_arguments_cannot_be_safe
     assert pending_records == []
     assert reconciled.task_map["a"].status == AgentTaskStatus.FAILED
     assert reconciled.task_map["a"].side_effect_state == "uncertain"
+
+
+def test_dispatcher_resolves_uncertain_write_as_safe_retry_with_operator_evidence():
+    from domain.runtime.task_dag import TaskRetryPolicy
+
+    lease_store = FakeTaskExecutionLeaseStore()
+    lease_store.record.update({
+        "status": "uncertain",
+        "epoch": 4,
+        "run_owner_epoch": 2,
+        "checkpoint": {
+            "phase": "tool_execution_started",
+            "effect": "non_idempotent_write",
+            "operation_id": "operation-1",
+            "arguments_fingerprint": "arguments-1",
+            "tool_identity_fingerprint": "tool-identity-1",
+        },
+    })
+    dispatcher = dispatcher_for(
+        FakeAgent(),
+        task_execution_lease_store=lease_store,
+        worker_id="worker-b",
+        run_owner_epoch=2,
+    )
+    waiting = task(
+        status=AgentTaskStatus.WAITING_HUMAN,
+        retry_policy=TaskRetryPolicy(max_attempts=2),
+        input={"description": "write", "effect": "non_idempotent_write"},
+    )
+    pending = SimpleNamespace(
+        kind="write_outcome_confirmation",
+        decision_id="decision-1",
+        payload={
+            "operation_id": "operation-1",
+            "arguments_fingerprint": "arguments-1",
+            "tool_identity_fingerprint": "tool-identity-1",
+            "task_execution_epoch": 4,
+            "run_owner_epoch": 2,
+        },
+    )
+
+    outcome = asyncio.run(
+        dispatcher.resume(
+            waiting,
+            pending,
+            "confirm_retry",
+            {"feedback": "Provider lookup confirmed the operation was not applied"},
+        )
+    )
+
+    assert outcome.status == AgentTaskStatus.READY
+    assert lease_store.record["status"] == "available"
+    assert lease_store.record["checkpoint"]["phase"] == "reconciled_retry"
+    assert lease_store.record["reconciliation"]["outcome"] == "not_applied"
+
+
+def test_dispatcher_resolves_uncertain_write_as_completed_and_persists_result():
+    lease_store = FakeTaskExecutionLeaseStore()
+    lease_store.record.update({
+        "status": "uncertain",
+        "epoch": 5,
+        "run_owner_epoch": 3,
+        "checkpoint": {
+            "phase": "tool_execution_started",
+            "effect": "non_idempotent_write",
+            "operation_id": "operation-2",
+            "arguments_fingerprint": "arguments-2",
+            "tool_identity_fingerprint": "tool-identity-2",
+        },
+    })
+    dispatcher = dispatcher_for(
+        FakeAgent(),
+        task_execution_lease_store=lease_store,
+        worker_id="worker-c",
+        run_owner_epoch=3,
+    )
+    waiting = task(
+        status=AgentTaskStatus.WAITING_HUMAN,
+        input={"description": "write", "effect": "non_idempotent_write"},
+    )
+    pending = SimpleNamespace(
+        kind="write_outcome_confirmation",
+        decision_id="decision-2",
+        payload={
+            "operation_id": "operation-2",
+            "arguments_fingerprint": "arguments-2",
+            "tool_identity_fingerprint": "tool-identity-2",
+            "task_execution_epoch": 5,
+            "run_owner_epoch": 3,
+        },
+    )
+
+    outcome = asyncio.run(
+        dispatcher.resume(
+            waiting,
+            pending,
+            "mark_completed",
+            {
+                "feedback": "Provider audit confirms completion",
+                "data": {
+                    "result": {"record_id": "record-1", "updated": True},
+                    "evidence_ref": "provider-audit-1",
+                },
+            },
+        )
+    )
+
+    assert outcome.status == AgentTaskStatus.SUCCEEDED
+    assert outcome.side_effect_state == "committed"
+    assert lease_store.record["status"] == "completed"
+    assert lease_store.record["reconciliation"]["evidence_ref"] == "provider-audit-1"
+    assert lease_store.record["checkpoint"]["phase"] == "result_persisted"
+    output = asyncio.run(dispatcher.result_store.load(outcome.result_ref))
+    task_result = asyncio.run(dispatcher.result_store.get_task_result("run-1", "a"))
+    assert output.value == {"record_id": "record-1", "updated": True}
+    assert task_result.status == AgentTaskStatus.SUCCEEDED
+
+
+def test_dispatcher_rejects_stale_owner_during_uncertain_write_reconciliation():
+    lease_store = FakeTaskExecutionLeaseStore()
+    lease_store.record.update({
+        "status": "uncertain",
+        "epoch": 5,
+        "run_owner_epoch": 3,
+        "checkpoint": {
+            "phase": "tool_execution_started",
+            "effect": "non_idempotent_write",
+            "operation_id": "operation-2",
+            "arguments_fingerprint": "arguments-2",
+            "tool_identity_fingerprint": "tool-identity-2",
+        },
+    })
+    dispatcher = dispatcher_for(
+        FakeAgent(),
+        task_execution_lease_store=lease_store,
+        worker_id="worker-old",
+        run_owner_epoch=2,
+    )
+    waiting = task(
+        status=AgentTaskStatus.WAITING_HUMAN,
+        input={"description": "write", "effect": "non_idempotent_write"},
+    )
+    pending = SimpleNamespace(
+        kind="write_outcome_confirmation",
+        decision_id="decision-3",
+        payload={
+            "operation_id": "operation-2",
+            "arguments_fingerprint": "arguments-2",
+            "tool_identity_fingerprint": "tool-identity-2",
+            "task_execution_epoch": 5,
+            "run_owner_epoch": 3,
+        },
+    )
+
+    with pytest.raises(RuntimeError, match="lease identity is stale"):
+        asyncio.run(dispatcher.resume(waiting, pending, "confirm_retry", {}))
+
+    assert lease_store.record["status"] == "uncertain"
