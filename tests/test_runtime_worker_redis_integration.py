@@ -267,6 +267,7 @@ def test_two_host_processes_forward_and_fail_closed_after_owner_crash():
         })
         version = store.save(run_id, {
             "run_id": run_id,
+            "session_id": "session-a",
             "client_id": "client-a",
             "runtime_owner_worker_id": owner_id,
             "stored_response": {"run_id": run_id, "status": "waiting_human"},
