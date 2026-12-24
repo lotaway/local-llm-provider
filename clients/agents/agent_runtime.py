@@ -1238,6 +1238,7 @@ class AgentRuntime:
             self.state.error_message = "orchestration_cancelled"
             raise
         except Exception as error:
+            self._log_orchestration_error("lifecycle", error)
             if orchestrator.phase.value not in {"complete", "fail", "cancel"}:
                 orchestrator.fail(
                     input_data,
@@ -1279,6 +1280,7 @@ class AgentRuntime:
             self.state.error_message = "orchestration_cancelled"
             raise
         except Exception as error:
+            self._log_orchestration_error("lifecycle", error)
             if orchestrator.phase.value not in {"complete", "fail", "cancel"}:
                 orchestrator.fail(
                     input_data,
@@ -1440,6 +1442,7 @@ class AgentRuntime:
             self._record_orchestration_decision("multi_agent_cancelled", "cancelled")
             raise
         except Exception as error:
+            self._log_orchestration_error("lifecycle", error)
             if orchestrator.phase.value not in {"complete", "fail", "cancel"}:
                 orchestrator.fail(
                     input_data,
