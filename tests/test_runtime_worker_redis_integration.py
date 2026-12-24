@@ -427,3 +427,59 @@ def test_two_host_processes_forward_and_fail_closed_after_owner_crash():
         redis_client.close()
         mongo_client.drop_database(mongo_db)
         mongo_client.close()
+
+
+@pytest.mark.skipif(
+    not os.getenv("MONGODB_URL", "").strip(),
+    reason="MONGODB_URL is required for the Mongo Session deletion integration",
+)
+def test_session_deletion_job_moves_to_live_worker_after_owner_lease_expires():
+    from datetime import datetime, timezone
+
+    from pymongo import MongoClient
+
+    redis_client = redis.Redis.from_url(os.environ["REDIS_URL"], decode_responses=True)
+    mongo_client = MongoClient(os.environ["MONGODB_URL"], serverSelectionTimeoutMS=5000)
+    namespace = f"session-deletion-takeover:{uuid4().hex}"
+    database_name = f"session_deletion_takeover_{uuid4().hex}"
+    owner_id = f"owner-{uuid4().hex}"
+    replacement_id = f"replacement-{uuid4().hex}"
+    owner_registry = RedisRuntimeWorkerRegistry(redis_client, f"{namespace}:workers:")
+    replacement_registry = RedisRuntimeWorkerRegistry(redis_client, f"{namespace}:workers:")
+    owner_lease = None
+    replacement_lease = None
+
+    try:
+        owner_lease = owner_registry.register(owner_id, "http://owner:8000", 30)
+        repository = MongoSessionDeletionJobRepository(mongo_client[database_name])
+        session_id = f"session-{uuid4().hex}"
+        job = repository.enqueue(session_id, "client-a", owner_id)
+
+        redis_client.pexpire(owner_registry._key(owner_id), 1)
+        time.sleep(0.02)
+        replacement_lease = replacement_registry.register(
+            replacement_id,
+            "http://replacement:8000",
+            30,
+        )
+        online_ids = [
+            item["worker_id"]
+            for item in replacement_registry.list_online()
+        ]
+
+        claimed = repository.claim_next(replacement_id, online_ids)
+
+        assert job["runtime_owner_worker_id"] == owner_id
+        assert owner_id not in online_ids
+        assert replacement_id in online_ids
+        assert claimed["job_id"] == job["job_id"]
+        assert claimed["runtime_owner_worker_id"] == replacement_id
+        assert claimed["status"] == "processing"
+    finally:
+        if owner_lease is not None:
+            owner_registry.unregister(owner_lease)
+        if replacement_lease is not None:
+            replacement_registry.unregister(replacement_lease)
+        mongo_client.drop_database(database_name)
+        mongo_client.close()
+        redis_client.close()
