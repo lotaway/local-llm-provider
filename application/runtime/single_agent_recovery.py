@@ -133,9 +133,17 @@ class SingleAgentRunRecovery:
                 metadata=dict(checkpoint.get("metadata") or {}),
                 next_agent=checkpoint.get("next_agent"),
             )
+        if checkpoint.get("phase") == "tool_execution_completed":
+            return AgentResult(
+                AgentStatus.SUCCESS,
+                checkpoint.get("observation"),
+                "Tool result restored from checkpoint",
+                metadata={"side_effect_state": checkpoint.get("side_effect_state", "none")},
+                next_agent="verification",
+            )
         previous_identity = {
             key: context.get(key)
-            for key in ("task_id", "task_execution_epoch", "run_owner_epoch")
+            for key in ("task_id", "task_execution_epoch", "run_owner_epoch", "agent_fencing")
         }
         context.update({
             "task_id": record.get("task_id"),
