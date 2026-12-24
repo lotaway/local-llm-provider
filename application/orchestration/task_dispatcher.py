@@ -1584,6 +1584,7 @@ class AgentTaskDispatcher:
                     pending_record = resume_checkpoint.get("pending_record")
             elif (
                 record.get("status") == "uncertain"
+                and checkpoint.get("recovery_disposition") != "fail_closed"
                 and checkpoint.get("phase") == "tool_execution_started"
                 and checkpoint.get("effect") == "non_idempotent_write"
             ):
