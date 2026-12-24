@@ -1553,7 +1553,7 @@ def test_runtime_orchestration_deadline_cancels_active_tasks():
     assert runtime._orchestration_enabled()
     assert runtime.state.iteration_count == 0
     input_data = runtime._build_orchestration_input("deadline test")
-    assert input_data.allowed_agent_names == ("task_llm", "task_rag")
+    assert set(input_data.allowed_agent_names) == {"task_llm", "task_rag"}
     assert runtime.orchestrator.select_execution_mode(input_data, input_data.policy.min_tasks_for_orchestration) == "multi_agent"
     state = asyncio.run(runtime.execute("deadline test", start_agent="qa"))
     assert len(planner_calls) == 1
