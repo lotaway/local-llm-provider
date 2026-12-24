@@ -694,9 +694,10 @@
   - 已接入 AgentTaskDispatcher：多 Host 模式申请任务租约、执行期间续租、执行/Pending/结果阶段 checkpoint；成功结果先写入可恢复 checkpoint 再完成租约；MCP metadata 传递 task epoch 与 Run owner epoch。
   - 已接入 TaskDAGScheduler 与 AgentRuntime：每批任务执行前后持久化完整 DAG、结果快照、Pending 记录、预算和绝对 deadline；恢复时重建结果存储，完成任务从 lease checkpoint 补回结果，安全读取任务重新排队，写操作中断保持 uncertain。
   - 已实现 Run owner takeover：owner worker lease 失效后通过 Shared Run Store CAS 递增 runtime_owner_epoch，支持不同 Worker 和同 Worker ID 进程重启；重建 Runtime 并继续恢复的 orchestration Run。旧 Worker 的 Run Snapshot CAS 和 Task lease owner epoch 写入会被拒绝。
-  - 当前限制：单 Agent 的 running Run、尚未写入第一份 orchestration checkpoint 的 Run，以及没有兼容恢复快照的 Run 仍 fail closed；Agent 内部任意步骤尚不能自动 checkpoint。
+  - 已增加 Agent/Tool checkpoint hook：AgentTaskDispatcher 通过 private_context 注入 `_agent_task_checkpoint`，CallableToolAgent 在工具调用开始和成功完成时写入工具名、effect 与参数指纹；不向模型提示词暴露 callback，也不保存原始工具参数。
+  - 当前限制：单 Agent 的 running Run、尚未写入第一份 orchestration checkpoint 的 Run，以及没有兼容恢复快照的 Run 仍 fail closed；工具边界 checkpoint 可识别已开始/已完成操作，但尚不支持自动恢复 Agent 内部多步推理状态。
   - 尚未完成的开发范围：
-    - 在 Agent/Tool 的可恢复业务边界持续写入业务 checkpoint；目前恢复粒度是任务级，不能恢复 Agent 内部任意中间步骤。
+    - 将 checkpoint hook 接入其他 Agent 实现，并定义 Agent 可恢复 continuation contract；目前 CallableToolAgent 记录工具边界，但工具执行后 Agent 仍需重新构建其内部状态。
     - 为每个实际 Provider 实现并验证 (run_owner_epoch, task_epoch) 的事务级原子拒绝旧执行；MCP 已传递 metadata，但下游 Provider 必须在副作用事务边界持久化并比较。
     - 完善不同版本 Runtime/Agent/Tool schema 的恢复兼容策略；授权和 capability 在恢复执行时重新校验，预算快照与外部资源状态的冲突需明确终态处理。
   - 完成标准：补齐 Agent/Tool 业务 checkpoint、第三方 Provider 原子 epoch 校验和跨版本恢复兼容；对未支持的恢复状态继续 fail closed，测试验收任务不得代替上述开发工作。
