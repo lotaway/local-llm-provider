@@ -1593,8 +1593,9 @@ class AgentRunManager(AgentRunAcceptanceMixin, AgentRunStoreMixin, AgentRunConve
                 pass
         active_run_lease_tasks.clear()
         self.tasks.clear()
-        if self._memory_worker_task is not None and not self._memory_worker_task.done():
-            worker = self._memory_worker_task
+        memory_worker = getattr(self, "_memory_worker_task", None)
+        if memory_worker is not None and not memory_worker.done():
+            worker = memory_worker
             current_loop = asyncio.get_running_loop()
             worker_loop = worker.get_loop()
 
