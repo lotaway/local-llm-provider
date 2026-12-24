@@ -84,7 +84,7 @@ class SingleAgentRunRecovery:
                 await asyncio.gather(execution, return_exceptions=True)
                 raise RuntimeError("single-agent task lease was lost during execution")
             result = await execution
-            await self._finish(lease, result, fingerprint, version, save_checkpoint)
+            await self._finish(lease, agent.name, result, fingerprint, save_checkpoint)
             return result
         except asyncio.CancelledError:
             await self._release_interrupted(lease, version)
@@ -117,7 +117,7 @@ class SingleAgentRunRecovery:
             raise RuntimeError("completed single-agent tool checkpoint did not restore successfully")
         return result
 
-    async def _finish(self, lease, result, fingerprint, version, save_checkpoint):
+    async def _finish(self, lease, agent_name, result, fingerprint, save_checkpoint):
         if result.status in {AgentStatus.SUCCESS, AgentStatus.CONTINUE, AgentStatus.COMPLETE}:
             current = await asyncio.to_thread(self.store.get, lease.run_id, lease.task_id)
             checkpoint = current.get("checkpoint") if isinstance(current, Mapping) else None
@@ -129,7 +129,7 @@ class SingleAgentRunRecovery:
                     "phase": "single_agent_result_completed",
                     "agent_checkpoint_schema_version": 1,
                     "effect": "read",
-                    "agent_name": result.next_agent or "",
+                    "agent_name": agent_name,
                     "input_fingerprint": fingerprint,
                     "status": result.status.value,
                     "result_data": result.data,
