@@ -88,6 +88,7 @@ class SkillTaskAgent(CallableToolAgent):
                     operation_builder=operation_builder,
                     schema_version=str(manifest.schema_version),
                     approval_kind="tool_approval" if effect == "read" else "operation_approval",
+                    provider_fencing=str(getattr(skill_tool, "provider_fencing", "") or ""),
                     skill_version=manifest.version,
                     skill_source=manifest.source,
                 )
