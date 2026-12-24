@@ -243,3 +243,20 @@ def test_uncertain_resolution_rejects_stale_epoch():
     assert store.resolve_uncertain("run-1", "task-1", first.epoch + 1, "retry") is False
     with pytest.raises(ValueError, match="resolution is invalid"):
         store.resolve_uncertain("run-1", "task-1", first.epoch, "invalid")
+
+
+def test_task_checkpoint_redacts_credentials_and_get_hides_lease_token():
+    store = RedisTaskExecutionLeaseStore(FakeRedis())
+    lease = store.claim("run-1", "task-1", "worker-a", lease_seconds=10)
+
+    assert store.save_checkpoint(
+        lease,
+        {"phase": "waiting", "api_key": "secret", "nested": {"authorization": "Bearer secret"}},
+        0,
+    ) == 1
+
+    record = store.get("run-1", "task-1")
+
+    assert record["checkpoint"]["api_key"] == "[REDACTED]"
+    assert record["checkpoint"]["nested"]["authorization"] == "[REDACTED]"
+    assert "token" not in record
