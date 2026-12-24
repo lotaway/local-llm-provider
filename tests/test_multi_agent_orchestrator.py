@@ -726,3 +726,67 @@ def test_output_validation_repair_does_not_consume_task_retry_attempts():
         assert report.retryable_task_ids == ("T1",)
 
     asyncio.run(run())
+
+
+def test_replan_budget_counts_started_tasks_cancelled_without_failure():
+    from application.runtime.task_dag_scheduler import TaskExecutionOutcome
+    from domain.runtime.task_dag import AgentTaskStatus
+
+    calls = []
+
+    async def planner(request):
+        calls.append(request)
+        return PlanOutput(data={
+            "completed": False,
+            "reasoning": "initial plan",
+            "plan": [
+                {
+                    "task_id": task_id,
+                    "description": task_id,
+                    "agent_type": agent_type,
+                    "input_schema": {"type": "object"},
+                    "dependencies": [],
+                    "retry_policy": {"max_attempts": 1, "backoff_seconds": 0, "max_backoff_seconds": 0},
+                    "timeout_seconds": 10,
+                    "output_schema": {"type": "string"},
+                }
+                for task_id, agent_type in (("T1", "llm"), ("T2", "rag"), ("T3", "llm"))
+            ],
+        })
+
+    class Dispatcher:
+        async def dispatch(self, item):
+            if item.task_id == "T1":
+                return TaskExecutionOutcome(AgentTaskStatus.SUCCEEDED, result_ref="result://T1")
+            if item.task_id == "T2":
+                return TaskExecutionOutcome(AgentTaskStatus.FAILED, error="provider_timeout")
+            return TaskExecutionOutcome(AgentTaskStatus.CANCELLED)
+
+        def result_loader(self):
+            async def load(result_ref):
+                return ResolvedTaskOutput("run-1", "T1", result_ref, "completed output")
+            return load
+
+    data = _input(
+        available_agents=(AgentDescriptor(name="task_llm"), AgentDescriptor(name="task_rag")),
+        policy=OrchestrationPolicy(max_tasks=4, total_timeout_seconds=60, require_parallel_benefit=False),
+        metadata={"planning_policy": {"max_total_attempts": 3}},
+    )
+    orchestrator = MultiAgentOrchestrator(planner=planner, dispatcher=Dispatcher())
+
+    async def run():
+        planned = await orchestrator.plan(data)
+        validated = await orchestrator.validate(data, planned)
+        execution = await orchestrator.dispatch(data, validated)
+        with pytest.raises(OrchestrationError, match="replan execution budget is exhausted"):
+            await orchestrator.replan(
+                data,
+                execution.dag,
+                "provider timeout",
+                failed_task_ids=("T2", "T3"),
+                failure_reasons={"T2": "provider_timeout", "T3": "provider_timeout"},
+            )
+
+    asyncio.run(run())
+
+    assert len(calls) == 1
