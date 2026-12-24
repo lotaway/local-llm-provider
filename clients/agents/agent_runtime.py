@@ -164,12 +164,20 @@ class AgentRuntime:
         if self.state.status == RuntimeStatus.COMPLETED:
             return self.state
         if self.state.status in {RuntimeStatus.FAILED, RuntimeStatus.CANCELLED}:
+            terminal_status = self.state.status
+            terminal_error = self.state.error_message
+            if self._has_pending_orchestration():
+                await self._cancel_active_orchestration(reason)
+            else:
+                await self._drain_active_run_task()
             self.state.context.pop("pending_human_tool", None)
             self.state.context.pop("pending_client_execution", None)
             self.state.context["pending_tasks"] = []
             self.state.context["orchestration_pending_tasks"] = []
             self.state.context["orchestration_waiting_task_ids"] = []
             self.state.context["task_pending_records"] = []
+            self.state.status = terminal_status
+            self.state.error_message = terminal_error
             self._save_current_state()
             return self.state
         if self._has_pending_orchestration():
