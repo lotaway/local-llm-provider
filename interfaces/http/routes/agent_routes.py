@@ -542,7 +542,8 @@ class AgentRunManager(AgentRunAcceptanceMixin, AgentRunStoreMixin, AgentRunConve
             loop = asyncio.get_running_loop()
         except RuntimeError:
             return
-        if self._memory_worker_task is None or self._memory_worker_task.done():
+        worker_task = getattr(self, "_memory_worker_task", None)
+        if worker_task is None or worker_task.done():
             self._memory_worker_task = loop.create_task(self._run_memory_extraction_worker())
 
     async def _run_memory_extraction_worker(self) -> None:
