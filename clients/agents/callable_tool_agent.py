@@ -138,6 +138,11 @@ class CallableToolAgent(BaseAgent):
         operation_id = str(
             context.get("operation_id")
             or context.get("request_correlation_id")
+            or (
+                resume_checkpoint.get("operation_id")
+                if isinstance(resume_checkpoint, dict)
+                else None
+            )
             or arguments_fingerprint({
                 "run_id": str(context.get("run_id") or ""),
                 "task_id": str(context.get("task_id") or ""),
