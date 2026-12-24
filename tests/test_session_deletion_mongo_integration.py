@@ -59,6 +59,9 @@ def test_expired_session_deletion_lease_is_reclaimed_by_same_worker_after_proces
         )
         other_worker.start()
         other_worker.join(timeout=15)
+        if other_worker.is_alive():
+            other_worker.terminate()
+            other_worker.join(timeout=5)
 
         assert other_worker.exitcode == 0
         assert queue.get(timeout=2) is None
@@ -69,6 +72,9 @@ def test_expired_session_deletion_lease_is_reclaimed_by_same_worker_after_proces
         )
         restarted_worker.start()
         restarted_worker.join(timeout=15)
+        if restarted_worker.is_alive():
+            restarted_worker.terminate()
+            restarted_worker.join(timeout=5)
 
         assert restarted_worker.exitcode == 0
         reclaimed = queue.get(timeout=2)
