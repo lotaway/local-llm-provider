@@ -173,7 +173,8 @@ def build_session_deletion_service():
     )
 
 
-manager._session_deletion_service = build_session_deletion_service
+manager._session_deletion_service_instance = build_session_deletion_service()
+manager._session_deletion_service = lambda: manager._session_deletion_service_instance
 external_auth.audit = SimpleNamespace(emit=lambda *args, **kwargs: None)
 
 app = FastAPI()
