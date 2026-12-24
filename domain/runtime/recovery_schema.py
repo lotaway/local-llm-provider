@@ -6,7 +6,7 @@ CURRENT_RUN_SNAPSHOT_SCHEMA_VERSION = 2
 CURRENT_AGENT_CHECKPOINT_SCHEMA_VERSION = 1
 CURRENT_TOOL_CHECKPOINT_SCHEMA_VERSION = 1
 CURRENT_TOOL_IDENTITY_SCHEMA_VERSION = 1
-WRITE_EFFECTS = frozenset({"write", "idempotent_write", "non_idempotent_write"})
+WRITE_EFFECTS = frozenset({"idempotent_write", "non_idempotent_write"})
 
 
 class RecoverySchemaError(ValueError):
@@ -60,6 +60,8 @@ def migrate_agent_checkpoint(payload: Any) -> dict[str, Any]:
     if any(key not in checkpoint for key in ("agent_name", "input_fingerprint", "result_data")):
         raise RecoverySchemaError("agent_checkpoint", "Agent checkpoint identity or result is incomplete")
     effect = str(checkpoint.get("effect") or "read")
+    if effect != "read" and effect not in WRITE_EFFECTS:
+        raise RecoverySchemaError("agent_checkpoint", "Agent checkpoint effect is unsupported")
     state = checkpoint.get("side_effect_state")
     if state is None and version == 0 and effect == "read":
         state = "none"
@@ -101,6 +103,8 @@ def migrate_tool_checkpoint(payload: Any) -> dict[str, Any]:
     )
     if any(not isinstance(checkpoint.get(key), str) or not checkpoint.get(key) for key in required):
         raise RecoverySchemaError("tool_checkpoint", "Tool checkpoint identity is incomplete")
+    if checkpoint.get("effect") != "read" and checkpoint.get("effect") not in WRITE_EFFECTS:
+        raise RecoverySchemaError("tool_checkpoint", "Tool checkpoint effect is unsupported")
     if not isinstance(checkpoint.get("provider"), str):
         raise RecoverySchemaError("tool_checkpoint", "Tool checkpoint provider identity is invalid")
     if phase == "tool_execution_completed":
