@@ -1135,9 +1135,10 @@ class AgentTaskDispatcher:
         identity_fingerprint = checkpoint.get("tool_identity_fingerprint")
         schema_version = checkpoint.get("tool_schema_version")
         arguments_fingerprint_value = checkpoint.get("arguments_fingerprint")
+        from application.runtime.recovery_schema import validate_tool_checkpoint
+
         if (
-            checkpoint.get("tool_checkpoint_schema_version") != 1
-            or checkpoint.get("tool_identity_schema_version") != 1
+            validate_tool_checkpoint(checkpoint) is None
             or not all(isinstance(value, str) and value for value in (tool_name, identity_fingerprint, schema_version, arguments_fingerprint_value))
         ):
             return None
