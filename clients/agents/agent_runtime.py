@@ -396,10 +396,12 @@ class AgentRuntime:
             self.trace_collector.start_workflow(self.session_id or "default", str(initial_input))
 
         current_input = initial_input
-        if self._run_prepared and isinstance(self.state.context.get("single_agent_checkpoint"), dict):
-            saved_input = self.state.context.get("single_agent_current_input")
-            if saved_input is not None:
-                current_input = saved_input
+        if (
+            self._run_prepared
+            and isinstance(self.state.context.get("single_agent_checkpoint"), dict)
+            and "single_agent_current_input" in self.state.context
+        ):
+            current_input = self.state.context["single_agent_current_input"]
         result = await self._run_loop(current_input, stream_callback)
         self._save_current_state()
         return result
@@ -499,10 +501,16 @@ class AgentRuntime:
         checkpoint = self.state.context.get("single_agent_checkpoint")
         if not isinstance(checkpoint, dict) or checkpoint.get("schema_version") != CURRENT_SINGLE_AGENT_CHECKPOINT_SCHEMA_VERSION:
             return
+        task_id = checkpoint.get("task_id")
+        task_epoch = checkpoint.get("task_epoch")
+        if not isinstance(task_id, str) or not task_id:
+            raise RuntimeError("single_agent_pending_task_identity_missing")
+        if isinstance(task_epoch, bool) or not isinstance(task_epoch, int) or task_epoch < 1:
+            raise RuntimeError("single_agent_pending_task_epoch_invalid")
         await self._persist_single_agent_checkpoint(
             str(checkpoint.get("agent_name") or self.state.current_agent),
-            str(checkpoint.get("task_id") or ""),
-            int(checkpoint.get("task_epoch") or self.state.iteration_count),
+            task_id,
+            task_epoch,
             str(checkpoint.get("input_fingerprint") or arguments_fingerprint({"input": current_input})),
             "pending",
         )
