@@ -670,3 +670,14 @@ Oversized payloads are rejected with stable validation errors rather than silent
 | LLM provider | Fail the dependent task with a typed provider error; do not fabricate a successful result | The Run follows its configured retry and failure policy |
 
 Failures are observable through structured error codes, task events and service logs. Log fields contain identifiers and error types, not prompts, tool payloads, credentials or local file contents. Side-effecting operations are not automatically retried when their outcome is unknown.
+
+
+### Live LTM index deletion verification
+
+The Mongo Session deletion integration tests do not prove that external vector, full-text and graph indexes are removed. When Milvus and Elasticsearch test services are available, set `MOLT_LTM_MILVUS_URI` and `MOLT_LTM_ELASTICSEARCH_URL`; optionally set `MOLT_LTM_ELASTICSEARCH_API_KEY` or `MOLT_LTM_ELASTICSEARCH_USERNAME` and `MOLT_LTM_ELASTICSEARCH_PASSWORD`. Run:
+
+```bash
+python -m pytest -q tests/test_ltm_index_live_integration.py
+```
+
+The test creates isolated temporary Milvus and Elasticsearch resources, deletes one owner/Session scope, verifies that matching private LTM records are removed from both backends, verifies that adjacent owner and Session scopes remain, and drops the temporary resources. Neo4j graph deletion still requires a separate live-service conformance run against the configured graph repository.
