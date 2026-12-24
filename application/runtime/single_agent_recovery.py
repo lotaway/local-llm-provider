@@ -182,6 +182,12 @@ class SingleAgentRunRecovery:
             if not await asyncio.to_thread(self.store.complete, lease, result_ref):
                 raise RuntimeError("single-agent task completion lost its lease")
             return
+        if result.status in {AgentStatus.NEEDS_HUMAN, AgentStatus.NEEDS_CLIENT_EXECUTION}:
+            result.metadata.update({
+                "single_agent_task_id": lease.task_id,
+                "single_agent_task_epoch": lease.epoch,
+                "single_agent_run_owner_epoch": lease.run_owner_epoch,
+            })
         status = "waiting" if result.status in {AgentStatus.NEEDS_HUMAN, AgentStatus.NEEDS_CLIENT_EXECUTION} else "failed"
         if not await asyncio.to_thread(self.store.release, lease, status, result.message or result.status.value):
             raise RuntimeError("single-agent task release lost its lease")
