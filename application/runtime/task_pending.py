@@ -5,6 +5,7 @@ import time
 from dataclasses import dataclass, replace
 from types import MappingProxyType
 from typing import Any, Mapping
+from domain.runtime.recovery_schema import CURRENT_TOOL_IDENTITY_SCHEMA_VERSION, validate_tool_identity_schema_version
 
 
 TASK_PENDING_SCHEMA_VERSION = 1
@@ -83,6 +84,11 @@ class TaskPendingRegistry:
     ) -> TaskPending:
         self._validate_registration(run_id, task_id, agent_name, pending_id, execution_subject, kind, payload, execution_id)
         payload = _freeze_payload(payload)
+        if payload.get("tool_identity_fingerprint"):
+            payload = _freeze_payload({
+                **dict(payload),
+                "tool_identity_schema_version": CURRENT_TOOL_IDENTITY_SCHEMA_VERSION,
+            })
         if expires_at is None:
             expiry = time.time() + 600
         elif isinstance(expires_at, bool) or not isinstance(expires_at, (int, float)) or not math.isfinite(expires_at):
@@ -277,7 +283,20 @@ class TaskPendingRegistry:
                 raise TaskPendingError("legacy task pending expiry is missing")
             if migrated.get("created_at") is None:
                 migrated["created_at"] = min(now, float(migrated["expires_at"]))
+            nested_payload = migrated.get("payload")
+            if isinstance(nested_payload, Mapping) and nested_payload.get("tool_identity_fingerprint"):
+                nested_payload = dict(nested_payload)
+                nested_payload.setdefault("tool_identity_schema_version", CURRENT_TOOL_IDENTITY_SCHEMA_VERSION)
+                migrated["payload"] = nested_payload
             migrated["schema_version"] = TASK_PENDING_SCHEMA_VERSION
+        nested_payload = migrated.get("payload")
+        if isinstance(nested_payload, Mapping) and nested_payload.get("tool_identity_fingerprint"):
+            try:
+                validate_tool_identity_schema_version(
+                    nested_payload.get("tool_identity_schema_version", -1)
+                )
+            except ValueError as error:
+                raise TaskPendingError("pending tool identity schema version is unsupported") from error
         if migrated.get("run_id") != run_id:
             raise TaskPendingError("task pending snapshot belongs to another Run")
         return migrated
