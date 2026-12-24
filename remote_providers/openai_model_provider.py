@@ -122,12 +122,14 @@ class OpenAIModelProvider(ModelProvider):
         return self._async_client
 
     async def aclose(self):
-        clients = (self._client, self._async_client)
+        sync_client = self._client
+        async_client = self._async_client
         self._client = None
         self._async_client = None
-        for client in clients:
-            if client is not None:
-                await client.close()
+        if sync_client is not None:
+            sync_client.close()
+        if async_client is not None:
+            await async_client.close()
 
     def _validate_settings(self, settings: OpenAISettings) -> OpenAISettings:
         if settings.base_url is None or settings.base_url.strip() == "":
