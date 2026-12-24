@@ -33,6 +33,19 @@ class SingleAgentRunRecovery:
         record = await asyncio.to_thread(self.store.get, run_id, task_id)
         if record and record.get("status") == "completed":
             return await self._restore_completed(agent, record, fingerprint, input_data, context, stream_callback)
+        if record and record.get("status") == "uncertain":
+            checkpoint = record.get("checkpoint") or {}
+            if not self._is_uncertain_write(checkpoint):
+                raise RuntimeError("single-agent uncertain lease has no reconcilable write checkpoint")
+            return self._uncertain_result(
+                agent,
+                run_id,
+                task_id,
+                int(record.get("run_owner_epoch") or owner_epoch),
+                int(record.get("epoch") or 0),
+                input_data,
+                checkpoint,
+            )
         lease = await asyncio.to_thread(
             self.store.claim,
             run_id,
