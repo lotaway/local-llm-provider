@@ -1016,6 +1016,8 @@ class AgentTaskDispatcher:
             "created_at": created_at,
             "expires_at": expires_at,
             "retry_count": task.retry_count,
+            "task_execution_epoch": epoch,
+            "run_owner_epoch": int(record.get("run_owner_epoch") or 0),
         }
         return {
             "run_id": task.run_id,
