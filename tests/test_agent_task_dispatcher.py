@@ -978,3 +978,58 @@ def test_scheduler_rejects_safe_retry_confirmation_when_attempt_budget_is_exhaus
             )
 
     asyncio.run(run())
+
+
+def test_dispatcher_requeues_task_after_evidence_backed_safe_retry():
+    from domain.runtime.task_dag import TaskRetryPolicy
+
+    agent = FakeAgent()
+    lease_store = FakeTaskExecutionLeaseStore()
+    lease_store.record.update({
+        "status": "available",
+        "checkpoint": {
+            "phase": "reconciled_retry",
+            "effect": "non_idempotent_write",
+            "retry_count": 1,
+        },
+    })
+    original = task(retry_policy=TaskRetryPolicy(max_attempts=2))
+    dag = AgentTaskDAG("run-1", (original,))
+    dispatcher = dispatcher_for(
+        agent,
+        task_execution_lease_store=lease_store,
+        worker_id="worker-b",
+    )
+
+    reconciled = asyncio.run(dispatcher.reconcile_task_execution_leases(dag))
+
+    assert reconciled.task_map["a"].status == AgentTaskStatus.READY
+    assert reconciled.task_map["a"].retry_count == 1
+    assert reconciled.task_map["a"].side_effect_state == "not_started"
+
+
+def test_dispatcher_rejects_safe_retry_when_task_attempt_budget_is_exhausted():
+    from domain.runtime.task_dag import TaskRetryPolicy
+
+    agent = FakeAgent()
+    lease_store = FakeTaskExecutionLeaseStore()
+    lease_store.record.update({
+        "status": "available",
+        "checkpoint": {
+            "phase": "reconciled_retry",
+            "effect": "non_idempotent_write",
+            "retry_count": 1,
+        },
+    })
+    original = task(retry_policy=TaskRetryPolicy(max_attempts=1))
+    dag = AgentTaskDAG("run-1", (original,))
+    dispatcher = dispatcher_for(
+        agent,
+        task_execution_lease_store=lease_store,
+        worker_id="worker-b",
+    )
+
+    reconciled = asyncio.run(dispatcher.reconcile_task_execution_leases(dag))
+
+    assert reconciled.task_map["a"].status == AgentTaskStatus.FAILED
+    assert reconciled.task_map["a"].error == "task retry limit has been reached after side-effect reconciliation"
