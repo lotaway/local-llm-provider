@@ -535,23 +535,25 @@ class AgentTaskDispatcher:
         store = self._task_execution_lease_store
         if store is None:
             return await self._execute_unleased(task, stream_callback=stream_callback)
-        lease = store.claim(
+        lease = await asyncio.to_thread(
+            store.claim,
             task.run_id,
             task.task_id,
             self._worker_id,
             lease_seconds=self._task_execution_lease_seconds,
         )
         if lease is None:
-            record = store.get(task.run_id, task.task_id) or {}
+            record = await asyncio.to_thread(store.get, task.run_id, task.task_id) or {}
             status = str(record.get("status") or "unknown")
             raise RuntimeError(f"task execution lease is not available: {status}")
         checkpoint_version = lease.checkpoint_version
         checkpoint = lease.checkpoint or {}
         if checkpoint.get("phase") == "agent_execution_started":
             if task.input.get("effect") == "non_idempotent_write":
-                store.release(lease, "uncertain", "worker_lost_during_non_idempotent_write")
+                await asyncio.to_thread(store.release, lease, "uncertain", "worker_lost_during_non_idempotent_write")
                 raise RuntimeError("non-idempotent task requires side-effect reconciliation before retry")
-        checkpoint_version = store.save_checkpoint(
+        checkpoint_version = await asyncio.to_thread(
+            store.save_checkpoint,
             lease,
             {
                 "phase": "agent_execution_started",
@@ -561,7 +563,7 @@ class AgentTaskDispatcher:
             checkpoint_version,
         )
         if checkpoint_version is None:
-            store.release(lease, "uncertain", "task_checkpoint_write_failed")
+            await asyncio.to_thread(store.release, lease, "uncertain", "task_checkpoint_write_failed")
             raise RuntimeError("task execution checkpoint could not be persisted")
         execution_task = asyncio.create_task(
             self._execute_unleased(
@@ -589,25 +591,25 @@ class AgentTaskDispatcher:
                     raise RuntimeError("task execution lease was lost while the agent was running")
             result = await execution_task
             if result.outcome.status == AgentTaskStatus.SUCCEEDED:
-                if not store.complete(lease, result.outcome.result_ref or ""):
+                if not await asyncio.to_thread(store.complete, lease, result.outcome.result_ref or ""):
                     raise RuntimeError("task result was produced after execution lease ownership was lost")
             elif result.outcome.status in {AgentTaskStatus.WAITING_HUMAN, AgentTaskStatus.WAITING_CLIENT}:
-                if not store.release(lease, "waiting", "task_waiting_for_external_input"):
+                if not await asyncio.to_thread(store.release, lease, "waiting", "task_waiting_for_external_input"):
                     raise RuntimeError("task waiting state could not be committed to its execution lease")
             elif result.outcome.side_effect_state == "uncertain" or task.input.get("effect") == "non_idempotent_write":
-                store.release(lease, "uncertain", "task_execution_outcome_uncertain")
+                await asyncio.to_thread(store.release, lease, "uncertain", "task_execution_outcome_uncertain")
             else:
-                store.release(lease, "available", result.task_result.error_code or "task_failed")
+                await asyncio.to_thread(store.release, lease, "available", result.task_result.error_code or "task_failed")
             return result
         except asyncio.CancelledError:
             next_status = "uncertain" if task.input.get("effect") == "non_idempotent_write" else "available"
-            store.release(lease, next_status, "task_execution_cancelled")
+            await asyncio.to_thread(store.release, lease, next_status, "task_execution_cancelled")
             execution_task.cancel()
             await asyncio.gather(execution_task, return_exceptions=True)
             raise
         except Exception:
             next_status = "uncertain" if task.input.get("effect") == "non_idempotent_write" else "available"
-            store.release(lease, next_status, "task_execution_interrupted")
+            await asyncio.to_thread(store.release, lease, next_status, "task_execution_interrupted")
             raise
         finally:
             heartbeat_task.cancel()
@@ -617,7 +619,7 @@ class AgentTaskDispatcher:
         interval = max(1.0, self._task_execution_lease_seconds / 3)
         while True:
             await asyncio.sleep(interval)
-            if not self._task_execution_lease_store.renew(lease):
+            if not await asyncio.to_thread(self._task_execution_lease_store.renew, lease):
                 return False
 
     async def _execute_unleased(
