@@ -879,9 +879,19 @@ class AgentRuntime:
             existing = pending_snapshots[index]
             if existing.get("status") in {"claimed", "expired"} and item.get("status") == "pending":
                 pending_snapshots[index] = item
-        restored_pending = await registry.restore_run(run_id, pending_snapshots)
         await self.orchestration_dispatcher.restore_result_snapshot(snapshot.get("task_result_records") or [])
         dag = await self.orchestration_dispatcher.reconcile_task_execution_leases(dag)
+        terminal_task_ids = {
+            task.task_id
+            for task in dag.tasks
+            if getattr(task.status, "value", task.status) in {"succeeded", "cancelled", "skipped", "failed"}
+        }
+        pending_snapshots = [
+            item
+            for item in pending_snapshots
+            if not isinstance(item, dict) or str(item.get("task_id") or "") not in terminal_task_ids
+        ]
+        restored_pending = await registry.restore_run(run_id, pending_snapshots)
         input_data = self._build_orchestration_input(
             self.state.context.get("original_query")
             or self.state.context.get("initial_input")
