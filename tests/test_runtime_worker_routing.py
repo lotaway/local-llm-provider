@@ -508,3 +508,26 @@ def test_run_route_fails_closed_when_owner_lease_is_unavailable(monkeypatch):
         asyncio.run(agent_routes.get_run("run-1", request))
 
     assert error.value.status_code == 503
+
+
+def test_terminal_shared_run_uses_canonical_response_field_without_owner_forwarding():
+    manager = object.__new__(agent_routes.AgentRunManager)
+    manager.run_store_backend = "redis"
+    manager.shared_run_store = SimpleNamespace(
+        get=lambda run_id: (
+            1,
+            {
+                "client_id": "client-a",
+                "runtime_owner_worker_id": "worker-a",
+                "response": {"status": "completed"},
+            },
+        )
+    )
+    manager.runtime_worker_id = "worker-b"
+    manager.runtime_worker_registry = None
+
+    assert manager.get_runtime_owner_worker(
+        "run-1",
+        client_id="client-a",
+        client_identity={"role": "client"},
+    ) is None
