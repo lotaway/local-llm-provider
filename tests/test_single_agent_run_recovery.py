@@ -215,3 +215,85 @@ def test_single_agent_run_deadline_expires_before_agent_execution():
     assert result.status == RuntimeStatus.FAILED
     assert result.error_message == "single_agent_run_deadline_exceeded"
     assert agent.calls == []
+
+
+def build_uncertain_resolution_runtime():
+    runtime = build_runtime(SingleAgent())
+    runtime.state.context["single_agent_run"] = True
+    runtime.state.context["single_agent_checkpoint"] = {
+        "schema_version": 1,
+        "phase": "pending",
+        "agent_name": "single",
+        "task_id": "run-1:single-agent:1",
+        "task_epoch": 1,
+        "run_owner_epoch": 3,
+        "runtime_owner_worker_id": "worker-a",
+        "input_fingerprint": "fingerprint",
+        "budgets": {"llm": None, "tool": None},
+        "deadline_at_unix": None,
+    }
+    operation = {
+        "effect": "non_idempotent_write",
+        "resource": "record-1",
+    }
+    checkpoint = {
+        "phase": "tool_execution_started",
+        "tool_checkpoint_schema_version": 1,
+        "tool_identity_schema_version": 1,
+        "tool_name": "write_record",
+        "effect": "non_idempotent_write",
+        "provider": "test-provider",
+        "transport": "callable",
+        "tool_schema_version": "1",
+        "tool_identity_fingerprint": "identity",
+        "arguments_fingerprint": "arguments",
+        "operation_id": "operation-1",
+        "operation": operation,
+        "task_id": "run-1:single-agent:1",
+        "task_epoch": 1,
+        "run_owner_epoch": 2,
+    }
+    runtime.state.private_contexts["single"] = {
+        "_agent_task_resume_checkpoint": checkpoint,
+    }
+    pending = {
+        "pending_id": "pending-1",
+        "agent": "single",
+        "kind": "write_outcome_confirmation",
+        "tool": "write_record",
+        "effect": "non_idempotent_write",
+        "operation": operation,
+        "operation_id": "operation-1",
+        "arguments_fingerprint": "arguments",
+        "tool_identity_fingerprint": "identity",
+        "task_id": "run-1:single-agent:1",
+        "task_epoch": 1,
+        "run_owner_epoch": 2,
+    }
+    return runtime, pending
+
+
+def test_single_agent_uncertain_write_can_be_reconciled_as_completed():
+    runtime, pending = build_uncertain_resolution_runtime()
+
+    asyncio.run(runtime._resolve_single_agent_uncertain_checkpoint(pending, "completed"))
+
+    checkpoint = runtime.state.private_contexts["single"]["_agent_task_resume_checkpoint"]
+
+    assert checkpoint["phase"] == "tool_execution_completed"
+    assert checkpoint["side_effect_state"] == "committed"
+    assert checkpoint["observation"]["confirmed_by_user"] is True
+    assert checkpoint["run_owner_epoch"] == 3
+
+
+def test_single_agent_uncertain_write_can_be_explicitly_retried():
+    runtime, pending = build_uncertain_resolution_runtime()
+
+    asyncio.run(runtime._resolve_single_agent_uncertain_checkpoint(pending, "retry"))
+
+    checkpoint = runtime.state.private_contexts["single"]["_agent_task_resume_checkpoint"]
+
+    assert checkpoint["phase"] == "reconciled_retry"
+    assert checkpoint["side_effect_state"] == "none"
+    assert checkpoint["recovery_resolution"] == "retry"
+    assert checkpoint["run_owner_epoch"] == 3
