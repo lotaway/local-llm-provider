@@ -57,6 +57,12 @@ class SingleAgentRunRecovery:
         if lease is None:
             raise RuntimeError("single-agent task lease is unavailable")
         checkpoint = lease.checkpoint or {}
+        if isinstance(checkpoint, Mapping) and checkpoint.get("phase") in {
+            "tool_execution_started",
+            "tool_execution_completed",
+            "reconciled_retry",
+        }:
+            self._validate_tool_checkpoint(agent, checkpoint, input_data)
         if self._is_uncertain_write(checkpoint):
             await asyncio.to_thread(self.store.release, lease, "uncertain", "single_agent_write_outcome_unknown")
             return self._uncertain_result(agent, run_id, task_id, owner_epoch, lease.epoch, input_data, checkpoint)
@@ -147,6 +153,7 @@ class SingleAgentRunRecovery:
                 next_agent=checkpoint.get("next_agent"),
             )
         if checkpoint.get("phase") == "tool_execution_completed":
+            self._validate_tool_checkpoint(agent, checkpoint, input_data)
             return AgentResult(
                 AgentStatus.SUCCESS,
                 checkpoint.get("observation"),
@@ -238,6 +245,7 @@ class SingleAgentRunRecovery:
             "arguments": arguments,
             "effect": checkpoint.get("effect"),
             "provider": checkpoint.get("provider") or "",
+            "transport": checkpoint.get("transport") or "",
             "operation": checkpoint.get("operation") or {},
             "operation_id": checkpoint.get("operation_id") or "",
             "request_correlation_id": checkpoint.get("operation_id") or "",
@@ -260,6 +268,29 @@ class SingleAgentRunRecovery:
             "Single-agent write outcome requires reconciliation",
             next_agent="planning",
         )
+
+    @staticmethod
+    def _validate_tool_checkpoint(agent, checkpoint, input_data):
+        from domain.runtime.recovery_schema import migrate_tool_checkpoint
+
+        normalized = migrate_tool_checkpoint(checkpoint)
+        tool_name = str(normalized.get("tool_name") or "")
+        tool = getattr(agent, "tools", {}).get(tool_name)
+        identity_builder = getattr(agent, "_tool_identity_fingerprint", None)
+        if not isinstance(tool, dict) or not callable(identity_builder):
+            raise RuntimeError("single-agent recovery tool is no longer registered")
+        task = input_data if isinstance(input_data, Mapping) else {}
+        arguments = task.get("arguments") if isinstance(task.get("arguments"), Mapping) else {}
+        expected = {
+            "effect": str(tool.get("effect") or "unknown"),
+            "provider": str(tool.get("provider") or ""),
+            "transport": str(tool.get("transport") or "callable"),
+            "tool_schema_version": str(tool.get("schema_version") or "1"),
+            "tool_identity_fingerprint": identity_builder(tool),
+            "arguments_fingerprint": arguments_fingerprint(arguments),
+        }
+        if any(normalized.get(key) != value for key, value in expected.items()):
+            raise RuntimeError("single-agent recovery tool identity changed")
 
     @staticmethod
     def _restore_identity(context, previous):
