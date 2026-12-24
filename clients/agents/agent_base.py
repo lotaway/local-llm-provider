@@ -6,7 +6,7 @@ from typing import Any, Dict, Optional
 from collections.abc import Mapping
 
 from clients.agents.operation_fingerprint import arguments_fingerprint
-from domain.runtime.recovery_schema import CURRENT_AGENT_CHECKPOINT_SCHEMA_VERSION, RecoverySchemaError, migrate_agent_checkpoint
+from domain.runtime.recovery_schema import CURRENT_AGENT_CHECKPOINT_SCHEMA_VERSION, RecoverySchemaError, WRITE_EFFECTS, migrate_agent_checkpoint
 from dataclasses import dataclass
 from enum import Enum
 import asyncio
@@ -128,7 +128,7 @@ class BaseAgent(ABC):
         effect = str(metadata.get("effect") or "read")
         side_effect_state = str(
             metadata.get("side_effect_state")
-            or ("none" if effect == "read" else "uncertain")
+            or ("none" if effect not in WRITE_EFFECTS else "uncertain")
         )
         await checkpoint({
             "phase": "agent_result_completed",
