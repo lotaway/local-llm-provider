@@ -310,6 +310,36 @@ class AgentRunStoreMixin:
             and expires_at > time.time()
         ):
             return False
+        single_checkpoint = (runtime_state.get("context") or {}).get("single_agent_checkpoint") if isinstance(runtime_state, dict) else None
+        deadline_at_unix = single_checkpoint.get("deadline_at_unix") if isinstance(single_checkpoint, dict) else None
+        if (
+            status == "running"
+            and deadline_at_unix is not None
+            and not isinstance(deadline_at_unix, bool)
+            and isinstance(deadline_at_unix, (int, float))
+            and deadline_at_unix <= time.time()
+        ):
+            runtime_state["status"] = "failed"
+            runtime_state["error_message"] = "single_agent_run_deadline_exceeded"
+            response["status"] = "failed"
+            response["error"] = "single_agent_run_deadline_exceeded"
+            expired_snapshot = dict(snapshot)
+            expired_snapshot["runtime_state"] = runtime_state
+            expired_snapshot["response"] = response
+            try:
+                new_version = await asyncio.to_thread(
+                    self.shared_run_store.save,
+                    run_id,
+                    expired_snapshot,
+                    version,
+                )
+            except Exception as error:
+                raise HTTPException(status_code=409, detail="Run deadline failure persistence conflicted") from error
+            self._store_versions[run_id] = new_version
+            expired_record = self._restore_run_record(expired_snapshot)
+            if expired_record is not None:
+                self.runs[run_id] = expired_record
+            return
         if not self._is_resumable_state({"stored_response": response, "runtime_owner_epoch": snapshot.get("runtime_owner_epoch")}, runtime_state):
             raise HTTPException(status_code=503, detail="Offline Runtime has no safe recovery checkpoint")
         try:
