@@ -90,6 +90,7 @@ class AgentRuntime:
         self._active_run_task = None
         self._stream_event_sink_bound = False
         self._stream_event_sink = None
+        self.single_agent_recovery = None
 
 
     def set_llm_budget(self, budget, model_router):
@@ -475,13 +476,34 @@ class AgentRuntime:
 
     async def _step_agent(self, agent, current_input, stream_callback) -> AgentResult:
         private = self.state.private_contexts.get(agent.name, {})
-        result = await agent.execute(
-            current_input, self.state.context, private, stream_callback
-        )
-
+        recovery = self.single_agent_recovery
+        run_id = str(self.state.context.get("run_id") or "")
+        if recovery is not None and run_id:
+            task_id = f"single-agent-step-{self.state.iteration_count}"
+            self.state.context["single_agent_resume"] = {
+                "task_id": task_id,
+                "agent_name": agent.name,
+                "iteration_count": self.state.iteration_count,
+            }
+            if callable(self._persist_callback) and not self._persist_callback():
+                self.state.context.pop("single_agent_resume", None)
+                raise RuntimeError("Single-agent recovery marker could not be persisted")
+            result = await recovery.execute(
+                run_id,
+                task_id,
+                int(getattr(self, "runtime_owner_epoch", 1) or 1),
+                agent,
+                current_input,
+                self.state.context,
+                private,
+                stream_callback,
+            )
+        else:
+            result = await agent.execute(
+                current_input, self.state.context, private, stream_callback
+            )
         if result.private_data:
             self.state.private_contexts.setdefault(agent.name, {}).update(result.private_data)
-
         if result.status == AgentStatus.NEEDS_HUMAN:
             self.state.context["pending_human_tool"] = self._pending_payload(agent.name, result)
         if result.status == AgentStatus.NEEDS_CLIENT_EXECUTION:
@@ -1787,9 +1809,11 @@ class AgentRuntime:
             AgentStatus.CONTINUE: self._on_continue,
         }
         handler = handlers.get(result.status)
-        if handler:
-            return await handler(result)
-        return result.data
+        processed = await handler(result) if handler else result.data
+        self.state.context.pop("single_agent_resume", None)
+        if callable(self._persist_callback) and not self._persist_callback():
+            raise RuntimeError("Single-agent Run state could not be persisted")
+        return processed
 
     async def _on_complete(self, result: AgentResult) -> Any:
         self.state.status = RuntimeStatus.COMPLETED
