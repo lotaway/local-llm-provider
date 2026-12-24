@@ -1,0 +1,165 @@
+import json
+
+import pytest
+
+from application.runtime.task_execution_lease import RedisTaskExecutionLeaseStore
+
+
+class FakeRedis:
+    def __init__(self):
+        self.values = {}
+        self.now = 1000.0
+
+    def get(self, key):
+        return self.values.get(key)
+
+    def eval(self, script, numkeys, key, *args):
+        current = self.values.get(key)
+        record = json.loads(current) if current is not None else None
+
+        if "local epoch = 1" in script:
+            run_id, task_id, lease_ms, worker_id, token = args
+            if record and record["status"] in {"completed", "failed"}:
+                return None
+            if record and record["expires_at"] > self.now:
+                return None
+            epoch = int(record["epoch"]) + 1 if record else 1
+            value = {
+                "run_id": run_id,
+                "task_id": task_id,
+                "worker_id": worker_id,
+                "token": token,
+                "epoch": epoch,
+                "status": "running",
+                "expires_at": self.now + int(lease_ms) / 1000,
+                "checkpoint": record.get("checkpoint") if record else None,
+                "checkpoint_version": record.get("checkpoint_version", 0) if record else 0,
+            }
+            self.values[key] = json.dumps(value)
+            return json.dumps(value)
+
+        if "record.expires_at = now + tonumber(ARGV[4])" in script:
+            worker_id, token, epoch, lease_ms = args
+            if not self._owns(record, worker_id, token, epoch):
+                return None
+            if record["expires_at"] <= self.now:
+                return None
+            record["expires_at"] = self.now + int(lease_ms) / 1000
+            self.values[key] = json.dumps(record)
+            return json.dumps(record)
+
+        if "local expected = tonumber(ARGV[4])" in script:
+            worker_id, token, epoch, expected, payload = args
+            if not self._owns(record, worker_id, token, epoch):
+                return None
+            if record["expires_at"] <= self.now or record["checkpoint_version"] != int(expected):
+                return None
+            record["checkpoint"] = json.loads(payload)
+            record["checkpoint_version"] += 1
+            record["updated_at"] = self.now
+            self.values[key] = json.dumps(record)
+            return json.dumps(record)
+
+        if 'record.status = "completed"' in script:
+            worker_id, token, epoch, result_ref, retention_ms = args
+            if not self._owns(record, worker_id, token, epoch):
+                return None
+            if record["expires_at"] <= self.now:
+                return None
+            record["status"] = "completed"
+            record["result_ref"] = result_ref
+            record["completed_at"] = self.now
+            record["expires_at"] = self.now + int(retention_ms) / 1000
+            self.values[key] = json.dumps(record)
+            return json.dumps(record)
+
+        raise AssertionError("unexpected Redis script")
+
+    @staticmethod
+    def _owns(record, worker_id, token, epoch):
+        return bool(
+            record
+            and record["status"] == "running"
+            and record["worker_id"] == worker_id
+            and record["token"] == token
+            and record["epoch"] == int(epoch)
+        )
+
+
+def test_task_execution_lease_prevents_concurrent_worker_claim():
+    redis = FakeRedis()
+    store = RedisTaskExecutionLeaseStore(redis)
+
+    first = store.claim("run-1", "task-1", "worker-a", lease_seconds=10)
+    second = store.claim("run-1", "task-1", "worker-b", lease_seconds=10)
+
+    assert first is not None
+    assert second is None
+    assert store.get("run-1", "task-1")["worker_id"] == "worker-a"
+
+
+def test_expired_task_lease_can_be_taken_over_with_incremented_fencing_epoch():
+    redis = FakeRedis()
+    store = RedisTaskExecutionLeaseStore(redis)
+    first = store.claim("run-1", "task-1", "worker-a", lease_seconds=10)
+    assert store.save_checkpoint(first, {"phase": "provider_response_received"}, 0) == 1
+
+    redis.now += 11
+    second = store.claim("run-1", "task-1", "worker-b", lease_seconds=10)
+
+    assert second.epoch == first.epoch + 1
+    assert store.get("run-1", "task-1")["checkpoint"] == {"phase": "provider_response_received"}
+    assert store.get("run-1", "task-1")["worker_id"] == "worker-b"
+
+
+def test_stale_worker_cannot_renew_checkpoint_or_complete_after_takeover():
+    redis = FakeRedis()
+    store = RedisTaskExecutionLeaseStore(redis)
+    first = store.claim("run-1", "task-1", "worker-a", lease_seconds=5)
+    redis.now += 6
+    second = store.claim("run-1", "task-1", "worker-b", lease_seconds=5)
+
+    assert store.renew(first) is False
+    assert store.save_checkpoint(first, {"phase": "late"}, 0) is None
+    assert store.complete(first, "result-old") is False
+    assert store.complete(second, "result-new") is True
+    assert store.get("run-1", "task-1")["result_ref"] == "result-new"
+
+
+def test_task_checkpoint_uses_compare_and_set_version():
+    redis = FakeRedis()
+    store = RedisTaskExecutionLeaseStore(redis)
+    lease = store.claim("run-1", "task-1", "worker-a", lease_seconds=10)
+
+    assert store.save_checkpoint(lease, {"phase": "started"}, 0) == 1
+    assert store.save_checkpoint(lease, {"phase": "stale"}, 0) is None
+    assert store.save_checkpoint(lease, {"phase": "finished"}, 1) == 2
+    assert store.get("run-1", "task-1")["checkpoint"] == {"phase": "finished"}
+
+
+def test_task_execution_lease_cannot_be_reclaimed_after_completion():
+    redis = FakeRedis()
+    store = RedisTaskExecutionLeaseStore(redis)
+    lease = store.claim("run-1", "task-1", "worker-a", lease_seconds=10)
+
+    assert store.complete(lease, "result-1") is True
+    redis.now += 100
+    assert store.claim("run-1", "task-1", "worker-b", lease_seconds=10) is None
+
+
+def test_task_execution_lease_rejects_oversized_checkpoint():
+    store = RedisTaskExecutionLeaseStore(FakeRedis(), max_checkpoint_bytes=1024)
+    lease = store.claim("run-1", "task-1", "worker-a", lease_seconds=10)
+
+    with pytest.raises(ValueError, match="size limit"):
+        store.save_checkpoint(lease, {"payload": "x" * 2000}, 0)
+
+
+def test_task_execution_lease_validates_claim_identity_and_duration():
+    store = RedisTaskExecutionLeaseStore(FakeRedis())
+
+    with pytest.raises(ValueError):
+        store.claim("run-1", "", "worker-a")
+
+    with pytest.raises(ValueError):
+        store.claim("run-1", "task-1", "worker-a", lease_seconds=4)
