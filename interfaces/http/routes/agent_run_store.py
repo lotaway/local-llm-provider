@@ -399,7 +399,16 @@ class AgentRunStoreMixin:
         runtime = self._rehydrate_runtime(record)
         if runtime is None:
             raise HTTPException(status_code=409, detail="Offline Runtime recovery could not be initialized")
-        if status == "running":
+        runtime_status = getattr(runtime.state.status, "value", str(runtime.state.status))
+        if runtime_status == "failed":
+            persist = getattr(runtime, "_persist_callback", None)
+            if callable(persist):
+                try:
+                    await asyncio.to_thread(persist)
+                except Exception:
+                    logger.error("Failed to persist Single-Agent recovery failure", extra={"run_id": run_id})
+            return
+        if runtime_status == "running":
             runtime._run_prepared = True
         from application.runtime.active_run_admission import (
             ActiveRunReservation,
@@ -444,7 +453,7 @@ class AgentRunStoreMixin:
             raise HTTPException(status_code=503, detail="Recovered Run ownership could not be persisted") from error
         self._store_versions[run_id] = new_version
         self._start_active_run_lease(record, reservation)
-        if status == "running":
+        if runtime_status == "running":
             initial_input = runtime.state.context.get("initial_input")
             if initial_input is None:
                 raise HTTPException(status_code=409, detail="Recovered Run has no original input")
