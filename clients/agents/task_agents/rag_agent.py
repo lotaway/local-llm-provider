@@ -21,7 +21,7 @@ class RAGTaskAgent(BaseAgent):
             "query": query,
             "model_id": model_id,
         })
-        restored = self._restore_agent_result(private_context, fingerprint)
+        restored = self._restore_agent_result(private_context, fingerprint, context)
         if restored is not None:
             context["last_agent_type"] = "rag"
             context.setdefault("skills_used", []).append("rag")
