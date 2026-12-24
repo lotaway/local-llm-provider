@@ -111,7 +111,7 @@ def _free_port():
         return server.getsockname()[1]
 
 
-def _start_worker_process(worker_id, port, run_id, run_prefix, worker_prefix, secret, redis_url, mongo_uri, mongo_db, repo_root):
+def _start_worker_process(worker_id, port, run_id, run_prefix, worker_prefix, secret, redis_url, mongo_url, mongo_db, repo_root):
     import subprocess
     import sys
 
@@ -119,7 +119,7 @@ def _start_worker_process(worker_id, port, run_id, run_prefix, worker_prefix, se
     env = os.environ.copy()
     env.update({
         "REDIS_URL": redis_url,
-        "TEST_MONGODB_URI": mongo_uri,
+        "TEST_MONGODB_URL": mongo_url,
         "TEST_MONGO_DB": mongo_db,
         "TEST_WORKER_ID": worker_id,
         "TEST_RUN_ID": run_id,
@@ -176,8 +176,8 @@ def _wait_for_worker(process, base_url):
 
 
 @pytest.mark.skipif(
-    not os.getenv("MONGODB_URI", "").strip(),
-    reason="MONGODB_URI is required for the Mongo Session deletion integration",
+    not os.getenv("MONGODB_URL", "").strip(),
+    reason="MONGODB_URL is required for the Mongo Session deletion integration",
 )
 def test_two_host_processes_forward_and_fail_closed_after_owner_crash():
     import subprocess
@@ -187,10 +187,10 @@ def test_two_host_processes_forward_and_fail_closed_after_owner_crash():
     from pymongo import MongoClient
 
     redis_url = os.environ["REDIS_URL"]
-    mongo_uri = os.environ["MONGODB_URI"]
+    mongo_url = os.environ["MONGODB_URL"]
     mongo_db = f"runtime_worker_{uuid4().hex}"
     redis_client = redis.Redis.from_url(redis_url, decode_responses=True)
-    mongo_client = MongoClient(mongo_uri, serverSelectionTimeoutMS=5000)
+    mongo_client = MongoClient(mongo_url, serverSelectionTimeoutMS=5000)
     mongo_client.admin.command("ping")
     namespace = f"runtime-worker-process:{uuid4().hex}"
     run_prefix = f"{namespace}:runs:"
@@ -224,7 +224,7 @@ def test_two_host_processes_forward_and_fail_closed_after_owner_crash():
             worker_prefix,
             secret,
             redis_url,
-            mongo_uri,
+            mongo_url,
             mongo_db,
             repo_root,
         )
@@ -236,7 +236,7 @@ def test_two_host_processes_forward_and_fail_closed_after_owner_crash():
             worker_prefix,
             secret,
             redis_url,
-            mongo_uri,
+            mongo_url,
             mongo_db,
             repo_root,
         )
