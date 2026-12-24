@@ -12,11 +12,17 @@ class LLMTaskAgent(BaseAgent):
         stream_callback=None,
     ) -> AgentResult:
         messages = self._build_task_messages(input_data, context)
-        
+        fingerprint = self._agent_checkpoint_fingerprint(messages)
+        restored = self._restore_agent_result(private_context, fingerprint)
+        if restored is not None:
+            return restored
+
         try:
             task = input_data if isinstance(input_data, dict) else {}
             llm_res = await self._call_llm(messages, stream_callback, model_id=task.get("model_id"))
-            return self._create_success_result(llm_res, context)
+            result = self._create_success_result(llm_res, context)
+            await self._persist_agent_result(private_context, fingerprint, result)
+            return result
         except Exception as e:
             return AgentResult(AgentStatus.FAILURE, None, f"LLMError: {str(e)}")
 
