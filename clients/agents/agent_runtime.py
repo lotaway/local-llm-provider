@@ -941,7 +941,11 @@ class AgentRuntime:
             for item in pending_snapshots
             if not isinstance(item, dict) or str(item.get("task_id") or "") not in terminal_task_ids
         ]
-        restored_pending = await registry.restore_run(run_id, pending_snapshots)
+        try:
+            restored_pending = await registry.restore_run(run_id, pending_snapshots)
+        except ValueError:
+            self._mark_recovery_failed("orchestration_pending_snapshot_incompatible")
+            raise
         input_data = self._build_orchestration_input(
             self.state.context.get("original_query")
             or self.state.context.get("initial_input")
