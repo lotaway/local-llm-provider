@@ -306,6 +306,7 @@ def test_two_host_processes_forward_and_fail_closed_after_owner_crash():
 
         assert job["runtime_owner_worker_id"] == owner_id
         assert job["status"] == "completed"
+        assert job["attempts"] == 1
 
         owner_process.kill()
         owner_process.wait(timeout=5)
