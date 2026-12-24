@@ -468,7 +468,11 @@ class AgentRuntime:
             "pending",
         }:
             return None
-        if checkpoint.get("agent_name") != self.state.current_agent:
+        completed_result = (
+            checkpoint.get("phase") == "agent_result_completed"
+            and checkpoint.get("history_index") is not None
+        )
+        if checkpoint.get("agent_name") != self.state.current_agent and not completed_result:
             return None
         task_id = checkpoint.get("task_id")
         task_epoch = checkpoint.get("task_epoch")
@@ -483,7 +487,7 @@ class AgentRuntime:
             raise RuntimeError("single_agent_checkpoint_owner_epoch_is_from_the_future")
         if task_epoch != self.state.iteration_count:
             return None
-        if current_input is not None and checkpoint.get("phase") != "pending":
+        if current_input is not None and checkpoint.get("phase") != "pending" and not completed_result:
             expected_fingerprint = arguments_fingerprint({"input": current_input})
             if checkpoint.get("input_fingerprint") != expected_fingerprint:
                 if checkpoint.get("effect") in {"idempotent_write", "non_idempotent_write"}:
@@ -567,6 +571,32 @@ class AgentRuntime:
                 if self.state.iteration_count >= self.state.max_iterations and resume_checkpoint is None:
                     self._handle_iteration_limit()
                     break
+                if (
+                    resume_checkpoint is not None
+                    and resume_checkpoint.get("phase") == "agent_result_completed"
+                    and resume_checkpoint.get("history_index") is not None
+                ):
+                    result = self._restore_single_agent_result(
+                        resume_checkpoint,
+                        str(resume_checkpoint.get("agent_name") or ""),
+                    )
+                    if result is None:
+                        raise RuntimeError("single_agent_result_checkpoint_invalid")
+                    current_input = await self._process_result(result)
+                    self.state.context["single_agent_current_input"] = current_input
+                    phase = (
+                        "pending"
+                        if self.state.status in {RuntimeStatus.WAITING_HUMAN, RuntimeStatus.WAITING_CLIENT}
+                        else "step_completed"
+                    )
+                    await self._persist_single_agent_checkpoint(
+                        str(resume_checkpoint.get("agent_name") or ""),
+                        str(resume_checkpoint["task_id"]),
+                        int(resume_checkpoint["task_epoch"]),
+                        arguments_fingerprint({"input": current_input}),
+                        phase,
+                    )
+                    continue
 
                 if resume_checkpoint is None:
                     self.state.iteration_count += 1
