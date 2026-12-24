@@ -5,6 +5,7 @@ import pytest
 from application.runtime.single_agent_recovery import SingleAgentRunRecovery
 from application.runtime.task_execution_lease import TaskExecutionLease
 from clients.agents.agent_base import AgentResult, AgentStatus
+from clients.agents.operation_fingerprint import arguments_fingerprint
 
 
 class FakeLeaseStore:
@@ -71,6 +72,29 @@ class FakeLeaseStore:
         return self.record["epoch"] == lease.epoch
 
 
+class FakeToolAgent:
+    name = "task_mcp"
+    tools = {
+        "provider.write": {
+            "effect": "non_idempotent_write",
+            "provider": "provider",
+            "transport": "mcp",
+            "schema_version": "1",
+        }
+    }
+
+    def __init__(self):
+        self.calls = 0
+
+    @staticmethod
+    def _tool_identity_fingerprint(tool):
+        return "identity"
+
+    async def execute(self, input_data, context, private_context, stream_callback=None):
+        self.calls += 1
+        return AgentResult(AgentStatus.SUCCESS, "unexpected")
+
+
 class FakeAgent:
     name = "qa"
 
@@ -122,12 +146,21 @@ async def test_interrupted_non_idempotent_write_requires_reconciliation():
             "operation": {"effect": "non_idempotent_write"},
         },
     })
-    agent = FakeAgent()
+    agent = FakeToolAgent()
     recovery = SingleAgentRunRecovery(store, "worker-b")
+    arguments = {"value": 1}
+    store.record["checkpoint"].update({
+        "tool_checkpoint_schema_version": 1,
+        "tool_identity_schema_version": 1,
+        "transport": "mcp",
+        "provider": "provider",
+        "arguments_fingerprint": arguments_fingerprint(arguments),
+    })
 
     result = await recovery.execute("run-1", "step-1", 2, agent, {
         "tool_name": "provider.write",
-        "arguments": {"value": 1},
+        "description": "write",
+        "arguments": arguments,
     }, {}, {})
 
     assert result.status == AgentStatus.NEEDS_HUMAN
