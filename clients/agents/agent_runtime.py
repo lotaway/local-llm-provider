@@ -359,6 +359,18 @@ class AgentRuntime:
             initial_input=current_input,
             original_query=current_input,
         )
+        deadline = context.get("single_agent_deadline_at_unix") or context.get("deadline_at_unix")
+        if deadline is None:
+            try:
+                timeout = float(os.getenv("AGENT_SINGLE_RUN_TIMEOUT_SECONDS", "300"))
+            except (TypeError, ValueError):
+                timeout = 300.0
+            if not math.isfinite(timeout) or timeout <= 0:
+                timeout = 300.0
+            deadline = time.time() + min(timeout, 3600.0)
+        if isinstance(deadline, bool) or not isinstance(deadline, (int, float)) or not math.isfinite(deadline):
+            raise ValueError("single-agent Run deadline is invalid")
+        self.state.context["single_agent_deadline_at_unix"] = float(deadline)
         self.state.current_agent = start_agent
         self._refresh_orchestration_binding()
         self._run_prepared = True
@@ -484,43 +496,55 @@ class AgentRuntime:
             if self._active_run_task is current_task:
                 self._active_run_task = None
 
+    def _single_agent_remaining_timeout(self):
+        deadline = self.state.context.get("single_agent_deadline_at_unix")
+        if deadline is None:
+            return None
+        if isinstance(deadline, bool) or not isinstance(deadline, (int, float)) or not math.isfinite(deadline):
+            raise ValueError("single-agent Run deadline is invalid")
+        return max(0.0, float(deadline) - time.time())
+
     async def _step_agent(self, agent, current_input, stream_callback) -> AgentResult:
         private = self.state.private_contexts.get(agent.name, {})
         recovery = self.single_agent_recovery
         run_id = str(self.state.context.get("run_id") or "")
-        if recovery is not None and run_id:
-            resume_marker = self.state.context.get("single_agent_resume")
-            task_id = (
-                str(resume_marker.get("task_id"))
-                if isinstance(resume_marker, dict)
-                and resume_marker.get("agent_name") == agent.name
-                else f"single-agent-step-{self.state.iteration_count}"
-            )
-            self.state.context["single_agent_resume"] = {
-                "task_id": task_id,
-                "agent_name": agent.name,
-                "iteration_count": self.state.iteration_count,
-                "input_data": current_input,
-                "budgets": self._single_agent_budget_snapshot(),
-                "deadline_at_unix": self.state.context.get("single_agent_deadline_at_unix"),
-            }
-            if callable(self._persist_callback) and not self._persist_callback():
-                self.state.context.pop("single_agent_resume", None)
-                raise RuntimeError("Single-agent recovery marker could not be persisted")
-            result = await recovery.execute(
-                run_id,
-                task_id,
-                int(getattr(self, "runtime_owner_epoch", 1) or 1),
-                agent,
-                current_input,
-                self.state.context,
-                private,
-                stream_callback,
-            )
-        else:
-            result = await agent.execute(
-                current_input, self.state.context, private, stream_callback
-            )
+        try:
+            async with asyncio.timeout(self._single_agent_remaining_timeout()):
+                if recovery is not None and run_id:
+                    resume_marker = self.state.context.get("single_agent_resume")
+                    task_id = (
+                        str(resume_marker.get("task_id"))
+                        if isinstance(resume_marker, dict)
+                        and resume_marker.get("agent_name") == agent.name
+                        else f"single-agent-step-{self.state.iteration_count}"
+                    )
+                    self.state.context["single_agent_resume"] = {
+                        "task_id": task_id,
+                        "agent_name": agent.name,
+                        "iteration_count": self.state.iteration_count,
+                        "input_data": current_input,
+                        "budgets": self._single_agent_budget_snapshot(),
+                        "deadline_at_unix": self.state.context.get("single_agent_deadline_at_unix"),
+                    }
+                    if callable(self._persist_callback) and not self._persist_callback():
+                        self.state.context.pop("single_agent_resume", None)
+                        raise RuntimeError("Single-agent recovery marker could not be persisted")
+                    result = await recovery.execute(
+                        run_id,
+                        task_id,
+                        int(getattr(self, "runtime_owner_epoch", 1) or 1),
+                        agent,
+                        current_input,
+                        self.state.context,
+                        private,
+                        stream_callback,
+                    )
+                else:
+                    result = await agent.execute(
+                        current_input, self.state.context, private, stream_callback
+                    )
+        except TimeoutError:
+            result = AgentResult(AgentStatus.FAILURE, None, "SingleAgentRunDeadlineExceeded")
         if result.private_data:
             self.state.private_contexts.setdefault(agent.name, {}).update(result.private_data)
         if result.status == AgentStatus.NEEDS_HUMAN:
