@@ -703,7 +703,7 @@
     - 完善不同版本 Runtime/Agent/Tool schema 的恢复兼容策略；不兼容 checkpoint 必须保持 fail closed，并明确授权变化、capability 撤销、预算恢复失败和外部资源状态冲突的终态语义。
     - 评估并实现单 Agent Run 的跨 Worker 恢复，以及第一份 orchestration checkpoint 写入前的恢复策略；在实现前继续 fail closed。
   - 第三方 Provider 是否在副作用事务内原子比较 resource fencing token 与 (run_owner_epoch, task_epoch)，归入 AGTEST-PROVIDER-FENCING 兼容性测试，不再作为 Host 侧开发未完成项。
-  - 完成标准：Provider 查询适配、跨版本恢复兼容和单 Agent Run 恢复策略有明确实现；已支持的恢复路径必须保持旧 Worker fencing、operation idempotency 和 uncertain outcome 人工核实，不得以测试用例替代开发。
+  - 完成标准：跨版本恢复兼容和单 Agent Run 恢复策略有明确实现；已支持的恢复路径必须保持旧 Worker fencing、operation idempotency 和 uncertain outcome 人工核实，不得以测试用例替代开发。
 
 ## 待执行测试与外部验收（不代表开发未完成）
 
