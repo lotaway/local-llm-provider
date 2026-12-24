@@ -170,6 +170,9 @@ class AgentRuntime:
             self.state.context.pop("pending_human_tool", None)
             self.state.context.pop("pending_client_execution", None)
             self.state.context["pending_tasks"] = []
+            self.state.context["orchestration_pending_tasks"] = []
+            self.state.context["orchestration_waiting_task_ids"] = []
+            self.state.context["task_pending_records"] = []
             self.state.status = RuntimeStatus.CANCELLED
             self.state.error_message = "cancelled"
         self._save_current_state()
