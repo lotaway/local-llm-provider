@@ -10,7 +10,7 @@ When Redis resource locking is enabled, `CallableToolAgent` applies fencing to w
 - During the call, the execution context contains `_resource_fencing_key` and `_resource_fencing_token`.
 - The Host does not fall back to the ordinary callable for a write operation when Redis fencing is active.
 
-MCP providers may declare `x-agent-fencing: atomic`. The MCP HTTP/stdio adapter passes the resource key, fencing token, and optional operation ID through `_meta.agent_fencing`. In distributed AgentTaskDispatcher execution, the same metadata also contains `task_execution: { run_id, task_id, worker_id, epoch }`. A provider that supports task takeover must persist the highest accepted epoch for each `(run_id, task_id)` and atomically reject stale epochs at the side-effect commit boundary. The task epoch supplements resource fencing; it does not replace the resource-scoped token or operation idempotency.
+MCP providers may declare `x-agent-fencing: atomic`. The MCP HTTP/stdio adapter passes the resource key, fencing token, and optional operation ID through `_meta.agent_fencing`. In distributed AgentTaskDispatcher execution, the same metadata also contains `task_execution: { run_id, task_id, worker_id, epoch, run_owner_epoch }`. A provider that supports task takeover must persist the highest accepted `(run_owner_epoch, epoch)` pair for each `(run_id, task_id)` and atomically reject a lexicographically older pair at the side-effect commit boundary. The task epoch supplements resource fencing; it does not replace the resource-scoped token or operation idempotency.
 
 The Host-side check prevents dispatch with a token that is already stale at check time. It does not make an external side effect atomic with that check.
 
