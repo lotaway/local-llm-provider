@@ -862,16 +862,23 @@ class AgentRuntime:
             self._restore_orchestration_budget_snapshot(snapshot.get("budgets"))
         registry = self._orchestration_pending_registry()
         pending_snapshots = list(snapshot.get("task_pending_records") or [])
-        known_pending_ids = {
-            str(item.get("pending_id") or "")
-            for item in pending_snapshots
-            if isinstance(item, dict)
+        pending_indexes = {
+            str(item.get("pending_id") or ""): index
+            for index, item in enumerate(pending_snapshots)
+            if isinstance(item, dict) and item.get("pending_id")
         }
         for item in await self.orchestration_dispatcher.recover_task_pending_snapshots(dag):
             pending_id = str(item.get("pending_id") or "")
-            if pending_id and pending_id not in known_pending_ids:
+            if not pending_id:
+                continue
+            index = pending_indexes.get(pending_id)
+            if index is None:
+                pending_indexes[pending_id] = len(pending_snapshots)
                 pending_snapshots.append(item)
-                known_pending_ids.add(pending_id)
+                continue
+            existing = pending_snapshots[index]
+            if existing.get("status") in {"claimed", "expired"} and item.get("status") == "pending":
+                pending_snapshots[index] = item
         restored_pending = await registry.restore_run(run_id, pending_snapshots)
         await self.orchestration_dispatcher.restore_result_snapshot(snapshot.get("task_result_records") or [])
         dag = await self.orchestration_dispatcher.reconcile_task_execution_leases(dag)
