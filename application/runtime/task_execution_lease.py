@@ -236,6 +236,67 @@ class RedisTaskExecutionLeaseStore:
         self.max_checkpoint_bytes = max_checkpoint_bytes
         self.completed_retention_seconds = completed_retention_seconds
 
+    @staticmethod
+    def _normalize_checkpoint_record(record: dict[str, Any]) -> dict[str, Any]:
+        try:
+            schema_version = int(record.get("schema_version", 1))
+            checkpoint_schema_version = int(record.get("checkpoint_schema_version", 0))
+        except (TypeError, ValueError) as error:
+            raise ValueError("task execution lease schema version is invalid") from error
+        if schema_version != 1:
+            raise ValueError("unsupported task execution lease schema version")
+        if checkpoint_schema_version not in {0, 1, 2}:
+            raise ValueError("unsupported task execution checkpoint schema version")
+        checkpoint = record.get("checkpoint")
+        if checkpoint is None:
+            record["checkpoint_schema_version"] = 2
+            return record
+        if not isinstance(checkpoint, dict):
+            raise ValueError("task execution checkpoint must be an object")
+        if checkpoint_schema_version in {0, 1}:
+            phase = checkpoint.get("phase")
+            effect = checkpoint.get("effect") or "unknown"
+            if phase == "waiting":
+                if not isinstance(checkpoint.get("pending_record"), Mapping):
+                    checkpoint["recovery_disposition"] = "fail_closed"
+            elif phase == "result_persisted":
+                required = {
+                    "result_ref",
+                    "value",
+                    "quality_score",
+                    "agent_name",
+                    "retry_count",
+                    "side_effect_state",
+                    "effect",
+                }
+                if not required.issubset(checkpoint):
+                    checkpoint["recovery_disposition"] = "fail_closed"
+                elif checkpoint.get("effect") in {"idempotent_write", "non_idempotent_write"} and checkpoint.get("side_effect_state") != "committed":
+                    checkpoint["recovery_disposition"] = "fail_closed"
+                elif checkpoint.get("effect") == "read" and checkpoint.get("side_effect_state") != "none":
+                    checkpoint["recovery_disposition"] = "fail_closed"
+            elif phase in {
+                "agent_execution_started",
+                "resume_execution_started",
+                "tool_execution_started",
+                "tool_execution_completed",
+                "agent_checkpoint",
+                "agent_result_completed",
+            }:
+                checkpoint["recovery_disposition"] = "replay_read" if effect == "read" else "fail_closed"
+            elif phase == "reconciled_retry":
+                if effect != "non_idempotent_write" or not checkpoint.get("operation_id") or not isinstance(checkpoint.get("retry_count"), int):
+                    checkpoint["recovery_disposition"] = "fail_closed"
+            elif phase == "reconciled_failed":
+                if not checkpoint.get("error_code") or not checkpoint.get("side_effect_state"):
+                    checkpoint["recovery_disposition"] = "fail_closed"
+            else:
+                checkpoint["recovery_disposition"] = "fail_closed"
+            checkpoint["legacy_checkpoint_schema_version"] = checkpoint_schema_version
+            record["checkpoint_migrated_from_schema_version"] = checkpoint_schema_version
+            record["checkpoint_schema_version"] = 2
+        return record
+
     def claim(
         self,
         run_id: str,
@@ -265,8 +326,8 @@ class RedisTaskExecutionLeaseStore:
         )
         if not result:
             return None
-        record = self._decode(result)
-        return TaskExecutionLease(
+        record = self._normalize_checkpoint_record(self._decode(result))
+        lease = TaskExecutionLease(
             run_id,
             task_id,
             worker_id,
@@ -277,6 +338,26 @@ class RedisTaskExecutionLeaseStore:
             record.get("checkpoint") if isinstance(record.get("checkpoint"), dict) else None,
             int(record.get("checkpoint_version") or 0),
         )
+        if record.get("checkpoint_migrated_from_schema_version") is not None and lease.checkpoint is not None:
+            migrated_version = self.save_checkpoint(
+                lease,
+                lease.checkpoint,
+                lease.checkpoint_version,
+            )
+            if migrated_version is None:
+                raise RuntimeError("legacy task execution checkpoint migration lost its lease")
+            lease = TaskExecutionLease(
+                lease.run_id,
+                lease.task_id,
+                lease.worker_id,
+                lease.token,
+                lease.epoch,
+                lease.lease_ms,
+                lease.run_owner_epoch,
+                lease.checkpoint,
+                migrated_version,
+            )
+        return lease
 
     def renew(self, lease: TaskExecutionLease) -> bool:
         result = self.client.eval(
@@ -438,13 +519,9 @@ class RedisTaskExecutionLeaseStore:
         value = self.client.get(self._key(run_id, task_id))
         if value is None:
             return None
-        record = self._decode(value)
+        record = self._normalize_checkpoint_record(self._decode(value))
         if record.get("run_id") != run_id or record.get("task_id") != task_id:
             raise ValueError("task execution lease identity mismatch")
-        if int(record.get("schema_version", 1)) != 1:
-            raise ValueError("task execution lease schema version is unsupported")
-        if int(record.get("checkpoint_schema_version", 0)) not in {0, 1, 2}:
-            raise ValueError("task checkpoint schema version is unsupported")
         record.pop("token", None)
         return record
 
