@@ -185,6 +185,53 @@ def test_http_mcp_transport_carries_atomic_fencing_metadata():
     assert captured["payload"]["params"]["_meta"] == meta
 
 
+
+def test_mcp_tool_callable_passes_fencing_metadata_to_provider(monkeypatch):
+    from types import SimpleNamespace
+
+    import utils.mcp_loader as loader
+
+    class ProviderTransport:
+        def __init__(self):
+            self.meta = None
+
+        def call_tool(self, tool_spec, arguments, meta=None):
+            self.meta = meta
+            return {"content": []}
+
+    spec = MCPToolSpec(
+        name="write",
+        input_schema={"type": "object"},
+        annotations={"x-agent-fencing": "atomic"},
+        effect="non_idempotent_write",
+    )
+    transport = ProviderTransport()
+    connection = SimpleNamespace(
+        name="server",
+        status=loader.ConnectionStatus.READY,
+        tool_specs={"write": spec},
+        transport=transport,
+    )
+    monkeypatch.setattr(loader, "_heartbeat", lambda conn: True)
+    tool = loader._build_tool_callable(connection, spec)
+
+    tool.execute_fenced(
+        query="",
+        task="write",
+        context={"tool_arguments": {"resource": "file-1"}},
+        resource_key="mcp:server:file-1",
+        fencing_token=12,
+    )
+
+    assert transport.meta == {
+        "agent_fencing": {
+            "resource_key": "mcp:server:file-1",
+            "token": 12,
+        }
+    }
+
+
+
 def test_mcp_provider_fencing_annotation_reaches_callable_registration(monkeypatch):
     from types import SimpleNamespace
 
