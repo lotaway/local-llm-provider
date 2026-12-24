@@ -578,6 +578,9 @@ class AgentRunManager(AgentRunAcceptanceMixin, AgentRunStoreMixin, AgentRunConve
         if getattr(runtime, "_host_persistence_bound", False):
             return
         runtime._host_persistence_bound = True
+        runtime.single_agent_fencing_enabled = (
+            self.store_enabled and getattr(self, "run_store_backend", "file") == "redis"
+        )
         if self.store_enabled:
             def persist_owned_run():
                 run_id = str(runtime.state.context.get("run_id") or "")
