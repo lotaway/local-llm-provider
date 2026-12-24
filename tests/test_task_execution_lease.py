@@ -19,6 +19,10 @@ class FakeRedis:
 
         if "local epoch = 1" in script:
             run_id, task_id, lease_ms, worker_id, token, owner_epoch = args
+            if record and record.get("schema_version", 1) != 1:
+                return None
+            if record and record.get("checkpoint_schema_version", 0) not in {0, 1}:
+                return None
             if record and record["status"] in {"completed", "failed", "uncertain"}:
                 return None
             if record and record["run_owner_epoch"] > int(owner_epoch):
@@ -38,6 +42,8 @@ class FakeRedis:
                 "token": token,
                 "epoch": epoch,
                 "run_owner_epoch": int(owner_epoch),
+                "schema_version": 1,
+                "checkpoint_schema_version": record.get("checkpoint_schema_version", 0) if record else 0,
                 "status": "running",
                 "expires_at": self.now + int(lease_ms) / 1000,
                 "checkpoint": record.get("checkpoint") if record else None,
@@ -63,6 +69,7 @@ class FakeRedis:
             if record["expires_at"] <= self.now or record["checkpoint_version"] != int(expected):
                 return None
             record["checkpoint"] = json.loads(payload)
+            record["checkpoint_schema_version"] = 1
             record["checkpoint_version"] += 1
             record["updated_at"] = self.now
             self.values[key] = json.dumps(record)
@@ -327,3 +334,19 @@ def test_task_lease_rejects_a_stale_run_owner_epoch():
     assert stale is None
     assert store.get("run-1", "task-1")["worker_id"] == "worker-b"
     assert store.get("run-1", "task-1")["run_owner_epoch"] == 2
+
+
+def test_task_execution_lease_rejects_unsupported_checkpoint_schema():
+    redis = FakeRedis()
+    store = RedisTaskExecutionLeaseStore(redis)
+    key = store._key("run-1", "task-1")
+    redis.values[key] = json.dumps({
+        "run_id": "run-1",
+        "task_id": "task-1",
+        "schema_version": 1,
+        "checkpoint_schema_version": 99,
+        "checkpoint": {"phase": "future"},
+    })
+
+    with pytest.raises(ValueError, match="checkpoint schema version"):
+        store.get("run-1", "task-1")
