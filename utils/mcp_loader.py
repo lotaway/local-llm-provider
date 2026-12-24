@@ -553,6 +553,10 @@ def _build_tool_callable(conn: MCPConnection, spec: MCPToolSpec):
             context: Optional[Dict[str, Any]],
             resource_key: str,
             fencing_token: int,
+            run_id: str = "",
+            task_id: str = "",
+            run_owner_epoch: Optional[int] = None,
+            task_epoch: Optional[int] = None,
         ):
             if str((spec.annotations or {}).get("x-agent-fencing") or "").strip().lower() != "atomic":
                 raise RuntimeError("mcp_provider_atomic_fencing_not_declared")
@@ -568,13 +572,21 @@ def _build_tool_callable(conn: MCPConnection, spec: MCPToolSpec):
             if operation_id:
                 fencing["operation_id"] = operation_id
             task_fencing = (context or {}).get("agent_fencing")
-            if isinstance(task_fencing, dict):
+            if task_fencing is not None:
+                if (
+                    not isinstance(task_fencing, dict)
+                    or str(task_fencing.get("run_id") or "") != run_id
+                    or str(task_fencing.get("task_id") or "") != task_id
+                    or task_fencing.get("epoch") != task_epoch
+                    or task_fencing.get("run_owner_epoch") != run_owner_epoch
+                ):
+                    raise RuntimeError("mcp_task_execution_fencing_mismatch")
                 fencing["task_execution"] = {
-                    "run_id": str(task_fencing.get("run_id") or ""),
-                    "task_id": str(task_fencing.get("task_id") or ""),
+                    "run_id": run_id,
+                    "task_id": task_id,
                     "worker_id": str(task_fencing.get("worker_id") or ""),
-                    "epoch": int(task_fencing.get("epoch") or 0),
-                    "run_owner_epoch": int(task_fencing.get("run_owner_epoch") or 0),
+                    "epoch": task_epoch,
+                    "run_owner_epoch": run_owner_epoch,
                 }
             meta = {"agent_fencing": fencing}
             return self._invoke(query, task, context, meta=meta)
