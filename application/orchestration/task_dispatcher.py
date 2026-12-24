@@ -1119,7 +1119,7 @@ class AgentTaskDispatcher:
         if effect == "read":
             if side_effect_state != "none":
                 return None
-        elif effect in {"idempotent_write", "non_idempotent_write"}:
+        elif effect in WRITE_EFFECTS:
             if side_effect_state != "committed" or not checkpoint.get("operation_id") or not isinstance(checkpoint.get("operation"), Mapping):
                 return None
         else:
@@ -1673,7 +1673,7 @@ class AgentTaskDispatcher:
                 if (
                     side_effect_state not in {"none", "committed"}
                     or (
-                        effect in {"idempotent_write", "non_idempotent_write"}
+                        effect in WRITE_EFFECTS
                         and side_effect_state != "committed"
                     )
                     or (effect == "read" and side_effect_state != "none")
