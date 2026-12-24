@@ -206,6 +206,13 @@ The following defaults are taken from `.env.example`. Bounds are enforced by the
 | `MAX_AGENT_TASK_CONCURRENCY_GLOBAL` | `32` | Process-wide concurrent Task limit. |
 | `MAX_ACTIVE_RUNS_PER_CLIENT` | `4` | Active Run limit per API client identity. |
 | `MAX_ACTIVE_RUNS_GLOBAL` | `64` | Process-wide active Run limit. |
+| `GLOBAL_CONCURRENCY_BACKEND` | `memory` | `memory` for process-local Task/LLM concurrency or `redis` for shared leases. |
+| `GLOBAL_CONCURRENCY_REDIS_PREFIX` | `agent_global_concurrency:` | Redis key prefix for global concurrency leases. |
+| `GLOBAL_CONCURRENCY_LEASE_SECONDS` | `300` | TTL for a global concurrency slot lease. |
+| `RESOURCE_LOCK_BACKEND` | `memory` | `memory` for process-local locks or `redis` for shared Session and capability locks. |
+| `RESOURCE_LOCK_REDIS_PREFIX` | `agent_resource_lock:` | Redis key prefix for resource leases. |
+| `RESOURCE_LOCK_LEASE_SECONDS` | `120` | TTL for a resource lease. |
+| `RESOURCE_LOCK_WAIT_TIMEOUT_SECONDS` | `300` | Maximum wait for a resource lease. |
 | Session admission | `1` active Run | Host rejects a second active Run in the same Session; completed Runs can be followed by a new Run. |
 | `MAX_TOOL_CALLS_PER_RUN` | `100` | Shared tool-call budget across all Agents and replans in a Run; bounded to 10000. |
 | `MAX_LLM_REQUESTS_PER_RUN` | `40` | Shared LLM request budget for the Run, including Planner calls. |
