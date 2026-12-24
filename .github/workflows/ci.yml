@@ -88,6 +88,7 @@ jobs:
             tests/test_auth_routes.py \
             tests/test_mcp_approval_replay.py \
             tests/test_mcp_loader_auth.py \
+            tests/test_callable_tool_agent_fencing.py \
             tests/test_mcp_oauth_discovery.py \
             tests/test_agent_task_dag.py \
             tests/test_agent_plan_validation.py \
