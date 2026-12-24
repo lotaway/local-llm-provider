@@ -934,7 +934,6 @@ class AgentTaskDispatcher:
             elif (
                 record.get("status") in {"running", "uncertain"}
                 and isinstance(checkpoint, dict)
-                and checkpoint.get("phase") in {"tool_execution_started", "tool_execution_completed"}
                 and checkpoint.get("effect") in {"idempotent_write", "non_idempotent_write"}
             ):
                 updates[task.task_id] = replace(
