@@ -473,6 +473,7 @@ class FakeTaskExecutionLeaseStore:
             "status": "running" if active else "available",
             "worker_id": "worker-other" if active else None,
             "epoch": 1 if active else 0,
+            "run_owner_epoch": 1 if active else 0,
             "checkpoint": checkpoint,
             "checkpoint_version": 1 if checkpoint else 0,
         }
@@ -506,7 +507,11 @@ class FakeTaskExecutionLeaseStore:
         return dict(self.record)
 
     def save_checkpoint(self, lease, checkpoint, expected_version):
-        if self.record["status"] != "running" or self.record["epoch"] != lease.epoch:
+        if (
+            self.record["status"] != "running"
+            or self.record["epoch"] != lease.epoch
+            or self.record["run_owner_epoch"] != lease.run_owner_epoch
+        ):
             return None
         if self.record["checkpoint_version"] != expected_version:
             return None
@@ -536,7 +541,11 @@ class FakeTaskExecutionLeaseStore:
         return True
 
     def release(self, lease, next_status, error_code=""):
-        if self.record["status"] != "running" or self.record["epoch"] != lease.epoch:
+        if (
+            self.record["status"] != "running"
+            or self.record["epoch"] != lease.epoch
+            or self.record["run_owner_epoch"] != lease.run_owner_epoch
+        ):
             return False
         self.record["status"] = next_status
         self.record["error_code"] = error_code
