@@ -218,6 +218,7 @@ class AgentRunStoreMixin:
             "client_id": record.get("client_id", ""),
             "owner_id": record.get("owner_id") or record.get("client_id", ""),
             "runtime_owner_worker_id": record.get("runtime_owner_worker_id"),
+            "runtime_owner_epoch": record.get("runtime_owner_epoch", 1),
             "active_run_reservation": self._json_safe(record.get("active_run_reservation")),
             "idempotency_key": record.get("idempotency_key"),
             "idempotency_fingerprint": record.get("idempotency_fingerprint"),
@@ -447,11 +448,15 @@ class AgentRunStoreMixin:
                     response = self._recovery_failure_response(
                         run_id, session_id, "Invalid Run recovery state"
                     )
+        runtime_owner_epoch = item.get("runtime_owner_epoch", 1)
+        if isinstance(runtime_owner_epoch, bool) or not isinstance(runtime_owner_epoch, int) or runtime_owner_epoch < 1:
+            return None
         return {
             "run_id": run_id,
             "session_id": session_id,
             "client_id": str(item.get("client_id") or ""),
             "owner_id": str(item.get("owner_id") or item.get("client_id") or ""),
+            "runtime_owner_epoch": runtime_owner_epoch,
             "runtime_owner_worker_id": (
                 str(item.get("runtime_owner_worker_id"))
                 if item.get("runtime_owner_worker_id")
