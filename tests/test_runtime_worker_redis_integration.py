@@ -326,6 +326,7 @@ def test_two_host_processes_forward_and_fail_closed_after_owner_crash():
             "message_delete",
         }
         assert {item["step"] for item in cleanup_steps} == expected_steps
+        assert len(cleanup_steps) == len(expected_steps)
         assert {item["worker_id"] for item in cleanup_steps} == {owner_id}
 
         owner_process.kill()
