@@ -42,8 +42,17 @@ class HttpMCPTransport:
             headers[self._session_header] = self._session_id
         return headers
 
-    def request(self, method: str, params: Optional[Dict[str, Any]] = None, timeout=None) -> Any:
+    def request(
+        self,
+        method: str,
+        params: Optional[Dict[str, Any]] = None,
+        timeout=None,
+        meta: Optional[Dict[str, Any]] = None,
+    ) -> Any:
         options = {"timeout": timeout} if timeout is not None else {}
+        if meta is not None:
+            params = dict(params or {})
+            params["_meta"] = meta
         last_401 = None
         for attempt in range(2):
             response = self._post(method, params, options)
@@ -69,10 +78,15 @@ class HttpMCPTransport:
         if response.status_code >= 400:
             raise MCPRemoteError(f"mcp notify status {response.status_code}", code=response.status_code)
 
-    def call_tool(self, tool_spec: Dict[str, Any], arguments: Dict[str, Any]) -> Any:
+    def call_tool(
+        self,
+        tool_spec: Dict[str, Any],
+        arguments: Dict[str, Any],
+        meta: Optional[Dict[str, Any]] = None,
+    ) -> Any:
         schema = tool_spec.get("inputSchema") or tool_spec.get("input_schema") or {}
         validate_arguments(schema, arguments)
-        result = self.request("tools/call", {"name": tool_spec["name"], "arguments": arguments})
+        result = self.request("tools/call", {"name": tool_spec["name"], "arguments": arguments}, meta=meta)
         if isinstance(result, dict) and result.get("isError"):
             raise MCPToolExecutionError(str(result.get("content") or result))
         return result
