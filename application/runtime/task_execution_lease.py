@@ -143,6 +143,8 @@ end
 local resolution = ARGV[2]
 if resolution == "retry" then
     record.status = "available"
+    record.checkpoint = { phase = "reconciled_retry" }
+    record.checkpoint_version = tonumber(record.checkpoint_version or 0) + 1
 elseif resolution == "failed" then
     record.status = "failed"
 elseif resolution == "completed" then
