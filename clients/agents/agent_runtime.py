@@ -489,7 +489,13 @@ class AgentRuntime:
         recovery = self.single_agent_recovery
         run_id = str(self.state.context.get("run_id") or "")
         if recovery is not None and run_id:
-            task_id = f"single-agent-step-{self.state.iteration_count}"
+            resume_marker = self.state.context.get("single_agent_resume")
+            task_id = (
+                str(resume_marker.get("task_id"))
+                if isinstance(resume_marker, dict)
+                and resume_marker.get("agent_name") == agent.name
+                else f"single-agent-step-{self.state.iteration_count}"
+            )
             self.state.context["single_agent_resume"] = {
                 "task_id": task_id,
                 "agent_name": agent.name,
@@ -1804,6 +1810,14 @@ class AgentRuntime:
             "resume_strategy": "resume_after_client_result",
         }
         self._copy_optional(data, payload, ("backend_available", "reason", "required_capability"))
+        metadata = result.metadata if isinstance(result.metadata, dict) else {}
+        for source, target in (
+            ("single_agent_task_id", "task_id"),
+            ("single_agent_task_epoch", "task_execution_epoch"),
+            ("single_agent_run_owner_epoch", "run_owner_epoch"),
+        ):
+            if source in metadata:
+                payload[target] = metadata[source]
         return payload
 
     @staticmethod
@@ -2584,7 +2598,21 @@ class AgentRuntime:
             if success
             else formatter.format_data("client_execution_error", error)
         )
+        budget_snapshot = self.state.context.pop("single_agent_budget_snapshot", None)
+        if self.single_agent_recovery is not None and isinstance(budget_snapshot, dict):
+            self._restore_single_agent_budget_snapshot(budget_snapshot)
         self.state.status = RuntimeStatus.RUNNING
+        if self.single_agent_recovery is not None and pending.get("task_id") and pending.get("task_execution_epoch"):
+            self.state.context["single_agent_resume"] = {
+                "task_id": str(pending["task_id"]),
+                "agent_name": str(pending.get("agent") or self.state.current_agent or ""),
+                "iteration_count": self.state.iteration_count + 1,
+                "input_data": current_input,
+                "budgets": self._single_agent_budget_snapshot(),
+                "deadline_at_unix": self.state.context.get("single_agent_deadline_at_unix"),
+            }
+            if callable(self._persist_callback) and not self._persist_callback():
+                raise RuntimeError("Single-agent client continuation could not be persisted")
         result = await self._run_loop(current_input)
         self._save_current_state()
         return result
