@@ -362,7 +362,8 @@ def test_completed_write_tool_checkpoint_restores_provider_result_without_replay
         operation_builder=lambda arguments: {"resource": arguments["record_id"]},
     )
     agent._check_permissions = lambda name, desc, context: None
-    agent._reserve_tool_call = lambda context: True
+    reservations = []
+    agent._reserve_tool_call = lambda context: reservations.append(context) or True
     calls = []
 
     async def invoke(name, description, context):
@@ -540,3 +541,4 @@ def test_committed_write_checkpoint_identity_mismatch_fails_closed_without_repla
     assert resumed.metadata["side_effect_state"] == "uncertain"
     assert resumed.message == "tool_checkpoint_identity_mismatch"
     assert len(calls) == 1
+    assert len(reservations) == 1
