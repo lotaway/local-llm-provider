@@ -382,6 +382,12 @@ class RuntimeFactory:
                 authorization_checker=lambda task, ctx: RuntimeFactory._task_authorized(task, ctx, permission_manager),
                 task_execution_lease_store=task_execution_lease_store,
                 worker_id=worker_id,
+                task_execution_lease_seconds=max(
+                    5,
+                    RuntimeFactory._bounded_env_int(
+                        "AGENT_TASK_EXECUTION_LEASE_SECONDS", 30, 3600
+                    ),
+                ),
             )
             orchestrator = MultiAgentOrchestrator(
                 planner=planner,
