@@ -537,7 +537,7 @@
   - 新增 Host HTTP 权限撤销测试：Pending 创建时具备 filesystem，Host 重启后权限被撤销，Client result 回调返回 403 且 Pending 保持 waiting_client。
   - 新增同一 Run 两个并发 decision 请求的恢复锁竞争测试：只创建一个恢复 Runtime、只执行一次恢复 Agent，并通过原 decision_id 幂等返回同一 completed 状态。
   - CI run #2222 曾出现 54 项失败、1143 项通过；PR #104 后 run #2223 下降到 25 项失败。当前修复分支继续处理工具 fencing key、Run capability denial、输出验证重试、Pending 恢复/过期、决策与客户端结果幂等重放、Conversation ack-loss reconciliation 和 Host shutdown/cancellation 测试；新增安全错误位置日志以定位剩余 Runtime resume/finalize AttributeError。
-  - PR #105、#106、#108、#109、#111 已合并。PR #109 的 CI run #2238 将失败从 18 项降至 12 项；已确认并修复 capability kind 大小写比较、output schema failure 分类、completed Task 重规划重复、resume Pending Registry fallback、AggregationReport 缺失字段、Conversation service 不可用处理、Host expired Pending 恢复测试的 Mongo 依赖和取消测试计划数量。PR #111 将 memory worker 跨 event loop shutdown 改为在所属 loop drain。
+  - PR #105、#106、#108、#109、#111、#112 已合并。PR #109 的 CI run #2238 将失败从 18 项降至 12 项；PR #112 修复 capability kind 大小写比较、output schema failure 分类、completed Task 重规划重复、resume Pending Registry fallback、AggregationReport 缺失字段、Conversation service 不可用处理和 Host 回归测试夹具。PR #111 将 memory worker 跨 event loop shutdown 改为在所属 loop drain。另修正 foreground 完成路径：先持久化 completed Run snapshot，再执行最终 Conversation append，避免 shutdown 与 append 并发时落盘状态仍为 running。
   - 剩余：根据 run #2232 / 后续 CI 定位并修复剩余 Host/Runtime/Orchestrator 回归，在完整 targeted suite 通过后关闭验收项。
   - Run 进入 waiting_human / waiting_client、服务关闭或达到可恢复检查点时，持久化 DAG、plan_version、Task 状态、TaskResult 引用、Pending 关联和必要的恢复元数据。
   - 恢复时重建 Orchestrator、Dispatcher 和 Agent 执行环境，不序列化或复用旧 Python Agent、MCP transport、client/process 等运行时对象。

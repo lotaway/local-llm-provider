@@ -357,6 +357,8 @@ class AgentRunAcceptanceMixin:
         )
         record["state"] = state
         await self._cleanup_runtime_mcp_if_terminal(record)
+        if self.store_enabled and not self._save_store():
+            raise HTTPException(status_code=503, detail="Run state persistence failed")
         message_saved = self._persist_final_message(record)
         store_saved = not self.store_enabled or self._save_store()
         if not message_saved:
