@@ -15,7 +15,7 @@ import math
 import time
 import uuid
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
 from types import MappingProxyType
 from typing import Any, Awaitable, Callable
@@ -26,7 +26,7 @@ from application.runtime.task_dag_scheduler import TaskExecutionOutcome
 from application.runtime.task_result_aggregator import ResolvedTaskOutput
 from clients.agents.agent_base import AgentResult, AgentStatus
 from clients.agents.execution_policy import client_capability_allowed
-from domain.runtime.task_dag import AgentTask, AgentTaskStatus
+from domain.runtime.task_dag import AgentTask, AgentTaskDAG, AgentTaskStatus
 from domain.runtime.task_result import TaskResult
 from domain.sensitive_data import redact_persisted_data, redact_persisted_text
 
@@ -709,6 +709,25 @@ class AgentTaskDispatcher:
                     raise RuntimeError("task execution lease was lost while the agent was running")
             result = await execution_task
             if result.outcome.status == AgentTaskStatus.SUCCEEDED:
+                output = await self._results.load(result.outcome.result_ref or "")
+                if output is None:
+                    raise RuntimeError("task result output is unavailable for recovery checkpoint")
+                checkpoint_version = await asyncio.to_thread(
+                    store.save_checkpoint,
+                    lease,
+                    {
+                        "phase": "result_persisted",
+                        "result_ref": output.result_ref,
+                        "value": output.value,
+                        "quality_score": output.quality_score,
+                        "agent_name": task.agent_name,
+                        "retry_count": task.retry_count,
+                        "side_effect_state": result.outcome.side_effect_state,
+                    },
+                    checkpoint_version,
+                )
+                if checkpoint_version is None:
+                    raise RuntimeError("task result recovery checkpoint could not be persisted")
                 if not await asyncio.to_thread(store.complete, lease, result.outcome.result_ref or ""):
                     raise RuntimeError("task result was produced after execution lease ownership was lost")
             elif result.outcome.status in {AgentTaskStatus.WAITING_HUMAN, AgentTaskStatus.WAITING_CLIENT}:
@@ -744,6 +763,58 @@ class AgentTaskDispatcher:
         finally:
             heartbeat_task.cancel()
             await asyncio.gather(heartbeat_task, return_exceptions=True)
+
+    async def reconcile_task_execution_leases(self, dag: AgentTaskDAG) -> AgentTaskDAG:
+        if not isinstance(dag, AgentTaskDAG) or dag.run_id != self._run_id:
+            raise ValueError("task DAG belongs to another Run")
+        store = self._task_execution_lease_store
+        if store is None:
+            return dag
+        now = datetime.now(timezone.utc)
+        updates = {}
+        recovered_outputs = []
+        for task in dag.tasks:
+            record = await asyncio.to_thread(store.get, task.run_id, task.task_id)
+            if not isinstance(record, dict):
+                continue
+            checkpoint = record.get("checkpoint")
+            if record.get("status") == "completed" and isinstance(checkpoint, dict) and checkpoint.get("phase") == "result_persisted":
+                result_ref = str(checkpoint.get("result_ref") or record.get("result_ref") or "")
+                if not result_ref or "value" not in checkpoint:
+                    continue
+                recovered_outputs.append({
+                    "run_id": task.run_id,
+                    "task_id": task.task_id,
+                    "agent_name": str(checkpoint.get("agent_name") or task.agent_name),
+                    "retry_count": int(checkpoint.get("retry_count", task.retry_count)),
+                    "result_ref": result_ref,
+                    "value": checkpoint["value"],
+                    "quality_score": checkpoint.get("quality_score", 1.0),
+                })
+                updates[task.task_id] = replace(
+                    task,
+                    status=AgentTaskStatus.SUCCEEDED,
+                    result_ref=result_ref,
+                    error=None,
+                    finished_at=now,
+                    side_effect_state=str(checkpoint.get("side_effect_state") or task.side_effect_state),
+                )
+            elif record.get("status") == "uncertain":
+                updates[task.task_id] = replace(
+                    task,
+                    status=AgentTaskStatus.FAILED,
+                    error="uncertain_side_effect_reconciliation_required",
+                    finished_at=now,
+                    side_effect_state="uncertain",
+                )
+        if recovered_outputs:
+            await self.restore_result_snapshot(recovered_outputs)
+        if not updates:
+            return dag
+        return AgentTaskDAG(
+            dag.run_id,
+            tuple(updates.get(task.task_id, task) for task in dag.tasks),
+        )
 
     async def _renew_task_execution_lease(self, lease: Any) -> bool:
         interval = max(1.0, self._task_execution_lease_seconds / 3)
