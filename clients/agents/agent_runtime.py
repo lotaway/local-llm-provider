@@ -161,7 +161,16 @@ class AgentRuntime:
         self._record_orchestration_decision("multi_agent_cancelled", reason)
 
     async def cancel(self, reason: str = "user_cancelled") -> RuntimeState:
-        if self.state.status in {RuntimeStatus.COMPLETED, RuntimeStatus.FAILED, RuntimeStatus.CANCELLED}:
+        if self.state.status == RuntimeStatus.COMPLETED:
+            return self.state
+        if self.state.status in {RuntimeStatus.FAILED, RuntimeStatus.CANCELLED}:
+            self.state.context.pop("pending_human_tool", None)
+            self.state.context.pop("pending_client_execution", None)
+            self.state.context["pending_tasks"] = []
+            self.state.context["orchestration_pending_tasks"] = []
+            self.state.context["orchestration_waiting_task_ids"] = []
+            self.state.context["task_pending_records"] = []
+            self._save_current_state()
             return self.state
         if self._has_pending_orchestration():
             await self._cancel_active_orchestration(reason)
