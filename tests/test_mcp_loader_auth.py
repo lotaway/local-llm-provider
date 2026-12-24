@@ -629,3 +629,135 @@ def test_mcp_fenced_callable_rejects_mismatched_run_task_epochs(monkeypatch):
         )
 
     assert transport.calls == []
+
+
+def test_mcp_reconciliation_tool_returns_authoritative_operation_evidence(monkeypatch):
+    class FakeTransport:
+        def __init__(self):
+            self.calls = []
+
+        def call_tool(self, spec, arguments, meta=None):
+            self.calls.append((spec, arguments, meta))
+            return {
+                "outcome": "completed",
+                "result": {"record_id": "record-1", "updated": True},
+                "evidence_ref": "provider-operation-1",
+            }
+
+    status_schema = {
+        "type": "object",
+        "properties": {
+            "operation_id": {"type": "string"},
+            "resource_key": {"type": "string"},
+            "run_id": {"type": "string"},
+            "task_id": {"type": "string"},
+            "run_owner_epoch": {"type": "integer"},
+            "task_epoch": {"type": "integer"},
+        },
+        "required": [
+            "operation_id",
+            "resource_key",
+            "run_id",
+            "task_id",
+            "run_owner_epoch",
+            "task_epoch",
+        ],
+        "additionalProperties": False,
+    }
+    write_spec = MCPToolSpec(
+        name="write_record",
+        annotations={
+            "x-agent-fencing": "atomic",
+            "x-agent-reconciliation-tool": "get_operation_status",
+        },
+        effect="non_idempotent_write",
+    )
+    status_spec = MCPToolSpec(
+        name="get_operation_status",
+        input_schema=status_schema,
+        effect="read",
+    )
+    transport = FakeTransport()
+    connection = MCPConnection(
+        name="records",
+        status=ConnectionStatus.READY,
+        transport=transport,
+        tool_specs={
+            "write_record": write_spec,
+            "get_operation_status": status_spec,
+        },
+    )
+    monkeypatch.setattr("utils.mcp_loader._heartbeat", lambda conn: True)
+    callable_tool = _build_tool_callable(connection, write_spec)
+
+    result = callable_tool.reconcile_fenced(
+        operation_id="operation-1",
+        resource_key="mcp:records:record-1",
+        run_id="run-1",
+        task_id="task-1",
+        run_owner_epoch=3,
+        task_epoch=7,
+        context={
+            "agent_fencing": {
+                "run_id": "run-1",
+                "task_id": "task-1",
+                "worker_id": "worker-b",
+                "run_owner_epoch": 3,
+                "epoch": 7,
+            },
+        },
+        operation={"resource_id": "record-1"},
+    )
+
+    assert result["outcome"] == "completed"
+    assert result["result"] == {"record_id": "record-1", "updated": True}
+    assert result["evidence_ref"] == "provider-operation-1"
+    called_spec, arguments, metadata = transport.calls[0]
+    assert called_spec.name == "get_operation_status"
+    assert arguments["operation_id"] == "operation-1"
+    assert arguments["run_owner_epoch"] == 3
+    assert arguments["task_epoch"] == 7
+    assert metadata["agent_fencing"]["task_execution"]["epoch"] == 7
+
+
+def test_mcp_reconciliation_tool_must_be_read_only(monkeypatch):
+    class FakeTransport:
+        def call_tool(self, *args, **kwargs):
+            raise AssertionError("non-read-only reconciliation tool must not execute")
+
+    write_spec = MCPToolSpec(
+        name="write_record",
+        annotations={
+            "x-agent-fencing": "atomic",
+            "x-agent-reconciliation-tool": "write_status",
+        },
+        effect="non_idempotent_write",
+    )
+    status_spec = MCPToolSpec(name="write_status", effect="non_idempotent_write")
+    connection = MCPConnection(
+        name="records",
+        status=ConnectionStatus.READY,
+        transport=FakeTransport(),
+        tool_specs={"write_record": write_spec, "write_status": status_spec},
+    )
+    monkeypatch.setattr("utils.mcp_loader._heartbeat", lambda conn: True)
+    callable_tool = _build_tool_callable(connection, write_spec)
+
+    with pytest.raises(RuntimeError, match="read_only"):
+        callable_tool.reconcile_fenced(
+            operation_id="operation-1",
+            resource_key="mcp:records:record-1",
+            run_id="run-1",
+            task_id="task-1",
+            run_owner_epoch=3,
+            task_epoch=7,
+            context={
+                "agent_fencing": {
+                    "run_id": "run-1",
+                    "task_id": "task-1",
+                    "worker_id": "worker-b",
+                    "run_owner_epoch": 3,
+                    "epoch": 7,
+                },
+            },
+        )
