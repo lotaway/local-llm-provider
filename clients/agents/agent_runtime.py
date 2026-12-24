@@ -1084,6 +1084,10 @@ class AgentRuntime:
             self._log_orchestration_error("resume", error)
             self.state.status = RuntimeStatus.FAILED
             self.state.error_message = f"orchestration_resume_error:{type(error).__name__}"
+            self._record_orchestration_decision(
+                "multi_agent_failed",
+                f"orchestration_resume_error:{type(error).__name__}",
+            )
             return self.state
 
     async def _finish_orchestration(self, input_data, execution) -> RuntimeState:
@@ -1312,6 +1316,10 @@ class AgentRuntime:
                 self.state.error_message = "orchestration_deadline_exceeded"
             else:
                 self.state.error_message = f"orchestration_resume_error:{type(error).__name__}"
+            self._record_orchestration_decision(
+                "multi_agent_failed",
+                f"orchestration_resume_error:{type(error).__name__}",
+            )
             return self.state
 
 
