@@ -2031,16 +2031,27 @@ class AgentRuntime:
         if action == "mark_completed":
             self._validate_operation_pending(pending)
             self._validate_registered_pending(pending)
-        if isinstance(self.state.context.get("single_agent_budget_snapshot"), dict):
-            self._restore_single_agent_budget_snapshot(
-                self.state.context["single_agent_budget_snapshot"]
-            )
+        budget_snapshot = self.state.context.pop("single_agent_budget_snapshot", None)
+        if isinstance(budget_snapshot, dict):
+            self._restore_single_agent_budget_snapshot(budget_snapshot)
         self._record_decision(pending, action, feedback, data)
         self.state.context.pop("pending_human_tool", None)
         self.state.status = RuntimeStatus.RUNNING
         current_input = await self._resolve_decision(action, pending, feedback, data)
         if self.state.status not in {RuntimeStatus.FAILED, RuntimeStatus.WAITING_HUMAN}:
             self.state.status = RuntimeStatus.RUNNING
+        if self.state.status == RuntimeStatus.RUNNING and self.single_agent_recovery is not None:
+            next_iteration = self.state.iteration_count + 1
+            self.state.context["single_agent_resume"] = {
+                "task_id": f"single-agent-step-{next_iteration}",
+                "agent_name": self.state.current_agent or "",
+                "iteration_count": next_iteration,
+                "input_data": current_input,
+                "budgets": self._single_agent_budget_snapshot(),
+                "deadline_at_unix": self.state.context.get("single_agent_deadline_at_unix"),
+            }
+            if callable(self._persist_callback) and not self._persist_callback():
+                raise RuntimeError("Single-agent decision continuation could not be persisted")
         if self.state.status == RuntimeStatus.RUNNING:
             result = await self._run_loop(current_input)
         else:
