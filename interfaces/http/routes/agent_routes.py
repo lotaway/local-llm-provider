@@ -1720,6 +1720,7 @@ async def _forward_request_to_runtime_worker(request: Request, worker: Dict[str,
         key: value
         for key, value in request.headers.items()
         if key.lower() not in _HOP_BY_HOP_HEADERS
+        and not key.lower().startswith("x-forwarded-")
         and key.lower() not in {
             "forwarded",
             "host",
