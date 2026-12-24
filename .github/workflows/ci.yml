@@ -123,6 +123,7 @@ jobs:
             tests/test_runtime_worker_registry.py \
             tests/test_runtime_worker_routing.py \
             tests/test_resource_lock_manager.py \
+            tests/test_callable_tool_agent_fencing.py \
             tests/test_health_checks.py \
             tests/test_agent_runtime_cleanup.py \
             tests/test_agent_run_store_versioning.py \
