@@ -823,7 +823,23 @@ class AgentTaskDispatcher:
             if not isinstance(record, dict):
                 continue
             checkpoint = record.get("checkpoint")
-            if record.get("status") in {"completed", "running"} and isinstance(checkpoint, dict) and checkpoint.get("phase") == "result_persisted":
+            if isinstance(checkpoint, dict) and checkpoint.get("phase") == "result_persisted":
+                effect = task.input.get("effect")
+                side_effect_state = str(checkpoint.get("side_effect_state") or "none")
+                if side_effect_state == "uncertain" or (
+                    effect in {"idempotent_write", "non_idempotent_write"}
+                    and side_effect_state != "committed"
+                ):
+                    updates[task.task_id] = replace(
+                        task,
+                        status=AgentTaskStatus.FAILED,
+                        error="uncertain_side_effect_reconciliation_required",
+                        finished_at=now,
+                        side_effect_state="uncertain",
+                    )
+                    continue
+                if record.get("status") not in {"completed", "running", "available", "uncertain"}:
+                    continue
                 result_ref = str(checkpoint.get("result_ref") or record.get("result_ref") or "")
                 if not result_ref or "value" not in checkpoint:
                     continue
