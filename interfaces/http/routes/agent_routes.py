@@ -20,6 +20,7 @@ from interfaces.http.routes.agent_client_registry import ClientRegistrationReque
 from interfaces.http.routes.agent_run_store import AgentRunStoreMixin
 from interfaces.http.routes.agent_run_conversation import AgentRunConversationMixin
 from interfaces.http.routes.agent_run_acceptance import AgentRunAcceptanceMixin
+from interfaces.http.routes.agent_worker_forwarding import forward_run_request
 from interfaces.http.routes.session_routes import router as session_router
 from interfaces.http.routes.run_conversation import create_run_with_conversation
 
@@ -1593,20 +1594,28 @@ async def create_run(
 @router.get("/runs/{run_id}/context")
 async def get_run_context(run_id: str, request: Request):
     identity = _client_identity(request)
-    return get_manager().get_context_metadata(
+    manager = get_manager()
+    forwarded = await forward_run_request(request, run_id, manager)
+    if forwarded is not None:
+        return forwarded
+    return manager.get_context_metadata(
         run_id, client_id=_client_id(request), client_identity=identity
     )
 
 
 @router.get("/runs/{run_id}/events")
-def get_run_events(
+async def get_run_events(
     run_id: str,
     request: Request,
     after_event_id: Optional[str] = None,
     limit: int = Query(100, ge=1, le=500),
 ):
     identity = _client_identity(request)
-    return get_manager().get_run_events(
+    manager = get_manager()
+    forwarded = await forward_run_request(request, run_id, manager)
+    if forwarded is not None:
+        return forwarded
+    return manager.get_run_events(
         run_id,
         client_id=_client_id(request),
         client_identity=identity,
@@ -1618,7 +1627,11 @@ def get_run_events(
 @router.get("/runs/{run_id}")
 async def get_run(run_id: str, request: Request):
     identity = _client_identity(request)
-    return get_manager().get_run(
+    manager = get_manager()
+    forwarded = await forward_run_request(request, run_id, manager)
+    if forwarded is not None:
+        return forwarded
+    return manager.get_run(
         run_id, client_id=_client_id(request), client_identity=identity
     )
 
@@ -1626,7 +1639,11 @@ async def get_run(run_id: str, request: Request):
 @router.post("/runs/{run_id}/decisions")
 async def decide_run(run_id: str, req: DecisionRequest, request: Request):
     identity = _client_identity(request)
-    return await get_manager().decide(
+    manager = get_manager()
+    forwarded = await forward_run_request(request, run_id, manager)
+    if forwarded is not None:
+        return forwarded
+    return await manager.decide(
         run_id, req, client_id=_client_id(request), client_identity=identity
     )
 
@@ -1634,7 +1651,11 @@ async def decide_run(run_id: str, req: DecisionRequest, request: Request):
 @router.post("/runs/{run_id}/client-results")
 async def submit_client_result(run_id: str, req: ClientExecutionResultRequest, request: Request):
     identity = _client_identity(request)
-    return await get_manager().submit_client_result(
+    manager = get_manager()
+    forwarded = await forward_run_request(request, run_id, manager)
+    if forwarded is not None:
+        return forwarded
+    return await manager.submit_client_result(
         run_id, req, client_id=_client_id(request), client_identity=identity
     )
 
@@ -1650,7 +1671,11 @@ async def session_status(session_id: str, request: Request):
 @router.post("/runs/{run_id}/cancel")
 async def cancel_run(run_id: str, request: Request):
     identity = _client_identity(request)
-    return await get_manager().cancel_run(
+    manager = get_manager()
+    forwarded = await forward_run_request(request, run_id, manager)
+    if forwarded is not None:
+        return forwarded
+    return await manager.cancel_run(
         run_id, client_id=_client_id(request), client_identity=identity
     )
 
