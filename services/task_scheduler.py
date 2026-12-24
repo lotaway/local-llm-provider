@@ -51,7 +51,9 @@ class TaskScheduler:
         except Exception as error:
             logger.error("Failed to initialize MongoDB for scheduler", extra={"error_type": type(error).__name__})
 
-        # Check for root task
+        if self._collection is None:
+            return
+
         if ROOT_TASK:
             await self.register_root_task()
 
@@ -180,7 +182,7 @@ class TaskScheduler:
                         "history": {
                             "timestamp": datetime.utcnow(),
                             "status": "failed",
-                            "error": str(e),
+                            "error": str(error),
                         }
                     }
                 },
