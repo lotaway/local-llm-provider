@@ -133,6 +133,21 @@ class CallableToolAgent(BaseAgent):
             resume_checkpoint = migrate_tool_checkpoint(resume_checkpoint)
         tool = self.tools[name]
         effect = str(tool.get("effect") or "unknown")
+        if context.get("single_agent_run") and effect != "read":
+            if effect not in WRITE_EFFECTS:
+                return AgentResult(
+                    AgentStatus.FAILURE,
+                    None,
+                    "single_agent_tool_effect_unknown",
+                    metadata={"effect": effect, "side_effect_state": "none"},
+                )
+            if self.resource_lock_manager is None or tool.get("provider_fencing") != "atomic":
+                return AgentResult(
+                    AgentStatus.FAILURE,
+                    None,
+                    "single_agent_write_requires_atomic_provider_fencing",
+                    metadata={"effect": effect, "side_effect_state": "none"},
+                )
         arguments = context.get("tool_arguments") or {}
         fingerprint = arguments_fingerprint(arguments)
         provider = str(tool.get("provider") or "")
