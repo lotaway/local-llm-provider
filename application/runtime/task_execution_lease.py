@@ -239,11 +239,15 @@ class RedisTaskExecutionLeaseStore:
 
     @staticmethod
     def _normalize_checkpoint_record(record: dict[str, Any]) -> dict[str, Any]:
-        try:
-            schema_version = int(record.get("schema_version", 1))
-            checkpoint_schema_version = int(record.get("checkpoint_schema_version", 0))
-        except (TypeError, ValueError) as error:
-            raise ValueError("task execution lease schema version is invalid") from error
+        schema_version = record.get("schema_version", 1)
+        checkpoint_schema_version = record.get("checkpoint_schema_version", 0)
+        if (
+            isinstance(schema_version, bool)
+            or not isinstance(schema_version, int)
+            or isinstance(checkpoint_schema_version, bool)
+            or not isinstance(checkpoint_schema_version, int)
+        ):
+            raise ValueError("task execution lease schema version is invalid")
         if schema_version != 1:
             raise ValueError("unsupported task execution lease schema version")
         if checkpoint_schema_version not in {0, 1, 2}:
