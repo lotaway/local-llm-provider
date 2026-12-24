@@ -574,6 +574,7 @@ def _build_tool_callable(conn: MCPConnection, spec: MCPToolSpec):
                     "task_id": str(task_fencing.get("task_id") or ""),
                     "worker_id": str(task_fencing.get("worker_id") or ""),
                     "epoch": int(task_fencing.get("epoch") or 0),
+                    "run_owner_epoch": int(task_fencing.get("run_owner_epoch") or 0),
                 }
             meta = {"agent_fencing": fencing}
             return self._invoke(query, task, context, meta=meta)
