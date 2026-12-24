@@ -26,6 +26,7 @@ manager.runtime_worker_registry = worker_registry
 manager.runtime_worker_id = worker_id
 manager.runtime_worker_internal_token = os.environ["AGENT_HOST_INTERNAL_TOKEN"]
 run_id = os.environ["TEST_RUN_ID"]
+session_id = os.environ["TEST_SESSION_ID"]
 
 
 def response_for(endpoint):
@@ -66,8 +67,17 @@ manager.get_session_runtime_owner_worker = lambda session_id, client_id="", clie
 manager.get_session_status = lambda session_id, *args, **kwargs: response_for("session-status")
 
 
+def record_cleanup(step, current_session_id):
+    mongo_database["session_deletion_cleanup_steps"].insert_one({
+        "step": step,
+        "session_id": current_session_id,
+        "worker_id": worker_id,
+    })
+
+
 class TestSessionService:
     def delete(self, session_id, owner_id):
+        record_cleanup("session", session_id)
         return None
 
     def get(self, session_id, owner_id):
@@ -76,35 +86,43 @@ class TestSessionService:
 
 class TestMessageRepository:
     def list_message_ids_for_session(self, session_id, owner_id):
+        record_cleanup("message_list", session_id)
         return []
 
     def delete_for_session(self, session_id, owner_id):
+        record_cleanup("message_delete", session_id)
         return 0
 
 
 class TestSummaryRepository:
     def delete_for_session(self, session_id, owner_id):
+        record_cleanup("summary_delete", session_id)
         return 0
 
 
 class TestMemoryRepository:
     def list_for_session(self, session_id, owner_id, message_ids):
+        record_cleanup("memory_list", session_id)
         return []
 
     def delete_by_ids(self, owner_id, memory_ids):
+        record_cleanup("memory_delete_by_ids", session_id)
         return 0
 
     def delete_for_session(self, session_id, owner_id):
+        record_cleanup("memory_delete", session_id)
         return 0
 
 
 class TestMemoryJobRepository:
     def delete_for_session(self, session_id, owner_id):
+        record_cleanup("memory_job_delete", session_id)
         return 0
 
 
 class TestRunManager:
     async def delete_session_runs(self, session_id, owner_id):
+        record_cleanup("run_delete", session_id)
         return []
 
 
