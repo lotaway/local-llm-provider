@@ -1854,7 +1854,7 @@ def test_final_message_store_failure_recovers_on_idempotent_replay(monkeypatch):
 
 
 
-def test_shutdown_and_recovery_reconcile_final_message_without_marking_run_completed(monkeypatch, tmp_path):
+def test_shutdown_and_recovery_preserves_completed_run_and_reconciles_final_message(monkeypatch, tmp_path):
     messages = _stub_session_service(monkeypatch)
     store_path = tmp_path / "agent-runs.json"
     monkeypatch.setenv("AGENT_RUN_STORE_ENABLED", "true")
@@ -1897,8 +1897,7 @@ def test_shutdown_and_recovery_reconcile_final_message_without_marking_run_compl
     assert recovered_manager.runs
     recovered_record = next(iter(recovered_manager.runs.values()))
     assert recovered_record["runtime"] is None
-    assert recovered_record["runtime_state"]["status"] == "failed"
-    assert "Interrupted by server restart" in recovered_record["runtime_state"]["error_message"]
+    assert recovered_record["runtime_state"]["status"] == "completed"
 
     replay_client, recovered_manager = _client(
         monkeypatch,
@@ -1910,7 +1909,7 @@ def test_shutdown_and_recovery_reconcile_final_message_without_marking_run_compl
     replay = replay_client.post("/v1/agents/runs", json=payload)
 
     assert replay.status_code == 200
-    assert replay.json()["status"] == "failed"
+    assert replay.json()["status"] == "completed"
     assert replay.json()["final_message_id"] == original_message_id
     assert recovered_manager.runs[recovered_record["run_id"]]["final_message_id"] == original_message_id
     assert len([item for item in messages.messages.values() if item.role.value == "assistant"]) == 1
