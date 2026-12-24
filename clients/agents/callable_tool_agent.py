@@ -172,6 +172,8 @@ class CallableToolAgent(BaseAgent):
             )
         else:
             checkpoint_payload = {
+                "tool_checkpoint_schema_version": 1,
+                "tool_identity_schema_version": 1,
                 "phase": "tool_execution_started",
                 "tool_name": name,
                 "effect": effect,
@@ -201,6 +203,8 @@ class CallableToolAgent(BaseAgent):
                     or ("committed" if effect in {"idempotent_write", "non_idempotent_write"} else "none")
                 )
                 checkpoint_payload = {
+                    "tool_checkpoint_schema_version": 1,
+                    "tool_identity_schema_version": 1,
                     "phase": "tool_execution_completed",
                     "tool_name": name,
                     "effect": effect,
@@ -509,7 +513,9 @@ class CallableToolAgent(BaseAgent):
             raise ValueError("provider reconciliation context is invalid")
         arguments = context.get("tool_arguments") or {}
         if (
-            checkpoint.get("tool_name") != name
+            checkpoint.get("tool_checkpoint_schema_version") != 1
+            or checkpoint.get("tool_identity_schema_version") != 1
+            or checkpoint.get("tool_name") != name
             or checkpoint.get("provider") != str(tool.get("provider") or "")
             or checkpoint.get("tool_schema_version") != str(tool.get("schema_version") or "1")
             or checkpoint.get("tool_identity_fingerprint") != self._tool_identity_fingerprint(tool)
