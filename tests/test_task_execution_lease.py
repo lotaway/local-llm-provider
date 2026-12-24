@@ -254,7 +254,7 @@ def test_uncertain_task_can_be_resolved_as_completed_without_reexecution():
     first = store.claim("run-1", "task-1", "worker-a", lease_seconds=10)
 
     assert store.release(first, "uncertain", "provider_ack_lost") is True
-    assert store.resolve_uncertain("run-1", "task-1", first.epoch, "completed", "result-1", expected_owner_epoch=first.run_owner_epoch, reconciliation={"source": "operator", "outcome": "completed", "evidence_ref": "decision-2", "decision_id": "decision-2"}, checkpoint={"phase": "result_persisted", "effect": "non_idempotent_write", "side_effect_state": "committed", "value": {"ok": true}}) is True
+    assert store.resolve_uncertain("run-1", "task-1", first.epoch, "completed", "result-1", expected_owner_epoch=first.run_owner_epoch, reconciliation={"source": "operator", "outcome": "completed", "evidence_ref": "decision-2", "decision_id": "decision-2"}, checkpoint={"phase": "result_persisted", "effect": "non_idempotent_write", "side_effect_state": "committed", "value": {"ok": True}}) is True
     assert store.claim("run-1", "task-1", "worker-b", lease_seconds=10) is None
     assert store.get("run-1", "task-1")["result_ref"] == "result-1"
 
@@ -306,7 +306,7 @@ def test_explicit_uncertain_retry_resets_interrupted_execution_checkpoint():
     store.save_checkpoint(first, {"phase": "agent_execution_started"}, 0)
     store.release(first, "uncertain", "unknown_side_effect")
 
-    assert store.resolve_uncertain("run-1", "task-1", first.epoch, "retry") is True
+    assert store.resolve_uncertain("run-1", "task-1", first.epoch, "retry", expected_owner_epoch=first.run_owner_epoch, reconciliation={"source": "operator", "outcome": "not_applied", "evidence_ref": "decision-3", "decision_id": "decision-3"}, checkpoint={"phase": "reconciled_retry", "effect": "non_idempotent_write", "retry_count": 1}) is True
 
     second = store.claim("run-1", "task-1", "worker-b", lease_seconds=10)
 
