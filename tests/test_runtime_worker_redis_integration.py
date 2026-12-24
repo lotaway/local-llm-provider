@@ -69,7 +69,7 @@ def test_independent_host_managers_resolve_and_fail_closed_on_shared_owner_lease
         assert worker["base_url"] == "http://worker-a:8000"
         assert worker["status"] == "online"
 
-        registry_a.release(owner_id, lease)
+        registry_a.unregister(lease)
         lease = None
 
         with pytest.raises(HTTPException) as unavailable:
@@ -82,7 +82,7 @@ def test_independent_host_managers_resolve_and_fail_closed_on_shared_owner_lease
         assert unavailable.value.status_code == 503
     finally:
         if lease is not None:
-            registry_a.release(owner_id, lease)
+            registry_a.unregister(lease)
         if version is not None:
             store_a.delete(run_id, version)
         client_a.close()
