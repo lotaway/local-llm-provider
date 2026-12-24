@@ -287,7 +287,9 @@ class SingleAgentRunRecovery:
         if not isinstance(tool, dict) or not callable(identity_builder):
             raise RuntimeError("single-agent recovery tool is no longer registered")
         task = input_data if isinstance(input_data, Mapping) else {}
-        arguments = task.get("arguments") if isinstance(task.get("arguments"), Mapping) else {}
+        arguments = task.get("arguments") if isinstance(task.get("arguments"), Mapping) else {
+            "description": str(task.get("description") or "")
+        }
         expected = {
             "effect": str(tool.get("effect") or "unknown"),
             "provider": str(tool.get("provider") or ""),
