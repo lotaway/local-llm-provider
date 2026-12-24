@@ -994,6 +994,8 @@ class AgentRunManager(AgentRunAcceptanceMixin, AgentRunStoreMixin, AgentRunConve
         async with self._lock_for(run_id):
             record = self._get_owned_record(run_id, client_id, client_identity)
             self._assert_session(record, req.session_id)
+            if self._is_decision_replay(record, req):
+                return await self._save_updated_record(record)
             runtime = self._require_resumable_runtime(record)
             if req.decision not in {"reject", "cancel", "mark_completed"}:
                 self._refresh_runtime_client_context(runtime, client_id, client_identity)
@@ -1081,6 +1083,52 @@ class AgentRunManager(AgentRunAcceptanceMixin, AgentRunStoreMixin, AgentRunConve
         self._assert_owner(record, client_id, client_identity)
         return record
 
+
+    @staticmethod
+    def _record_runtime_context(record: Dict[str, Any]) -> Dict[str, Any]:
+        runtime = record.get("runtime")
+        if runtime is not None:
+            state = runtime.get_state()
+            context = getattr(state, "context", None)
+            if isinstance(context, dict):
+                return context
+        state = record.get("runtime_state")
+        if not isinstance(state, dict):
+            state_object = record.get("state")
+            serializer = getattr(state_object, "to_dict", None)
+            state = serializer() if callable(serializer) else {}
+        context = state.get("context") if isinstance(state, dict) else None
+        return context if isinstance(context, dict) else {}
+
+    def _is_decision_replay(self, record: Dict[str, Any], req: DecisionRequest) -> bool:
+        decided = self._record_runtime_context(record).get("decided_pending_ids") or {}
+        previous = decided.get(req.pending_id) if isinstance(decided, dict) else None
+        if not isinstance(previous, dict):
+            return False
+        if previous.get("decision") and previous["decision"] != req.decision:
+            raise HTTPException(status_code=409, detail="decision conflicts with previous submission")
+        return True
+
+    def _is_client_result_replay(
+        self, record: Dict[str, Any], req: ClientExecutionResultRequest
+    ) -> bool:
+        decided = self._record_runtime_context(record).get("decided_client_execution_ids") or {}
+        previous = decided.get(req.execution_id) if isinstance(decided, dict) else None
+        if not isinstance(previous, dict):
+            return False
+        import hashlib
+        import json
+
+        payload = json.dumps(
+            {"success": req.success, "data": req.data, "error": req.error or ""},
+            sort_keys=True,
+            default=str,
+        )
+        fingerprint = hashlib.sha256(payload.encode("utf-8")).hexdigest()
+        if previous.get("fingerprint") and previous["fingerprint"] != fingerprint:
+            raise HTTPException(status_code=409, detail="client execution result conflicts with previous submission")
+        return True
+
     def _require_resumable_runtime(self, record: Dict[str, Any]) -> AgentRuntime:
         runtime = record.get("runtime") or self._rehydrate_runtime(record)
         if runtime is None:
@@ -1121,6 +1169,8 @@ class AgentRunManager(AgentRunAcceptanceMixin, AgentRunStoreMixin, AgentRunConve
         async with self._lock_for(run_id):
             record = self._get_owned_record(run_id, client_id, client_identity)
             self._assert_session(record, req.session_id)
+            if self._is_client_result_replay(record, req):
+                return await self._save_updated_record(record)
             runtime = self._require_resumable_runtime(record)
             pending = runtime.state.context.get("pending_client_execution") or {}
             if pending:
