@@ -796,6 +796,7 @@ class AgentRunManager(AgentRunAcceptanceMixin, AgentRunStoreMixin, AgentRunConve
             "client_id": client_id,
             "owner_id": owner_id or client_id,
             "runtime_owner_worker_id": self.runtime_worker_id,
+            "runtime_owner_epoch": 1,
             "active_run_reservation": active_run_reservation,
             "decisions": [],
             "client_results": [],
