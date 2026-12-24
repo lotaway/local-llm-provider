@@ -49,12 +49,19 @@ class SingleAgentRunRecovery:
             return self._uncertain_result(agent, run_id, task_id, owner_epoch, lease.epoch, input_data, checkpoint)
         previous_identity = {
             key: context.get(key)
-            for key in ("task_id", "task_execution_epoch", "run_owner_epoch")
+            for key in ("task_id", "task_execution_epoch", "run_owner_epoch", "agent_fencing")
         }
         context.update({
             "task_id": task_id,
             "task_execution_epoch": lease.epoch,
             "run_owner_epoch": owner_epoch,
+            "agent_fencing": {
+                "run_id": run_id,
+                "task_id": task_id,
+                "worker_id": self.worker_id,
+                "epoch": lease.epoch,
+                "run_owner_epoch": owner_epoch,
+            },
         })
         private = dict(private_context or {})
         if checkpoint:
