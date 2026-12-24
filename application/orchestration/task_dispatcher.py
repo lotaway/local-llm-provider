@@ -430,6 +430,9 @@ class AgentTaskDispatcher:
         *,
         executor: Callable[..., Any] | None = None,
     ) -> TaskExecutionOutcome:
+        self._assert_task(task)
+        if pending.run_id != task.run_id or pending.task_id != task.task_id or pending.agent_name != task.agent_name:
+            raise ValueError("pending decision does not match the dispatched task")
         store = self._task_execution_lease_store
         if store is None:
             return await self._resume_unleased(task, pending, decision, result, executor=executor)
