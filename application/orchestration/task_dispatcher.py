@@ -1442,6 +1442,23 @@ class AgentTaskDispatcher:
                         side_effect_state=side_effect_state,
                     )
             elif (
+                record.get("status") in {"running", "uncertain"}
+                and isinstance(checkpoint, dict)
+                and checkpoint.get("phase") == "tool_execution_completed"
+                and checkpoint.get("task_result_terminal") is True
+            ):
+                recovered_task = await self._recover_terminal_tool_checkpoint(task, record, checkpoint)
+                if recovered_task is not None:
+                    updates[task.task_id] = recovered_task
+                else:
+                    updates[task.task_id] = replace(
+                        task,
+                        status=AgentTaskStatus.FAILED,
+                        error="terminal_tool_checkpoint_recovery_failed",
+                        finished_at=now,
+                        side_effect_state="uncertain",
+                    )
+            elif (
                 record.get("status") in {"running", "available"}
                 and isinstance(checkpoint, dict)
                 and checkpoint.get("phase") == "tool_execution_completed"
