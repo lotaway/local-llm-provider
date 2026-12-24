@@ -2168,6 +2168,10 @@ class AgentRuntime:
                 return await self._execute_pending(pending, data, approval_required=True)
             return await self._execute_pending(pending, data, approval_required=True)
         if action == "mark_completed":
+            if pending.get("recovery_checkpoint"):
+                if data is None:
+                    raise ValueError("mark_completed requires the confirmed operation result")
+                await self._resolve_single_agent_uncertain(pending, "completed", data)
             self.state.context.setdefault("write_outcome_results", {})[pending["pending_id"]] = {
                 "status": "confirmed_success",
                 "at": time.time(),
@@ -2185,6 +2189,86 @@ class AgentRuntime:
             self.state.status = RuntimeStatus.WAITING_HUMAN
             return retry_pending
         raise ValueError(f"invalid decision: {action}")
+
+    async def _resolve_single_agent_uncertain(self, pending, resolution, result_data=None):
+        recovery = self.single_agent_recovery
+        if recovery is None:
+            raise ValueError("single-agent recovery service is unavailable")
+        run_id = str(pending.get("run_id") or "")
+        task_id = str(pending.get("task_id") or "")
+        task_epoch = pending.get("task_execution_epoch")
+        owner_epoch = pending.get("run_owner_epoch")
+        operation_id = str(pending.get("operation_id") or pending.get("request_correlation_id") or "")
+        if (
+            not run_id
+            or not task_id
+            or not operation_id
+            or isinstance(task_epoch, bool)
+            or not isinstance(task_epoch, int)
+            or task_epoch < 1
+            or isinstance(owner_epoch, bool)
+            or not isinstance(owner_epoch, int)
+            or owner_epoch < 1
+        ):
+            raise ValueError("single-agent reconciliation identity is incomplete")
+        tool = str(pending.get("tool") or "")
+        agent_name = str(pending.get("agent") or "")
+        arguments = pending.get("arguments") or {}
+        identity = {
+            "tool_name": tool,
+            "tool_identity_fingerprint": str(pending.get("tool_identity_fingerprint") or ""),
+            "tool_schema_version": str(pending.get("tool_schema_version") or "1"),
+            "arguments_fingerprint": str(pending.get("arguments_fingerprint") or ""),
+            "operation_id": operation_id,
+            "effect": "non_idempotent_write",
+            "provider": str(pending.get("provider") or ""),
+            "tool_checkpoint_schema_version": 1,
+            "tool_identity_schema_version": 1,
+        }
+        decision_id = str(pending.get("pending_id") or "")
+        if resolution == "retry":
+            checkpoint = {
+                **identity,
+                "phase": "reconciled_retry",
+                "retry_count": max(1, int(pending.get("retry_count") or 0) + 1),
+            }
+            evidence = {
+                "source": "operator",
+                "outcome": "not_applied",
+                "evidence_ref": f"operator-confirmed-retry:{decision_id}",
+                "decision_id": decision_id,
+            }
+            result_ref = ""
+        else:
+            checkpoint = {
+                **identity,
+                "phase": "result_persisted",
+                "side_effect_state": "committed",
+                "value": result_data,
+                "quality_score": 1.0,
+                "agent_name": agent_name,
+                "retry_count": max(0, int(pending.get("retry_count") or 0)),
+            }
+            evidence = {
+                "source": "operator",
+                "outcome": "completed",
+                "evidence_ref": f"operator-confirmed-completed:{decision_id}",
+                "decision_id": decision_id,
+            }
+            result_ref = f"operator-confirmed:{operation_id}"
+        resolved = await asyncio.to_thread(
+            recovery.store.resolve_uncertain,
+            run_id,
+            task_id,
+            task_epoch,
+            resolution,
+            result_ref,
+            expected_owner_epoch=owner_epoch,
+            reconciliation=evidence,
+            checkpoint=checkpoint,
+        )
+        if not resolved:
+            raise ValueError("single-agent write outcome changed before reconciliation")
 
     def _create_operation_approval(self, pending: Dict[str, Any]) -> Dict[str, Any]:
         approval = dict(pending)
@@ -2265,7 +2349,12 @@ class AgentRuntime:
         if approval_required:
             context["_active_operation_approval"] = pending["pending_id"]
         recovery_pending = None
-        if approval_required and tool_info.get("transport") in {"rest", "skill", "mcp"} and tool_info.get("effect") == "non_idempotent_write":
+        if (
+            approval_required
+            and not pending.get("recovery_checkpoint")
+            and tool_info.get("transport") in {"rest", "skill", "mcp"}
+            and tool_info.get("effect") == "non_idempotent_write"
+        ):
             if not callable(self._persist_callback):
                 self.state.status = RuntimeStatus.FAILED
                 self.state.error_message = "Unable to persist non-idempotent write recovery checkpoint"
@@ -2315,7 +2404,20 @@ class AgentRuntime:
             self.state.status = RuntimeStatus.RUNNING
             context["request_correlation_id"] = correlation_id
         task = {"tool_name": tool, "description": pending.get("task", ""), "arguments": arguments}
-        result = await execute(task, context, self.state.private_contexts.get(agent_name, {}), None)
+        if pending.get("recovery_checkpoint"):
+            await self._resolve_single_agent_uncertain(pending, "retry")
+            result = await self.single_agent_recovery.execute(
+                str(pending.get("run_id") or self.state.context.get("run_id") or ""),
+                str(pending.get("task_id") or ""),
+                int(getattr(self, "runtime_owner_epoch", 1) or 1),
+                agent,
+                task,
+                context,
+                self.state.private_contexts.get(agent_name, {}),
+                None,
+            )
+        else:
+            result = await execute(task, context, self.state.private_contexts.get(agent_name, {}), None)
         self.state.context.pop("_active_operation_approval", None)
         if recovery_pending is not None:
             self.state.context.pop("pending_human_tool", None)
