@@ -99,6 +99,14 @@ class FakeManager(AgentRunStoreMixin):
     def _start_background(self, record, query, start_agent, context):
         self.started.append((record["run_id"], query, start_agent))
 
+    def _snapshot_record(self, record):
+        return {
+            **self.shared_run_store.snapshot,
+            "runtime_owner_worker_id": record["runtime_owner_worker_id"],
+            "runtime_owner_epoch": record["runtime_owner_epoch"],
+            "active_run_reservation": record["active_run_reservation"],
+        }
+
     def _save_store(self):
         self.saved += 1
         return True
@@ -130,12 +138,12 @@ def test_offline_running_run_is_claimed_and_restarted_from_checkpoint():
     claimed = asyncio.run(manager.takeover_offline_runtime("run-1", "client-1"))
 
     assert claimed is True
-    assert manager.shared_run_store.version == 4
+    assert manager.shared_run_store.version == 5
     assert manager.shared_run_store.snapshot["runtime_owner_worker_id"] == "worker-b"
     assert manager.shared_run_store.snapshot["runtime_owner_epoch"] == 2
     assert manager.started == [("run-1", "resume query", "qa")]
     assert manager.renewed == ["run-1"]
-    assert manager.saved == 1
+    assert len(manager.shared_run_store.saved) == 2
 
 
 def test_online_run_owner_is_not_replaced():
