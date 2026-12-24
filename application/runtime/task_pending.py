@@ -5,7 +5,7 @@ import time
 from dataclasses import dataclass, replace
 from types import MappingProxyType
 from typing import Any, Mapping
-from domain.runtime.recovery_schema import CURRENT_PENDING_SNAPSHOT_SCHEMA_VERSION, RecoverySchemaError, migrate_pending_snapshot
+from domain.runtime.recovery_schema import CURRENT_PENDING_SNAPSHOT_SCHEMA_VERSION, CURRENT_TOOL_IDENTITY_SCHEMA_VERSION, RecoverySchemaError, migrate_pending_snapshot
 
 
 class TaskPendingError(ValueError):
@@ -84,7 +84,7 @@ class TaskPendingRegistry:
         if payload.get("tool_identity_fingerprint"):
             payload = _freeze_payload({
                 **dict(payload),
-                "tool_identity_schema_version": 1,
+                "tool_identity_schema_version": CURRENT_TOOL_IDENTITY_SCHEMA_VERSION,
             })
         if expires_at is None:
             expiry = time.time() + 600
