@@ -1728,3 +1728,42 @@ def test_dispatcher_replays_legacy_read_checkpoint_after_safe_migration():
 
     assert reconciled.task_map["a"].status == AgentTaskStatus.READY
     assert reconciled.task_map["a"].side_effect_state == "none"
+
+
+def test_llm_agent_replays_unknown_agent_checkpoint_schema():
+    from clients.agents.task_agents.llm_agent import LLMTaskAgent
+
+    class FakeLLM:
+        def __init__(self):
+            self.calls = 0
+
+        async def chat_at_once(self, messages, **kwargs):
+            self.calls += 1
+            return "fresh answer"
+
+    async def run():
+        model = FakeLLM()
+        agent = LLMTaskAgent(model, name="task_llm")
+        input_data = {"description": "answer question"}
+        context = {"original_query": "question"}
+        fingerprint = agent._agent_checkpoint_fingerprint(input_data, context)
+        legacy_checkpoint = {
+            "agent_checkpoint_schema_version": 999,
+            "phase": "agent_result_completed",
+            "agent_name": "task_llm",
+            "effect": "read",
+            "side_effect_state": "none",
+            "input_fingerprint": fingerprint,
+            "result_data": "stale answer",
+        }
+
+        result = await agent.execute(
+            input_data,
+            context,
+            {"_agent_task_resume_checkpoint": legacy_checkpoint},
+        )
+
+        assert result.data == "fresh answer"
+        assert model.calls == 1
+
+    asyncio.run(run())
