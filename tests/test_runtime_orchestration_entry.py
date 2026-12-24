@@ -1801,6 +1801,7 @@ def test_runtime_records_multi_agent_failure_when_resumed_dag_fails():
     from types import SimpleNamespace
 
     runtime = AgentRuntime(None, max_iterations=3)
+    runtime.register_agent("qa", FakeAgent("qa", "qa"))
     runtime.initialize({"session_id": "session-resume-error"})
     runtime.initialize_run(
         "run-resume-error",
