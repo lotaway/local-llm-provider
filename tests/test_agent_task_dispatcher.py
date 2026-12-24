@@ -913,10 +913,10 @@ def test_llm_task_agent_restores_completed_result_without_repeating_model_call()
 
         input_data = {"description": "answer", "model_id": "model-a"}
         context = {"original_query": "original question"}
-        first = await agent.execute(input_data, context, {"_agent_task_checkpoint": checkpoint})
+        first = await agent.execute(input_data, dict(context), {"_agent_task_checkpoint": checkpoint})
         restored = await agent.execute(
             input_data,
-            context,
+            dict(context),
             {"_agent_task_resume_checkpoint": checkpoints[-1]},
         )
 
@@ -952,7 +952,7 @@ def test_rag_task_agent_restores_completed_result_and_retrieval_metadata():
 
         input_data = {"description": "retrieve answer", "model_id": "model-a"}
         context = {"original_query": "original question"}
-        first = await agent.execute(input_data, context, {"_agent_task_checkpoint": checkpoint})
+        first = await agent.execute(input_data, dict(context), {"_agent_task_checkpoint": checkpoint})
         restored_context = {"original_query": "original question"}
         restored = await agent.execute(
             input_data,
