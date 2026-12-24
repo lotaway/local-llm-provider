@@ -21,7 +21,7 @@ class LLMTaskAgent(BaseAgent):
             task = input_data if isinstance(input_data, dict) else {}
             llm_res = await self._call_llm(messages, stream_callback, model_id=task.get("model_id"))
             result = self._create_success_result(llm_res, context)
-            await self._persist_agent_result(private_context, fingerprint, result)
+            await self._persist_agent_result(private_context, fingerprint, result, context)
             return result
         except Exception as e:
             return AgentResult(AgentStatus.FAILURE, None, f"LLMError: {str(e)}")
