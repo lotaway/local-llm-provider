@@ -189,10 +189,10 @@ class TaskPendingRegistry:
             self._records[pending_id] = updated
             return updated
 
-    async def cancel_pending(self, pending_id: str) -> TaskPending:
+    async def cancel_pending(self, pending_id: str, *, uncertain: bool = False) -> TaskPending:
         async with self._lock:
             record = self._require_record(pending_id)
-            if record.status == "pending":
+            if record.status == "pending" and not uncertain:
                 updated = replace(
                     record,
                     status="cancelled",
@@ -202,7 +202,7 @@ class TaskPendingRegistry:
                 )
                 self._records[pending_id] = updated
                 return updated
-            if record.status == "claimed":
+            if record.status in {"pending", "claimed"}:
                 updated = replace(
                     record,
                     status="expired",
@@ -210,7 +210,7 @@ class TaskPendingRegistry:
                     decision=None,
                     decision_fingerprint=None,
                     task_outcome={
-                        "error": "claimed_action_interrupted",
+                        "error": "claimed_action_interrupted" if record.status == "claimed" else "revoked_action_outcome_uncertain",
                         "side_effect_state": "uncertain",
                     },
                 )
