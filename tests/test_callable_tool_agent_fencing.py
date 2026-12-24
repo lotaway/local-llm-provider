@@ -31,13 +31,28 @@ class FencedProvider:
     async def __call__(self, query, task, context):
         return {"applied": True}
 
-    async def execute_fenced(self, query, task, context, resource_key, fencing_token):
+    async def execute_fenced(
+        self,
+        query,
+        task,
+        context,
+        resource_key,
+        fencing_token,
+        run_id="",
+        task_id="",
+        run_owner_epoch=None,
+        task_epoch=None,
+    ):
         self.calls.append({
             "query": query,
             "task": task,
             "context": dict(context),
             "resource_key": resource_key,
             "fencing_token": fencing_token,
+            "run_id": run_id,
+            "task_id": task_id,
+            "run_owner_epoch": run_owner_epoch,
+            "task_epoch": task_epoch,
         })
         return {"applied": True}
 
@@ -65,6 +80,13 @@ def test_atomic_provider_receives_validated_resource_fencing_context():
         "tool_arguments": {"record_id": "record-1"},
         "_resource_fencing_token": 3,
         "_resource_fencing_key": "previous-resource",
+        "agent_fencing": {
+            "run_id": "run-1",
+            "task_id": "task-1",
+            "worker_id": "worker-a",
+            "epoch": 8,
+            "run_owner_epoch": 3,
+        },
     }
 
     result = asyncio.run(
@@ -81,6 +103,10 @@ def test_atomic_provider_receives_validated_resource_fencing_context():
     assert lock_manager.validated == [("callable:test-provider:record-1", 19)]
     assert provider.calls[0]["resource_key"] == "callable:test-provider:record-1"
     assert provider.calls[0]["fencing_token"] == 19
+    assert provider.calls[0]["run_id"] == "run-1"
+    assert provider.calls[0]["task_id"] == "task-1"
+    assert provider.calls[0]["run_owner_epoch"] == 3
+    assert provider.calls[0]["task_epoch"] == 8
     assert provider.calls[0]["context"]["_resource_fencing_token"] == 19
     assert provider.calls[0]["context"]["_resource_fencing_key"] == "callable:test-provider:record-1"
     assert context["_resource_fencing_token"] == 3
@@ -289,3 +315,29 @@ def test_read_tool_resumes_from_completed_tool_checkpoint_without_repeating_call
     assert second.status == AgentStatus.SUCCESS
     assert second.data == first.data
     assert calls == [1]
+
+
+def test_invalid_run_task_epochs_fail_closed_before_provider_execution():
+    provider = FencedProvider()
+    agent = make_agent(provider)
+    context = {
+        "tool_arguments": {"record_id": "record-1"},
+        "agent_fencing": {
+            "run_id": "run-1",
+            "task_id": "task-1",
+            "epoch": 0,
+            "run_owner_epoch": 2,
+        },
+    }
+
+    with pytest.raises(RuntimeError, match="Run/Task fencing epochs are invalid"):
+        asyncio.run(
+            agent._call_tool_with_lock(
+                agent.tools["write_record"],
+                "write_record",
+                "Update record",
+                context,
+            )
+        )
+
+    assert provider.calls == []
