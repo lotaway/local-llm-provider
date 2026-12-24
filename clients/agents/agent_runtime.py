@@ -838,6 +838,7 @@ class AgentRuntime:
         self._save_current_state()
 
     async def _cancel_revoked_client_pending(self, pending: Mapping[str, Any], execution_id: str) -> None:
+        was_claimed = pending.get("status") == "claimed"
         if pending.get("orchestration") is True:
             registry = self._orchestration_pending_registry()
             await registry.cancel_pending(execution_id)
@@ -856,7 +857,13 @@ class AgentRuntime:
         self.state.context.pop("pending_client_execution", None)
         self.state.context.pop("last_client_execution", None)
         self.state.status = RuntimeStatus.FAILED
-        self.state.error_message = "client_capability_revoked"
+        self.state.error_message = (
+            "client_capability_revoked_after_claim"
+            if was_claimed
+            else "client_capability_revoked"
+        )
+        if was_claimed:
+            self.state.context["client_execution_side_effect_state"] = "uncertain"
         self._save_current_state()
 
     async def _restore_orchestration_resume(self, pending=None):
