@@ -179,6 +179,7 @@ def build_session_deletion_service():
         memory_job_repository=TestMemoryJobRepository(),
         run_manager=TestRunManager(),
         worker_id=worker_id,
+        worker_registry=worker_registry,
     )
 
 
