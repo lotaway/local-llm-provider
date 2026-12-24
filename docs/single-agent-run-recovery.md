@@ -39,3 +39,4 @@ A Run that is still marked running but has no valid Single-Agent checkpoint is n
 ## Pending continuation
 
 Client and human Pending states retain the original task id and epoch. A client result resumes the same task so MCP client-result handling can complete the original Agent operation. A human decision may resume the same Agent or start a new task if the decision transitions to another Agent. If a client capability is revoked after a write may have run, the Pending outcome is marked uncertain rather than cancelled as if no side effect occurred.
+An interrupted non-idempotent Single-Agent write becomes a `write_outcome_confirmation` Pending. `mark_completed` converts its checkpoint to committed evidence; `confirm_retry` moves it to `reconciled_retry` and requires a fresh operation approval. Both resolutions validate the original task, tool, argument, operation and owner identity.
