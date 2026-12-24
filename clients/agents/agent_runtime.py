@@ -9,7 +9,7 @@ import uuid
 from typing import Dict, Any, Mapping, Optional
 
 from domain.runtime.recovery_schema import CURRENT_RUN_SNAPSHOT_SCHEMA_VERSION, migrate_run_snapshot
-from domain.runtime.recovery_schema import CURRENT_TOOL_IDENTITY_SCHEMA_VERSION
+from domain.runtime.recovery_schema import CURRENT_TOOL_IDENTITY_SCHEMA_VERSION, validate_tool_identity_schema_version
 from infrastructure.external_auth.audit import emit
 from application.conversation.session_context import SessionContextService
 from .agent_base import BaseAgent, AgentResult, AgentStatus
@@ -1988,8 +1988,12 @@ class AgentRuntime:
         schema_version = str(tool_info.get("schema_version") or "1")
         if schema_version != str(pending.get("tool_schema_version") or "1"):
             raise ValueError("registered tool schema changed while pending")
-        if pending.get("tool_identity_schema_version", CURRENT_TOOL_IDENTITY_SCHEMA_VERSION) != CURRENT_TOOL_IDENTITY_SCHEMA_VERSION:
-            raise ValueError("pending tool identity schema version is unsupported")
+        try:
+            validate_tool_identity_schema_version(
+                pending.get("tool_identity_schema_version", CURRENT_TOOL_IDENTITY_SCHEMA_VERSION)
+            )
+        except ValueError as error:
+            raise ValueError("pending tool identity schema version is unsupported") from error
         identity_fingerprint = str(pending.get("tool_identity_fingerprint") or "")
         identity_builder = getattr(agent, "_tool_identity_fingerprint", None)
         if not identity_fingerprint or not callable(identity_builder):
@@ -2125,8 +2129,12 @@ class AgentRuntime:
             raise ValueError("pending tool identity is missing or cannot be verified")
         if identity_builder(tool_info) != identity_fingerprint:
             raise ValueError("registered tool identity changed while pending")
-        if pending.get("tool_identity_schema_version", CURRENT_TOOL_IDENTITY_SCHEMA_VERSION) != CURRENT_TOOL_IDENTITY_SCHEMA_VERSION:
-            raise ValueError("pending tool identity schema version is unsupported")
+        try:
+            validate_tool_identity_schema_version(
+                pending.get("tool_identity_schema_version", CURRENT_TOOL_IDENTITY_SCHEMA_VERSION)
+            )
+        except ValueError as error:
+            raise ValueError("pending tool identity schema version is unsupported") from error
         if str(tool_info.get("effect") or "unknown") != str(pending.get("effect") or "unknown"):
             raise ValueError("registered tool effect changed while pending")
         if str(tool_info.get("schema_version") or "1") != str(pending.get("tool_schema_version") or "1"):
