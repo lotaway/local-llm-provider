@@ -71,11 +71,23 @@ class MCPTaskAgent(CallableToolAgent):
             if restored is not None:
                 return restored
             status = AgentStatus.SUCCESS if last_exec["success"] else AgentStatus.FAILURE
+            effect = str(task.get("effect") or "read")
+            side_effect_state = (
+                "committed"
+                if status == AgentStatus.SUCCESS and effect in {"idempotent_write", "non_idempotent_write"}
+                else "uncertain"
+                if effect in {"idempotent_write", "non_idempotent_write"}
+                else "none"
+            )
             data = self._format_untrusted_data("client_execution", last_exec["data"])
             result = AgentResult(
                 status,
                 data,
                 f"Client tool execution result: {last_exec.get('error', 'Success')}",
+                metadata={
+                    "effect": effect,
+                    "side_effect_state": side_effect_state,
+                },
                 next_agent="verification",
             )
             await self._persist_agent_result(private_context or {}, fingerprint, result)
