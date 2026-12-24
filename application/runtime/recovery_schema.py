@@ -71,13 +71,13 @@ def validate_tool_checkpoint(value: Any) -> dict[str, Any] | None:
         "arguments_fingerprint",
         "operation_id",
         "effect",
-        "side_effect_state",
     )
     if any(not isinstance(checkpoint.get(key), str) or not checkpoint[key] for key in required):
         return None
-    if checkpoint["effect"] == "read" and checkpoint["side_effect_state"] != "none":
+    side_effect_state = checkpoint.get("side_effect_state")
+    if side_effect_state is not None and checkpoint["effect"] == "read" and side_effect_state != "none":
         return None
-    if checkpoint["effect"] in {"idempotent_write", "non_idempotent_write"} and checkpoint["side_effect_state"] not in {"committed", "uncertain"}:
+    if side_effect_state is not None and checkpoint["effect"] in {"idempotent_write", "non_idempotent_write"} and side_effect_state not in {"committed", "uncertain"}:
         return None
     if checkpoint["effect"] not in {"read", "idempotent_write", "non_idempotent_write"}:
         return None
