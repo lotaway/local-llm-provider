@@ -496,6 +496,7 @@ def test_mcp_provider_receives_task_execution_epoch_with_resource_fencing_metada
                 "task_id": "task-1",
                 "worker_id": "worker-a",
                 "epoch": 7,
+                "run_owner_epoch": 3,
             },
         },
         resource_key="mcp:server:record-1",
@@ -512,6 +513,7 @@ def test_mcp_provider_receives_task_execution_epoch_with_resource_fencing_metada
                 "task_id": "task-1",
                 "worker_id": "worker-a",
                 "epoch": 7,
+                "run_owner_epoch": 3,
             },
         }
     }
