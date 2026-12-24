@@ -43,8 +43,11 @@ def migrate_run_snapshot(payload: Any, *, budgets_enabled: bool) -> dict[str, An
     version = _read_version(snapshot, "schema_version", 1, "run_snapshot")
     if version not in {1, CURRENT_RUN_SNAPSHOT_SCHEMA_VERSION}:
         raise RecoverySchemaError("run_snapshot", "run snapshot schema version is unsupported")
-    if version == 1 and budgets_enabled:
-        raise RecoverySchemaError("run_snapshot", "legacy run snapshot does not contain Run budget usage")
+    if version == 1:
+        if budgets_enabled:
+            raise RecoverySchemaError("run_snapshot", "legacy run snapshot does not contain Run budget usage")
+        snapshot["schema_version"] = CURRENT_RUN_SNAPSHOT_SCHEMA_VERSION
+        snapshot["budgets"] = {"llm": None, "tool": None}
     return snapshot
 
 
@@ -53,6 +56,7 @@ def migrate_dag_snapshot(payload: Any) -> dict[str, Any]:
     version = _read_version(snapshot, "schema_version", 1, "dag_snapshot")
     if version != CURRENT_DAG_SNAPSHOT_SCHEMA_VERSION:
         raise RecoverySchemaError("dag_snapshot", "DAG snapshot schema version is unsupported")
+    snapshot["schema_version"] = CURRENT_DAG_SNAPSHOT_SCHEMA_VERSION
     return snapshot
 
 
