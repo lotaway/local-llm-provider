@@ -205,10 +205,22 @@ def test_agent_host_requires_shared_backends_for_worker_registration(monkeypatch
     monkeypatch.setenv("AGENT_RUN_STORE_BACKEND", "redis")
     monkeypatch.setenv("AGENT_HOST_WORKER_ID", "worker-test")
     monkeypatch.setenv("AGENT_HOST_PUBLIC_URL", "http://127.0.0.1:8000")
+    monkeypatch.setenv("AGENT_HOST_INTERNAL_TOKEN", "s" * 32)
     monkeypatch.setenv("RUN_ADMISSION_BACKEND", "redis")
     monkeypatch.setenv("RESOURCE_LOCK_BACKEND", "redis")
     monkeypatch.setenv("GLOBAL_CONCURRENCY_BACKEND", "redis")
     monkeypatch.setenv("RUN_QUOTA_BACKEND", "memory")
 
     with pytest.raises(RuntimeError, match="RUN_QUOTA_BACKEND=redis"):
+        AgentRunManager()
+
+def test_agent_host_requires_long_internal_token_for_worker_registration(monkeypatch):
+    from interfaces.http.routes.agent_routes import AgentRunManager
+
+    monkeypatch.setenv("AGENT_RUN_STORE_BACKEND", "redis")
+    monkeypatch.setenv("AGENT_HOST_WORKER_ID", "worker-test")
+    monkeypatch.setenv("AGENT_HOST_PUBLIC_URL", "http://127.0.0.1:8000")
+    monkeypatch.setenv("AGENT_HOST_INTERNAL_TOKEN", "too-short")
+
+    with pytest.raises(RuntimeError, match="AGENT_HOST_INTERNAL_TOKEN with at least 32 characters"):
         AgentRunManager()
