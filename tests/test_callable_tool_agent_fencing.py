@@ -27,6 +27,9 @@ class FencedProvider:
     def __init__(self):
         self.calls = []
 
+    async def __call__(self, query, task, context):
+        return {"applied": True}
+
     async def execute_fenced(self, query, task, context, resource_key, fencing_token):
         self.calls.append({
             "query": query,
