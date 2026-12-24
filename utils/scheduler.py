@@ -10,9 +10,11 @@ class Scheduler[_T]:
         handler: Callable[[list], Awaitable[dict]],
         max_batch=int(os.getenv("MAX_BATCH", 4)),
     ):
+        if isinstance(max_batch, bool) or not isinstance(max_batch, int) or max_batch < 1:
+            raise ValueError("max_batch must be a positive integer")
         self.handler = handler
         self.max_batch = max_batch
-        self.waiting = cast(deque[tuple[int, _T, asyncio.Queue[_T]]], deque())
+        self.waiting = cast(deque[tuple[int, _T, asyncio.Queue]], deque())
         self.running = {}
         self.lock = asyncio.Lock()
 
@@ -26,11 +28,11 @@ class Scheduler[_T]:
 
     async def quit(self, rid: int):
         async with self.lock:
-            for i in self.waiting:
-                if i[0] == rid:
-                    self.waiting.remove(i)
-                    self.running.pop(rid, None)
+            for item in self.waiting:
+                if item[0] == rid:
+                    self.waiting.remove(item)
                     break
+            self.running.pop(rid, None)
 
     async def loop(self):
         while True:
@@ -42,21 +44,34 @@ class Scheduler[_T]:
             if not batch:
                 await asyncio.sleep(0.01)
                 continue
-            out = await self.handler(batch)
+
+            try:
+                out = await self.handler(batch)
+                if not isinstance(out, dict):
+                    raise TypeError("scheduler handler must return a dict")
+            except Exception as error:
+                for rid, _, queue in batch:
+                    if rid not in self.running:
+                        continue
+                    await queue.put(error)
+                    async with self.lock:
+                        self.running.pop(rid, None)
+                continue
 
             requeue_list = []
-            for item in batch:
-                rid, payload, q = item
-                token = out.get(rid)
+            for rid, payload, queue in batch:
                 if rid not in self.running:
                     continue
-                await q.put(token)
+                token = out.get(rid)
+                await queue.put(token)
                 if token is None:
                     async with self.lock:
                         self.running.pop(rid, None)
                 else:
-                    requeue_list.append(item)
+                    requeue_list.append((rid, payload, queue))
 
             if requeue_list:
                 async with self.lock:
-                    self.waiting.extend(requeue_list)
+                    self.waiting.extend(
+                        item for item in requeue_list if item[0] in self.running
+                    )
