@@ -1718,8 +1718,10 @@ async def _forward_request_to_runtime_worker(request: Request, worker: Dict[str,
         if key.lower() not in _HOP_BY_HOP_HEADERS
         and key.lower() not in {
             "forwarded",
+            "host",
             "proxy-connection",
             "x-agent-host-forward-token",
+            "x-agent-host-forwarded",
             "x-agent-host-forwarded-by",
             "x-forwarded-for",
             "x-forwarded-host",
