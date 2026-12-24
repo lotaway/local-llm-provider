@@ -1,4 +1,6 @@
 import json
+
+import httpx
 import subprocess
 import sys
 import textwrap
