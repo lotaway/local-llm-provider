@@ -784,7 +784,7 @@ def test_replan_budget_counts_started_tasks_cancelled_without_failure():
                 execution.dag,
                 "provider timeout",
                 failed_task_ids=("T2", "T3"),
-                failure_reasons={"T2": "provider_timeout", "T3": "provider_timeout"},
+                failure_reasons={"T2": "provider_timeout"},
             )
 
     asyncio.run(run())
