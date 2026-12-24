@@ -690,16 +690,16 @@
 ## 尚未完成的开发任务
 
 - [ ] **AGHOST-001** Active Runtime / Task 跨 Worker 故障接管
-  - 已实现：RedisTaskExecutionLeaseStore 原子 claim/renew、checkpoint CAS、任务 ownership epoch、Run owner epoch、旧 Worker fencing、available/waiting/uncertain/failed/completed 状态转换、task/checkpoint schema version 及未知版本 fail-closed，以及 store 层显式 uncertain resolution 原语；Run/DAG 级人工核实与恢复入口尚未接通。
+  - 已实现：RedisTaskExecutionLeaseStore 原子 claim/renew、checkpoint CAS、任务 ownership epoch、Run owner epoch、旧 Worker fencing、available/waiting/uncertain/failed/completed 状态转换、task/checkpoint schema version 及未知版本 fail-closed；AgentTaskDispatcher.resume 已将 uncertain write 的 operator reconciliation 接入 Pending 决策，并在 lease、TaskResult、DAG 恢复链路中处理 retry/completed。Provider 自动查询证据的 reconciliation adapter 仍未实现。
   - 已接入 AgentTaskDispatcher：多 Host 模式申请任务租约、执行期间续租、执行/Pending/结果阶段 checkpoint；成功结果先写入可恢复 checkpoint 再完成租约；MCP metadata 传递 task epoch 与 Run owner epoch。
   - 已接入 TaskDAGScheduler 与 AgentRuntime：每批任务执行前后持久化完整 DAG、结果快照、Pending 记录、预算和绝对 deadline；恢复时重建结果存储，完成任务从 lease checkpoint 补回结果，安全读取任务重新排队，写操作中断保持 uncertain。
   - 已实现 Run owner takeover：owner worker lease 失效后通过 Shared Run Store CAS 递增 runtime_owner_epoch，支持不同 Worker 和同 Worker ID 进程重启；重建 Runtime 并继续恢复的 orchestration Run。旧 Worker 的 Run Snapshot CAS 和 Task lease owner epoch 写入会被拒绝。
   - 已增加 Agent/Tool checkpoint hook：AgentTaskDispatcher 通过 private_context 注入 `_agent_task_checkpoint`，CallableToolAgent 在工具调用开始和成功完成时写入工具名、effect 与参数指纹；只读工具完成结果可从 checkpoint 恢复而不重复调用；不向模型提示词暴露 callback，也不保存原始工具参数。
   - 当前限制：单 Agent 的 running Run、尚未写入第一份 orchestration checkpoint 的 Run，以及没有兼容恢复快照的 Run 仍 fail closed；工具边界 checkpoint 可识别已开始/已完成操作，但尚不支持自动恢复 Agent 内部多步推理状态。
   - 尚未完成的开发范围：
-    - 将 checkpoint hook 接入其他 Agent 实现，并定义 Agent 可恢复 continuation contract；目前 CallableToolAgent 记录工具边界，但工具执行后 Agent 仍需重新构建其内部状态。
+    - 继续完善 Agent 可恢复 continuation contract；LLM/RAG 已持久化 AgentResult，CallableToolAgent 已持久化工具边界，MCP 客户端执行结果现已补充 AgentResult checkpoint；多步 Agent 的中间推理状态仍需按 Agent 类型显式实现，不能假定可自动恢复。
     - 为每个实际 Provider 实现并验证 (run_owner_epoch, task_epoch) 的事务级原子拒绝旧执行；MCP 已传递 metadata，但下游 Provider 必须在副作用事务边界持久化并比较。
-    - 建立 Run/DAG 级 uncertain side-effect reconciliation 流程：必须通过 Provider 查询/人工证据确认 completed、not_applied 或仍未知，再原子更新 lease、TaskResult、DAG 和 Run；不能仅因租约过期自动重试或宣告完成。
+    - 补齐 Provider 驱动的 uncertain side-effect reconciliation adapter：当前 operator Pending 已支持显式确认 not_applied/completed；仍需定义 Provider 查询契约、证据校验与未知结果保留流程，并保证 lease、TaskResult、DAG、Run 的恢复一致性。
     - 完善不同版本 Runtime/Agent/Tool schema 的恢复兼容策略；授权和 capability 在恢复执行时重新校验，预算快照与外部资源状态的冲突需明确终态处理。
   - 完成标准：补齐 Agent/Tool 业务 checkpoint、第三方 Provider 原子 epoch 校验和跨版本恢复兼容；对未支持的恢复状态继续 fail closed，测试验收任务不得代替上述开发工作。
 
