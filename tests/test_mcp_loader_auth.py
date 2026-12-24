@@ -517,3 +517,115 @@ def test_mcp_provider_receives_task_execution_epoch_with_resource_fencing_metada
             },
         }
     }
+
+
+def test_mcp_fenced_callable_forwards_operation_id_and_run_task_epochs(monkeypatch):
+    class FakeTransport:
+        def __init__(self):
+            self.calls = []
+
+        def call_tool(self, spec, arguments, meta=None):
+            self.calls.append((spec, arguments, meta))
+            return {"applied": True}
+
+    spec = MCPToolSpec(
+        name="write_record",
+        input_schema={"type": "object"},
+        annotations={"x-agent-fencing": "atomic"},
+        effect="non_idempotent_write",
+    )
+    transport = FakeTransport()
+    connection = MCPConnection(
+        name="records",
+        status=ConnectionStatus.READY,
+        transport=transport,
+        tool_specs={"write_record": spec},
+    )
+    monkeypatch.setattr("utils.mcp_loader._heartbeat", lambda conn: True)
+    callable_tool = _build_tool_callable(connection, spec)
+    context = {
+        "tool_arguments": {"record_id": "record-1"},
+        "agent_fencing": {
+            "run_id": "run-1",
+            "task_id": "task-1",
+            "worker_id": "worker-b",
+            "epoch": 7,
+            "run_owner_epoch": 3,
+        },
+    }
+
+    result = callable_tool.execute_fenced(
+        query="update record",
+        task="update",
+        context=context,
+        resource_key="mcp:records:record-1",
+        fencing_token=19,
+        operation_id="operation-1",
+        run_id="run-1",
+        task_id="task-1",
+        run_owner_epoch=3,
+        task_epoch=7,
+    )
+
+    assert result == {"applied": True}
+    metadata = transport.calls[0][2]["agent_fencing"]
+    assert metadata["resource_key"] == "mcp:records:record-1"
+    assert metadata["token"] == 19
+    assert metadata["operation_id"] == "operation-1"
+    assert metadata["task_execution"] == {
+        "run_id": "run-1",
+        "task_id": "task-1",
+        "worker_id": "worker-b",
+        "epoch": 7,
+        "run_owner_epoch": 3,
+    }
+
+
+def test_mcp_fenced_callable_rejects_mismatched_run_task_epochs(monkeypatch):
+    class FakeTransport:
+        def __init__(self):
+            self.calls = []
+
+        def call_tool(self, *args, **kwargs):
+            self.calls.append((args, kwargs))
+            return {"applied": True}
+
+    spec = MCPToolSpec(
+        name="write_record",
+        annotations={"x-agent-fencing": "atomic"},
+        effect="non_idempotent_write",
+    )
+    transport = FakeTransport()
+    connection = MCPConnection(
+        name="records",
+        status=ConnectionStatus.READY,
+        transport=transport,
+        tool_specs={"write_record": spec},
+    )
+    monkeypatch.setattr("utils.mcp_loader._heartbeat", lambda conn: True)
+    callable_tool = _build_tool_callable(connection, spec)
+
+    with pytest.raises(RuntimeError, match="task_execution_fencing_mismatch"):
+        callable_tool.execute_fenced(
+            query="update record",
+            task="update",
+            context={
+                "tool_arguments": {"record_id": "record-1"},
+                "agent_fencing": {
+                    "run_id": "run-1",
+                    "task_id": "task-1",
+                    "worker_id": "worker-b",
+                    "epoch": 7,
+                    "run_owner_epoch": 3,
+                },
+            },
+            resource_key="mcp:records:record-1",
+            fencing_token=19,
+            operation_id="operation-1",
+            run_id="run-1",
+            task_id="task-1",
+            run_owner_epoch=3,
+            task_epoch=8,
+        )
+
+    assert transport.calls == []
