@@ -623,13 +623,21 @@ class AgentTaskDispatcher:
                 await asyncio.to_thread(store.release, lease, "available", outcome.error or "task_resume_failed")
             return outcome
         except asyncio.CancelledError:
-            next_status = "uncertain" if task.input.get("effect") == "non_idempotent_write" else "available"
+            next_status = (
+                "available"
+                if self._has_committed_tool_checkpoint(checkpoint_writer.last_checkpoint)
+                else "uncertain" if task.input.get("effect") == "non_idempotent_write" else "available"
+            )
             await asyncio.to_thread(store.release, lease, next_status, "task_resume_cancelled")
             execution_task.cancel()
             await asyncio.gather(execution_task, return_exceptions=True)
             raise
         except Exception:
-            next_status = "uncertain" if task.input.get("effect") == "non_idempotent_write" else "available"
+            next_status = (
+                "available"
+                if self._has_committed_tool_checkpoint(checkpoint_writer.last_checkpoint)
+                else "uncertain" if task.input.get("effect") == "non_idempotent_write" else "available"
+            )
             await asyncio.to_thread(store.release, lease, next_status, "task_resume_interrupted")
             raise
         finally:
@@ -903,13 +911,21 @@ class AgentTaskDispatcher:
                 await asyncio.to_thread(store.release, lease, "available", result.task_result.error_code or "task_failed")
             return result
         except asyncio.CancelledError:
-            next_status = "uncertain" if task.input.get("effect") == "non_idempotent_write" else "available"
+            next_status = (
+                "available"
+                if self._has_committed_tool_checkpoint(checkpoint_writer.last_checkpoint)
+                else "uncertain" if task.input.get("effect") == "non_idempotent_write" else "available"
+            )
             await asyncio.to_thread(store.release, lease, next_status, "task_execution_cancelled")
             execution_task.cancel()
             await asyncio.gather(execution_task, return_exceptions=True)
             raise
         except Exception:
-            next_status = "uncertain" if task.input.get("effect") == "non_idempotent_write" else "available"
+            next_status = (
+                "available"
+                if self._has_committed_tool_checkpoint(checkpoint_writer.last_checkpoint)
+                else "uncertain" if task.input.get("effect") == "non_idempotent_write" else "available"
+            )
             await asyncio.to_thread(store.release, lease, next_status, "task_execution_interrupted")
             raise
         finally:
@@ -992,6 +1008,24 @@ class AgentTaskDispatcher:
                     error=None,
                     finished_at=now,
                     side_effect_state=str(checkpoint.get("side_effect_state") or task.side_effect_state),
+                )
+            elif (
+                record.get("status") in {"running", "available"}
+                and isinstance(checkpoint, dict)
+                and checkpoint.get("phase") == "tool_execution_completed"
+                and checkpoint.get("effect") in {"idempotent_write", "non_idempotent_write"}
+                and checkpoint.get("side_effect_state") == "committed"
+                and "observation" in checkpoint
+            ):
+                updates[task.task_id] = replace(
+                    task,
+                    status=AgentTaskStatus.READY,
+                    result_ref=None,
+                    error=None,
+                    pending_id=None,
+                    execution_subject=None,
+                    finished_at=None,
+                    side_effect_state="committed",
                 )
             elif (
                 record.get("status") == "running"
@@ -1083,6 +1117,16 @@ class AgentTaskDispatcher:
         return AgentTaskDAG(
             dag.run_id,
             tuple(updates.get(task.task_id, task) for task in dag.tasks),
+        )
+
+    @staticmethod
+    def _has_committed_tool_checkpoint(checkpoint: Mapping[str, Any]) -> bool:
+        return (
+            isinstance(checkpoint, Mapping)
+            and checkpoint.get("phase") == "tool_execution_completed"
+            and checkpoint.get("effect") in {"idempotent_write", "non_idempotent_write"}
+            and checkpoint.get("side_effect_state") == "committed"
+            and "observation" in checkpoint
         )
 
     async def _renew_task_execution_lease(self, lease: Any) -> bool:
