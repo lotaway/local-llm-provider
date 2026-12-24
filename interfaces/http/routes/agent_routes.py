@@ -242,11 +242,13 @@ class AgentRunManager(AgentRunAcceptanceMixin, AgentRunStoreMixin, AgentRunConve
             RedisActiveRunAdmission,
         )
 
-        if self.runtime_worker_registry is not None and self.runtime_worker_base_url and self.runtime_worker_lease is None:
+        worker_registry = getattr(self, "runtime_worker_registry", None)
+        worker_base_url = getattr(self, "runtime_worker_base_url", "")
+        if worker_registry is not None and worker_base_url and getattr(self, "runtime_worker_lease", None) is None:
             lease_seconds = self._active_run_limit("AGENT_HOST_WORKER_LEASE_SECONDS", 30, 3600)
             self.runtime_worker_lease = await asyncio.to_thread(
-                self.runtime_worker_registry.register,
-                self.runtime_worker_id,
+                worker_registry.register,
+                getattr(self, "runtime_worker_id", ""),
                 self.runtime_worker_base_url,
                 max(10, lease_seconds),
             )
@@ -1616,7 +1618,7 @@ class AgentRunManager(AgentRunAcceptanceMixin, AgentRunStoreMixin, AgentRunConve
             elif not worker_loop.is_closed():
                 worker_loop.call_soon_threadsafe(worker.cancel)
         self._memory_worker_task = None
-        worker_heartbeat = self.runtime_worker_heartbeat_task
+        worker_heartbeat = getattr(self, "runtime_worker_heartbeat_task", None)
         self.runtime_worker_heartbeat_task = None
         if worker_heartbeat is not None and worker_heartbeat is not asyncio.current_task() and not worker_heartbeat.done():
             worker_heartbeat.cancel()
@@ -1624,11 +1626,12 @@ class AgentRunManager(AgentRunAcceptanceMixin, AgentRunStoreMixin, AgentRunConve
                 await worker_heartbeat
             except asyncio.CancelledError:
                 pass
-        worker_lease = self.runtime_worker_lease
+        worker_lease = getattr(self, "runtime_worker_lease", None)
         self.runtime_worker_lease = None
-        if worker_lease is not None and self.runtime_worker_registry is not None:
+        worker_registry = getattr(self, "runtime_worker_registry", None)
+        if worker_lease is not None and worker_registry is not None:
             try:
-                await asyncio.to_thread(self.runtime_worker_registry.unregister, worker_lease)
+                await asyncio.to_thread(worker_registry.unregister, worker_lease)
             except Exception as error:
                 logger.error(
                     "Failed to unregister Runtime worker",
