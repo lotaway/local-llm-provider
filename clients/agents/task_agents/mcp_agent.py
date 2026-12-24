@@ -59,18 +59,28 @@ class MCPTaskAgent(CallableToolAgent):
         identity_error = self._validate_run_identity(context)
         if identity_error:
             return identity_error
+        task = input_data if isinstance(input_data, dict) else {}
         if context.get("last_client_execution"):
             last_exec = context.pop("last_client_execution")
+            fingerprint = self._agent_checkpoint_fingerprint({
+                "task": task,
+                "run_id": context.get("run_id"),
+                "task_id": context.get("task_id"),
+            })
+            restored = self._restore_agent_result(private_context or {}, fingerprint)
+            if restored is not None:
+                return restored
             status = AgentStatus.SUCCESS if last_exec["success"] else AgentStatus.FAILURE
             data = self._format_untrusted_data("client_execution", last_exec["data"])
-            return AgentResult(
+            result = AgentResult(
                 status,
                 data,
                 f"Client tool execution result: {last_exec.get('error', 'Success')}",
                 next_agent="verification",
             )
+            await self._persist_agent_result(private_context or {}, fingerprint, result)
+            return result
 
-        task = input_data if isinstance(input_data, dict) else {}
         name = task.get("tool_name", "")
         desc = task.get("description", "")
         if not name:
