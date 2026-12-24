@@ -1,0 +1,225 @@
+import asyncio
+import time
+from types import SimpleNamespace
+
+import pytest
+from fastapi import HTTPException
+from starlette.requests import Request
+
+from interfaces.http.routes import agent_routes
+
+
+class FakeRunStore:
+    def __init__(self, snapshot):
+        self.snapshot = snapshot
+
+    def get(self, run_id):
+        return 1, self.snapshot
+
+
+class FakeWorkerRegistry:
+    def __init__(self, worker):
+        self.worker = worker
+        self.lookups = []
+
+    def get(self, worker_id):
+        self.lookups.append(worker_id)
+        return self.worker
+
+
+def manager_for_snapshot(snapshot, worker=None, current_worker_id="worker-b"):
+    manager = object.__new__(agent_routes.AgentRunManager)
+    manager.run_store_backend = "redis"
+    manager.shared_run_store = FakeRunStore(snapshot)
+    manager.runtime_worker_id = current_worker_id
+    manager.runtime_worker_registry = FakeWorkerRegistry(worker) if worker is not None else None
+    return manager
+
+
+def active_snapshot(owner_id="worker-a", client_id="client-a"):
+    return {
+        "runtime_owner_worker_id": owner_id,
+        "client_id": client_id,
+        "stored_response": {"status": "waiting_human"},
+        "runtime_state": {"status": "waiting_human"},
+    }
+
+
+def make_request(path="/v1/agents/runs/run-1", headers=None, body=b"{}"):
+    request_headers = [
+        (b"authorization", b"Bearer client-token"),
+        (b"content-type", b"application/json"),
+        (b"host", b"public-host"),
+        (b"connection", b"keep-alive"),
+        (b"content-length", str(len(body)).encode()),
+    ]
+    request_headers.extend((key.lower().encode(), value.encode()) for key, value in (headers or {}).items())
+
+    async def receive():
+        return {"type": "http.request", "body": body, "more_body": False}
+
+    return Request(
+        {
+            "type": "http",
+            "http_version": "1.1",
+            "method": "POST",
+            "scheme": "http",
+            "path": path,
+            "raw_path": path.encode(),
+            "query_string": b"after_event_id=cursor",
+            "headers": request_headers,
+            "client": ("127.0.0.1", 12345),
+            "server": ("public-host", 80),
+        },
+        receive,
+    )
+
+
+def test_runtime_owner_lookup_resolves_remote_live_worker():
+    worker = {
+        "worker_id": "worker-a",
+        "base_url": "http://worker-a:8000",
+        "status": "online",
+        "expires_at": time.time() + 30,
+    }
+    manager = manager_for_snapshot(active_snapshot(), worker)
+
+    resolved = manager.get_runtime_owner_worker("run-1", "client-a", {"role": "client"})
+
+    assert resolved == worker
+    assert manager.runtime_worker_registry.lookups == ["worker-a"]
+
+
+def test_runtime_owner_lookup_stays_local_for_terminal_or_local_runs():
+    terminal = active_snapshot(owner_id="worker-a")
+    terminal["stored_response"]["status"] = "completed"
+    manager = manager_for_snapshot(terminal, current_worker_id="worker-b")
+
+    assert manager.get_runtime_owner_worker("run-1", "client-a", {"role": "client"}) is None
+
+    local = manager_for_snapshot(active_snapshot(owner_id="worker-b"), current_worker_id="worker-b")
+    assert local.get_runtime_owner_worker("run-1", "client-a", {"role": "client"}) is None
+
+
+def test_runtime_owner_lookup_fails_closed_for_missing_or_expired_worker():
+    manager = manager_for_snapshot(active_snapshot(), None)
+
+    with pytest.raises(HTTPException) as missing:
+        manager.get_runtime_owner_worker("run-1", "client-a", {"role": "client"})
+
+    assert missing.value.status_code == 503
+
+    expired = {
+        "worker_id": "worker-a",
+        "base_url": "http://worker-a:8000",
+        "status": "online",
+        "expires_at": time.time() - 1,
+    }
+    manager = manager_for_snapshot(active_snapshot(), expired)
+
+    with pytest.raises(HTTPException) as unavailable:
+        manager.get_runtime_owner_worker("run-1", "client-a", {"role": "client"})
+
+    assert unavailable.value.status_code == 503
+
+
+def test_runtime_owner_lookup_checks_client_ownership_before_forwarding():
+    manager = manager_for_snapshot(active_snapshot(), {
+        "worker_id": "worker-a",
+        "base_url": "http://worker-a:8000",
+        "status": "online",
+        "expires_at": time.time() + 30,
+    })
+
+    with pytest.raises(HTTPException) as denied:
+        manager.get_runtime_owner_worker("run-1", "other-client", {"role": "client"})
+
+    assert denied.value.status_code == 403
+    assert manager.runtime_worker_registry.lookups == []
+
+
+def test_forward_request_preserves_auth_and_query_and_strips_hop_by_hop_headers(monkeypatch):
+    captured = {}
+
+    class FakeResponse:
+        content = b'{"ok":true}'
+        status_code = 201
+        headers = {
+            "content-type": "application/json",
+            "connection": "keep-alive",
+            "content-length": "11",
+            "content-encoding": "gzip",
+        }
+
+    class FakeClient:
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, exc_type, exc, traceback):
+            return False
+
+        async def request(self, method, url, params, headers, content):
+            captured.update({
+                "method": method,
+                "url": url,
+                "params": params,
+                "headers": headers,
+                "content": content,
+            })
+            return FakeResponse()
+
+    monkeypatch.setattr(agent_routes.httpx, "AsyncClient", lambda **kwargs: FakeClient())
+    monkeypatch.setattr(agent_routes, "get_manager", lambda: SimpleNamespace(runtime_worker_id="worker-b"))
+
+    request = make_request()
+    response = asyncio.run(agent_routes._forward_request_to_runtime_worker(
+        request,
+        {"base_url": "http://worker-a:8000"},
+    ))
+
+    assert response.status_code == 201
+    assert response.body == b'{"ok":true}'
+    assert captured["method"] == "POST"
+    assert captured["url"] == "http://worker-a:8000/v1/agents/runs/run-1"
+    assert captured["params"]["after_event_id"] == "cursor"
+    assert captured["headers"]["authorization"] == "Bearer client-token"
+    assert captured["headers"]["X-Agent-Host-Forwarded"] == "1"
+    assert captured["headers"]["X-Agent-Host-Forwarded-By"] == "worker-b"
+    assert "host" not in captured["headers"]
+    assert "connection" not in captured["headers"]
+    assert captured["content"] == b"{}"
+    assert "content-encoding" not in response.headers
+
+
+def test_forward_request_rejects_forwarding_loops():
+    request = make_request(headers={"x-agent-host-forwarded": "1"})
+
+    with pytest.raises(HTTPException) as error:
+        asyncio.run(agent_routes._forward_request_to_runtime_worker(
+            request,
+            {"base_url": "http://worker-a:8000"},
+        ))
+
+    assert error.value.status_code == 508
+
+
+def test_run_route_forwards_before_local_runtime_refresh(monkeypatch):
+    request = make_request()
+    worker = {"worker_id": "worker-a", "base_url": "http://worker-a:8000"}
+    manager = SimpleNamespace(
+        runtime_worker_id="worker-b",
+        get_runtime_owner_worker=lambda *args, **kwargs: worker,
+    )
+    forwarded = object()
+
+    async def forward(actual_request, actual_worker):
+        assert actual_request is request
+        assert actual_worker is worker
+        return forwarded
+
+    monkeypatch.setattr(agent_routes, "get_manager", lambda: manager)
+    monkeypatch.setattr(agent_routes, "_forward_request_to_runtime_worker", forward)
+
+    result = asyncio.run(agent_routes.get_run("run-1", request))
+
+    assert result is forwarded
