@@ -737,7 +737,9 @@ class MultiAgentOrchestrator:
         )
         configured_attempts = int(base_planning_policy.get("max_total_attempts", 24))
         attempts_used = sum(
-            task.retry_count + (1 if task.status == AgentTaskStatus.SUCCEEDED else 0)
+            task.retry_count + (
+                1 if task.status in {AgentTaskStatus.SUCCEEDED, AgentTaskStatus.CANCELLED} else 0
+            )
             for task in dag.tasks
             if task.started_at is not None
         )
