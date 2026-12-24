@@ -113,6 +113,8 @@ class TaskExecutionLease:
     token: str
     epoch: int
     lease_ms: int
+    checkpoint: dict[str, Any] | None = None
+    checkpoint_version: int = 0
 
 
 class RedisTaskExecutionLeaseStore:
@@ -165,6 +167,8 @@ class RedisTaskExecutionLeaseStore:
             token,
             int(record["epoch"]),
             lease_seconds * 1000,
+            record.get("checkpoint") if isinstance(record.get("checkpoint"), dict) else None,
+            int(record.get("checkpoint_version") or 0),
         )
 
     def renew(self, lease: TaskExecutionLease) -> bool:
