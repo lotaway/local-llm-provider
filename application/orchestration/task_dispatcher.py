@@ -486,9 +486,14 @@ class AgentTaskDispatcher:
             raise RuntimeError(f"task resume lease is not available: {record.get('status') or 'unknown'}")
         checkpoint_version = lease.checkpoint_version
         checkpoint = lease.checkpoint or {}
-        if checkpoint.get("phase") == "resume_execution_started" and task.input.get("effect") == "non_idempotent_write":
+        checkpoint_phase = str(checkpoint.get("phase") or "")
+        checkpoint_effect = checkpoint.get("effect", task.input.get("effect"))
+        if checkpoint_phase == "result_persisted":
+            await asyncio.to_thread(store.release, lease, "uncertain", "resumed_result_checkpoint_requires_dag_reconciliation")
+            raise RuntimeError("persisted resumed result must be reconciled with the Run DAG")
+        if checkpoint_phase in {"resume_execution_started", "tool_execution_started", "tool_execution_completed", "agent_checkpoint"} and checkpoint_effect != "read":
             await asyncio.to_thread(store.release, lease, "uncertain", "worker_lost_during_non_idempotent_resume")
-            raise RuntimeError("non-idempotent resumed task requires side-effect reconciliation")
+            raise RuntimeError("interrupted resumed write requires side-effect reconciliation")
         checkpoint_version = await asyncio.to_thread(
             store.save_checkpoint,
             lease,
@@ -561,6 +566,7 @@ class AgentTaskDispatcher:
                     lease,
                     {
                         "phase": "waiting",
+                        "effect": task.input.get("effect") or checkpoint_writer.last_checkpoint.get("effect"),
                         "pending_id": outcome.pending_id,
                         "pending_kind": outcome.pending_kind,
                         "pending_record": {
@@ -738,10 +744,17 @@ class AgentTaskDispatcher:
             raise RuntimeError(f"task execution lease is not available: {status}")
         checkpoint_version = lease.checkpoint_version
         checkpoint = lease.checkpoint or {}
-        if checkpoint.get("phase") == "agent_execution_started":
-            if task.input.get("effect") == "non_idempotent_write":
-                await asyncio.to_thread(store.release, lease, "uncertain", "worker_lost_during_non_idempotent_write")
-                raise RuntimeError("non-idempotent task requires side-effect reconciliation before retry")
+        checkpoint_phase = str(checkpoint.get("phase") or "")
+        checkpoint_effect = checkpoint.get("effect", task.input.get("effect"))
+        if checkpoint_phase == "result_persisted":
+            await asyncio.to_thread(store.release, lease, "uncertain", "task_result_checkpoint_requires_dag_reconciliation")
+            raise RuntimeError("persisted task result must be reconciled with the Run DAG before dispatch")
+        if checkpoint_phase == "waiting":
+            await asyncio.to_thread(store.release, lease, "waiting", "pending_decision_required")
+            raise RuntimeError("task is waiting for an external decision")
+        if checkpoint_phase in {"agent_execution_started", "tool_execution_started", "tool_execution_completed", "agent_checkpoint"} and checkpoint_effect != "read":
+            await asyncio.to_thread(store.release, lease, "uncertain", "worker_lost_during_write_execution")
+            raise RuntimeError("interrupted write task requires side-effect reconciliation before retry")
         checkpoint_version = await asyncio.to_thread(
             store.save_checkpoint,
             lease,
