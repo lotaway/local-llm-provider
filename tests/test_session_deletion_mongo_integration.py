@@ -20,7 +20,7 @@ pytestmark = pytest.mark.skipif(
 
 
 def _claim_job(mongodb_url, database_name, worker_id, result_queue):
-    client = MongoClient(mongodb_url, serverSelectionTimeoutMS=3000)
+    client = MongoClient(mongodb_url, serverSelectionTimeoutMS=3000, tz_aware=True)
     try:
         repository = MongoSessionDeletionJobRepository(client[database_name])
         result_queue.put(repository.claim_next(worker_id))
@@ -29,7 +29,7 @@ def _claim_job(mongodb_url, database_name, worker_id, result_queue):
 
 
 def test_expired_session_deletion_lease_is_reclaimed_by_same_worker_after_process_restart():
-    client = MongoClient(MONGODB_URL, serverSelectionTimeoutMS=3000)
+    client = MongoClient(MONGODB_URL, serverSelectionTimeoutMS=3000, tz_aware=True)
     database_name = f"session_deletion_integration_{uuid4().hex}"
     database = client[database_name]
     collection = database["conversation_session_deletion_jobs"]
