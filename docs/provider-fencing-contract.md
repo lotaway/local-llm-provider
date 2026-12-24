@@ -5,7 +5,7 @@
 When Redis resource locking is enabled, `CallableToolAgent` applies fencing to write-capable tools:
 
 - A write provider must declare `provider_fencing="atomic"`.
-- Its callable must implement `execute_fenced(query, task, context, resource_key, fencing_token)`.
+- Its callable must implement `execute_fenced(query, task, context, resource_key, fencing_token, run_id, task_id, run_owner_epoch, task_epoch)`; the Run/Task arguments are optional only for non-distributed calls.
 - The Host validates the token immediately before dispatch and fails closed when the declaration, executor, or current-token validation is missing.
 - During the call, the execution context contains `_resource_fencing_key` and `_resource_fencing_token`. When a distributed Task lease is active, the provider also receives `run_id`, `task_id`, `run_owner_epoch`, and `task_epoch` as explicit arguments; malformed epochs are rejected before provider invocation.
 - The Host does not fall back to the ordinary callable for a write operation when Redis fencing is active.
