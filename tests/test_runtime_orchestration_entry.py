@@ -1793,3 +1793,40 @@ def test_replan_pending_expiry_fails_run_without_restarting_completed_branches()
     assert llm.calls == [("T1", False), ("T3", False)]
     assert tool_budget.used == 3
     assert llm_budget.snapshot()["requests"] == 2
+
+
+def test_runtime_records_multi_agent_failure_when_resumed_dag_fails():
+    from types import SimpleNamespace
+
+    runtime = AgentRuntime(None, max_iterations=3)
+    runtime.initialize({"session_id": "session-resume-error"})
+    runtime.initialize_run(
+        "run-resume-error",
+        "resume task",
+        start_agent="qa",
+        initial_context={"session_id": "session-resume-error"},
+    )
+
+    class FailingOrchestrator:
+        def __init__(self):
+            self.phase = SimpleNamespace(value="running")
+
+        async def continue_dispatch(self, input_data, dag):
+            raise RuntimeError("dispatch failed")
+
+        async def _await_run_deadline(self, input_data, awaitable, dag):
+            return await awaitable
+
+        def fail(self, *args, **kwargs):
+            self.phase = SimpleNamespace(value="fail")
+
+    runtime.orchestrator = FailingOrchestrator()
+
+    state = asyncio.run(runtime._continue_orchestration_dag(object(), object()))
+
+    assert state.status == RuntimeStatus.FAILED
+    assert any(
+        decision["mode"] == "multi_agent_failed"
+        and decision["reason"] == "orchestration_resume_error:RuntimeError"
+        for decision in state.context["orchestration_decisions"]
+    )
