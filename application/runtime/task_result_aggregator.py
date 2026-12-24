@@ -255,7 +255,18 @@ class TaskResultAggregator:
             if task.status == AgentTaskStatus.FAILED:
                 if TaskFailurePolicy.assess(task, error=task.error or reason).retryable:
                     retryable.append(task_id)
-            elif task.status == AgentTaskStatus.SUCCEEDED and task.retry_count + 1 < task.retry_policy.max_attempts:
+            elif task.status == AgentTaskStatus.SUCCEEDED and (
+                reason in {
+                    "task output does not match schema",
+                    "task output does not match its declared output schema",
+                    "task output is missing required fields",
+                    "task output contains unsupported fields",
+                    "task output is outside its declared enum",
+                    "output_quality_below_threshold",
+                    "output_quality_score_invalid",
+                }
+                or task.retry_count + 1 < task.retry_policy.max_attempts
+            ):
                 retryable.append(task_id)
         return tuple(retryable)
 
