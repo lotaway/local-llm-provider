@@ -544,7 +544,7 @@ class AgentRuntime:
                 raise RuntimeError("single_agent_run_deadline_exceeded")
         if task_epoch != self.state.iteration_count:
             return None
-        if current_input is not None and checkpoint.get("phase") != "pending" and not completed_result:
+        if current_input is not None and checkpoint.get("phase") in {"agent_execution_started", "agent_result_completed"} and not completed_result:
             expected_fingerprint = arguments_fingerprint({"input": current_input})
             if checkpoint.get("input_fingerprint") != expected_fingerprint:
                 if checkpoint.get("effect") in {"idempotent_write", "non_idempotent_write"}:
