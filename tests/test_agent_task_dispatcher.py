@@ -615,11 +615,11 @@ def test_dispatcher_marks_interrupted_non_idempotent_task_uncertain():
     assert lease_store.releases[-1][0] == "uncertain"
 
 
-def test_dispatcher_restores_completed_task_output_from_execution_lease_checkpoint():
+def test_dispatcher_restores_result_checkpoint_when_lease_completion_races_with_takeover():
     agent = FakeAgent()
     lease_store = FakeTaskExecutionLeaseStore()
     lease_store.record.update({
-        "status": "completed",
+        "status": "running",
         "result_ref": "result://recovered",
         "checkpoint": {
             "phase": "result_persisted",
