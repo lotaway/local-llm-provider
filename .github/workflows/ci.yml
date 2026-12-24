@@ -197,7 +197,7 @@ jobs:
       - name: Pin the installed torch build
         run: python scripts/check_torch_build.py --constraints torch-constraints.txt
       - name: Install project
-        run: pip install --upgrade-strategy only-if-needed -c torch-constraints.txt -e ".[tts,auth]" pytest pytest-asyncio
+        run: pip install --upgrade-strategy only-if-needed -c torch-constraints.txt -e ".[tts,auth]" pytest pytest-asyncio uvicorn
       - name: Run real Redis Runtime worker integration
         run: python -m pytest -q tests/test_runtime_worker_redis_integration.py
 
