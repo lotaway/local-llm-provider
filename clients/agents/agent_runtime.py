@@ -461,6 +461,8 @@ class AgentRuntime:
                     raise RuntimeError("Single-agent recovery target does not match the active Agent")
                 if "input_data" not in resume:
                     raise RuntimeError("Single-agent recovery checkpoint has no continuation input")
+                if isinstance(resume.get("budgets"), dict):
+                    self._restore_single_agent_budget_snapshot(resume["budgets"])
                 current_input = resume["input_data"]
             while self.state.status == RuntimeStatus.RUNNING:
                 if self.state.iteration_count >= self.state.max_iterations:
@@ -493,6 +495,8 @@ class AgentRuntime:
                 "agent_name": agent.name,
                 "iteration_count": self.state.iteration_count,
                 "input_data": current_input,
+                "budgets": self._single_agent_budget_snapshot(),
+                "deadline_at_unix": self.state.context.get("single_agent_deadline_at_unix"),
             }
             if callable(self._persist_callback) and not self._persist_callback():
                 self.state.context.pop("single_agent_resume", None)
@@ -830,6 +834,12 @@ class AgentRuntime:
             persisted = await asyncio.to_thread(self._persist_callback)
             if not persisted:
                 raise RuntimeError("orchestration recovery snapshot could not be persisted")
+
+    def _single_agent_budget_snapshot(self):
+        return self._orchestration_budget_snapshot()
+
+    def _restore_single_agent_budget_snapshot(self, snapshot):
+        self._restore_orchestration_budget_snapshot(snapshot)
 
     def _orchestration_budget_snapshot(self):
         llm_snapshot = self.llm_budget.snapshot() if self.llm_budget is not None else None
@@ -1829,6 +1839,11 @@ class AgentRuntime:
         handler = handlers.get(result.status)
         processed = await handler(result) if handler else result.data
         self.state.context.pop("single_agent_resume", None)
+        if self.single_agent_recovery is not None and self.state.status in {
+            RuntimeStatus.WAITING_HUMAN,
+            RuntimeStatus.WAITING_CLIENT,
+        }:
+            self.state.context["single_agent_budget_snapshot"] = self._single_agent_budget_snapshot()
         if (
             self.state.status == RuntimeStatus.RUNNING
             and self.single_agent_recovery is not None
@@ -1839,6 +1854,8 @@ class AgentRuntime:
                 "agent_name": self.state.current_agent or "",
                 "iteration_count": next_iteration,
                 "input_data": processed,
+                "budgets": self._single_agent_budget_snapshot(),
+                "deadline_at_unix": self.state.context.get("single_agent_deadline_at_unix"),
             }
         if callable(self._persist_callback) and not self._persist_callback():
             raise RuntimeError("Single-agent Run state could not be persisted")
@@ -2014,6 +2031,10 @@ class AgentRuntime:
         if action == "mark_completed":
             self._validate_operation_pending(pending)
             self._validate_registered_pending(pending)
+        if isinstance(self.state.context.get("single_agent_budget_snapshot"), dict):
+            self._restore_single_agent_budget_snapshot(
+                self.state.context["single_agent_budget_snapshot"]
+            )
         self._record_decision(pending, action, feedback, data)
         self.state.context.pop("pending_human_tool", None)
         self.state.status = RuntimeStatus.RUNNING
