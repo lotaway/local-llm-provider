@@ -89,21 +89,39 @@ class BaseAgent(ABC):
     def _agent_checkpoint_fingerprint(value: Any) -> str:
         return arguments_fingerprint(value)
 
-    def _restore_agent_result(self, private_context: Dict[str, Any], fingerprint: str) -> AgentResult | None:
+    def _restore_agent_result(self, private_context: Dict[str, Any], fingerprint: str, context: Dict[str, Any] = None) -> AgentResult | None:
         checkpoint = (private_context or {}).get("_agent_task_resume_checkpoint")
         if not isinstance(checkpoint, Mapping):
             return None
         if checkpoint.get("phase") != "agent_result_completed":
             return None
         checkpoint = migrate_agent_checkpoint(checkpoint)
-        if (
+        effect = checkpoint.get("effect")
+        side_effect_state = checkpoint.get("side_effect_state")
+        expected_context = context or {}
+        identity_fields = (
+            ("task_id", expected_context.get("task_id")),
+            ("task_epoch", expected_context.get("task_epoch")),
+        )
+        identity_mismatch = (
             checkpoint.get("agent_name") != self.name
             or checkpoint.get("input_fingerprint") != fingerprint
-        ):
-            if (
-                checkpoint.get("effect") in WRITE_EFFECTS
-                or checkpoint.get("side_effect_state") in {"committed", "uncertain"}
-            ):
+        )
+        for field, expected in identity_fields:
+            actual = checkpoint.get(field)
+            if expected is not None and actual is not None and actual != expected:
+                identity_mismatch = True
+            if expected is not None and actual is None and expected_context.get("single_agent_run"):
+                identity_mismatch = True
+        current_owner_epoch = expected_context.get("run_owner_epoch")
+        checkpoint_owner_epoch = checkpoint.get("run_owner_epoch")
+        if current_owner_epoch is not None and checkpoint_owner_epoch is not None:
+            if checkpoint_owner_epoch > current_owner_epoch:
+                raise RecoverySchemaError("agent_checkpoint", "Agent checkpoint owner epoch is from the future")
+        elif expected_context.get("single_agent_run") and effect in WRITE_EFFECTS:
+            identity_mismatch = True
+        if identity_mismatch:
+            if effect in WRITE_EFFECTS or side_effect_state in {"committed", "uncertain"}:
                 raise RecoverySchemaError("agent_checkpoint", "Agent checkpoint identity does not match the resumed task")
             return None
         metadata = dict(checkpoint.get("metadata")) if isinstance(checkpoint.get("metadata"), Mapping) else {}
