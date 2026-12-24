@@ -438,3 +438,42 @@ def test_cancel_run_waits_for_children_and_preserves_uncertain_side_effects():
     task_state = execution.dag.task_map["write"]
     assert task_state.status == AgentTaskStatus.CANCELLED
     assert task_state.side_effect_state == "uncertain"
+
+
+def test_scheduler_persists_running_and_terminal_dag_snapshots():
+    snapshots = []
+
+    async def persist(snapshot):
+        snapshots.append(snapshot)
+
+    async def handler(item):
+        return success(item.task_id)
+
+    scheduler = TaskDAGScheduler(max_concurrency=1)
+    scheduler.set_state_persister(persist)
+
+    result = asyncio.run(scheduler.execute(dag(task("a")), handler))
+
+    assert result.completed
+    assert len(snapshots) == 2
+    assert snapshots[0].task_map["a"].status == AgentTaskStatus.RUNNING
+    assert snapshots[1].task_map["a"].status == AgentTaskStatus.SUCCEEDED
+
+
+def test_scheduler_fails_closed_when_running_snapshot_cannot_be_persisted():
+    calls = []
+
+    async def persist(snapshot):
+        raise RuntimeError("snapshot unavailable")
+
+    async def handler(item):
+        calls.append(item.task_id)
+        return success(item.task_id)
+
+    scheduler = TaskDAGScheduler(max_concurrency=1)
+    scheduler.set_state_persister(persist)
+
+    with pytest.raises(TimeoutError):
+        asyncio.run(scheduler.execute(dag(task("a")), handler))
+
+    assert calls == []
