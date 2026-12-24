@@ -410,3 +410,63 @@ def test_completed_write_tool_checkpoint_restores_provider_result_without_replay
     assert checkpoints[-1]["phase"] == "tool_execution_completed"
     assert checkpoints[-1]["side_effect_state"] == "committed"
     assert checkpoints[-1]["operation_id"] == checkpoints[0]["operation_id"]
+
+
+def test_callable_tool_agent_invokes_authoritative_provider_reconciliation_contract():
+    class ReconcilingProvider:
+        def __init__(self):
+            self.calls = []
+
+        async def reconcile_fenced(self, **kwargs):
+            self.calls.append(kwargs)
+            return {
+                "outcome": "not_applied",
+                "evidence_ref": "provider-status-1",
+            }
+
+    provider = ReconcilingProvider()
+    agent = CallableToolAgent()
+    agent.register_tool(
+        "write_record",
+        provider,
+        effect="non_idempotent_write",
+        provider="test-provider",
+        provider_fencing="atomic",
+        schema_version="schema-1",
+        operation_builder=lambda arguments: {"resource": arguments["record_id"]},
+    )
+    arguments = {"record_id": "record-1"}
+    tool = agent.tools["write_record"]
+    checkpoint = {
+        "phase": "tool_execution_started",
+        "tool_name": "write_record",
+        "effect": "non_idempotent_write",
+        "provider": "test-provider",
+        "tool_schema_version": "schema-1",
+        "tool_identity_fingerprint": agent._tool_identity_fingerprint(tool),
+        "arguments_fingerprint": arguments_fingerprint(arguments),
+        "operation_id": "operation-1",
+        "operation": {
+            "effect": "non_idempotent_write",
+            "arguments_fingerprint": arguments_fingerprint(arguments),
+            "tool_schema_version": "schema-1",
+        },
+    }
+    context = {
+        "tool_arguments": arguments,
+        "agent_fencing": {
+            "run_id": "run-1",
+            "task_id": "task-1",
+            "worker_id": "worker-b",
+            "epoch": 7,
+            "run_owner_epoch": 3,
+        },
+    }
+
+    result = asyncio.run(agent.reconcile_tool_operation("write_record", checkpoint, context))
+
+    assert result["outcome"] == "not_applied"
+    assert result["evidence_ref"] == "provider-status-1"
+    assert provider.calls[0]["operation_id"] == "operation-1"
+    assert provider.calls[0]["run_owner_epoch"] == 3
+    assert provider.calls[0]["task_epoch"] == 7
