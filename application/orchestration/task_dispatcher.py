@@ -500,6 +500,9 @@ class AgentTaskDispatcher:
             raise RuntimeError(f"task resume lease is not available: {record.get('status') or 'unknown'}")
         checkpoint_version = lease.checkpoint_version
         checkpoint = lease.checkpoint or {}
+        if checkpoint.get("recovery_disposition") == "fail_closed":
+            await asyncio.to_thread(store.release, lease, "uncertain", "legacy_checkpoint_fail_closed")
+            raise RuntimeError("legacy task checkpoint requires fail-closed recovery")
         checkpoint_phase = str(checkpoint.get("phase") or "")
         resume_checkpoint = (
             checkpoint.get("resume_checkpoint")
@@ -1606,7 +1609,31 @@ class AgentTaskDispatcher:
             if not isinstance(record, dict):
                 continue
             checkpoint = record.get("checkpoint")
-            if isinstance(checkpoint, dict) and checkpoint.get("phase") == "result_persisted":
+            if isinstance(checkpoint, dict) and checkpoint.get("recovery_disposition") == "fail_closed":
+                updates[task.task_id] = replace(
+                    task,
+                    status=AgentTaskStatus.FAILED,
+                    error="legacy_task_checkpoint_requires_fail_closed_recovery",
+                    pending_id=None,
+                    execution_subject=None,
+                    finished_at=now,
+                    side_effect_state="uncertain",
+                )
+            elif (
+                isinstance(checkpoint, dict)
+                and checkpoint.get("recovery_disposition") == "replay_read"
+                and record.get("status") in {"running", "available"}
+            ):
+                updates[task.task_id] = replace(
+                    task,
+                    status=AgentTaskStatus.READY,
+                    error=None,
+                    pending_id=None,
+                    execution_subject=None,
+                    finished_at=None,
+                    side_effect_state="none",
+                )
+            elif isinstance(checkpoint, dict) and checkpoint.get("phase") == "result_persisted":
                 effect = checkpoint.get("effect") or task.input.get("effect")
                 side_effect_state = str(checkpoint.get("side_effect_state") or "none")
                 if side_effect_state == "uncertain" or (
