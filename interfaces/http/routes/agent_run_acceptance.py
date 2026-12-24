@@ -204,7 +204,7 @@ class AgentRunAcceptanceMixin:
                     self._assert_owner(snapshot, client_id)
                     if snapshot.get("idempotency_fingerprint") != fingerprint:
                         raise HTTPException(status_code=409, detail="Idempotency payload mismatch")
-                    response = snapshot.get("stored_response")
+                    response = snapshot.get("stored_response") or snapshot.get("response")
                     runtime_state = snapshot.get("runtime_state") or {}
                     status = str((response or {}).get("status") or runtime_state.get("status") or "")
                     owner_id = str(snapshot.get("runtime_owner_worker_id") or "").strip()
