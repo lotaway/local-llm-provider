@@ -12,6 +12,7 @@ from application.orchestration.task_dispatcher import (
 )
 from application.runtime.task_dag_scheduler import TaskDAGScheduler
 from clients.agents.agent_base import AgentResult, AgentStatus
+from clients.agents.task_agents.mcp_agent import MCPTaskAgent
 from domain.runtime.task_dag import AgentTask, AgentTaskDAG, AgentTaskStatus
 
 
@@ -1331,3 +1332,49 @@ def test_dispatcher_rejects_stale_owner_during_uncertain_write_reconciliation():
         asyncio.run(dispatcher.resume(waiting, pending, "confirm_retry", {}))
 
     assert lease_store.record["status"] == "uncertain"
+
+
+def test_mcp_client_execution_result_is_checkpointed_and_restored():
+    agent = MCPTaskAgent(None)
+    input_data = {"tool_name": "browser.click", "description": "click the requested item"}
+    checkpoints = []
+
+    async def checkpoint(value):
+        checkpoints.append(dict(value))
+        return len(checkpoints)
+
+    context = runtime_context(
+        task_id="task-1",
+        last_client_execution={
+            "success": True,
+            "data": {"title": "Original result"},
+            "error": "Success",
+        },
+    )
+    first = asyncio.run(agent.execute(
+        input_data,
+        context,
+        {"_agent_task_checkpoint": checkpoint},
+    ))
+
+    assert first.status == AgentStatus.SUCCESS
+    assert checkpoints[-1]["phase"] == "agent_result_completed"
+    assert checkpoints[-1]["agent_name"] == agent.name
+
+    restored_context = runtime_context(
+        task_id="task-1",
+        last_client_execution={
+            "success": False,
+            "data": {"title": "Conflicting replay"},
+            "error": "different replay",
+        },
+    )
+    restored = asyncio.run(agent.execute(
+        input_data,
+        restored_context,
+        {"_agent_task_resume_checkpoint": checkpoints[-1]},
+    ))
+
+    assert restored.status == first.status
+    assert restored.data == first.data
+    assert restored.message == first.message
