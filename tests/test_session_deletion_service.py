@@ -38,10 +38,12 @@ class Jobs:
         self.job["status"] = "processing"
         self.job["runs_cleared"] = True
 
-    def claim_next(self, worker_id=None):
-        if self.job and worker_id and self.job.get("runtime_owner_worker_id") not in {None, worker_id}:
-            return None
-        if self.job and worker_id and not self.job.get("runtime_owner_worker_id"):
+    def claim_next(self, worker_id=None, online_worker_ids=None):
+        owner_id = self.job.get("runtime_owner_worker_id") if self.job else None
+        if self.job and worker_id and owner_id not in {None, worker_id}:
+            if online_worker_ids is None or owner_id in online_worker_ids:
+                return None
+        if self.job and worker_id and owner_id != worker_id:
             self.job["runtime_owner_worker_id"] = worker_id
         if self.job and self.job["status"] in {"awaiting_runs", "pending", "retry"}:
             self.job["status"] = "processing"
@@ -107,7 +109,7 @@ class Indexer:
         return {"milvus": 1, "elasticsearch": 1, "neo4j": 1}
 
 
-def build_service(indexer=None, messages=None, worker_id=None, jobs=None):
+def build_service(indexer=None, messages=None, worker_id=None, jobs=None, worker_registry=None):
     sessions = Sessions()
     jobs = jobs or Jobs()
     run_manager = RunManager()
@@ -125,6 +127,7 @@ def build_service(indexer=None, messages=None, worker_id=None, jobs=None):
         run_manager,
         indexer,
         worker_id=worker_id,
+        worker_registry=worker_registry,
     )
     return service, sessions, jobs, run_manager, messages, summaries, memories, memory_jobs
 
@@ -202,3 +205,22 @@ def test_session_run_cleanup_uses_the_callers_event_loop():
         assert runs.loop is current_loop
 
     asyncio.run(run())
+
+
+def test_session_deletion_service_takes_over_job_after_owner_worker_disappears():
+    class WorkerRegistry:
+        def list_online(self):
+            return [{"worker_id": "worker-b"}]
+
+    jobs = Jobs()
+    jobs.enqueue("session-1", "owner-1", "worker-a")
+    service, _, _, runs, *_ = build_service(
+        worker_id="worker-b",
+        jobs=jobs,
+        worker_registry=WorkerRegistry(),
+    )
+
+    assert asyncio.run(service.process_next_async()) is True
+    assert jobs.job["runtime_owner_worker_id"] == "worker-b"
+    assert jobs.job["status"] == "completed"
+    assert runs.deleted == [("session-1", "owner-1")]
