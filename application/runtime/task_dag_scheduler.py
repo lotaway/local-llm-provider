@@ -149,6 +149,19 @@ class TaskDAGScheduler:
             raise ValueError("session_id must be a non-empty string")
         self._session_id = session_id
 
+    def set_state_persister(self, persister) -> None:
+        if persister is not None and not callable(persister):
+            raise TypeError("state persister must be callable")
+        self._state_persister = persister
+
+    async def _persist_states(self, run_id, states) -> None:
+        if not callable(self._state_persister):
+            return
+        async with asyncio.timeout(self._cleanup_timeout_seconds):
+            result = self._state_persister(AgentTaskDAG(run_id, tuple(states.values())))
+            if inspect.isawaitable(result):
+                await result
+
     async def execute(
         self,
         dag: AgentTaskDAG,
@@ -189,11 +202,13 @@ class TaskDAGScheduler:
             if not ready:
                 break
             active = self._mark_running(states, ready)
+            await self._persist_states(dag.run_id, states)
             try:
                 outcomes = await self._execute_batch(active, handler, semaphore)
             except asyncio.CancelledError:
                 raise
             states.update(outcomes)
+            await self._persist_states(dag.run_id, states)
         return TaskDAGExecution(AgentTaskDAG(dag.run_id, tuple(states.values())))
 
     async def _emit(self, event_type, task, **metadata):
