@@ -105,6 +105,8 @@ jobs:
             tests/test_agent_task_observability.py \
             tests/test_agent_task_dispatcher.py \
             tests/test_multi_agent_orchestrator.py \
+            tests/test_orchestration_scheduler_integration.py \
+            tests/test_orchestration_security.py \
             tests/test_orchestration_planning.py \
             tests/test_planning_agent.py \
             tests/test_planner_decision_eval.py \

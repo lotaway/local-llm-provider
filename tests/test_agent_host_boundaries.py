@@ -59,3 +59,14 @@ def test_agent_host_allows_single_worker_deployment(monkeypatch):
         monkeypatch.setenv(name, "1")
 
     _assert_single_process_deployment()
+
+
+def test_runtime_state_round_trips_cancelled_status():
+    from clients.agents.runtime_state import RuntimeState, RuntimeStatus
+
+    state = RuntimeState(status=RuntimeStatus.CANCELLED, error_message="cancelled")
+
+    restored = RuntimeState.from_dict(state.to_dict())
+
+    assert restored.status is RuntimeStatus.CANCELLED
+    assert restored.error_message == "cancelled"

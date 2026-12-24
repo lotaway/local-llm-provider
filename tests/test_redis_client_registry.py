@@ -24,6 +24,15 @@ class FakeRedis:
     def eval(self, script, numkeys, key, *args):
         current = self.values.get(key)
         entry = json.loads(current) if current is not None else None
+        if len(args) == 1 and "entry.status = \"offline\"" in script:
+            if not entry:
+                return ""
+            now = float(args[0])
+            entry["status"] = "offline"
+            entry["updated_at"] = now
+            entry["last_seen_at"] = now
+            self.values[key] = json.dumps(entry)
+            return json.dumps(entry)
         if "entry.last_seen_at = now" in script:
             now, timeout = map(float, args)
             if entry is None:

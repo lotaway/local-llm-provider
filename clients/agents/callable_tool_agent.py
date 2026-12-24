@@ -333,7 +333,11 @@ class CallableToolAgent(BaseAgent):
                     context["_resource_fencing_key"] = previous_key
 
     def _resource_lock_key(self, name, tool, context):
-        operation = self._build_operation(name, context.get("tool_arguments") or {}) or {}
+        arguments = context.get("tool_arguments") or {}
+        builder = tool.get("operation_builder")
+        operation = builder(arguments) if callable(builder) else {}
+        if not isinstance(operation, dict):
+            raise ValueError("operation builder must return an object")
         resource = operation.get("resource") or operation.get("resource_id") or operation.get("resource_key") or "global"
         return f"{tool.get('transport')}:{tool.get('provider')}:{resource}"
 

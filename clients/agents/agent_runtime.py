@@ -1312,13 +1312,16 @@ class AgentRuntime:
         return bool(policy.get("allow_single_agent_fallback", True))
 
     async def _maybe_run_orchestration(self, current_input: Any, stream_callback=None) -> RuntimeState | None:
-        if not self._orchestration_enabled():
+        if self.orchestrator is None:
             return None
         if self.state.iteration_count != 0:
             return None
         if self.state.current_agent not in {"qa", "planning"}:
             return None
         if self.state.status != RuntimeStatus.RUNNING:
+            return None
+        if not self._orchestration_enabled():
+            self._record_orchestration_decision("single_agent", "policy_or_availability")
             return None
         self._refresh_orchestration_binding()
         orchestrator = self.orchestrator

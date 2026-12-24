@@ -9,6 +9,7 @@ from fastapi.testclient import TestClient
 
 from clients.agents.agent_base import AgentResult, AgentStatus
 from clients.agents.agent_runtime import AgentRuntime
+from clients.agents.runtime_factory import RuntimeFactory
 from clients.agents.runtime_state import RuntimeStatus
 from interfaces.http.routes import agent_routes
 from session_test_support import stub_conversation_services
@@ -1457,6 +1458,7 @@ def test_host_shutdown_drains_all_background_runs_and_closes_each_runtime():
             manager.runs[runtime.run_id] = {"run_id": runtime.run_id, "runtime": runtime}
             manager.tasks[runtime.run_id] = asyncio.create_task(background(runtime.run_id))
 
+        await asyncio.sleep(0)
         await manager.shutdown()
 
     asyncio.run(run())
@@ -1527,6 +1529,8 @@ def test_get_run_persists_all_expired_pending_cleanup_after_host_restart(monkeyp
     assert manager._save_store()
 
     recovered = agent_routes.AgentRunManager()
+    recovered.create_runtime = lambda session_id: AgentRuntime(None, max_iterations=3)
+    recovered._bind_runtime_persistence = lambda runtime: None
     response = recovered.get_run(record["run_id"], client_id=record["client_id"])
 
     assert response["status"] == "failed"

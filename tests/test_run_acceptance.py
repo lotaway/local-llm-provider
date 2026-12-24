@@ -141,6 +141,7 @@ def test_save_updated_record_returns_503_when_run_store_write_fails():
     manager = build_manager()
     manager.store_enabled = True
     manager._save_store = lambda: False
+    manager._persist_final_message = lambda record: True
     record = {
         "run_id": "run-1",
         "session_id": "session-1",

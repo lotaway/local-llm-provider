@@ -1356,9 +1356,9 @@ class AgentRunManager(AgentRunAcceptanceMixin, AgentRunStoreMixin, AgentRunConve
             "runs_by_status": statuses,
             "active_runs": active,
             "online_clients": (
-                self.shared_client_registry.count_online()
-                if self.shared_client_registry is not None
-                else sum(item.get("status") == "online" for item in self.client_registry.values())
+                shared.count_online()
+                if (shared := getattr(self, "shared_client_registry", None)) is not None
+                else sum(item.get("status") == "online" for item in getattr(self, "client_registry", {}).values())
             ),
             "task_metrics": task_metrics,
         }
@@ -1374,15 +1374,16 @@ class AgentRunManager(AgentRunAcceptanceMixin, AgentRunStoreMixin, AgentRunConve
                 pass
         for record in list(self.runs.values()):
             await self._acleanup_runtime_mcp(record)
-        for task in list(self.active_run_lease_tasks.values()):
+        active_run_lease_tasks = getattr(self, "active_run_lease_tasks", {})
+        for task in list(active_run_lease_tasks.values()):
             if not task.done():
                 task.cancel()
-        for task in list(self.active_run_lease_tasks.values()):
+        for task in list(active_run_lease_tasks.values()):
             try:
                 await task
             except asyncio.CancelledError:
                 pass
-        self.active_run_lease_tasks.clear()
+        active_run_lease_tasks.clear()
         self.tasks.clear()
         if self._memory_worker_task is not None and not self._memory_worker_task.done():
             self._memory_worker_task.cancel()

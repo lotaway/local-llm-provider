@@ -947,12 +947,13 @@ class MultiAgentOrchestrator:
                 continue
 
             raw_plan = dict(output.data)
+            safe_raw_plan = redact_persisted_data(raw_plan)
             if output.fallback_reason is not None:
                 attempts.append(PlanAttempt(
                     attempt_number,
                     "fallback",
                     output.model_id,
-                    raw_plan,
+                    safe_raw_plan,
                     output.fallback_reason,
                 ))
                 planner_completion = output.fallback_reason in {
@@ -986,7 +987,7 @@ class MultiAgentOrchestrator:
                     attempt_number,
                     "rejected",
                     output.model_id,
-                    raw_plan,
+                    safe_raw_plan,
                     reason,
                 ))
                 previous_plan = raw_plan
@@ -999,7 +1000,7 @@ class MultiAgentOrchestrator:
                     attempt_number,
                     "rejected",
                     output.model_id,
-                    raw_plan,
+                    safe_raw_plan,
                     reason,
                 ))
                 if not policy.allow_single_agent_fallback:
@@ -1021,7 +1022,7 @@ class MultiAgentOrchestrator:
                     attempt_number,
                     "rejected",
                     output.model_id,
-                    raw_plan,
+                    safe_raw_plan,
                     reason,
                 ))
                 if not policy.allow_single_agent_fallback:
@@ -1037,7 +1038,22 @@ class MultiAgentOrchestrator:
                 )
                 return None
 
-            attempts.append(PlanAttempt(attempt_number, "accepted", output.model_id, raw_plan))
+            attempts.append(PlanAttempt(attempt_number, "accepted", output.model_id, safe_raw_plan))
+            decision_reason = output.metadata.get("decision_reason") or raw_plan.get("decision_reason")
+            if decision_reason not in {
+                "parallel_independent_work",
+                "dependency_required",
+                "replan_unfinished_work",
+            }:
+                decision_reason = (
+                    "replan_unfinished_work"
+                    if is_replan
+                    else "parallel_independent_work"
+                    if self._parallel_width(dag) >= 2
+                    else "dependency_required"
+                    if any(task.dependencies for task in dag.tasks)
+                    else None
+                )
             change_reason = str(raw_plan.get("change_reason") or (
                 "initial_plan" if version == 1 else "replan"
             ))
@@ -1048,13 +1064,13 @@ class MultiAgentOrchestrator:
                 reasoning=str(raw_plan.get("reasoning") or ""),
                 model_id=output.model_id,
                 policy_version=policy_version,
-                decision_reason=output.metadata.get("decision_reason") or raw_plan.get("decision_reason"),
+                decision_reason=decision_reason,
             )
             self._plan_records.append(PlanRecord(
                 run_id=input_data.run_id,
                 session_id=input_data.session_id,
                 version=version,
-                raw_plan=raw_plan,
+                raw_plan=safe_raw_plan,
                 normalized_plan=normalized,
                 model_id=output.model_id,
                 attempts=tuple(attempts),
@@ -1071,7 +1087,7 @@ class MultiAgentOrchestrator:
                 task_count=len(dag.tasks),
                 execution_mode="multi_agent",
                 reason_code="initial_plan_accepted" if version == 1 else "replan_accepted",
-                decision_reason=output.metadata.get("decision_reason") or raw_plan.get("decision_reason"),
+                decision_reason=decision_reason,
                 replan_count=len(self._replan_records),
             )
             return dag
@@ -1174,7 +1190,7 @@ class MultiAgentOrchestrator:
             run_id=input_data.run_id,
             session_id=input_data.session_id,
             version=version,
-            raw_plan=raw_plan,
+            raw_plan=redact_persisted_data(raw_plan),
             normalized_plan={"decision_reason": normalized_decision_reason} if normalized_decision_reason else {},
             model_id=model_id,
             attempts=attempts,
@@ -1527,10 +1543,13 @@ class MultiAgentOrchestrator:
     ) -> AgentTaskDAG:
         if not isinstance(dag, AgentTaskDAG) or dag.run_id != input_data.run_id:
             raise ValueError("pending reconciliation DAG belongs to another Run")
+        def record_value(record, key, default=None):
+            return record.get(key, default) if isinstance(record, Mapping) else getattr(record, key, default)
+
         pending_by_id = {
-            record.pending_id: record
+            record_value(record, "pending_id"): record
             for record in pending_records
-            if getattr(record, "pending_id", None)
+            if record_value(record, "pending_id")
         }
         updated_tasks = []
         changed = []
@@ -1542,12 +1561,13 @@ class MultiAgentOrchestrator:
             }:
                 updated_tasks.append(task)
                 continue
-            if pending.status == "cancelled":
+            pending_status = record_value(pending, "status")
+            if pending_status == "cancelled":
                 updated = task.transition(AgentTaskStatus.CANCELLED)
                 event_type = "task_cancelled"
                 error_code = None
-            elif pending.status == "expired":
-                outcome = pending.task_outcome or {}
+            elif pending_status == "expired":
+                outcome = record_value(pending, "task_outcome") or {}
                 interrupted = outcome.get("error") == "claimed_action_interrupted"
                 side_effect_state = outcome.get("side_effect_state") or task.side_effect_state
                 error_code = "pending_interrupted" if interrupted else "pending_expired"

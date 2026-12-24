@@ -7,6 +7,7 @@ class RuntimeStatus(Enum):
     RUNNING = "running"
     COMPLETED = "completed"
     FAILED = "failed"
+    CANCELLED = "cancelled"
     WAITING_HUMAN = "waiting_human"
     WAITING_CLIENT = "waiting_client"
     MAX_ITERATIONS = "max_iterations"
