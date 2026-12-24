@@ -381,6 +381,7 @@ class MultiAgentOrchestrator:
         observability: Any = None,
         resource_locks: Any = None,
         session_id: str = "",
+        state_persister: Callable[[OrchestrationInput, AgentTaskDAG], Any] | None = None,
     ):
         self._policy_override = policy
         self._default_policy = policy or OrchestrationPolicy()
@@ -395,6 +396,7 @@ class MultiAgentOrchestrator:
         self._observability = observability
         self._resource_locks = resource_locks
         self._session_id = session_id
+        self._state_persister = state_persister
         self._phase = OrchestrationPhase.PLAN
         self._phase_history: list[OrchestrationPhase] = [OrchestrationPhase.PLAN]
         self._replan_records: list[ReplanRecord] = []
@@ -1149,6 +1151,10 @@ class MultiAgentOrchestrator:
         session_id = self._session_id or input_data.session_id
         if self._scheduler is not None:
             self._scheduler.set_session_id(session_id)
+            self._scheduler.set_state_persister(
+                lambda dag: self._state_persister(input_data, dag)
+                if self._state_persister is not None else None
+            )
             return self._scheduler
 
         scheduler = self._run_schedulers.get(input_data.run_id)
@@ -1169,6 +1175,10 @@ class MultiAgentOrchestrator:
             self._run_schedulers[input_data.run_id] = scheduler
         else:
             scheduler.set_session_id(session_id)
+        scheduler.set_state_persister(
+            lambda dag: self._state_persister(input_data, dag)
+            if self._state_persister is not None else None
+        )
         return scheduler
 
     def _record_fallback(
