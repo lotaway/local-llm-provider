@@ -2,6 +2,8 @@
 Infrastructure: Local RAG service implementation.
 Adapts existing LocalRAG to RAGService interface.
 """
+import asyncio
+import inspect
 import logging
 from typing import List, Optional, Dict, Any, AsyncGenerator, Union
 
@@ -63,7 +65,13 @@ class LocalRAGService(RAGService):
         import time
         start = time.time()
 
-        query_vector = self._embedding.embed_query(query)
+        embed_query = self._embedding.embed_query
+        if inspect.iscoroutinefunction(embed_query):
+            query_vector = await embed_query(query)
+        else:
+            query_vector = await asyncio.to_thread(embed_query, query)
+        if inspect.isawaitable(query_vector):
+            query_vector = await query_vector
         documents = await self._vector_store.similarity_search(query_vector, k=k)
 
         return RetrievalResult(
