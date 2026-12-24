@@ -1360,6 +1360,7 @@ def test_mcp_client_execution_result_is_checkpointed_and_restored():
     assert first.status == AgentStatus.SUCCESS
     assert checkpoints[-1]["phase"] == "agent_result_completed"
     assert checkpoints[-1]["agent_name"] == agent.name
+    assert checkpoints[-1]["agent_checkpoint_schema_version"] == 1
     assert checkpoints[-1]["effect"] == "non_idempotent_write"
     assert checkpoints[-1]["side_effect_state"] == "committed"
 
