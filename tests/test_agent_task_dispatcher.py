@@ -485,7 +485,10 @@ class FakeTaskExecutionLeaseStore:
 
     def claim(self, run_id, task_id, worker_id, lease_seconds=30, owner_epoch=1):
         self.claims += 1
-        if self.record["status"] == "running":
+        if (
+            self.record["status"] == "running"
+            and owner_epoch <= self.record["run_owner_epoch"]
+        ):
             return None
         self.record["status"] = "running"
         self.record["worker_id"] = worker_id
@@ -1033,3 +1036,106 @@ def test_dispatcher_rejects_safe_retry_when_task_attempt_budget_is_exhausted():
 
     assert reconciled.task_map["a"].status == AgentTaskStatus.FAILED
     assert reconciled.task_map["a"].error == "task retry limit has been reached after side-effect reconciliation"
+
+
+def test_dispatcher_converts_interrupted_non_idempotent_write_into_reconciliation_pending():
+    from clients.agents.operation_fingerprint import arguments_fingerprint
+
+    arguments = {"record_id": "record-1"}
+    fingerprint = arguments_fingerprint(arguments)
+    lease_store = FakeTaskExecutionLeaseStore()
+    lease_store.record.update({
+        "status": "running",
+        "epoch": 1,
+        "run_owner_epoch": 1,
+        "updated_at": datetime.now(timezone.utc).timestamp(),
+        "checkpoint": {
+            "phase": "tool_execution_started",
+            "tool_name": "write_record",
+            "effect": "non_idempotent_write",
+            "provider": "test-provider",
+            "transport": "mcp",
+            "tool_schema_version": "schema-1",
+            "tool_identity_fingerprint": "tool-identity-1",
+            "arguments_fingerprint": fingerprint,
+            "operation_id": "operation-1",
+            "operation": {
+                "effect": "non_idempotent_write",
+                "arguments_fingerprint": fingerprint,
+                "tool_schema_version": "schema-1",
+                "resource_id": "record-1",
+            },
+        },
+    })
+    dispatcher = dispatcher_for(
+        FakeAgent(),
+        task_execution_lease_store=lease_store,
+        worker_id="worker-b",
+        run_owner_epoch=2,
+    )
+    interrupted = task(
+        status=AgentTaskStatus.RUNNING,
+        input={
+            "description": "write record",
+            "tool_name": "write_record",
+            "arguments": arguments,
+            "effect": "non_idempotent_write",
+        },
+    )
+    dag = AgentTaskDAG("run-1", (interrupted,))
+
+    pending_records = asyncio.run(dispatcher.recover_task_pending_snapshots(dag))
+    reconciled = asyncio.run(dispatcher.reconcile_task_execution_leases(dag))
+
+    assert lease_store.record["status"] == "uncertain"
+    assert lease_store.record["run_owner_epoch"] == 2
+    assert len(pending_records) == 1
+    pending = pending_records[0]
+    assert pending["kind"] == "write_outcome_confirmation"
+    assert pending["payload"]["operation_id"] == "operation-1"
+    assert pending["payload"]["task_execution_epoch"] == lease_store.record["epoch"]
+    assert reconciled.task_map["a"].status == AgentTaskStatus.WAITING_HUMAN
+    assert reconciled.task_map["a"].pending_id == pending["pending_id"]
+
+
+def test_dispatcher_fails_closed_when_interrupted_write_arguments_cannot_be_safely_recovered():
+    lease_store = FakeTaskExecutionLeaseStore()
+    lease_store.record.update({
+        "status": "uncertain",
+        "updated_at": datetime.now(timezone.utc).timestamp(),
+        "checkpoint": {
+            "phase": "tool_execution_started",
+            "tool_name": "write_record",
+            "effect": "non_idempotent_write",
+            "tool_schema_version": "schema-1",
+            "tool_identity_fingerprint": "tool-identity-1",
+            "arguments_fingerprint": "invalid",
+            "operation": {
+                "effect": "non_idempotent_write",
+                "arguments_fingerprint": "invalid",
+                "tool_schema_version": "schema-1",
+            },
+        },
+    })
+    dispatcher = dispatcher_for(
+        FakeAgent(),
+        task_execution_lease_store=lease_store,
+        worker_id="worker-a",
+    )
+    interrupted = task(
+        status=AgentTaskStatus.RUNNING,
+        input={
+            "description": "write record",
+            "tool_name": "write_record",
+            "arguments": {"record_id": "record-1"},
+            "effect": "non_idempotent_write",
+        },
+    )
+    dag = AgentTaskDAG("run-1", (interrupted,))
+
+    pending_records = asyncio.run(dispatcher.recover_task_pending_snapshots(dag))
+    reconciled = asyncio.run(dispatcher.reconcile_task_execution_leases(dag))
+
+    assert pending_records == []
+    assert reconciled.task_map["a"].status == AgentTaskStatus.FAILED
+    assert reconciled.task_map["a"].side_effect_state == "uncertain"
