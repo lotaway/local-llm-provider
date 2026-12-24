@@ -1336,7 +1336,7 @@ def test_dispatcher_rejects_stale_owner_during_uncertain_write_reconciliation():
 
 def test_mcp_client_execution_result_is_checkpointed_and_restored():
     agent = MCPTaskAgent(None)
-    input_data = {"tool_name": "browser.click", "description": "click the requested item"}
+    input_data = {"tool_name": "browser.click", "description": "click the requested item", "effect": "non_idempotent_write"}
     checkpoints = []
 
     async def checkpoint(value):
@@ -1360,6 +1360,8 @@ def test_mcp_client_execution_result_is_checkpointed_and_restored():
     assert first.status == AgentStatus.SUCCESS
     assert checkpoints[-1]["phase"] == "agent_result_completed"
     assert checkpoints[-1]["agent_name"] == agent.name
+    assert checkpoints[-1]["effect"] == "non_idempotent_write"
+    assert checkpoints[-1]["side_effect_state"] == "committed"
 
     restored_context = runtime_context(
         task_id="task-1",
@@ -1512,3 +1514,52 @@ def test_dispatcher_uses_authoritative_provider_query_to_retry_not_applied_write
     assert reconciled.task_map["a"].status == AgentTaskStatus.READY
     assert reconciled.task_map["a"].retry_count == 1
     assert reconciled.task_map["a"].side_effect_state == "not_started"
+
+
+def test_dispatcher_restores_committed_agent_result_checkpoint_as_ready():
+    lease_store = FakeTaskExecutionLeaseStore()
+    lease_store.record.update({
+        "status": "running",
+        "worker_id": "worker-old",
+        "epoch": 3,
+        "run_owner_epoch": 1,
+        "checkpoint_version": 1,
+        "checkpoint": {
+            "phase": "agent_result_completed",
+            "effect": "non_idempotent_write",
+            "side_effect_state": "committed",
+            "agent_name": "MCPTaskAgent",
+            "input_fingerprint": "task-fingerprint",
+            "result_data": "client action completed",
+            "message": "Client tool execution result: Success",
+            "metadata": {
+                "effect": "non_idempotent_write",
+                "side_effect_state": "committed",
+            },
+            "next_agent": "verification",
+        },
+    })
+    agent = FakeAgent()
+    dispatcher = dispatcher_for(
+        agent,
+        task_execution_lease_store=lease_store,
+        worker_id="worker-new",
+        run_owner_epoch=2,
+    )
+    interrupted = task(
+        status=AgentTaskStatus.RUNNING,
+        input={
+            "description": "client action",
+            "tool_name": "browser.click",
+            "effect": "non_idempotent_write",
+        },
+    )
+    dag = AgentTaskDAG("run-1", (interrupted,))
+
+    pending = asyncio.run(dispatcher.recover_task_pending_snapshots(dag))
+    recovered = asyncio.run(dispatcher.reconcile_task_execution_leases(dag))
+
+    assert pending == []
+    assert recovered.task_map["a"].status == AgentTaskStatus.READY
+    assert recovered.task_map["a"].side_effect_state == "committed"
+    assert agent.calls == []
