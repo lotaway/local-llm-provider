@@ -1512,3 +1512,54 @@ def test_dispatcher_uses_authoritative_provider_query_to_retry_not_applied_write
     assert reconciled.task_map["a"].status == AgentTaskStatus.READY
     assert reconciled.task_map["a"].retry_count == 1
     assert reconciled.task_map["a"].side_effect_state == "not_started"
+
+
+def test_dispatcher_closes_uncertain_write_as_failed_when_manual_retry_budget_is_exhausted():
+    lease_store = FakeTaskExecutionLeaseStore()
+    lease_store.record.update({
+        "status": "uncertain",
+        "epoch": 4,
+        "run_owner_epoch": 2,
+        "checkpoint": {
+            "phase": "tool_execution_started",
+            "effect": "non_idempotent_write",
+            "operation_id": "operation-1",
+            "arguments_fingerprint": "arguments-1",
+            "tool_identity_fingerprint": "tool-identity-1",
+        },
+    })
+    dispatcher = dispatcher_for(
+        FakeAgent(),
+        task_execution_lease_store=lease_store,
+        worker_id="worker-b",
+        run_owner_epoch=2,
+    )
+    waiting = task(status=AgentTaskStatus.WAITING_HUMAN)
+    pending = SimpleNamespace(
+        kind="write_outcome_confirmation",
+        decision_id="decision-4",
+        payload={
+            "operation_id": "operation-1",
+            "arguments_fingerprint": "arguments-1",
+            "tool_identity_fingerprint": "tool-identity-1",
+            "task_execution_epoch": 4,
+            "run_owner_epoch": 2,
+        },
+    )
+
+    outcome = asyncio.run(
+        dispatcher.resume(
+            waiting,
+            pending,
+            "confirm_retry",
+            {"feedback": "Provider lookup confirmed the operation was not applied"},
+        )
+    )
+
+    assert outcome.status == AgentTaskStatus.FAILED
+    assert outcome.side_effect_state == "not_started"
+    assert lease_store.record["status"] == "failed"
+    assert lease_store.record["checkpoint"]["phase"] == "reconciled_failed"
+    task_result = asyncio.run(dispatcher.result_store.get_task_result("run-1", "a"))
+    assert task_result.status == AgentTaskStatus.FAILED
+    assert task_result.error_code == "task_retry_limit_reached_after_side_effect_reconciliation"
