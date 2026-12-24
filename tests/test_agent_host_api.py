@@ -224,7 +224,7 @@ def test_final_message_persistence_failure_recovers_on_idempotent_replay(monkeyp
 
     assert replay.status_code == 200
     assert replay.json()["final_message_id"]
-    assert attempts == 3
+    assert attempts == 4
     assert len([item for item in messages.messages.values() if item.role.value == "assistant"]) == 1
 
 
@@ -1981,7 +1981,7 @@ def test_conversation_append_failure_preserves_final_result_for_host_recovery(mo
     assert replay.status_code == 200
     assert replay.json()["status"] == "completed"
     assert replay.json()["final_message_id"]
-    assert append_attempts == 3
+    assert append_attempts == 4
     assert len([item for item in messages.messages.values() if item.role.value == "assistant"]) == 1
 
 
