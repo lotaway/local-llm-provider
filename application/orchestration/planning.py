@@ -18,6 +18,7 @@ from typing import TYPE_CHECKING, Any
 from clients.agents.agent_base import AgentResult, AgentStatus
 from clients.agents.plan_validator import AGENT_NAMES, AgentPlanValidator
 from domain.runtime.task_dag import AgentTask, AgentTaskDAG, AgentTaskStatus, TaskRetryPolicy
+from domain.runtime.recovery_schema import CURRENT_DAG_SNAPSHOT_SCHEMA_VERSION, RecoverySchemaError, migrate_dag_snapshot
 from domain.sensitive_data import redact_persisted_data
 
 if TYPE_CHECKING:
@@ -421,7 +422,7 @@ def serialize_dag(
 ) -> dict[str, Any]:
     plan_id = str(uuid.uuid5(_PLAN_ID_NAMESPACE, f"{dag.run_id}:{version}"))
     return {
-        "schema_version": 1,
+        "schema_version": CURRENT_DAG_SNAPSHOT_SCHEMA_VERSION,
         "plan_id": plan_id,
         "run_id": dag.run_id,
         "version": version,
@@ -466,8 +467,10 @@ def serialize_dag(
 
 
 def deserialize_dag(snapshot: Mapping[str, Any]) -> AgentTaskDAG:
-    if not isinstance(snapshot, Mapping) or snapshot.get("schema_version", 1) != 1:
-        raise PlanGenerationError("unsupported_dag_snapshot", "DAG snapshot schema is unsupported")
+    try:
+        snapshot = migrate_dag_snapshot(snapshot)
+    except RecoverySchemaError as error:
+        raise PlanGenerationError("unsupported_dag_snapshot", "DAG snapshot schema is unsupported") from error
     run_id = snapshot.get("run_id")
     tasks = snapshot.get("tasks")
     if not isinstance(run_id, str) or not run_id.strip() or not isinstance(tasks, list):
