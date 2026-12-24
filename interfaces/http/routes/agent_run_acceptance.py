@@ -190,6 +190,30 @@ class AgentRunAcceptanceMixin:
     def get_run_by_idempotency_key(
         self, session_id: str, client_id: str, key: str, fingerprint: str
     ) -> Optional[Dict[str, Any]]:
+        if getattr(self, "run_store_backend", "file") == "redis":
+            reservations = getattr(self, "idempotency_reservations", None)
+            if reservations is not None:
+                try:
+                    reservation = reservations.lookup(client_id, session_id, key, fingerprint)
+                    if reservation.status == "conflict":
+                        raise HTTPException(status_code=409, detail="Idempotency payload mismatch")
+                    if reservation.status == "existing" and reservation.run_id:
+                        stored = self.shared_run_store.get(reservation.run_id)
+                        if stored is not None:
+                            snapshot = stored[1]
+                            owner_id = str(snapshot.get("runtime_owner_worker_id") or "")
+                            if owner_id and owner_id != str(self.runtime_worker_id):
+                                record = self._restore_run_record(snapshot)
+                                if record is None:
+                                    raise HTTPException(status_code=503, detail="Shared Run snapshot is invalid")
+                                self._assert_owner(record, client_id)
+                                if record.get("idempotency_fingerprint") != fingerprint:
+                                    raise HTTPException(status_code=409, detail="Idempotency payload mismatch")
+                                return self._response(record)
+                except HTTPException:
+                    raise
+                except Exception as error:
+                    raise HTTPException(status_code=503, detail="Shared Run idempotency lookup is unavailable") from error
         records = list(self.runs.values())
         if getattr(self, "run_store_backend", "file") == "redis":
             try:
