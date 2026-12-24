@@ -1,3 +1,4 @@
+import asyncio
 import json
 from fastapi import HTTPException
 import logging
@@ -252,6 +253,121 @@ class AgentRunStoreMixin:
             if isinstance(state, dict)
             else None
         )
+
+    async def takeover_offline_runtime(
+        self,
+        run_id: str,
+        client_id: str = "",
+        client_identity: Optional[Dict[str, Any]] = None,
+    ) -> bool:
+        if getattr(self, "run_store_backend", "file") != "redis":
+            return False
+        try:
+            stored = await asyncio.to_thread(self.shared_run_store.get, run_id)
+        except Exception as error:
+            raise HTTPException(status_code=503, detail="Shared Run state is unavailable") from error
+        if stored is None:
+            return False
+        version, snapshot = stored
+        if not isinstance(snapshot, dict):
+            raise HTTPException(status_code=503, detail="Shared Run snapshot is invalid")
+        self._assert_owner(snapshot, client_id, client_identity)
+        response = snapshot.get("stored_response") or snapshot.get("response") or {}
+        runtime_state = snapshot.get("runtime_state") or {}
+        status = str(response.get("status") or runtime_state.get("status") or "")
+        if status not in {"running", "waiting_human", "waiting_client"}:
+            return False
+        owner_id = str(snapshot.get("runtime_owner_worker_id") or "").strip()
+        if not owner_id:
+            raise HTTPException(status_code=503, detail="Active Run owner is not recorded")
+        if owner_id == self.runtime_worker_id:
+            return False
+        registry = getattr(self, "runtime_worker_registry", None)
+        if registry is None:
+            raise HTTPException(status_code=503, detail="Runtime worker registry is unavailable")
+        try:
+            worker = await asyncio.to_thread(registry.get, owner_id)
+        except Exception as error:
+            raise HTTPException(status_code=503, detail="Runtime worker registry is unavailable") from error
+        try:
+            expires_at = float((worker or {}).get("expires_at") or 0)
+        except (TypeError, ValueError):
+            expires_at = 0
+        if isinstance(worker, dict) and worker.get("status") == "online" and expires_at > time.time():
+            return False
+        if not self._is_resumable_state({"stored_response": response}, runtime_state):
+            raise HTTPException(status_code=503, detail="Offline Runtime has no safe recovery checkpoint")
+        try:
+            owner_epoch = snapshot.get("runtime_owner_epoch", 1)
+            if isinstance(owner_epoch, bool) or not isinstance(owner_epoch, int) or owner_epoch < 1:
+                raise ValueError("Run owner epoch is invalid")
+            claimed = dict(snapshot)
+            claimed["runtime_owner_worker_id"] = self.runtime_worker_id
+            claimed["runtime_owner_epoch"] = owner_epoch + 1
+            claimed["runtime_owner_claimed_at"] = time.time()
+            new_version = await asyncio.to_thread(
+                self.shared_run_store.save,
+                run_id,
+                claimed,
+                version,
+            )
+        except Exception as error:
+            raise HTTPException(status_code=409, detail="Another worker claimed Runtime recovery") from error
+        self._store_versions[run_id] = new_version
+        record = self._restore_run_record(claimed)
+        if record is None:
+            raise HTTPException(status_code=503, detail="Claimed Run snapshot could not be restored")
+        record["runtime_owner_worker_id"] = self.runtime_worker_id
+        record["runtime_owner_epoch"] = owner_epoch + 1
+        self.runs[run_id] = record
+        runtime = self._rehydrate_runtime(record)
+        if runtime is None:
+            raise HTTPException(status_code=409, detail="Offline Runtime recovery could not be initialized")
+        if status == "running":
+            runtime._run_prepared = True
+        from application.runtime.active_run_admission import (
+            ActiveRunReservation,
+            ActiveRunLimitExceeded,
+        )
+        saved_reservation = record.get("active_run_reservation")
+        reservation = None
+        if isinstance(saved_reservation, dict):
+            try:
+                reservation = ActiveRunReservation(
+                    owner_id=str(saved_reservation["owner_id"]),
+                    token=str(saved_reservation["token"]),
+                    expires_at=float(saved_reservation["expires_at"]),
+                    lease_seconds=int(saved_reservation["lease_seconds"]),
+                    owner_key=str(saved_reservation["owner_key"]),
+                    global_key=str(saved_reservation["global_key"]),
+                )
+            except (KeyError, TypeError, ValueError):
+                reservation = None
+        if reservation is None or not await asyncio.to_thread(self.active_run_admission.renew, reservation):
+            try:
+                reservation = await asyncio.to_thread(
+                    self.active_run_admission.reserve,
+                    str(record.get("client_id") or "anonymous"),
+                    self._active_run_limit("MAX_ACTIVE_RUNS_PER_CLIENT", 4, 256),
+                    self._active_run_limit("MAX_ACTIVE_RUNS_GLOBAL", 64, 4096),
+                )
+            except ActiveRunLimitExceeded as error:
+                raise HTTPException(status_code=503, detail="Recovered Run exceeds active admission limits") from error
+        record["active_run_reservation"] = self._serialize_active_run_reservation(reservation)
+        self._start_active_run_lease(record, reservation)
+        if status == "running":
+            initial_input = runtime.state.context.get("initial_input")
+            if initial_input is None:
+                raise HTTPException(status_code=409, detail="Recovered Run has no original input")
+            self._start_background(
+                record,
+                initial_input,
+                runtime.state.current_agent or "qa",
+                runtime.state.context,
+            )
+        if not self._save_store():
+            raise HTTPException(status_code=503, detail="Recovered Run ownership could not be persisted")
+        return True
 
     @staticmethod
     def _final_result_fits_message_limit(value: Any) -> bool:
