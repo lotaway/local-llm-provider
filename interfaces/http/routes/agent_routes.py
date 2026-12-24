@@ -575,6 +575,9 @@ class AgentRunManager(AgentRunAcceptanceMixin, AgentRunStoreMixin, AgentRunConve
                 await asyncio.sleep(1)
 
     def _bind_runtime_persistence(self, runtime: AgentRuntime) -> None:
+        if getattr(runtime, "_host_persistence_bound", False):
+            return
+        runtime._host_persistence_bound = True
         if self.store_enabled:
             runtime._persist_callback = self._save_store
         observability = getattr(runtime, "task_observability", None)
@@ -751,6 +754,7 @@ class AgentRunManager(AgentRunAcceptanceMixin, AgentRunStoreMixin, AgentRunConve
         runtime = record.get("runtime")
         if runtime is not None:
             runtime.runtime_owner_epoch = int(record.get("runtime_owner_epoch") or 1)
+            self._bind_runtime_persistence(runtime)
         task = asyncio.create_task(self._run_background(record, query, start_agent, context))
         self.tasks[run_id] = task
         task.add_done_callback(lambda _: self.tasks.pop(run_id, None))
