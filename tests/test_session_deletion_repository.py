@@ -42,6 +42,42 @@ def test_session_deletion_job_claim_uses_expiring_lease():
     assert update["$set"]["lease_expires_at"] > datetime.now(timezone.utc)
 
 
+
+def test_session_deletion_claim_is_scoped_to_runtime_worker():
+    jobs = Mock()
+    jobs.find_one_and_update.return_value = {"job_id": "job-1", "status": "processing"}
+    repository = MongoSessionDeletionJobRepository({"conversation_session_deletion_jobs": jobs})
+
+    repository.claim_next("worker-a")
+
+    query = jobs.find_one_and_update.call_args.args[0]
+    update = jobs.find_one_and_update.call_args.args[1]
+
+    assert query["$and"][1]["$or"] == [
+        {"runtime_owner_worker_id": "worker-a"},
+        {"runtime_owner_worker_id": {"$exists": False}},
+        {"runtime_owner_worker_id": None},
+    ]
+    assert update["$set"]["runtime_owner_worker_id"] == "worker-a"
+
+
+def test_session_deletion_enqueue_persists_runtime_worker_owner():
+    jobs = Mock()
+    jobs.find_one.return_value = None
+    jobs.find_one_and_update.return_value = {
+        "job_id": "job-1",
+        "session_id": "session-1",
+        "owner_id": "owner-a",
+        "runtime_owner_worker_id": "worker-a",
+    }
+    repository = MongoSessionDeletionJobRepository({"conversation_session_deletion_jobs": jobs})
+
+    repository.enqueue("session-1", "owner-a", "worker-a")
+
+    assert jobs.find_one_and_update.call_args.args[1]["$setOnInsert"]["runtime_owner_worker_id"] == "worker-a"
+
+
+
 def test_session_deletion_job_retries_with_bounded_backoff():
     jobs = Mock()
     repository = MongoSessionDeletionJobRepository({"conversation_session_deletion_jobs": jobs})
