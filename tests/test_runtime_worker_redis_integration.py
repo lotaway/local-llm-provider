@@ -236,6 +236,8 @@ def test_two_host_processes_forward_and_fail_closed_after_owner_crash():
             worker_prefix,
             secret,
             redis_url,
+            mongo_uri,
+            mongo_db,
             repo_root,
         )
 
