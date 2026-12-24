@@ -4,6 +4,7 @@ from contextlib import asynccontextmanager
 import pytest
 
 from clients.agents.callable_tool_agent import CallableToolAgent
+from domain.agents.agent_result import AgentStatus
 
 
 class FakeResourceLockManager:
