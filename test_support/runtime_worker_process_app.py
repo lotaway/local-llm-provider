@@ -10,7 +10,10 @@ from application.conversation.session_deletion import SessionDeletionService
 from application.conversation.session_service import ConversationSessionService
 from application.runtime.runtime_worker_registry import RedisRuntimeWorkerRegistry
 from application.runtime.shared_run_store import RedisRunStore
-from infrastructure.conversation.mongo_memory_repository import MongoConversationMemoryRepository, MongoMemoryExtractionJobRepository
+from infrastructure.conversation.mongo_memory_repository import (
+    MongoConversationMemoryRepository,
+    MongoMemoryExtractionJobRepository,
+)
 from infrastructure.conversation.mongo_message_repository import MongoConversationMessageRepository
 from infrastructure.conversation.mongo_session_repository import MongoConversationSessionRepository
 from infrastructure.conversation.mongo_session_deletion_repository import MongoSessionDeletionJobRepository
