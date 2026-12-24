@@ -291,7 +291,7 @@ class RedisTaskExecutionLeaseStore:
                 if not checkpoint.get("error_code") or not checkpoint.get("side_effect_state"):
                     checkpoint["recovery_disposition"] = "fail_closed"
             else:
-                checkpoint["recovery_disposition"] = "fail_closed"
+                checkpoint["recovery_disposition"] = "replay_read" if effect == "read" else "fail_closed"
             checkpoint["legacy_checkpoint_schema_version"] = checkpoint_schema_version
             record["checkpoint_migrated_from_schema_version"] = checkpoint_schema_version
             record["checkpoint_schema_version"] = 2
