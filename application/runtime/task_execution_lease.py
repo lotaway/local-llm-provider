@@ -15,10 +15,10 @@ local now = tonumber(now_parts[1]) + tonumber(now_parts[2]) / 1000000
 local previous = nil
 if current then
     previous = cjson.decode(current)
-    if previous.status == "completed" or previous.status == "failed" then
+    if previous.status == "completed" or previous.status == "failed" or previous.status == "uncertain" then
         return false
     end
-    if tonumber(previous.expires_at or 0) > now then
+    if previous.status == "running" and tonumber(previous.expires_at or 0) > now then
         return false
     end
 end
@@ -102,6 +102,62 @@ record.completed_at = now
 record.expires_at = now + tonumber(ARGV[5]) / 1000
 redis.call("SET", KEYS[1], cjson.encode(record), "PX", ARGV[5])
 return cjson.encode(record)
+"""
+
+
+_RELEASE_SCRIPT = """
+local current = redis.call("GET", KEYS[1])
+if not current then
+    return false
+end
+local record = cjson.decode(current)
+local now_parts = redis.call("TIME")
+local now = tonumber(now_parts[1]) + tonumber(now_parts[2]) / 1000000
+if record.status ~= "running" or record.worker_id ~= ARGV[1] or record.token ~= ARGV[2] or tonumber(record.epoch) ~= tonumber(ARGV[3]) or tonumber(record.expires_at) <= now then
+    return false
+end
+local next_status = ARGV[4]
+if next_status ~= "available" and next_status ~= "waiting" and next_status ~= "uncertain" and next_status ~= "failed" then
+    return false
+end
+record.status = next_status
+record.worker_id = nil
+record.token = nil
+record.expires_at = now + tonumber(ARGV[5]) / 1000
+record.last_error_code = ARGV[6]
+redis.call("SET", KEYS[1], cjson.encode(record), "PX", ARGV[5])
+return 1
+"""
+
+_RESOLVE_UNCERTAIN_SCRIPT = """
+local current = redis.call("GET", KEYS[1])
+if not current then
+    return false
+end
+local record = cjson.decode(current)
+if record.status ~= "uncertain" or tonumber(record.epoch) ~= tonumber(ARGV[1]) then
+    return false
+end
+local resolution = ARGV[2]
+if resolution == "retry" then
+    record.status = "available"
+elseif resolution == "failed" then
+    record.status = "failed"
+elseif resolution == "completed" then
+    if ARGV[3] == "" then
+        return false
+    end
+    record.status = "completed"
+    record.result_ref = ARGV[3]
+else
+    return false
+end
+local now_parts = redis.call("TIME")
+local now = tonumber(now_parts[1]) + tonumber(now_parts[2]) / 1000000
+record.resolved_at = now
+record.expires_at = now + tonumber(ARGV[4]) / 1000
+redis.call("SET", KEYS[1], cjson.encode(record), "PX", ARGV[4])
+return 1
 """
 
 
@@ -222,6 +278,54 @@ class RedisTaskExecutionLeaseStore:
             lease.epoch,
             result_ref,
             completed_retention_ms,
+        )
+        return bool(result)
+
+    def release(
+        self,
+        lease: TaskExecutionLease,
+        next_status: str,
+        error_code: str = "",
+    ) -> bool:
+        if next_status not in {"available", "waiting", "uncertain", "failed"}:
+            raise ValueError("next_status is invalid")
+        if error_code and (not isinstance(error_code, str) or len(error_code) > 128):
+            raise ValueError("error_code is invalid")
+        result = self.client.eval(
+            _RELEASE_SCRIPT,
+            1,
+            self._key(lease.run_id, lease.task_id),
+            lease.worker_id,
+            lease.token,
+            lease.epoch,
+            next_status,
+            self.completed_retention_seconds * 1000,
+            error_code,
+        )
+        return bool(result)
+
+    def resolve_uncertain(
+        self,
+        run_id: str,
+        task_id: str,
+        expected_epoch: int,
+        resolution: str,
+        result_ref: str = "",
+    ) -> bool:
+        if isinstance(expected_epoch, bool) or not isinstance(expected_epoch, int) or expected_epoch < 1:
+            raise ValueError("expected_epoch must be a positive integer")
+        if resolution not in {"retry", "failed", "completed"}:
+            raise ValueError("resolution is invalid")
+        if resolution == "completed":
+            result_ref = self._required_text(result_ref, "result_ref")
+        result = self.client.eval(
+            _RESOLVE_UNCERTAIN_SCRIPT,
+            1,
+            self._key(run_id, task_id),
+            expected_epoch,
+            resolution,
+            result_ref,
+            self.completed_retention_seconds * 1000,
         )
         return bool(result)
 
