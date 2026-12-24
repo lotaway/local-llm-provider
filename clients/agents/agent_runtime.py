@@ -1202,6 +1202,8 @@ class AgentRuntime:
                     self._record_orchestration_decision("multi_agent_cancelled", "cancelled", cancelled_task_ids=list(cancelled))
                     return self.state
 
+                from domain.runtime.task_dag import AgentTaskStatus
+
                 uncertain_tasks = [
                     task.task_id
                     for task in execution.dag.tasks
