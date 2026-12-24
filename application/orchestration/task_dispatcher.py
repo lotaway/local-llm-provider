@@ -1646,24 +1646,21 @@ class AgentTaskDispatcher:
                     side_effect_state=str(checkpoint.get("side_effect_state") or task.side_effect_state),
                 )
             elif (
-                record.get("status") in {"running", "available"}
+                record.get("status") in {"running", "available", "uncertain"}
                 and isinstance(checkpoint, dict)
                 and checkpoint.get("phase") == "tool_execution_completed"
-                and checkpoint.get("effect") in {"idempotent_write", "non_idempotent_write"}
-                and checkpoint.get("side_effect_state") == "committed"
-            and checkpoint.get("task_result_terminal") is True
-                and "observation" in checkpoint
             ):
-                updates[task.task_id] = replace(
-                    task,
-                    status=AgentTaskStatus.READY,
-                    result_ref=None,
-                    error=None,
-                    pending_id=None,
-                    execution_subject=None,
-                    finished_at=None,
-                    side_effect_state="committed",
-                )
+                recovered_task = await self._recover_terminal_tool_checkpoint(task, record, checkpoint)
+                if recovered_task is not None:
+                    updates[task.task_id] = recovered_task
+                elif record.get("status") == "uncertain":
+                    updates[task.task_id] = replace(
+                        task,
+                        status=AgentTaskStatus.FAILED,
+                        error="uncertain_side_effect_reconciliation_required",
+                        finished_at=now,
+                        side_effect_state="uncertain",
+                    )
             elif (
                 record.get("status") == "running"
                 and isinstance(checkpoint, dict)
