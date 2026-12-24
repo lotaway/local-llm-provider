@@ -700,8 +700,8 @@
   - MCP Provider 状态查询约定：写工具可通过 x-agent-reconciliation-tool 指定同连接只读状态工具，返回 completed、not_applied 或 unknown；缺失证据、超时和无效响应均按 unknown 处理。
   - 当前限制：LLM/RAG 保存最终结果，不保存任意中间推理状态；尚未完成第一份 Run checkpoint 的执行继续 fail closed。
 - [x] **AGHOST-002** Runtime / Agent / Tool 跨版本恢复兼容
-  - [x] 定义 Run Snapshot v2、Task DAG v1、Task Execution Lease v1 / checkpoint envelope v2、Agent checkpoint v1、Tool checkpoint v1、Tool identity v1 和 Pending snapshot v1 的独立 schema version。
-  - [x] 实现已发布版本间的显式迁移：Run Snapshot v1 在无 Run budget 时迁移到 v2；DAG v0、Pending v0、Agent/Tool checkpoint v0 和 Lease checkpoint envelope v0/v1 按各自规则迁移。
+  - [x] 定义 Run Snapshot v2、Task DAG v1、Task Execution Lease v1 / checkpoint envelope v2、Agent checkpoint v1、Tool checkpoint v1、Tool identity v1 和 Pending snapshot v2 的独立 schema version。
+  - [x] 实现已发布版本间的显式迁移：Run Snapshot v1 在无 Run budget 时迁移到 v2；DAG v0、Pending v0/v1、Agent/Tool checkpoint v0 和 Lease checkpoint envelope v0/v1 按各自规则迁移。
   - [x] 旧写 checkpoint 缺少 committed state、Tool identity/arguments/operation id 不匹配、interrupted write 和未知 schema 均 fail closed；只读 checkpoint 仅在语义保持时允许 replay。
   - [x] 明确旧版本 Runtime 与新版本 Worker 混部的 reader-first rollout、兼容矩阵和 rollback 策略：docs/recovery-schema-compatibility.md。
   - [x] 权限撤销由 Agent permission gate 终止；client capability 撤销取消对应 Pending 并将 Run 置为 FAILED；预算快照不兼容以 recovery failure 终止；Provider outcome=unknown 保持 uncertain/Pending，不自动重放。
