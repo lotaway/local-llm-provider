@@ -1458,12 +1458,25 @@ class AgentRunManager(AgentRunAcceptanceMixin, AgentRunStoreMixin, AgentRunConve
             worker = self._memory_worker_task
             current_loop = asyncio.get_running_loop()
             worker_loop = worker.get_loop()
-            if worker_loop is current_loop:
+
+            async def stop_worker():
                 worker.cancel()
                 try:
                     await worker
                 except asyncio.CancelledError:
                     pass
+
+            if worker_loop is current_loop:
+                await stop_worker()
+            elif worker_loop.is_running():
+                future = asyncio.run_coroutine_threadsafe(stop_worker(), worker_loop)
+                try:
+                    await asyncio.wait_for(asyncio.wrap_future(future), timeout=5)
+                except (asyncio.CancelledError, Exception) as error:
+                    logger.warning(
+                        "Memory extraction worker shutdown did not complete",
+                        extra={"error_type": type(error).__name__},
+                    )
             elif not worker_loop.is_closed():
                 worker_loop.call_soon_threadsafe(worker.cancel)
         self._memory_worker_task = None
