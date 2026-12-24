@@ -980,7 +980,7 @@ def test_orchestration_projection_marks_only_expired_pending_tasks_failed():
     assert response["tasks"][0]["error_summary"] == "pending_expired"
     assert response["tasks"][1]["status"] == "waiting_human"
     assert response["tasks"][2]["status"] == "failed"
-    assert response["tasks"][2]["error_summary"] == "pending_interrupted"
+    assert response["tasks"][2]["error_summary"] == "side_effect_uncertain"
 
 
 def test_orchestration_projection_fails_run_when_all_pending_tasks_expire():
