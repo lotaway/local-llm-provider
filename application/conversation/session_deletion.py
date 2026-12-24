@@ -17,6 +17,7 @@ class SessionDeletionService:
         run_manager: Any,
         memory_indexer: Any = None,
         worker_id: str | None = None,
+        worker_registry: Any = None,
     ):
         self._sessions = session_service
         self._jobs = deletion_jobs
@@ -27,6 +28,7 @@ class SessionDeletionService:
         self._run_manager = run_manager
         self._indexer = memory_indexer
         self._worker_id = str(worker_id or "").strip() or None
+        self._worker_registry = worker_registry
 
     async def delete(self, session_id: str, owner_id: str) -> dict[str, Any]:
         await asyncio.to_thread(self._sessions.delete, session_id, owner_id)
@@ -50,7 +52,21 @@ class SessionDeletionService:
         raise RuntimeError("Use process_next_async while an event loop is running")
 
     async def process_next_async(self) -> bool:
-        if self._worker_id:
+        if self._worker_id and self._worker_registry is not None:
+            online_workers = await asyncio.to_thread(self._worker_registry.list_online)
+            online_worker_ids = [
+                str(item.get("worker_id") or "")
+                for item in online_workers
+                if isinstance(item, dict) and item.get("worker_id")
+            ]
+            if self._worker_id not in online_worker_ids:
+                raise RuntimeError("Session deletion worker is not registered online")
+            job = await asyncio.to_thread(
+                self._jobs.claim_next,
+                self._worker_id,
+                online_worker_ids,
+            )
+        elif self._worker_id:
             job = await asyncio.to_thread(self._jobs.claim_next, self._worker_id)
         else:
             job = await asyncio.to_thread(self._jobs.claim_next)
