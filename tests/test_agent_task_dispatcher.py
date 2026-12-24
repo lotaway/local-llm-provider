@@ -1378,3 +1378,139 @@ def test_mcp_client_execution_result_is_checkpointed_and_restored():
     assert restored.status == first.status
     assert restored.data == first.data
     assert restored.message == first.message
+
+
+def test_dispatcher_uses_authoritative_provider_query_to_restore_completed_write():
+    class ProviderReconcileAgent(FakeAgent):
+        def __init__(self):
+            super().__init__()
+            self.reconciliation_context = None
+
+        async def reconcile_tool_operation(self, name, checkpoint, context):
+            self.reconciliation_context = (name, checkpoint, context)
+            return {
+                "outcome": "completed",
+                "result": {"record_id": "record-1", "updated": True},
+                "evidence_ref": "provider-operation-1",
+            }
+
+    arguments = {"record_id": "record-1"}
+    from clients.agents.operation_fingerprint import arguments_fingerprint
+    fingerprint = arguments_fingerprint(arguments)
+    agent = ProviderReconcileAgent()
+    lease_store = FakeTaskExecutionLeaseStore()
+    lease_store.record.update({
+        "status": "running",
+        "epoch": 1,
+        "run_owner_epoch": 1,
+        "updated_at": datetime.now(timezone.utc).timestamp(),
+        "checkpoint": {
+            "phase": "tool_execution_started",
+            "tool_name": "write_record",
+            "effect": "non_idempotent_write",
+            "provider": "test-provider",
+            "transport": "mcp",
+            "tool_schema_version": "schema-1",
+            "tool_identity_fingerprint": "tool-identity-1",
+            "arguments_fingerprint": fingerprint,
+            "operation_id": "operation-1",
+            "operation": {
+                "effect": "non_idempotent_write",
+                "arguments_fingerprint": fingerprint,
+                "tool_schema_version": "schema-1",
+            },
+        },
+    })
+    dispatcher = dispatcher_for(
+        agent,
+        task_execution_lease_store=lease_store,
+        worker_id="worker-b",
+        run_owner_epoch=2,
+    )
+    interrupted = task(
+        status=AgentTaskStatus.RUNNING,
+        input={
+            "description": "write record",
+            "tool_name": "write_record",
+            "arguments": arguments,
+            "effect": "non_idempotent_write",
+        },
+    )
+    dag = AgentTaskDAG("run-1", (interrupted,))
+
+    pending_records = asyncio.run(dispatcher.recover_task_pending_snapshots(dag))
+    reconciled = asyncio.run(dispatcher.reconcile_task_execution_leases(dag))
+
+    assert pending_records == []
+    assert lease_store.record["status"] == "completed"
+    assert lease_store.record["reconciliation"]["source"] == "provider"
+    assert reconciled.task_map["a"].status == AgentTaskStatus.SUCCEEDED
+    output = asyncio.run(dispatcher.result_store.load(reconciled.task_map["a"].result_ref))
+    assert output.value == {"record_id": "record-1", "updated": True}
+    assert agent.reconciliation_context[0] == "write_record"
+    assert agent.reconciliation_context[2]["agent_fencing"]["run_owner_epoch"] == 2
+
+
+def test_dispatcher_uses_authoritative_provider_query_to_retry_not_applied_write():
+    from domain.runtime.task_dag import TaskRetryPolicy
+    from clients.agents.operation_fingerprint import arguments_fingerprint
+
+    class ProviderReconcileAgent(FakeAgent):
+        async def reconcile_tool_operation(self, name, checkpoint, context):
+            return {
+                "outcome": "not_applied",
+                "evidence_ref": "provider-operation-not-applied",
+            }
+
+    arguments = {"record_id": "record-1"}
+    fingerprint = arguments_fingerprint(arguments)
+    lease_store = FakeTaskExecutionLeaseStore()
+    lease_store.record.update({
+        "status": "running",
+        "epoch": 1,
+        "run_owner_epoch": 1,
+        "updated_at": datetime.now(timezone.utc).timestamp(),
+        "checkpoint": {
+            "phase": "tool_execution_started",
+            "tool_name": "write_record",
+            "effect": "non_idempotent_write",
+            "provider": "test-provider",
+            "transport": "mcp",
+            "tool_schema_version": "schema-1",
+            "tool_identity_fingerprint": "tool-identity-1",
+            "arguments_fingerprint": fingerprint,
+            "operation_id": "operation-1",
+            "operation": {
+                "effect": "non_idempotent_write",
+                "arguments_fingerprint": fingerprint,
+                "tool_schema_version": "schema-1",
+            },
+        },
+    })
+    dispatcher = dispatcher_for(
+        ProviderReconcileAgent(),
+        task_execution_lease_store=lease_store,
+        worker_id="worker-b",
+        run_owner_epoch=2,
+    )
+    interrupted = task(
+        status=AgentTaskStatus.RUNNING,
+        retry_policy=TaskRetryPolicy(max_attempts=2),
+        input={
+            "description": "write record",
+            "tool_name": "write_record",
+            "arguments": arguments,
+            "effect": "non_idempotent_write",
+        },
+    )
+    dag = AgentTaskDAG("run-1", (interrupted,))
+
+    pending_records = asyncio.run(dispatcher.recover_task_pending_snapshots(dag))
+    reconciled = asyncio.run(dispatcher.reconcile_task_execution_leases(dag))
+
+    assert pending_records == []
+    assert lease_store.record["status"] == "available"
+    assert lease_store.record["checkpoint"]["phase"] == "reconciled_retry"
+    assert reconciled.task_map["a"].status == AgentTaskStatus.READY
+    assert reconciled.task_map["a"].retry_count == 1
+    assert reconciled.task_map["a"].side_effect_state == "not_started"
