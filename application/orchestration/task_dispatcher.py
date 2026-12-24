@@ -600,6 +600,7 @@ class AgentTaskDispatcher:
                         "pending_id": outcome.pending_id,
                         "pending_kind": outcome.pending_kind,
                         "pending_record": {
+                            "schema_version": 1,
                             "run_id": task.run_id,
                             "task_id": task.task_id,
                             "agent_name": outcome.agent_name,
@@ -1064,6 +1065,7 @@ class AgentTaskDispatcher:
                         "pending_id": result.outcome.pending_id,
                         "pending_kind": result.outcome.pending_kind,
                         "pending_record": {
+                            "schema_version": 1,
                             "run_id": task.run_id,
                             "task_id": task.task_id,
                             "agent_name": result.outcome.agent_name,
@@ -1526,6 +1528,7 @@ class AgentTaskDispatcher:
             "run_owner_epoch": int(record.get("run_owner_epoch") or 0),
         }
         return {
+            "schema_version": 1,
             "run_id": task.run_id,
             "task_id": task.task_id,
             "agent_name": task.agent_name,
