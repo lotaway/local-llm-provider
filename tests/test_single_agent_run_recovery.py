@@ -220,6 +220,8 @@ def test_single_agent_run_deadline_expires_before_agent_execution():
 def build_uncertain_resolution_runtime():
     runtime = build_runtime(SingleAgent())
     runtime.state.context["single_agent_run"] = True
+    runtime.runtime_owner_epoch = 3
+    runtime.runtime_owner_worker_id = "worker-b"
     runtime.state.context["single_agent_checkpoint"] = {
         "schema_version": 1,
         "phase": "pending",
