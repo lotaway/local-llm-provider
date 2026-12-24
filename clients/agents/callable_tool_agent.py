@@ -212,6 +212,7 @@ class CallableToolAgent(BaseAgent):
                     "operation_id": operation_id,
                     "side_effect_state": side_effect_state,
                     "task_result_terminal": True,
+                    "quality_score": (result.metadata or {}).get("quality_score", 1.0),
                     "observation": result.data,
                 }
                 if operation is not None:
