@@ -542,3 +542,61 @@ def test_committed_write_checkpoint_identity_mismatch_fails_closed_without_repla
     assert resumed.message == "tool_checkpoint_identity_mismatch"
     assert len(calls) == 1
     assert len(reservations) == 1
+
+
+def test_interrupted_write_checkpoint_fails_closed_without_tool_replay():
+    agent = CallableToolAgent()
+    agent.register_tool(
+        "write_record",
+        FencedProvider(),
+        effect="non_idempotent_write",
+        provider="test-provider",
+        provider_fencing="atomic",
+        operation_builder=lambda arguments: {"resource": arguments["record_id"]},
+    )
+    agent._check_permissions = lambda name, desc, context: None
+    reservations = []
+    agent._reserve_tool_call = lambda context: reservations.append(context) or True
+    calls = []
+
+    async def invoke(name, description, context):
+        calls.append(name)
+        return AgentResult(AgentStatus.SUCCESS, {"applied": True})
+
+    agent._invoke_tool = invoke
+    arguments = {"record_id": "record-1"}
+    tool = agent.tools["write_record"]
+    checkpoint = {
+        "phase": "tool_execution_started",
+        "tool_checkpoint_schema_version": 1,
+        "tool_identity_schema_version": 1,
+        "tool_name": "write_record",
+        "effect": "non_idempotent_write",
+        "provider": "test-provider",
+        "transport": "callable",
+        "tool_schema_version": str(tool.get("schema_version") or "1"),
+        "tool_identity_fingerprint": agent._tool_identity_fingerprint(tool),
+        "arguments_fingerprint": arguments_fingerprint(arguments),
+        "operation_id": "operation-1",
+        "operation": {"resource": "record-1"},
+    }
+
+    result = asyncio.run(agent.execute(
+        {
+            "tool_name": "write_record",
+            "description": "update record",
+            "arguments": arguments,
+        },
+        {
+            "run_id": "run-1",
+            "task_id": "task-1",
+            "operation_id": "operation-1",
+        },
+        {"_agent_task_resume_checkpoint": checkpoint},
+    ))
+
+    assert result.status == AgentStatus.FAILURE
+    assert result.metadata["side_effect_state"] == "uncertain"
+    assert result.message == "tool_checkpoint_interrupted_write_requires_reconciliation"
+    assert calls == []
+    assert reservations == []
