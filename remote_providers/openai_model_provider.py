@@ -37,6 +37,7 @@ class OpenAIModelProvider(ModelProvider):
         self._settings = self._validate_settings(settings)
         self._client_factory = http_client_factory or self._build_http_client
         self._client = None
+        self._async_client = None
         self._cached_oauth_token = None
 
         self._logger = logging.getLogger(__name__)
@@ -67,7 +68,7 @@ class OpenAIModelProvider(ModelProvider):
             body_data = await request.json()
         request_body = self._normalize_body_data(body_data)
         try:
-            resp = self._get_client().post(
+            resp = await self._get_async_client().post(
                 path=path,
                 body=request_body,
                 cast_to=httpx.Response,
@@ -101,6 +102,32 @@ class OpenAIModelProvider(ModelProvider):
     def _build_http_client(self, settings: OpenAISettings) -> httpx.Client:
         transport = httpx.HTTPTransport(proxy=settings.proxy_url)
         return httpx.Client(transport=transport, timeout=settings.timeout)
+
+    def _build_async_http_client(self, settings: OpenAISettings) -> httpx.AsyncClient:
+        transport = httpx.AsyncHTTPTransport(proxy=settings.proxy_url)
+        return httpx.AsyncClient(transport=transport, timeout=settings.timeout)
+
+    def _get_async_client(self):
+        if self._async_client is not None:
+            return self._async_client
+        if not self.is_available():
+            raise OpenAIProviderConfigError("api_key is required")
+        self._async_client = openai.AsyncOpenAI(
+            api_key=self._resolve_api_key(),
+            base_url=self._settings.base_url,
+            organization=self._settings.organization,
+            project=self._settings.project,
+            http_client=self._build_async_http_client(self._settings),
+        )
+        return self._async_client
+
+    async def aclose(self):
+        clients = (self._client, self._async_client)
+        self._client = None
+        self._async_client = None
+        for client in clients:
+            if client is not None:
+                await client.close()
 
     def _validate_settings(self, settings: OpenAISettings) -> OpenAISettings:
         if settings.base_url is None or settings.base_url.strip() == "":
