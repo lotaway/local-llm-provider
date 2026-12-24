@@ -748,6 +748,9 @@ class AgentRunManager(AgentRunAcceptanceMixin, AgentRunStoreMixin, AgentRunConve
 
     def _start_background(self, record: Dict[str, Any], query: Any, start_agent: str, context: Dict[str, Any]) -> Dict[str, Any]:
         run_id = record["run_id"]
+        runtime = record.get("runtime")
+        if runtime is not None:
+            runtime.runtime_owner_epoch = int(record.get("runtime_owner_epoch") or 1)
         task = asyncio.create_task(self._run_background(record, query, start_agent, context))
         self.tasks[run_id] = task
         task.add_done_callback(lambda _: self.tasks.pop(run_id, None))
@@ -1048,6 +1051,7 @@ class AgentRunManager(AgentRunAcceptanceMixin, AgentRunStoreMixin, AgentRunConve
             self._mark_recovery_failed(record, "Run recovery state could not be restored")
             return None
         runtime.state = restored
+        runtime.runtime_owner_epoch = int(record.get("runtime_owner_epoch") or 1)
         if (
             restored.status == RuntimeStatus.RUNNING
             and isinstance(restored.context.get("orchestration_resume_snapshot"), dict)
