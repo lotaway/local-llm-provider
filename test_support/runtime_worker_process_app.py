@@ -70,7 +70,7 @@ async def register_runtime_worker():
 @app.on_event("shutdown")
 async def release_runtime_worker():
     if lease_token:
-        worker_registry.release(worker_id, lease_token)
+        worker_registry.unregister(lease_token)
 
 
 @app.get("/healthz")
