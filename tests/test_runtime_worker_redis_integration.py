@@ -82,6 +82,18 @@ def test_independent_host_managers_resolve_and_fail_closed_on_shared_owner_lease
             )
 
         assert unavailable.value.status_code == 503
+        assert proxy_manager.get_runtime_owner_worker(
+            run_id,
+            "client-a",
+            {"role": "client"},
+            allow_offline=True,
+        ) is None
+        assert proxy_manager.get_session_runtime_owner_worker(
+            "session-a",
+            "client-a",
+            {"role": "client"},
+            allow_offline=True,
+        ) is None
 
         lease = registry_a.register(owner_id, "http://worker-a:8000", 60)
         client_a.pexpire(registry_a._key(owner_id), 1)
