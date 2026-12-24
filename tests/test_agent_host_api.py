@@ -189,7 +189,7 @@ def test_final_message_persistence_failure_recovers_on_idempotent_replay(monkeyp
     def flaky_append(draft):
         nonlocal attempts
         attempts += 1
-        if attempts == 1:
+        if attempts == 2:
             raise RuntimeError("temporary Conversation persistence failure")
         return original_append(draft)
 
