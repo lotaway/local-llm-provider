@@ -497,6 +497,75 @@ class CallableToolAgent(BaseAgent):
                 else:
                     context["_resource_fencing_key"] = previous_key
 
+    async def reconcile_tool_operation(self, name, checkpoint, context):
+        tool = self.tools.get(name)
+        if not isinstance(tool, dict) or tool.get("provider_fencing") != "atomic":
+            return None
+        reconciler = getattr(tool.get("callable"), "reconcile_fenced", None)
+        if not callable(reconciler):
+            return None
+        if not isinstance(checkpoint, dict) or not isinstance(context, dict):
+            raise ValueError("provider reconciliation context is invalid")
+        arguments = context.get("tool_arguments") or {}
+        if (
+            checkpoint.get("tool_name") != name
+            or checkpoint.get("provider") != str(tool.get("provider") or "")
+            or checkpoint.get("tool_schema_version") != str(tool.get("schema_version") or "1")
+            or checkpoint.get("tool_identity_fingerprint") != self._tool_identity_fingerprint(tool)
+            or checkpoint.get("arguments_fingerprint") != arguments_fingerprint(arguments)
+        ):
+            raise ValueError("provider reconciliation tool identity changed")
+        operation_id = str(checkpoint.get("operation_id") or "")
+        if not operation_id:
+            raise ValueError("provider reconciliation operation_id is missing")
+        task_fencing = context.get("agent_fencing")
+        if not isinstance(task_fencing, dict):
+            raise ValueError("provider reconciliation Run/Task fencing metadata is missing")
+        run_id = str(task_fencing.get("run_id") or "")
+        task_id = str(task_fencing.get("task_id") or "")
+        run_owner_epoch = task_fencing.get("run_owner_epoch")
+        task_epoch = task_fencing.get("epoch")
+        if (
+            not run_id
+            or not task_id
+            or isinstance(run_owner_epoch, bool)
+            or not isinstance(run_owner_epoch, int)
+            or run_owner_epoch < 1
+            or isinstance(task_epoch, bool)
+            or not isinstance(task_epoch, int)
+            or task_epoch < 1
+        ):
+            raise ValueError("provider reconciliation Run/Task epochs are invalid")
+        resource_key = self._resource_lock_key(name, tool, context)
+        kwargs = {
+            "operation_id": operation_id,
+            "resource_key": resource_key,
+            "run_id": run_id,
+            "task_id": task_id,
+            "run_owner_epoch": run_owner_epoch,
+            "task_epoch": task_epoch,
+            "context": context,
+            "operation": checkpoint.get("operation") or {},
+        }
+        if inspect.iscoroutinefunction(reconciler):
+            result = await reconciler(**kwargs)
+        else:
+            result = await asyncio.to_thread(reconciler, **kwargs)
+            if inspect.isawaitable(result):
+                result = await result
+        if not isinstance(result, dict):
+            raise RuntimeError("provider reconciliation returned an invalid response")
+        outcome = result.get("outcome")
+        if outcome not in {"completed", "not_applied", "unknown"}:
+            raise RuntimeError("provider reconciliation outcome is invalid")
+        if outcome != "unknown":
+            evidence_ref = result.get("evidence_ref")
+            if not isinstance(evidence_ref, str) or not evidence_ref.strip():
+                raise RuntimeError("provider reconciliation evidence_ref is missing")
+        if outcome == "completed" and "result" not in result:
+            return {"outcome": "unknown"}
+        return result
+
     def _resource_lock_key(self, name, tool, context):
         arguments = context.get("tool_arguments") or {}
         builder = tool.get("operation_builder")
