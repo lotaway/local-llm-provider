@@ -270,6 +270,9 @@ def test_execute_emits_durable_checkpoints_around_tool_invocation():
         "tool_execution_completed",
     ]
     assert checkpoints[0]["effect"] == "read"
+    assert checkpoints[0]["tool_checkpoint_schema_version"] == 1
+    assert checkpoints[0]["tool_identity_schema_version"] == 1
+    assert checkpoints[1]["tool_checkpoint_schema_version"] == 1
     assert checkpoints[0]["arguments_fingerprint"] == checkpoints[1]["arguments_fingerprint"]
 
 
@@ -472,3 +475,67 @@ def test_callable_tool_agent_invokes_authoritative_provider_reconciliation_contr
     assert provider.calls[0]["operation_id"] == "operation-1"
     assert provider.calls[0]["run_owner_epoch"] == 3
     assert provider.calls[0]["task_epoch"] == 7
+
+
+def test_committed_write_checkpoint_identity_mismatch_fails_closed_without_replay():
+    agent = CallableToolAgent()
+    agent.register_tool(
+        "write_record",
+        FencedProvider(),
+        effect="non_idempotent_write",
+        provider="test-provider",
+        provider_fencing="atomic",
+        operation_builder=lambda arguments: {"resource": arguments["record_id"]},
+    )
+    agent._check_permissions = lambda name, desc, context: None
+    agent._reserve_tool_call = lambda context: True
+    calls = []
+
+    async def invoke(name, description, context):
+        calls.append(context["operation_id"])
+        return AgentResult(
+            AgentStatus.SUCCESS,
+            {"applied": True},
+            metadata={"side_effect_state": "committed"},
+        )
+
+    agent._invoke_tool = invoke
+    checkpoints = []
+
+    async def checkpoint(value):
+        checkpoints.append(dict(value))
+        return len(checkpoints)
+
+    task_input = {
+        "tool_name": "write_record",
+        "description": "update record",
+        "arguments": {"record_id": "record-1"},
+    }
+    context = {
+        "run_id": "run-1",
+        "task_id": "task-1",
+        "original_query": "update record",
+    }
+
+    first = asyncio.run(
+        agent.execute(
+            task_input,
+            dict(context),
+            {"_agent_task_checkpoint": checkpoint},
+        )
+    )
+    stale_checkpoint = dict(checkpoints[-1])
+    stale_checkpoint["tool_identity_fingerprint"] = "different-identity"
+    resumed = asyncio.run(
+        agent.execute(
+            task_input,
+            dict(context),
+            {"_agent_task_resume_checkpoint": stale_checkpoint},
+        )
+    )
+
+    assert first.status == AgentStatus.SUCCESS
+    assert resumed.status == AgentStatus.FAILURE
+    assert resumed.metadata["side_effect_state"] == "uncertain"
+    assert resumed.message == "tool_checkpoint_identity_mismatch"
+    assert len(calls) == 1
