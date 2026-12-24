@@ -103,7 +103,7 @@ class FakeManager(AgentRunStoreMixin):
         return True
 
 
-def recovery_snapshot(status="running", checkpoint=True):
+def recovery_snapshot(status="running", checkpoint=True, owner="worker-a"):
     context = {}
     if checkpoint:
         context["orchestration_resume_snapshot"] = {
@@ -116,7 +116,7 @@ def recovery_snapshot(status="running", checkpoint=True):
         "session_id": "session-1",
         "client_id": "client-1",
         "owner_id": "client-1",
-        "runtime_owner_worker_id": "worker-a",
+        "runtime_owner_worker_id": owner,
         "runtime_owner_epoch": 1,
         "response": {"status": status},
         "runtime_state": {"status": status, "context": context},
@@ -159,3 +159,16 @@ def test_offline_running_run_without_recovery_checkpoint_fails_closed():
     assert error.value.status_code == 503
     assert manager.shared_run_store.version == 3
     assert manager.started == []
+
+
+def test_same_worker_id_can_recover_run_after_process_restart():
+    manager = FakeManager(
+        recovery_snapshot(owner="worker-b"),
+        worker={"status": "online", "expires_at": 2000},
+    )
+
+    claimed = asyncio.run(manager.takeover_offline_runtime("run-1", "client-1"))
+
+    assert claimed is True
+    assert manager.shared_run_store.snapshot["runtime_owner_epoch"] == 2
+    assert manager.started == [("run-1", "resume query", "qa")]
