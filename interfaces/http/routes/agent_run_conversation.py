@@ -53,7 +53,7 @@ class AgentRunConversationMixin:
             return True
         record["final_message_pending"] = True
         save_store = getattr(self, "_save_store", None)
-        if callable(save_store) and not save_store():
+        if getattr(self, "store_enabled", False) and callable(save_store) and not save_store():
             return False
         persisted = self._append_final_message(record, content, content_type)
         if persisted:
