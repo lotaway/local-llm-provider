@@ -34,9 +34,12 @@ class Jobs:
             }
         return dict(self.job)
 
-    def mark_runs_cleared(self, job_id):
+    def mark_runs_cleared(self, job_id, worker_id=None):
+        if worker_id and self.job.get("runtime_owner_worker_id") != worker_id:
+            return False
         self.job["status"] = "processing"
         self.job["runs_cleared"] = True
+        return True
 
     def claim_next(self, worker_id=None, online_worker_ids=None):
         owner_id = self.job.get("runtime_owner_worker_id") if self.job else None
@@ -51,8 +54,11 @@ class Jobs:
             return dict(self.job)
         return None
 
-    def complete(self, job_id):
+    def complete(self, job_id, worker_id=None):
+        if worker_id and self.job.get("runtime_owner_worker_id") != worker_id:
+            return False
         self.job["status"] = "completed"
+        return True
 
     def retry(self, job, error_type):
         self.job["status"] = "retry"
