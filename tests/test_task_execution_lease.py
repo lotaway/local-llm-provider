@@ -87,24 +87,26 @@ class FakeRedis:
             self.values[key] = json.dumps(record)
             return 1
 
-        if "local resolution = ARGV[2]" in script:
-            expected_epoch, resolution, result_ref, retention_ms = args
-            if not record or record["status"] != "uncertain" or record["epoch"] != int(expected_epoch):
+        if "local resolution_data = cjson.decode(ARGV[6])" in script:
+            expected_epoch, resolution, result_ref, retention_ms, owner_epoch, payload = args
+            if (
+                not record
+                or record["status"] != "uncertain"
+                or record["epoch"] != int(expected_epoch)
+                or record["run_owner_epoch"] != int(owner_epoch)
+            ):
                 return None
+            resolution_data = json.loads(payload)
             record["status"] = {
                 "retry": "available",
                 "failed": "failed",
                 "completed": "completed",
             }[resolution]
-            if resolution == "retry":
-                record["checkpoint"] = {"phase": "reconciled_retry"}
-                record["checkpoint_schema_version"] = 2
-                record["checkpoint_version"] += 1
             if resolution == "completed":
                 record["result_ref"] = result_ref
-            if resolution == "retry":
-                record["checkpoint"] = {"phase": "reconciled_retry"}
-                record["checkpoint_version"] += 1
+            record["reconciliation"] = resolution_data["evidence"]
+            record["checkpoint"] = resolution_data["checkpoint"]
+            record["checkpoint_version"] += 1
             record["resolved_at"] = self.now
             record["expires_at"] = self.now + int(retention_ms) / 1000
             self.values[key] = json.dumps(record)
@@ -239,7 +241,7 @@ def test_uncertain_task_requires_explicit_resolution_before_reclaim():
 
     assert store.release(first, "uncertain", "side_effect_uncertain") is True
     assert store.claim("run-1", "task-1", "worker-b", lease_seconds=10) is None
-    assert store.resolve_uncertain("run-1", "task-1", first.epoch, "retry") is True
+    assert store.resolve_uncertain("run-1", "task-1", first.epoch, "retry", expected_owner_epoch=first.run_owner_epoch, reconciliation={"source": "operator", "outcome": "not_applied", "evidence_ref": "decision-1", "decision_id": "decision-1"}, checkpoint={"phase": "reconciled_retry", "effect": "non_idempotent_write", "retry_count": 1}) is True
 
     second = store.claim("run-1", "task-1", "worker-b", lease_seconds=10)
 
@@ -252,7 +254,7 @@ def test_uncertain_task_can_be_resolved_as_completed_without_reexecution():
     first = store.claim("run-1", "task-1", "worker-a", lease_seconds=10)
 
     assert store.release(first, "uncertain", "provider_ack_lost") is True
-    assert store.resolve_uncertain("run-1", "task-1", first.epoch, "completed", "result-1") is True
+    assert store.resolve_uncertain("run-1", "task-1", first.epoch, "completed", "result-1", expected_owner_epoch=first.run_owner_epoch, reconciliation={"source": "operator", "outcome": "completed", "evidence_ref": "decision-2", "decision_id": "decision-2"}, checkpoint={"phase": "result_persisted", "effect": "non_idempotent_write", "side_effect_state": "committed", "value": {"ok": true}}) is True
     assert store.claim("run-1", "task-1", "worker-b", lease_seconds=10) is None
     assert store.get("run-1", "task-1")["result_ref"] == "result-1"
 
@@ -263,7 +265,7 @@ def test_uncertain_resolution_rejects_stale_epoch():
     first = store.claim("run-1", "task-1", "worker-a", lease_seconds=10)
     store.release(first, "uncertain", "unknown_outcome")
 
-    assert store.resolve_uncertain("run-1", "task-1", first.epoch + 1, "retry") is False
+    assert store.resolve_uncertain("run-1", "task-1", first.epoch + 1, "retry", expected_owner_epoch=first.run_owner_epoch, reconciliation={"source": "operator", "outcome": "not_applied", "evidence_ref": "decision-1", "decision_id": "decision-1"}, checkpoint={"phase": "reconciled_retry", "effect": "non_idempotent_write", "retry_count": 1}) is False
     with pytest.raises(ValueError, match="resolution is invalid"):
         store.resolve_uncertain("run-1", "task-1", first.epoch, "invalid")
 
