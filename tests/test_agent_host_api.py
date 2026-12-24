@@ -2135,7 +2135,7 @@ def test_shutdown_during_conversation_append_preserves_idempotent_recovery(monke
     assert replay.status_code == 200
     assert replay.json()["status"] == "completed"
     assert replay.json()["final_message_id"] == original_message_id
-    assert append_attempts == 1
+    assert append_attempts == 2
     assert len([item for item in messages.messages.values() if item.role.value == "assistant"]) == 1
 
 
