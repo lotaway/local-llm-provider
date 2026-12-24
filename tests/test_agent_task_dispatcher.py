@@ -1431,7 +1431,6 @@ def test_dispatcher_uses_authoritative_provider_query_to_restore_completed_write
         status=AgentTaskStatus.RUNNING,
         input={
             "description": "write record",
-            "tool_name": "write_record",
             "arguments": arguments,
             "effect": "non_idempotent_write",
         },
@@ -1498,7 +1497,6 @@ def test_dispatcher_uses_authoritative_provider_query_to_retry_not_applied_write
         retry_policy=TaskRetryPolicy(max_attempts=2),
         input={
             "description": "write record",
-            "tool_name": "write_record",
             "arguments": arguments,
             "effect": "non_idempotent_write",
         },
