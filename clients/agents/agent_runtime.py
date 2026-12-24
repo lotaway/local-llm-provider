@@ -863,6 +863,7 @@ class AgentRuntime:
         registry = self._orchestration_pending_registry()
         restored_pending = await registry.restore_run(run_id, snapshot.get("task_pending_records") or [])
         await self.orchestration_dispatcher.restore_result_snapshot(snapshot.get("task_result_records") or [])
+        dag = await self.orchestration_dispatcher.reconcile_task_execution_leases(dag)
         input_data = self._build_orchestration_input(
             self.state.context.get("original_query")
             or self.state.context.get("initial_input")
