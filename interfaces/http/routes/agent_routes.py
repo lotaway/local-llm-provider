@@ -1085,8 +1085,6 @@ class AgentRunManager(AgentRunAcceptanceMixin, AgentRunStoreMixin, AgentRunConve
         return record
 
 
-    @staticmethod
-
     async def _validate_decision_pending(self, runtime: AgentRuntime, pending_id: str) -> None:
         pending = runtime.state.context.get("pending_human_tool") or {}
         if str(pending.get("pending_id") or "") == pending_id:
@@ -1100,6 +1098,7 @@ class AgentRunManager(AgentRunAcceptanceMixin, AgentRunStoreMixin, AgentRunConve
                 raise HTTPException(status_code=503, detail="Pending state is unavailable") from error
         raise HTTPException(status_code=409, detail="pending_id does not match current pending")
 
+    @staticmethod
     def _record_runtime_context(record: Dict[str, Any]) -> Dict[str, Any]:
         runtime = record.get("runtime")
         if runtime is not None:
