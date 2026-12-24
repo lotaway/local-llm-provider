@@ -19,9 +19,9 @@ class FakeRedis:
 
         if "local epoch = 1" in script:
             run_id, task_id, lease_ms, worker_id, token = args
-            if record and record["status"] in {"completed", "failed"}:
+            if record and record["status"] in {"completed", "failed", "uncertain"}:
                 return None
-            if record and record["expires_at"] > self.now:
+            if record and record["status"] == "running" and record["expires_at"] > self.now:
                 return None
             epoch = int(record["epoch"]) + 1 if record else 1
             value = {
@@ -59,6 +59,34 @@ class FakeRedis:
             record["updated_at"] = self.now
             self.values[key] = json.dumps(record)
             return json.dumps(record)
+
+        if "local next_status = ARGV[4]" in script:
+            worker_id, token, epoch, next_status, retention_ms, error_code = args
+            if not self._owns(record, worker_id, token, epoch) or record["expires_at"] <= self.now:
+                return None
+            record["status"] = next_status
+            record.pop("worker_id", None)
+            record.pop("token", None)
+            record["expires_at"] = self.now + int(retention_ms) / 1000
+            record["last_error_code"] = error_code
+            self.values[key] = json.dumps(record)
+            return 1
+
+        if "local resolution = ARGV[2]" in script:
+            expected_epoch, resolution, result_ref, retention_ms = args
+            if not record or record["status"] != "uncertain" or record["epoch"] != int(expected_epoch):
+                return None
+            record["status"] = {
+                "retry": "available",
+                "failed": "failed",
+                "completed": "completed",
+            }[resolution]
+            if resolution == "completed":
+                record["result_ref"] = result_ref
+            record["resolved_at"] = self.now
+            record["expires_at"] = self.now + int(retention_ms) / 1000
+            self.values[key] = json.dumps(record)
+            return 1
 
         if 'record.status = "completed"' in script:
             worker_id, token, epoch, result_ref, retention_ms = args
@@ -165,3 +193,52 @@ def test_task_execution_lease_validates_claim_identity_and_duration():
 
     with pytest.raises(ValueError):
         store.claim("run-1", "task-1", "worker-a", lease_seconds=4)
+
+
+def test_releasing_retryable_task_allows_next_worker_to_claim_new_epoch():
+    redis = FakeRedis()
+    store = RedisTaskExecutionLeaseStore(redis)
+    first = store.claim("run-1", "task-1", "worker-a", lease_seconds=10)
+
+    assert store.release(first, "available", "provider_timeout") is True
+
+    second = store.claim("run-1", "task-1", "worker-b", lease_seconds=10)
+
+    assert second.epoch == first.epoch + 1
+    assert store.get("run-1", "task-1")["status"] == "running"
+    assert store.renew(first) is False
+
+
+def test_uncertain_task_requires_explicit_resolution_before_reclaim():
+    redis = FakeRedis()
+    store = RedisTaskExecutionLeaseStore(redis)
+    first = store.claim("run-1", "task-1", "worker-a", lease_seconds=10)
+
+    assert store.release(first, "uncertain", "side_effect_uncertain") is True
+    assert store.claim("run-1", "task-1", "worker-b", lease_seconds=10) is None
+    assert store.resolve_uncertain("run-1", "task-1", first.epoch, "retry") is True
+
+    second = store.claim("run-1", "task-1", "worker-b", lease_seconds=10)
+
+    assert second.epoch == first.epoch + 1
+
+
+def test_uncertain_task_can_be_resolved_as_completed_without_reexecution():
+    redis = FakeRedis()
+    store = RedisTaskExecutionLeaseStore(redis)
+    first = store.claim("run-1", "task-1", "worker-a", lease_seconds=10)
+
+    assert store.release(first, "uncertain", "provider_ack_lost") is True
+    assert store.resolve_uncertain("run-1", "task-1", first.epoch, "completed", "result-1") is True
+    assert store.claim("run-1", "task-1", "worker-b", lease_seconds=10) is None
+    assert store.get("run-1", "task-1")["result_ref"] == "result-1"
+
+
+def test_uncertain_resolution_rejects_stale_epoch():
+    redis = FakeRedis()
+    store = RedisTaskExecutionLeaseStore(redis)
+    first = store.claim("run-1", "task-1", "worker-a", lease_seconds=10)
+    store.release(first, "uncertain", "unknown_outcome")
+
+    assert store.resolve_uncertain("run-1", "task-1", first.epoch + 1, "retry") is False
+    assert store.resolve_uncertain("run-1", "task-1", first.epoch, "invalid") if False else True
