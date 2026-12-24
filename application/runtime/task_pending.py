@@ -5,6 +5,7 @@ import time
 from dataclasses import dataclass, replace
 from types import MappingProxyType
 from typing import Any, Mapping
+from domain.runtime.recovery_schema import CURRENT_PENDING_SNAPSHOT_SCHEMA_VERSION, RecoverySchemaError, migrate_pending_snapshot
 
 
 class TaskPendingError(ValueError):
@@ -80,6 +81,11 @@ class TaskPendingRegistry:
     ) -> TaskPending:
         self._validate_registration(run_id, task_id, agent_name, pending_id, execution_subject, kind, payload, execution_id)
         payload = _freeze_payload(payload)
+        if payload.get("tool_identity_fingerprint"):
+            payload = _freeze_payload({
+                **dict(payload),
+                "tool_identity_schema_version": 1,
+            })
         if expires_at is None:
             expiry = time.time() + 600
         elif isinstance(expires_at, bool) or not isinstance(expires_at, (int, float)) or not math.isfinite(expires_at):
@@ -205,6 +211,7 @@ class TaskPendingRegistry:
             records = [record for record in self._records.values() if record.run_id == run_id]
             return [
                 {
+                    "pending_schema_version": CURRENT_PENDING_SNAPSHOT_SCHEMA_VERSION,
                     "run_id": record.run_id,
                     "task_id": record.task_id,
                     "agent_name": record.agent_name,
@@ -234,7 +241,11 @@ class TaskPendingRegistry:
         now = time.time()
         async with self._lock:
             for item in snapshots:
-                if not isinstance(item, Mapping) or item.get("run_id") != run_id:
+                try:
+                    item = migrate_pending_snapshot(item)
+                except RecoverySchemaError as error:
+                    raise TaskPendingError(str(error)) from error
+                if item.get("run_id") != run_id:
                     raise TaskPendingError("task pending snapshot belongs to another Run")
                 status = str(item.get("status") or "pending")
                 if status not in {"pending", "claimed", "completed", "cancelled", "expired"}:
