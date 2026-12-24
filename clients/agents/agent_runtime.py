@@ -30,6 +30,13 @@ CLIENT_FORBIDDEN_CONTEXT_KEYS = frozenset({
     "tool_permissions",
     "authorization_context",
     "approval_token",
+    "single_agent_resume",
+    "single_agent_budget_snapshot",
+    "single_agent_deadline_at_unix",
+    "task_id",
+    "task_execution_epoch",
+    "run_owner_epoch",
+    "agent_fencing",
 })
 
 RUNTIME_ENVIRONMENT_CONTEXT_KEYS = (
