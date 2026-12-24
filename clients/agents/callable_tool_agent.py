@@ -134,6 +134,8 @@ class CallableToolAgent(BaseAgent):
             and resume_checkpoint.get("phase") == "tool_execution_completed"
             and resume_checkpoint.get("tool_name") == name
             and resume_checkpoint.get("effect") == "read"
+            and resume_checkpoint.get("provider") == str(tool.get("provider") or "")
+            and resume_checkpoint.get("transport") == str(tool.get("transport") or "callable")
             and resume_checkpoint.get("arguments_fingerprint") == fingerprint
             and "observation" in resume_checkpoint
         ):
@@ -149,6 +151,8 @@ class CallableToolAgent(BaseAgent):
                     "phase": "tool_execution_started",
                     "tool_name": name,
                     "effect": effect,
+                    "provider": str(tool.get("provider") or ""),
+                    "transport": str(tool.get("transport") or "callable"),
                     "arguments_fingerprint": fingerprint,
                 })
             result = await self._invoke_tool(name, desc, context)
@@ -157,6 +161,8 @@ class CallableToolAgent(BaseAgent):
                     "phase": "tool_execution_completed",
                     "tool_name": name,
                     "effect": effect,
+                    "provider": str(tool.get("provider") or ""),
+                    "transport": str(tool.get("transport") or "callable"),
                     "arguments_fingerprint": fingerprint,
                 }
                 if effect == "read":
