@@ -814,3 +814,37 @@ def test_dispatcher_recovers_approval_record_from_interrupted_read_resume():
     assert recovered == [pending_record]
     assert reconciled.task_map["a"].status == AgentTaskStatus.WAITING_HUMAN
     assert reconciled.task_map["a"].pending_id == "pending-1"
+
+
+def test_dispatcher_resumes_task_with_fenced_checkpoint_writer():
+    agent = CheckpointingFakeAgent()
+    lease_store = FakeTaskExecutionLeaseStore(checkpoint={
+        "phase": "waiting",
+        "effect": "read",
+        "pending_id": "pending-1",
+    })
+    lease_store.record["status"] = "waiting"
+    dispatcher = dispatcher_for(
+        agent,
+        task_execution_lease_store=lease_store,
+        worker_id="worker-b",
+        run_owner_epoch=4,
+    )
+    pending = SimpleNamespace(
+        run_id="run-1",
+        task_id="a",
+        agent_name="task_llm",
+        pending_id="pending-1",
+        execution_subject="client-1",
+    )
+
+    outcome = asyncio.run(dispatcher.resume(task(), pending, "approve"))
+
+    assert outcome.status == AgentTaskStatus.SUCCEEDED
+    assert lease_store.record["status"] == "completed"
+    assert lease_store.completions == [outcome.result_ref]
+    assert lease_store.checkpoints[0]["phase"] == "resume_execution_started"
+    assert lease_store.checkpoints[0]["decision"] == "approve"
+    assert lease_store.checkpoints[1]["phase"] == "agent_checkpoint"
+    assert lease_store.checkpoints[-1]["phase"] == "result_persisted"
+    assert agent.calls[0][1]["agent_fencing"]["run_owner_epoch"] == 4
