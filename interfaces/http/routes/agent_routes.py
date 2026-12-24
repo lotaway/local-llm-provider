@@ -1191,6 +1191,7 @@ class AgentRunManager(AgentRunAcceptanceMixin, AgentRunStoreMixin, AgentRunConve
             not isinstance(budgets, dict)
             or set(budgets) != {"llm", "tool"}
             or any(value is not None and not isinstance(value, dict) for value in budgets.values())
+            or deadline_at_unix != context.get("run_deadline_at_unix")
             or deadline_at_unix is not None and (
                 isinstance(deadline_at_unix, bool)
                 or not isinstance(deadline_at_unix, (int, float))
