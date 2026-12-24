@@ -1,0 +1,275 @@
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import uuid
+from dataclasses import dataclass
+from typing import Any, Mapping
+
+
+_CLAIM_SCRIPT = """
+local current = redis.call("GET", KEYS[1])
+local now_parts = redis.call("TIME")
+local now = tonumber(now_parts[1]) + tonumber(now_parts[2]) / 1000000
+local previous = nil
+if current then
+    previous = cjson.decode(current)
+    if previous.status == "completed" or previous.status == "failed" then
+        return false
+    end
+    if tonumber(previous.expires_at or 0) > now then
+        return false
+    end
+end
+local epoch = 1
+local checkpoint = nil
+local checkpoint_version = 0
+if previous then
+    epoch = tonumber(previous.epoch or 0) + 1
+    checkpoint = previous.checkpoint
+    checkpoint_version = tonumber(previous.checkpoint_version or 0)
+end
+local lease_seconds = tonumber(ARGV[3]) / 1000
+local record = {
+    run_id = ARGV[1],
+    task_id = ARGV[2],
+    worker_id = ARGV[4],
+    token = ARGV[5],
+    epoch = epoch,
+    status = "running",
+    expires_at = now + lease_seconds,
+    checkpoint = checkpoint,
+    checkpoint_version = checkpoint_version
+}
+redis.call("SET", KEYS[1], cjson.encode(record), "PX", ARGV[3])
+return cjson.encode(record)
+"""
+
+_RENEW_SCRIPT = """
+local current = redis.call("GET", KEYS[1])
+if not current then
+    return false
+end
+local record = cjson.decode(current)
+local now_parts = redis.call("TIME")
+local now = tonumber(now_parts[1]) + tonumber(now_parts[2]) / 1000000
+if record.status ~= "running" or record.worker_id ~= ARGV[1] or record.token ~= ARGV[2] or tonumber(record.epoch) ~= tonumber(ARGV[3]) or tonumber(record.expires_at) <= now then
+    return false
+end
+record.expires_at = now + tonumber(ARGV[4]) / 1000
+redis.call("SET", KEYS[1], cjson.encode(record), "PX", ARGV[4])
+return cjson.encode(record)
+"""
+
+_CHECKPOINT_SCRIPT = """
+local current = redis.call("GET", KEYS[1])
+if not current then
+    return false
+end
+local record = cjson.decode(current)
+local now_parts = redis.call("TIME")
+local now = tonumber(now_parts[1]) + tonumber(now_parts[2]) / 1000000
+if record.status ~= "running" or record.worker_id ~= ARGV[1] or record.token ~= ARGV[2] or tonumber(record.epoch) ~= tonumber(ARGV[3]) or tonumber(record.expires_at) <= now then
+    return false
+end
+local expected = tonumber(ARGV[4])
+local version = tonumber(record.checkpoint_version or 0)
+if version ~= expected then
+    return false
+end
+record.checkpoint = cjson.decode(ARGV[5])
+record.checkpoint_version = version + 1
+record.updated_at = now
+redis.call("SET", KEYS[1], cjson.encode(record), "PX", math.max(1, math.floor((tonumber(record.expires_at) - now) * 1000)))
+return cjson.encode(record)
+"""
+
+_COMPLETE_SCRIPT = """
+local current = redis.call("GET", KEYS[1])
+if not current then
+    return false
+end
+local record = cjson.decode(current)
+local now_parts = redis.call("TIME")
+local now = tonumber(now_parts[1]) + tonumber(now_parts[2]) / 1000000
+if record.status ~= "running" or record.worker_id ~= ARGV[1] or record.token ~= ARGV[2] or tonumber(record.epoch) ~= tonumber(ARGV[3]) or tonumber(record.expires_at) <= now then
+    return false
+end
+record.status = "completed"
+record.result_ref = ARGV[4]
+record.completed_at = now
+record.expires_at = now + tonumber(ARGV[5]) / 1000
+redis.call("SET", KEYS[1], cjson.encode(record), "PX", ARGV[5])
+return cjson.encode(record)
+"""
+
+
+@dataclass(frozen=True, slots=True)
+class TaskExecutionLease:
+    run_id: str
+    task_id: str
+    worker_id: str
+    token: str
+    epoch: int
+    lease_ms: int
+
+
+class RedisTaskExecutionLeaseStore:
+    def __init__(
+        self,
+        client: Any,
+        key_prefix: str = "agent_task_execution:",
+        max_checkpoint_bytes: int = 262144,
+        completed_retention_seconds: int = 86400,
+    ):
+        self.client = client
+        self.key_prefix = key_prefix.rstrip(":") or "agent_task_execution"
+        if isinstance(max_checkpoint_bytes, bool) or not isinstance(max_checkpoint_bytes, int) or not 1024 <= max_checkpoint_bytes <= 4 * 1024 * 1024:
+            raise ValueError("max_checkpoint_bytes must be between 1024 and 4194304")
+        if isinstance(completed_retention_seconds, bool) or not isinstance(completed_retention_seconds, int) or completed_retention_seconds < 60:
+            raise ValueError("completed_retention_seconds must be at least 60")
+        self.max_checkpoint_bytes = max_checkpoint_bytes
+        self.completed_retention_seconds = completed_retention_seconds
+
+    def claim(
+        self,
+        run_id: str,
+        task_id: str,
+        worker_id: str,
+        lease_seconds: int = 30,
+    ) -> TaskExecutionLease | None:
+        run_id = self._required_text(run_id, "run_id")
+        task_id = self._required_text(task_id, "task_id")
+        worker_id = self._required_text(worker_id, "worker_id")
+        if isinstance(lease_seconds, bool) or not isinstance(lease_seconds, int) or not 5 <= lease_seconds <= 3600:
+            raise ValueError("lease_seconds must be between 5 and 3600")
+        token = uuid.uuid4().hex
+        result = self.client.eval(
+            _CLAIM_SCRIPT,
+            1,
+            self._key(run_id, task_id),
+            run_id,
+            task_id,
+            lease_seconds * 1000,
+            worker_id,
+            token,
+        )
+        if not result:
+            return None
+        record = self._decode(result)
+        return TaskExecutionLease(
+            run_id,
+            task_id,
+            worker_id,
+            token,
+            int(record["epoch"]),
+            lease_seconds * 1000,
+        )
+
+    def renew(self, lease: TaskExecutionLease) -> bool:
+        result = self.client.eval(
+            _RENEW_SCRIPT,
+            1,
+            self._key(lease.run_id, lease.task_id),
+            lease.worker_id,
+            lease.token,
+            lease.epoch,
+            lease.lease_ms,
+        )
+        return bool(result)
+
+    def save_checkpoint(
+        self,
+        lease: TaskExecutionLease,
+        checkpoint: Mapping[str, Any],
+        expected_version: int,
+    ) -> int | None:
+        if not isinstance(checkpoint, Mapping):
+            raise TypeError("task checkpoint must be a mapping")
+        if isinstance(expected_version, bool) or not isinstance(expected_version, int) or expected_version < 0:
+            raise ValueError("expected_version must be a non-negative integer")
+        payload = json.dumps(dict(checkpoint), ensure_ascii=False, separators=(",", ":"), allow_nan=False)
+        if len(payload.encode("utf-8")) > self.max_checkpoint_bytes:
+            raise ValueError("task checkpoint exceeds configured size limit")
+        result = self.client.eval(
+            _CHECKPOINT_SCRIPT,
+            1,
+            self._key(lease.run_id, lease.task_id),
+            lease.worker_id,
+            lease.token,
+            lease.epoch,
+            expected_version,
+            payload,
+        )
+        if not result:
+            return None
+        return int(self._decode(result).get("checkpoint_version", 0))
+
+    def complete(self, lease: TaskExecutionLease, result_ref: str) -> bool:
+        result_ref = self._required_text(result_ref, "result_ref")
+        completed_retention_ms = self.completed_retention_seconds * 1000
+        result = self.client.eval(
+            _COMPLETE_SCRIPT,
+            1,
+            self._key(lease.run_id, lease.task_id),
+            lease.worker_id,
+            lease.token,
+            lease.epoch,
+            result_ref,
+            completed_retention_ms,
+        )
+        return bool(result)
+
+    def get(self, run_id: str, task_id: str) -> dict[str, Any] | None:
+        value = self.client.get(self._key(run_id, task_id))
+        if value is None:
+            return None
+        record = self._decode(value)
+        if record.get("run_id") != run_id or record.get("task_id") != task_id:
+            raise ValueError("task execution lease identity mismatch")
+        return record
+
+    @staticmethod
+    def _required_text(value: str, name: str) -> str:
+        if not isinstance(value, str) or not value.strip() or len(value) > 256:
+            raise ValueError(f"{name} must be a non-empty string of at most 256 characters")
+        return value.strip()
+
+    @staticmethod
+    def _decode(value: Any) -> dict[str, Any]:
+        if isinstance(value, bytes):
+            value = value.decode("utf-8")
+        record = json.loads(value)
+        if not isinstance(record, dict):
+            raise ValueError("task execution lease record is invalid")
+        return record
+
+    def _key(self, run_id: str, task_id: str) -> str:
+        identity = f"{run_id}\0{task_id}".encode("utf-8")
+        digest = hashlib.sha256(identity).hexdigest()
+        return f"{self.key_prefix}:task:{digest}"
+
+
+_REDIS_TASK_EXECUTION_LEASE_STORE = None
+
+
+def get_redis_task_execution_lease_store() -> RedisTaskExecutionLeaseStore:
+    global _REDIS_TASK_EXECUTION_LEASE_STORE
+    if _REDIS_TASK_EXECUTION_LEASE_STORE is not None:
+        return _REDIS_TASK_EXECUTION_LEASE_STORE
+    redis_url = os.getenv("REDIS_URL", "").strip()
+    if not redis_url:
+        raise RuntimeError("REDIS_URL is required for Redis task execution leases")
+    import redis
+
+    client = redis.Redis.from_url(
+        redis_url,
+        decode_responses=True,
+        socket_connect_timeout=2,
+        socket_timeout=2,
+    )
+    client.ping()
+    prefix = os.getenv("TASK_EXECUTION_LEASE_REDIS_PREFIX", "agent_task_execution:")
+    _REDIS_TASK_EXECUTION_LEASE_STORE = RedisTaskExecutionLeaseStore(client, prefix)
+    return _REDIS_TASK_EXECUTION_LEASE_STORE
