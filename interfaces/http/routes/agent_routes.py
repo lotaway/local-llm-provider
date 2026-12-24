@@ -1186,6 +1186,7 @@ class AgentRunManager(AgentRunAcceptanceMixin, AgentRunStoreMixin, AgentRunConve
         task_epoch = checkpoint.get("task_epoch")
         owner_epoch = checkpoint.get("run_owner_epoch")
         record_owner_epoch = record.get("runtime_owner_epoch")
+        record_owner_worker_id = record.get("runtime_owner_worker_id")
         phase = checkpoint.get("phase")
         budgets = checkpoint.get("budgets")
         deadline_at_unix = checkpoint.get("deadline_at_unix")
@@ -1227,6 +1228,9 @@ class AgentRunManager(AgentRunAcceptanceMixin, AgentRunStoreMixin, AgentRunConve
             or isinstance(record_owner_epoch, bool)
             or not isinstance(record_owner_epoch, int)
             or owner_epoch != record_owner_epoch
+            or not isinstance(record_owner_worker_id, str)
+            or not record_owner_worker_id
+            or checkpoint.get("runtime_owner_worker_id") != record_owner_worker_id
             or task_epoch != state_dict.get("iteration_count")
         ):
             return False
