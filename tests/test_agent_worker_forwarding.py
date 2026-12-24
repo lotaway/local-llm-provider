@@ -1,3 +1,4 @@
+import asyncio
 import json
 from types import SimpleNamespace
 
@@ -82,7 +83,7 @@ def test_forward_run_request_preserves_user_auth_and_payload(monkeypatch):
 
     monkeypatch.setattr(httpx, "AsyncClient", FakeAsyncClient)
 
-    response = __import__("asyncio").run(
+    response = asyncio.run(
         forward_run_request(FakeRequest(), "run-1", manager())
     )
 
@@ -100,7 +101,7 @@ def test_forward_run_request_skips_local_runtime_owner(monkeypatch):
     monkeypatch.delenv("AGENT_HOST_INTERNAL_TOKEN", raising=False)
     local = manager(owner_id="worker-local")
 
-    response = __import__("asyncio").run(
+    response = asyncio.run(
         forward_run_request(FakeRequest(), "run-1", local)
     )
 
@@ -113,7 +114,7 @@ def test_forward_run_request_fails_closed_when_owner_is_offline(monkeypatch):
     remote = manager(worker=None)
 
     with pytest.raises(HTTPException) as error:
-        __import__("asyncio").run(
+        asyncio.run(
             forward_run_request(FakeRequest(), "run-1", remote)
         )
 
@@ -125,7 +126,7 @@ def test_forward_run_request_rejects_forwarding_loop(monkeypatch):
     request = FakeRequest({"x-agent-host-forward-token": "shared-internal-token"})
 
     with pytest.raises(HTTPException) as error:
-        __import__("asyncio").run(
+        asyncio.run(
             forward_run_request(request, "run-1", manager())
         )
 
@@ -137,7 +138,7 @@ def test_forward_run_request_requires_shared_internal_token(monkeypatch):
     monkeypatch.delenv("AGENT_HOST_INTERNAL_TOKEN", raising=False)
 
     with pytest.raises(HTTPException) as error:
-        __import__("asyncio").run(
+        asyncio.run(
             forward_run_request(FakeRequest(), "run-1", manager())
         )
 
