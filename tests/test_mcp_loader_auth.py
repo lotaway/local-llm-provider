@@ -461,3 +461,57 @@ def test_mcp_timeout_and_response_quotas_are_bounded(monkeypatch):
     assert _mcp_max_response_chars({}) == 10485760
 
     assert _mcp_max_response_chars({"max_response_chars": 1000}) == 1000
+
+
+def test_mcp_provider_receives_task_execution_epoch_with_resource_fencing_metadata():
+    class Transport:
+        def __init__(self):
+            self.meta = None
+
+        def call_tool(self, spec, arguments, meta=None):
+            self.meta = meta
+            return {"ok": True}
+
+    transport = Transport()
+    spec = MCPToolSpec(
+        name="update_record",
+        input_schema={"type": "object"},
+        annotations={"x-agent-fencing": "atomic"},
+    )
+    conn = MCPConnection(
+        name="server",
+        status=ConnectionStatus.READY,
+        transport=transport,
+        tool_specs={"update_record": spec},
+    )
+    invoke = _build_tool_callable(conn, spec)
+
+    result = invoke.execute_fenced(
+        query="update",
+        task="update record",
+        context={
+            "tool_arguments": {"id": "record-1"},
+            "agent_fencing": {
+                "run_id": "run-1",
+                "task_id": "task-1",
+                "worker_id": "worker-a",
+                "epoch": 7,
+            },
+        },
+        resource_key="mcp:server:record-1",
+        fencing_token=19,
+    )
+
+    assert result == {"ok": True}
+    assert transport.meta == {
+        "agent_fencing": {
+            "resource_key": "mcp:server:record-1",
+            "token": 19,
+            "task_execution": {
+                "run_id": "run-1",
+                "task_id": "task-1",
+                "worker_id": "worker-a",
+                "epoch": 7,
+            },
+        }
+    }
