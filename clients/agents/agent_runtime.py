@@ -787,8 +787,10 @@ class AgentRuntime:
             "task_result_records": result_records,
             "budgets": self._orchestration_budget_snapshot(),
             "remaining_timeout_seconds": self._remaining_orchestration_timeout(input_data),
+            "deadline_at_unix": time.time() + self._remaining_orchestration_timeout(input_data),
         }
         self.state.context["orchestration_status"] = "running"
+        self.state.current_agent = "orchestrator"
         self.state.context["task_pending_records"] = pending_records
         await asyncio.to_thread(self._save_current_state)
         if callable(self._persist_callback):
@@ -897,6 +899,11 @@ class AgentRuntime:
         self.state.context["orchestration_replan_count"] = replan_count
         self.state.context["orchestration_validation_repair_count"] = validation_repair_count
         remaining_timeout = snapshot.get("remaining_timeout_seconds", input_data.policy.total_timeout_seconds)
+        deadline_at_unix = snapshot.get("deadline_at_unix")
+        if deadline_at_unix is not None:
+            if isinstance(deadline_at_unix, bool) or not isinstance(deadline_at_unix, (int, float)) or not math.isfinite(deadline_at_unix):
+                raise ValueError("restored orchestration deadline timestamp is invalid")
+            remaining_timeout = max(0.0, float(deadline_at_unix) - time.time())
         if (
             isinstance(remaining_timeout, bool)
             or not isinstance(remaining_timeout, (int, float))
@@ -1195,6 +1202,29 @@ class AgentRuntime:
                     self._record_orchestration_decision("multi_agent_cancelled", "cancelled", cancelled_task_ids=list(cancelled))
                     return self.state
 
+                uncertain_tasks = [
+                    task.task_id
+                    for task in execution.dag.tasks
+                    if task.status == AgentTaskStatus.FAILED and task.side_effect_state == "uncertain"
+                ]
+                if uncertain_tasks:
+                    orchestrator.fail(
+                        input_data,
+                        code="uncertain_side_effect_reconciliation_required",
+                        message="non-idempotent task outcomes require explicit reconciliation",
+                        dag=execution.dag,
+                        used_orchestration=True,
+                    )
+                    await asyncio.sleep(0)
+                    await self.task_observability.flush()
+                    self.state.status = RuntimeStatus.FAILED
+                    self.state.error_message = "uncertain_side_effect_reconciliation_required"
+                    self._record_orchestration_decision(
+                        "multi_agent_failed",
+                        "uncertain_side_effect_reconciliation_required",
+                        task_ids=uncertain_tasks,
+                    )
+                    return self.state
                 report = await orchestrator._await_run_deadline(
                     input_data,
                     aggregator.aggregate(execution.dag, replan_count=replan_count),
@@ -1445,13 +1475,23 @@ class AgentRuntime:
         return bool(policy.get("allow_single_agent_fallback", True))
 
     async def _maybe_run_orchestration(self, current_input: Any, stream_callback=None) -> RuntimeState | None:
+        if self.state.status != RuntimeStatus.RUNNING:
+            return None
+        if self.state.context.get("orchestration_status") == "running" and isinstance(
+            self.state.context.get("orchestration_resume_snapshot"), dict
+        ):
+            self._refresh_orchestration_binding()
+            resume = await self._restore_orchestration_resume()
+            if not isinstance(resume, dict):
+                self.state.status = RuntimeStatus.FAILED
+                self.state.error_message = "orchestration_recovery_snapshot_unavailable"
+                return self.state
+            return await self._continue_orchestration_dag(resume["input_data"], resume["dag"])
         if self.orchestrator is None:
             return None
         if self.state.iteration_count != 0:
             return None
         if self.state.current_agent not in {"qa", "planning"}:
-            return None
-        if self.state.status != RuntimeStatus.RUNNING:
             return None
         if not self._orchestration_enabled():
             self._record_orchestration_decision("single_agent", "policy_or_availability")
