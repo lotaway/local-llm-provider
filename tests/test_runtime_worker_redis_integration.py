@@ -235,6 +235,15 @@ def test_two_host_processes_forward_and_fail_closed_after_owner_crash():
             "updated_at": now,
             "legal_hold": False,
         })
+        database["conversation_sessions"].insert_one({
+            "_id": "session-crash",
+            "owner_id": "client-a",
+            "owner_type": "client",
+            "status": "active",
+            "created_at": now,
+            "updated_at": now,
+            "legal_hold": False,
+        })
         database["conversation_messages"].insert_one({
             "_id": "message-a",
             "message_id": "message-a",
@@ -417,6 +426,10 @@ def test_two_host_processes_forward_and_fail_closed_after_owner_crash():
         owner_process.kill()
         owner_process.wait(timeout=5)
         owner_process = None
+        redis_client.pexpire(registry_key := RedisRuntimeWorkerRegistry(
+            redis_client, worker_prefix
+        )._key(owner_id), 1)
+        time.sleep(0.02)
 
         unavailable = httpx.get(
             f"{proxy_url}/v1/agents/runs/{crash_run_id}",
@@ -425,6 +438,23 @@ def test_two_host_processes_forward_and_fail_closed_after_owner_crash():
         )
 
         assert unavailable.status_code == 503
+
+        takeover = httpx.delete(
+            f"{proxy_url}/v1/agents/sessions/session-crash",
+            headers={"Authorization": "Bearer client-token"},
+            timeout=10,
+        )
+
+        assert takeover.status_code == 200
+        assert takeover.json()["status"] == "completed"
+        takeover_job = database["conversation_session_deletion_jobs"].find_one({
+            "session_id": "session-crash",
+            "owner_id": "client-a",
+        })
+        assert takeover_job["runtime_owner_worker_id"] == proxy_id
+        assert takeover_job["status"] == "completed"
+        assert store.get(crash_run_id) is None
+        assert database["conversation_sessions"].find_one({"_id": "session-crash"})["status"] == "deleted"
     finally:
         for process in (owner_process, proxy_process):
             if process is not None and process.poll() is None:
