@@ -87,3 +87,161 @@ def test_independent_host_managers_resolve_and_fail_closed_on_shared_owner_lease
             store_a.delete(run_id, version)
         client_a.close()
         client_b.close()
+
+
+def _free_port():
+    import socket
+
+    with socket.socket() as server:
+        server.bind(("127.0.0.1", 0))
+        return server.getsockname()[1]
+
+
+def _start_worker_process(worker_id, port, run_prefix, worker_prefix, secret, redis_url, repo_root):
+    import subprocess
+    import sys
+
+    public_url = f"http://127.0.0.1:{port}"
+    env = os.environ.copy()
+    env.update({
+        "REDIS_URL": redis_url,
+        "TEST_WORKER_ID": worker_id,
+        "TEST_WORKER_PUBLIC_URL": public_url,
+        "TEST_RUN_STORE_PREFIX": run_prefix,
+        "TEST_WORKER_REGISTRY_PREFIX": worker_prefix,
+        "AGENT_HOST_INTERNAL_TOKEN": secret,
+        "AGENT_RUN_STORE_BACKEND": "file",
+        "AGENT_HOST_WORKER_ID": "",
+        "AGENT_HOST_PUBLIC_URL": "",
+        "RUN_ADMISSION_BACKEND": "memory",
+        "RESOURCE_LOCK_BACKEND": "memory",
+        "GLOBAL_CONCURRENCY_BACKEND": "memory",
+        "RUN_QUOTA_BACKEND": "memory",
+        "WEB_CONCURRENCY": "1",
+    })
+    process = subprocess.Popen(
+        [
+            sys.executable,
+            "-m",
+            "uvicorn",
+            "test_support.runtime_worker_process_app:app",
+            "--host",
+            "127.0.0.1",
+            "--port",
+            str(port),
+            "--log-level",
+            "warning",
+        ],
+        cwd=repo_root,
+        env=env,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+    return process, public_url
+
+
+def _wait_for_worker(process, base_url):
+    import time
+
+    import httpx
+
+    for _ in range(100):
+        if process.poll() is not None:
+            raise RuntimeError("Runtime worker process exited before becoming ready")
+        try:
+            response = httpx.get(f"{base_url}/healthz", timeout=0.5)
+            if response.status_code == 200:
+                return
+        except httpx.HTTPError:
+            pass
+        time.sleep(0.1)
+    raise TimeoutError(f"Runtime worker did not become ready: {base_url}")
+
+
+def test_two_host_processes_forward_and_fail_closed_after_owner_crash():
+    import subprocess
+    from pathlib import Path
+
+    import httpx
+
+    redis_url = os.environ["REDIS_URL"]
+    redis_client = redis.Redis.from_url(redis_url, decode_responses=True)
+    namespace = f"runtime-worker-process:{uuid4().hex}"
+    run_prefix = f"{namespace}:runs:"
+    worker_prefix = f"{namespace}:workers:"
+    secret = uuid4().hex + uuid4().hex
+    owner_id = f"owner-{uuid4().hex}"
+    proxy_id = f"proxy-{uuid4().hex}"
+    run_id = f"run-{uuid4().hex}"
+    owner_port = _free_port()
+    proxy_port = _free_port()
+    repo_root = Path(__file__).resolve().parents[1]
+    store = RedisRunStore(redis_client, run_prefix)
+    version = None
+    owner_process = None
+    proxy_process = None
+
+    try:
+        version = store.save(run_id, {
+            "run_id": run_id,
+            "client_id": "",
+            "runtime_owner_worker_id": owner_id,
+            "stored_response": {"run_id": run_id, "status": "waiting_human"},
+            "runtime_state": {"status": "waiting_human"},
+        })
+
+        owner_process, owner_url = _start_worker_process(
+            owner_id,
+            owner_port,
+            run_prefix,
+            worker_prefix,
+            secret,
+            redis_url,
+            repo_root,
+        )
+        proxy_process, proxy_url = _start_worker_process(
+            proxy_id,
+            proxy_port,
+            run_prefix,
+            worker_prefix,
+            secret,
+            redis_url,
+            repo_root,
+        )
+
+        _wait_for_worker(owner_process, owner_url)
+        _wait_for_worker(proxy_process, proxy_url)
+
+        response = httpx.get(
+            f"{proxy_url}/v1/agents/runs/{run_id}",
+            headers={"Authorization": "Bearer client-token"},
+            timeout=5,
+        )
+
+        assert response.status_code == 200
+        assert response.json()["owner_worker_id"] == owner_id
+
+        owner_process.kill()
+        owner_process.wait(timeout=5)
+        owner_process = None
+
+        unavailable = httpx.get(
+            f"{proxy_url}/v1/agents/runs/{run_id}",
+            headers={"Authorization": "Bearer client-token"},
+            timeout=5,
+        )
+
+        assert unavailable.status_code == 503
+    finally:
+        for process in (owner_process, proxy_process):
+            if process is not None and process.poll() is None:
+                process.terminate()
+                try:
+                    process.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    process.kill()
+                    process.wait(timeout=5)
+        keys = list(redis_client.scan_iter(match=f"{namespace}:*"))
+        if keys:
+            redis_client.delete(*keys)
+        redis_client.close()
