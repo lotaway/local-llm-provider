@@ -1125,6 +1125,9 @@ def test_dispatcher_converts_interrupted_non_idempotent_write_into_reconciliatio
     assert pending["kind"] == "write_outcome_confirmation"
     assert pending["payload"]["operation_id"] == "operation-1"
     assert pending["payload"]["task_execution_epoch"] == lease_store.record["epoch"]
+    from application.runtime.task_pending import TaskPendingRegistry
+    restored_pending = asyncio.run(TaskPendingRegistry().restore_run("run-1", pending_records))
+    assert restored_pending[0].kind == "write_outcome_confirmation"
     assert reconciled.task_map["a"].status == AgentTaskStatus.WAITING_HUMAN
     assert reconciled.task_map["a"].pending_id == pending["pending_id"]
 
