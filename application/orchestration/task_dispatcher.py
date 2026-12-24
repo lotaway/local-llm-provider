@@ -691,8 +691,8 @@ class AgentTaskDispatcher:
         feedback = str(result_payload.get("feedback") or "")
         supplied_data = result_payload.get("data")
         if decision == "confirm_retry":
-            if task.retry_count + 1 >= task.retry_policy.max_attempts:
-                raise ValueError("task retry limit has been reached")
+            retry_count = task.retry_count + 1
+            retry_exhausted = retry_count >= task.retry_policy.max_attempts
             evidence = {
                 "source": "operator",
                 "outcome": "not_applied",
@@ -701,10 +701,11 @@ class AgentTaskDispatcher:
                 "feedback": feedback,
             }
             resolved_checkpoint = {
-                "phase": "reconciled_retry",
+                "phase": "reconciled_failed" if retry_exhausted else "reconciled_retry",
                 "effect": "non_idempotent_write",
                 "operation_id": str(payload.get("operation_id") or ""),
-                "retry_count": task.retry_count + 1,
+                "retry_count": retry_count,
+                "error_code": "task_retry_limit_reached_after_side_effect_reconciliation" if retry_exhausted else None,
                 "reconciliation": evidence,
             }
             resolved = await asyncio.to_thread(
@@ -712,13 +713,37 @@ class AgentTaskDispatcher:
                 task.run_id,
                 task.task_id,
                 epoch,
-                "retry",
+                "failed" if retry_exhausted else "retry",
                 expected_owner_epoch=self._run_owner_epoch,
                 reconciliation=evidence,
                 checkpoint=resolved_checkpoint,
             )
             if not resolved:
                 raise RuntimeError("uncertain task retry reconciliation lost its ownership race")
+            if retry_exhausted:
+                now = datetime.now(timezone.utc)
+                await self._results.save_task_result(TaskResult(
+                    task_id=task.task_id,
+                    run_id=task.run_id,
+                    agent_name=task.agent_name,
+                    status=AgentTaskStatus.FAILED,
+                    result_ref=None,
+                    error_code=resolved_checkpoint["error_code"],
+                    retry_count=retry_count,
+                    started_at=task.started_at or now,
+                    finished_at=now,
+                    metadata={
+                        "source": "agent_dispatcher",
+                        "side_effect_state": "not_started",
+                        "reconciliation_source": "operator",
+                        "reconciliation_evidence_ref": evidence["evidence_ref"],
+                    },
+                ))
+                return TaskExecutionOutcome(
+                    AgentTaskStatus.FAILED,
+                    error=resolved_checkpoint["error_code"],
+                    side_effect_state="not_started",
+                )
             return TaskExecutionOutcome(
                 AgentTaskStatus.READY,
                 side_effect_state="not_started",
@@ -1305,6 +1330,7 @@ class AgentTaskDispatcher:
                     "effect": "non_idempotent_write",
                     "operation_id": evidence["operation_id"],
                     "retry_count": retry_count,
+                    "error_code": "provider_confirmed_not_applied_retry_exhausted",
                     "reconciliation": evidence,
                 }
                 resolved = await asyncio.to_thread(
