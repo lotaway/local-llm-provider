@@ -527,6 +527,25 @@ class AgentTaskDispatcher:
                 raise RuntimeError("task resume lease was lost while the agent was running")
             outcome = await execution_task
             if outcome.status == AgentTaskStatus.SUCCEEDED:
+                output = await self._results.load(outcome.result_ref or "")
+                if output is None:
+                    raise RuntimeError("resumed task result output is unavailable for recovery checkpoint")
+                result_checkpoint_version = await asyncio.to_thread(
+                    store.save_checkpoint,
+                    lease,
+                    {
+                        "phase": "result_persisted",
+                        "result_ref": output.result_ref,
+                        "value": output.value,
+                        "quality_score": output.quality_score,
+                        "agent_name": task.agent_name,
+                        "retry_count": task.retry_count,
+                        "side_effect_state": outcome.side_effect_state,
+                    },
+                    checkpoint_writer.version,
+                )
+                if result_checkpoint_version is None:
+                    raise RuntimeError("resumed task result checkpoint could not be persisted")
                 if not await asyncio.to_thread(store.complete, lease, outcome.result_ref or ""):
                     raise RuntimeError("resumed task result was produced after lease ownership was lost")
             elif outcome.status in {AgentTaskStatus.WAITING_HUMAN, AgentTaskStatus.WAITING_CLIENT}:
@@ -802,7 +821,7 @@ class AgentTaskDispatcher:
                         },
                         "side_effect_state": result.outcome.side_effect_state,
                     },
-                    checkpoint_version,
+                    checkpoint_writer.version,
                 )
                 if waiting_version is None:
                     raise RuntimeError("task waiting checkpoint could not be persisted")
@@ -912,6 +931,19 @@ class AgentTaskDispatcher:
                         finished_at=None,
                         side_effect_state=str(checkpoint.get("side_effect_state") or task.side_effect_state),
                     )
+            elif (
+                record.get("status") in {"running", "uncertain"}
+                and isinstance(checkpoint, dict)
+                and checkpoint.get("phase") in {"tool_execution_started", "tool_execution_completed"}
+                and checkpoint.get("effect") in {"idempotent_write", "non_idempotent_write"}
+            ):
+                updates[task.task_id] = replace(
+                    task,
+                    status=AgentTaskStatus.FAILED,
+                    error="uncertain_side_effect_reconciliation_required",
+                    finished_at=now,
+                    side_effect_state="uncertain",
+                )
             elif record.get("status") == "uncertain":
                 updates[task.task_id] = replace(
                     task,
