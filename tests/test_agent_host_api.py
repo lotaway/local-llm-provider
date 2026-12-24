@@ -1968,7 +1968,7 @@ def test_conversation_append_failure_preserves_final_result_for_host_recovery(mo
     recovered_record = next(iter(recovered_manager.runs.values()))
     assert recovered_record["runtime_state"]["status"] == "completed"
     assert recovered_record["runtime_state"]["final_result_available"] is True
-    assert "final_result" not in recovered_record["runtime_state"]
+    assert recovered_record["runtime_state"]["final_result"] == "ok"
 
     replay_client, recovered_manager = _client(
         monkeypatch,
@@ -2022,7 +2022,7 @@ def test_conversation_commit_acknowledgement_loss_reconciles_after_restart(monke
     first = client.post("/v1/agents/runs", json=payload)
 
     assert first.status_code == 200
-    assert append_attempts == 2
+    assert append_attempts == 3
     assert len([item for item in messages.messages.values() if item.role.value == "assistant"]) == 1
     original_message_id = [item for item in messages.messages.values() if item.role.value == "assistant"][0].message_id
 
@@ -2032,7 +2032,7 @@ def test_conversation_commit_acknowledgement_loss_reconciles_after_restart(monke
     recovered_record = next(iter(recovered_manager.runs.values()))
     assert recovered_record["runtime_state"]["status"] == "completed"
     assert recovered_record["runtime_state"]["final_result_available"] is True
-    assert "final_result" not in recovered_record["runtime_state"]
+    assert recovered_record["runtime_state"]["final_result"] == "ok"
 
     replay_client, recovered_manager = _client(
         monkeypatch,
@@ -2119,7 +2119,7 @@ def test_shutdown_during_conversation_append_preserves_idempotent_recovery(monke
 
     assert request_thread.is_alive() is False
     assert responses[0].status_code == 503
-    assert append_attempts == 2
+    assert append_attempts == 3
     assert len([item for item in messages.messages.values() if item.role.value == "assistant"]) == 1
     original_message_id = [item for item in messages.messages.values() if item.role.value == "assistant"][0].message_id
 
@@ -2136,7 +2136,7 @@ def test_shutdown_during_conversation_append_preserves_idempotent_recovery(monke
     assert replay.status_code == 200
     assert replay.json()["status"] == "completed"
     assert replay.json()["final_message_id"] == original_message_id
-    assert append_attempts == 2
+    assert append_attempts == 3
     assert len([item for item in messages.messages.values() if item.role.value == "assistant"]) == 1
 
 
@@ -2496,6 +2496,14 @@ def test_host_cancel_racing_with_non_idempotent_write_preserves_uncertain_outcom
                 "timeout_seconds": 60,
                 "output_schema": {"type": "string"},
             },
+            {
+                "task_id": "T2",
+                "description": "dependent follow-up",
+                "agent_type": "rag",
+                "dependencies": ["T1"],
+                "timeout_seconds": 60,
+                "output_schema": {"type": "string"},
+            },
         ],
     })
 
@@ -2519,7 +2527,6 @@ def test_host_cancel_racing_with_non_idempotent_write_preserves_uncertain_outcom
             "enable_multi_agent_orchestration": True,
             "orchestration_policy": {
                 "enabled": True,
-                "min_tasks_for_orchestration": 1,
                 "max_tasks": 2,
                 "max_parallel_tasks": 1,
                 "max_replans": 0,
@@ -2536,13 +2543,12 @@ def test_host_cancel_racing_with_non_idempotent_write_preserves_uncertain_outcom
                 return
             dispatcher = AgentTaskDispatcher(
                 run_id,
-                {"task_llm": llm},
+                {"task_llm": llm, "task_rag": runtime.agents["task_rag"]},
                 session_id=session_id,
                 runtime_context=dict(runtime.state.context),
             )
             runtime.orchestrator = MultiAgentOrchestrator(
                 OrchestrationPolicy(
-                    min_tasks_for_orchestration=1,
                     max_tasks=2,
                     max_parallel_tasks=1,
                     max_replans=0,
