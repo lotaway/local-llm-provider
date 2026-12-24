@@ -34,7 +34,7 @@ class RAGTaskAgent(BaseAgent):
             self._ensure_rag()
             res = await self.rag.generate_answer(query, stream_callback, model_id=model_id) if model_id else await self.rag.generate_answer(query, stream_callback)
             result = self._wrap_result(res, context)
-            await self._persist_agent_result(private_context, fingerprint, result)
+            await self._persist_agent_result(private_context, fingerprint, result, context)
             return result
         except Exception as e:
             return AgentResult(AgentStatus.FAILURE, None, f"RAGError: {str(e)}")
