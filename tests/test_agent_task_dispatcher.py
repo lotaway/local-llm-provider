@@ -569,6 +569,8 @@ def test_dispatcher_claims_and_completes_task_execution_lease_with_fencing_conte
     assert lease_store.record["status"] == "completed"
     assert lease_store.completions == [result.outcome.result_ref]
     assert lease_store.checkpoints[0]["phase"] == "agent_execution_started"
+    assert lease_store.checkpoints[-1]["phase"] == "result_persisted"
+    assert lease_store.checkpoints[-1]["result_ref"] == result.outcome.result_ref
     assert agent.calls[0][1]["agent_fencing"] == {
         "run_id": "run-1",
         "task_id": "a",
@@ -611,3 +613,38 @@ def test_dispatcher_marks_interrupted_non_idempotent_task_uncertain():
     assert result.outcome.status == AgentTaskStatus.FAILED
     assert lease_store.record["status"] == "uncertain"
     assert lease_store.releases[-1][0] == "uncertain"
+
+
+def test_dispatcher_restores_completed_task_output_from_execution_lease_checkpoint():
+    agent = FakeAgent()
+    lease_store = FakeTaskExecutionLeaseStore()
+    lease_store.record.update({
+        "status": "completed",
+        "result_ref": "result://recovered",
+        "checkpoint": {
+            "phase": "result_persisted",
+            "result_ref": "result://recovered",
+            "value": {"answer": "recovered"},
+            "quality_score": 0.8,
+            "agent_name": "task_llm",
+            "retry_count": 0,
+            "side_effect_state": "committed",
+        },
+    })
+    dispatcher = dispatcher_for(
+        agent,
+        task_execution_lease_store=lease_store,
+        worker_id="worker-a",
+    )
+    running = task(status=AgentTaskStatus.RUNNING)
+
+    recovered = asyncio.run(
+        dispatcher.reconcile_task_execution_leases(AgentTaskDAG("run-1", (running,)))
+    )
+
+    assert recovered.task_map["a"].status == AgentTaskStatus.SUCCEEDED
+    assert recovered.task_map["a"].result_ref == "result://recovered"
+    output = asyncio.run(dispatcher.result_store.load("result://recovered"))
+    assert output.value == {"answer": "recovered"}
+    assert output.quality_score == 0.8
+    assert agent.calls == []
