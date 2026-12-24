@@ -3,6 +3,8 @@ import os
 import redis
 from fastapi import FastAPI
 
+from infrastructure.external_auth import audit
+
 from application.runtime.runtime_worker_registry import RedisRuntimeWorkerRegistry
 from application.runtime.shared_run_store import RedisRunStore
 from interfaces.http.routes.agent_routes import AgentRunManager, router
@@ -59,7 +61,24 @@ manager.get_session_runtime_owner_worker = lambda session_id, client_id="", clie
 )
 manager.get_session_status = lambda session_id, **kwargs: response_for("session-status")
 
+
+async def delete_session(session_id, owner_id):
+    response = response_for("session-delete")
+    response["session_id"] = session_id
+    response["status"] = "completed"
+    return response
+
+
+manager.delete_session = delete_session
+audit.emit = lambda *args, **kwargs: None
+
 app = FastAPI()
+
+
+@app.middleware("http")
+async def attach_test_identity(request, call_next):
+    request.state.client_identity = {"client_id": "client-a", "role": "client"}
+    return await call_next(request)
 app.include_router(router)
 app.state.agent_run_manager = manager
 lease_token = None
