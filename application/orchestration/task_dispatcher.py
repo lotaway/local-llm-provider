@@ -1051,28 +1051,35 @@ class AgentTaskDispatcher:
                         side_effect_state=task.side_effect_state,
                     )
             elif record.get("status") == "available" and checkpoint.get("phase") == "reconciled_retry":
-                retry_count = max(
-                    task.retry_count + 1,
-                    int(checkpoint.get("retry_count") or 0),
-                )
-                if retry_count >= task.retry_policy.max_attempts:
+                checkpoint_retry_count = checkpoint.get("retry_count")
+                if isinstance(checkpoint_retry_count, bool) or not isinstance(checkpoint_retry_count, int) or checkpoint_retry_count < 1:
                     updates[task.task_id] = replace(
                         task,
                         status=AgentTaskStatus.FAILED,
-                        error="task retry limit has been reached after side-effect reconciliation",
-                        retry_count=retry_count,
+                        error="reconciled retry checkpoint is invalid",
                         finished_at=now,
-                        side_effect_state="not_started",
+                        side_effect_state="uncertain",
                     )
                 else:
-                    updates[task.task_id] = replace(
-                        task,
-                        status=AgentTaskStatus.READY,
-                        error=None,
-                        retry_count=retry_count,
-                        finished_at=None,
-                        side_effect_state="not_started",
-                    )
+                    retry_count = max(task.retry_count + 1, checkpoint_retry_count)
+                    if retry_count >= task.retry_policy.max_attempts:
+                        updates[task.task_id] = replace(
+                            task,
+                            status=AgentTaskStatus.FAILED,
+                            error="task retry limit has been reached after side-effect reconciliation",
+                            retry_count=retry_count,
+                            finished_at=now,
+                            side_effect_state="not_started",
+                        )
+                    else:
+                        updates[task.task_id] = replace(
+                            task,
+                            status=AgentTaskStatus.READY,
+                            error=None,
+                            retry_count=retry_count,
+                            finished_at=None,
+                            side_effect_state="not_started",
+                        )
             elif record.get("status") == "waiting" and isinstance(checkpoint, dict) and checkpoint.get("phase") == "waiting":
                 pending_record = checkpoint.get("pending_record")
                 if isinstance(pending_record, Mapping):
