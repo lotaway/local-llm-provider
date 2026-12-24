@@ -471,6 +471,7 @@ class CallableToolAgent(BaseAgent):
                     "context": context,
                     "resource_key": key,
                     "fencing_token": fencing_token,
+                    "operation_id": str(context.get("operation_id") or context.get("request_correlation_id") or ""),
                 }
                 if task_fencing is not None:
                     kwargs.update({
