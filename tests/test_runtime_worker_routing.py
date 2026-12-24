@@ -183,7 +183,7 @@ def test_forward_request_preserves_auth_and_query_and_strips_hop_by_hop_headers(
     assert captured["url"] == "http://worker-a:8000/v1/agents/runs/run-1"
     assert captured["params"]["after_event_id"] == "cursor"
     assert captured["headers"]["authorization"] == "Bearer client-token"
-    assert captured["headers"]["X-Agent-Host-Forwarded"] == "1"
+    assert captured["headers"]["X-Agent-Host-Forward-Token"] == "s" * 32
     assert captured["headers"]["X-Agent-Host-Forwarded-By"] == "worker-b"
     assert "host" not in captured["headers"]
     assert "connection" not in captured["headers"]
@@ -191,7 +191,7 @@ def test_forward_request_preserves_auth_and_query_and_strips_hop_by_hop_headers(
     assert "content-encoding" not in response.headers
 
 
-def test_forward_request_rejects_forwarding_loops():
+def test_forward_request_rejects_forwarding_loops(monkeypatch):
     request = make_request(headers={"x-agent-host-forward-token": "s" * 32})
     monkeypatch.setattr(
         agent_routes,
