@@ -143,7 +143,7 @@ def test_forward_run_request_requires_shared_internal_token(monkeypatch):
         )
 
     assert error.value.status_code == 503
-    assert "not configured" in error.value.detail
+    assert "32-character" in error.value.detail
 
 def test_forward_run_request_rejects_short_internal_token(monkeypatch):
     monkeypatch.setenv("AGENT_HOST_INTERNAL_TOKEN", "too-short")
