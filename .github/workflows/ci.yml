@@ -48,6 +48,7 @@ jobs:
             tests/test_mcp_error_handling.py \
             tests/test_mcp_failure_injection.py \
             tests/test_molt_integration.py \
+            tests/test_ltm_index_live_integration.py \
             tests/test_molt_scheduler.py \
             tests/test_skills_env_loading.py \
             tests/test_version_manager.py \
