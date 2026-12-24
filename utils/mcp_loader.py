@@ -556,12 +556,18 @@ def _build_tool_callable(conn: MCPConnection, spec: MCPToolSpec):
         ):
             if str((spec.annotations or {}).get("x-agent-fencing") or "").strip().lower() != "atomic":
                 raise RuntimeError("mcp_provider_atomic_fencing_not_declared")
-            meta = {
-                "agent_fencing": {
-                    "resource_key": resource_key,
-                    "token": fencing_token,
-                }
+            fencing = {
+                "resource_key": resource_key,
+                "token": fencing_token,
             }
+            operation_id = str(
+                (context or {}).get("operation_id")
+                or (context or {}).get("request_correlation_id")
+                or ""
+            )
+            if operation_id:
+                fencing["operation_id"] = operation_id
+            meta = {"agent_fencing": fencing}
             return self._invoke(query, task, context, meta=meta)
 
         def _invoke(self, query, task, context=None, meta=None):
