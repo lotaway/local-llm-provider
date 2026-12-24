@@ -23,7 +23,7 @@ _HOP_BY_HOP_HEADERS = {
 
 
 async def forward_run_request(request, run_id: str, manager):
-    owner_id = _runtime_owner_worker_id(manager, run_id)
+    owner_id = await _runtime_owner_worker_id(manager, run_id)
     worker_id = str(getattr(manager, "runtime_worker_id", "") or "")
     if not owner_id or owner_id == worker_id:
         return None
@@ -100,7 +100,7 @@ async def forward_run_request(request, run_id: str, manager):
     )
 
 
-def _runtime_owner_worker_id(manager, run_id: str) -> str | None:
+async def _runtime_owner_worker_id(manager, run_id: str) -> str | None:
     local = getattr(manager, "runs", {}).get(run_id)
     owner_id = local.get("runtime_owner_worker_id") if isinstance(local, dict) else None
     if getattr(manager, "run_store_backend", "file") != "redis":
@@ -110,7 +110,7 @@ def _runtime_owner_worker_id(manager, run_id: str) -> str | None:
     if store is None:
         raise HTTPException(status_code=503, detail="Shared Run state is unavailable")
     try:
-        stored = store.get(run_id)
+        stored = await asyncio.to_thread(store.get, run_id)
     except Exception as error:
         raise HTTPException(status_code=503, detail="Shared Run state is unavailable") from error
     if stored is not None:
