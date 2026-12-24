@@ -1250,6 +1250,7 @@ class AgentTaskDispatcher:
         now = datetime.now(timezone.utc)
         updates = {}
         recovered_outputs = []
+        recovered_task_results = []
         for task in dag.tasks:
             record = await asyncio.to_thread(store.get, task.run_id, task.task_id)
             if not isinstance(record, dict):
@@ -1274,15 +1275,34 @@ class AgentTaskDispatcher:
                 result_ref = str(checkpoint.get("result_ref") or record.get("result_ref") or "")
                 if not result_ref or "value" not in checkpoint:
                     continue
+                recovered_retry_count = int(checkpoint.get("retry_count", task.retry_count))
+                recovered_agent_name = str(checkpoint.get("agent_name") or task.agent_name)
+                recovered_quality_score = checkpoint.get("quality_score", 1.0)
                 recovered_outputs.append({
                     "run_id": task.run_id,
                     "task_id": task.task_id,
-                    "agent_name": str(checkpoint.get("agent_name") or task.agent_name),
-                    "retry_count": int(checkpoint.get("retry_count", task.retry_count)),
+                    "agent_name": recovered_agent_name,
+                    "retry_count": recovered_retry_count,
                     "result_ref": result_ref,
                     "value": checkpoint["value"],
-                    "quality_score": checkpoint.get("quality_score", 1.0),
+                    "quality_score": recovered_quality_score,
                 })
+                recovered_task_results.append(TaskResult(
+                    task_id=task.task_id,
+                    run_id=task.run_id,
+                    agent_name=recovered_agent_name,
+                    status=AgentTaskStatus.SUCCEEDED,
+                    result_ref=result_ref,
+                    error_code=None,
+                    retry_count=recovered_retry_count,
+                    started_at=task.started_at or now,
+                    finished_at=now,
+                    metadata={
+                        "source": "agent_dispatcher",
+                        "side_effect_state": side_effect_state,
+                        "recovered_from_task_checkpoint": True,
+                    },
+                ))
                 updates[task.task_id] = replace(
                     task,
                     status=AgentTaskStatus.SUCCEEDED,
@@ -1422,6 +1442,20 @@ class AgentTaskDispatcher:
                 )
         if recovered_outputs:
             await self.restore_result_snapshot(recovered_outputs)
+        for recovered_result in recovered_task_results:
+            existing_result = await self._results.get_task_result(
+                recovered_result.run_id,
+                recovered_result.task_id,
+            )
+            if existing_result is None:
+                await self._results.save_task_result(recovered_result)
+            elif (
+                existing_result.status != AgentTaskStatus.SUCCEEDED
+                or existing_result.result_ref != recovered_result.result_ref
+            ):
+                raise TaskResultConflictError(
+                    f"recovered task result conflicts for task {recovered_result.task_id}"
+                )
         if not updates:
             return dag
         return AgentTaskDAG(
