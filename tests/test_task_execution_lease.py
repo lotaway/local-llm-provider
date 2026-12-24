@@ -365,3 +365,46 @@ def test_task_execution_lease_rejects_unsupported_checkpoint_schema():
 
     with pytest.raises(ValueError, match="checkpoint schema version"):
         store.get("run-1", "task-1")
+
+
+def test_uncertain_resolution_requires_auditable_evidence_and_current_run_owner():
+    redis = FakeRedis()
+    store = RedisTaskExecutionLeaseStore(redis)
+    lease = store.claim("run-1", "task-1", "worker-a", lease_seconds=10)
+    assert store.release(lease, "uncertain", "side_effect_uncertain") is True
+    checkpoint = {
+        "phase": "reconciled_retry",
+        "effect": "non_idempotent_write",
+        "retry_count": 1,
+    }
+
+    with pytest.raises(ValueError, match="evidence_ref"):
+        store.resolve_uncertain(
+            "run-1",
+            "task-1",
+            lease.epoch,
+            "retry",
+            expected_owner_epoch=lease.run_owner_epoch,
+            reconciliation={
+                "source": "operator",
+                "outcome": "not_applied",
+                "decision_id": "decision-1",
+            },
+            checkpoint=checkpoint,
+        )
+
+    assert store.resolve_uncertain(
+        "run-1",
+        "task-1",
+        lease.epoch,
+        "retry",
+        expected_owner_epoch=lease.run_owner_epoch + 1,
+        reconciliation={
+            "source": "operator",
+            "outcome": "not_applied",
+            "evidence_ref": "decision-1",
+            "decision_id": "decision-1",
+        },
+        checkpoint=checkpoint,
+    ) is False
+    assert store.get("run-1", "task-1")["status"] == "uncertain"
