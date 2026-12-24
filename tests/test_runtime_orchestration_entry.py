@@ -513,8 +513,6 @@ def test_runtime_replans_failed_required_task_and_preserves_completed_output():
 
     runtime = AgentRuntime(None, max_iterations=3)
     runtime.register_agent("qa", FakeAgent("qa", "qa"))
-    from application.runtime.tool_call_budget import ToolCallBudget
-
     tool_budget = ToolCallBudget(3)
 
     class BudgetedAgent(FakeAgent):
