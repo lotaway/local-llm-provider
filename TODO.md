@@ -700,10 +700,10 @@
   - MCP Provider 状态查询约定：写工具可通过 x-agent-reconciliation-tool 指定同连接只读状态工具，返回 completed、not_applied 或 unknown；缺失证据、超时和无效响应均按 unknown 处理。
   - 当前限制：LLM/RAG 保存最终结果，不保存任意中间推理状态；尚未完成第一份 Run checkpoint 的执行继续 fail closed。
 - [ ] **AGHOST-002** Runtime / Agent / Tool 跨版本恢复兼容
-  - 定义 Run Snapshot、Task DAG、Task Execution Lease、Agent checkpoint、Tool identity 和 Pending payload 的独立 schema version。
-  - 实现已发布版本间的显式迁移函数；只允许语义保持的迁移，无法确认 operation identity、side-effect state 或 owner epoch 的旧 checkpoint 必须 fail closed。
-  - 明确旧版本 Runtime 与新版本 Worker 混部时的兼容矩阵、迁移顺序和回滚策略。
-  - 授权变化、capability 撤销、预算快照不一致和外部资源状态冲突必须有确定的恢复终态。
+  - [x] 定义 Run Snapshot v2、Task DAG v1、Task Execution Lease v1 / checkpoint envelope v2、Agent checkpoint v1、Tool checkpoint v1、Tool identity v1 和 Pending snapshot v1 的独立 schema version。
+  - [x] 建立显式迁移函数：Run Snapshot v1 在无预算配置时迁移到 v2；unversioned DAG/Pending/Agent/Tool checkpoint 迁移到当前版本；旧 lease checkpoint envelope v0/v1 迁移到 v2。无法确认写操作 committed state、tool identity 或 checkpoint phase 时 fail closed。
+  - [x] 新增 mixed-version compatibility、reader-first rollout 和 rollback matrix：docs/recovery-schema-compatibility.md。
+  - [ ] 补齐授权变化、capability 撤销、预算快照不一致和外部资源状态冲突的统一恢复终态及对应恢复入口。
 - [ ] **AGHOST-003** Single-Agent Run 跨 Worker 故障恢复
   - 为不经过 Orchestrator/TaskDAG 的普通 AgentRuntime Run 建立共享持久化 checkpoint、owner lease 和 fencing epoch。
   - 持久化单 Agent 执行状态、Pending、工具 operation identity、结果、预算和 deadline；恢复时复用 AGHOST-001 的 uncertain side-effect reconciliation。
