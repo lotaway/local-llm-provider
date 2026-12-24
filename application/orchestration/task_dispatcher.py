@@ -1836,14 +1836,6 @@ class AgentTaskDispatcher:
                     finished_at=now,
                     side_effect_state="uncertain",
                 )
-            elif record.get("status") == "uncertain":
-                updates[task.task_id] = replace(
-                    task,
-                    status=AgentTaskStatus.FAILED,
-                    error="uncertain_side_effect_reconciliation_required",
-                    finished_at=now,
-                    side_effect_state="uncertain",
-                )
         if recovered_outputs:
             await self.restore_result_snapshot(recovered_outputs)
         for recovered_result in recovered_task_results:
