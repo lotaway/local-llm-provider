@@ -2493,6 +2493,14 @@ def test_host_cancel_racing_with_non_idempotent_write_preserves_uncertain_outcom
                 "timeout_seconds": 60,
                 "output_schema": {"type": "string"},
             },
+            {
+                "task_id": "T2",
+                "description": "second required task",
+                "agent_type": "rag",
+                "dependencies": [],
+                "timeout_seconds": 60,
+                "output_schema": {"type": "string"},
+            },
         ],
     })
 
