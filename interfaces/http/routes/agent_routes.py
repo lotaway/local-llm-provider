@@ -1126,6 +1126,8 @@ class AgentRunManager(AgentRunAcceptanceMixin, AgentRunStoreMixin, AgentRunConve
         snapshot = context.get("orchestration_resume_snapshot") if isinstance(context, dict) else None
         return bool(
             status == "running"
+            and isinstance(context, dict)
+            and context.get("initial_input") is not None
             and isinstance(snapshot, dict)
             and snapshot.get("schema_version") == 2
             and isinstance(snapshot.get("dag"), dict)
