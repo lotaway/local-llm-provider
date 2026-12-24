@@ -699,6 +699,7 @@
   - 尚未完成的开发范围：
     - 将 checkpoint hook 接入其他 Agent 实现，并定义 Agent 可恢复 continuation contract；目前 CallableToolAgent 记录工具边界，但工具执行后 Agent 仍需重新构建其内部状态。
     - 为每个实际 Provider 实现并验证 (run_owner_epoch, task_epoch) 的事务级原子拒绝旧执行；MCP 已传递 metadata，但下游 Provider 必须在副作用事务边界持久化并比较。
+    - 建立 Run/DAG 级 uncertain side-effect reconciliation 流程：必须通过 Provider 查询/人工证据确认 completed、not_applied 或仍未知，再原子更新 lease、TaskResult、DAG 和 Run；不能仅因租约过期自动重试或宣告完成。
     - 完善不同版本 Runtime/Agent/Tool schema 的恢复兼容策略；授权和 capability 在恢复执行时重新校验，预算快照与外部资源状态的冲突需明确终态处理。
   - 完成标准：补齐 Agent/Tool 业务 checkpoint、第三方 Provider 原子 epoch 校验和跨版本恢复兼容；对未支持的恢复状态继续 fail closed，测试验收任务不得代替上述开发工作。
 
