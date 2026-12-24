@@ -1798,8 +1798,14 @@ async def _forward_run_if_remote_owner(run_id: str, request: Request):
         run_id,
         client_id=_client_id(request),
         client_identity=_client_identity(request),
+        allow_offline=True,
     )
     if worker is None:
+        await manager.takeover_offline_runtime(
+            run_id,
+            client_id=_client_id(request),
+            client_identity=_client_identity(request),
+        )
         return None
     return await _forward_request_to_runtime_worker(request, worker)
 
