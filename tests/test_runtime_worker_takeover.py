@@ -1,4 +1,5 @@
 import asyncio
+import time
 from types import SimpleNamespace
 
 import pytest
@@ -140,7 +141,7 @@ def test_offline_running_run_is_claimed_and_restarted_from_checkpoint():
 def test_online_run_owner_is_not_replaced():
     manager = FakeManager(
         recovery_snapshot(),
-        worker={"status": "online", "expires_at": 2000},
+        worker={"status": "online", "expires_at": time.time() + 100},
     )
 
     claimed = asyncio.run(manager.takeover_offline_runtime("run-1", "client-1"))
@@ -164,7 +165,7 @@ def test_offline_running_run_without_recovery_checkpoint_fails_closed():
 def test_same_worker_id_can_recover_run_after_process_restart():
     manager = FakeManager(
         recovery_snapshot(owner="worker-b"),
-        worker={"status": "online", "expires_at": 2000},
+        worker={"status": "online", "expires_at": time.time() + 100},
     )
 
     claimed = asyncio.run(manager.takeover_offline_runtime("run-1", "client-1"))
