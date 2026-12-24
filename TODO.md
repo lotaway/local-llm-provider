@@ -663,7 +663,7 @@
   - 已覆盖 max_tasks、Run/Agent/global concurrency、Run LLM request/token/cost、ToolCallBudget、deadline、重试和重规划次数限制。
   - 新增 LLM budget enforcement 测试：provider 失败仍消耗 request quota，token/cost reservation 在调用前执行，模型 allowlist 不能绕过。
   - 已实现 per-user/per-Session request/token/cost/tool-call 固定窗口配额，支持 Redis Lua 原子多 scope 预留；新增跨 Run 独立预算共享同一用户/Session 配额，以及 12 个并发 Run 竞争单一 request quota 的回归测试。
-  - 剩余：第三方 Provider 在实际副作用边界原子校验 fencing token；Run Store、idempotency、Client Registry、active Run admission、quota、global concurrency 和 resource lock 已补独立多实例共享状态测试，但 live Runtime/task owner routing 仍需完整多实例 Host 验收。
+  - 已将成功 Task 的输出 schema/quality 修复从普通 Task retry_count 中分离，继续由独立 validation_repair_count 限制；新增 max_attempts=1 时仍允许一次受控输出修复的回归测试，并锁定 retry_count 表示已发生失败尝试的总次数。恢复态 Orchestration 异常现在也会记录 multi_agent_failed 决策。
   - 验证 Planner 不能调用 allowlist 之外的 Agent 或扩大工具权限。
   - 验证子 Agent 无法读取其他 Task 的 private_context 或未授权结果。
   - 验证任务数量、并发度、LLM token、工具调用和总 deadline 在重试/重规划后仍受限。
@@ -671,8 +671,9 @@
   - 验证超限、权限拒绝和安全校验失败不会被单 Agent 降级路径绕过。
 - [~] **AGORCH-054** 完成多 Agent 编排文档与运行验收
   - 已新增 `docs/multi-agent-orchestration.md` 并链接到 README，记录职责/时序、Plan schema、Task/Run 状态、Pending 恢复、重试/重规划、权限、API/event schema、配置和故障排查。
-  - 已列出验收清单；per-user/per-Session Redis quota 和共享 Run Store、idempotency、Client Registry、active Run admission、global concurrency、resource lock 的组件级多实例测试已实现。完整多实例 Host 测试矩阵仍受 live Runtime/task owner routing 未完成限制，需在 CI/发布环境执行。
+  - 已列出验收清单；per-user/per-Session Redis quota 和共享 Run Store、idempotency、Client Registry、active Run admission、global concurrency、resource lock 的组件级多实例测试已实现。新增 Redis Runtime worker directory、owner worker ID 持久化，以及 Run 读取/context/events、Session status、decision、Client result、cancel 的 owner forwarding；转发保留原客户端认证头并由 owner 重新鉴权，owner lease 缺失/过期时 fail closed。新增 worker 生命周期字段初始化、配置约束、owner 解析、租约失效、权限、转发头/查询参数/循环检测及路由测试。
   - 新增分层 pytest 验收命令：Planner/Runtime、Pending/Host、Aggregator/Verification、Scheduler/Concurrency、Budget recovery 和全量测试。
+  - 剩余：provider side-effect fencing 原子校验；owner worker 丢失后的 Runtime transfer/takeover 尚不支持；Session 删除遇到远端 active Run 仍 fail closed；需补两个以上真实 Host 实例共享 Redis 的端到端失败注入矩阵并执行发布验收。PR #110 已关闭为 superseded；其有效的输出修复与恢复失败决策变更已移植到 main，错误的 retry_count + 1 判断未采用。
   - 新增 Redis 多实例共享状态回归：两个独立 Redis client manager 竞争同一 idempotency key、Client Registry 状态同步、active Run admission owner/global limits、quota ledger 和 global semaphore 共享容量。
   - 已将 `tests/test_shared_run_store.py`、`tests/test_idempotency_reservation.py`、`tests/test_redis_client_registry.py` 和 `tests/test_distributed_semaphore.py` 纳入 GitHub Actions targeted-tests。
   - 将 multi-Agent orchestration 核心回归套件纳入 GitHub Actions targeted-tests：Planner、Orchestrator、Dispatcher、RuntimeFactory、Runtime entry、failure policy 和 Run budget recovery。
