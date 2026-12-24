@@ -53,7 +53,7 @@ def manager(owner_id="worker-remote", worker=None):
 
 
 def test_forward_run_request_preserves_user_auth_and_payload(monkeypatch):
-    monkeypatch.setenv("AGENT_HOST_INTERNAL_TOKEN", "shared-internal-token")
+    monkeypatch.setenv("AGENT_HOST_INTERNAL_TOKEN", "shared-internal-token-0123456789abcdef")
     captured = {}
 
     class FakeAsyncClient:
@@ -91,7 +91,7 @@ def test_forward_run_request_preserves_user_auth_and_payload(monkeypatch):
     assert json.loads(response.body) == {"status": "completed"}
     assert captured["url"] == "http://worker-remote.internal:8000/v1/agents/runs/run-1/decisions"
     assert captured["headers"]["authorization"] == "Bearer user-token"
-    assert captured["headers"]["X-Agent-Host-Forward-Token"] == "shared-internal-token"
+    assert captured["headers"]["X-Agent-Host-Forward-Token"] == "shared-internal-token-0123456789abcdef"
     assert captured["headers"]["X-Agent-Host-Forwarded-By"] == "worker-local"
     assert captured["content"] == b'{"decision":"approve"}'
     assert captured["client_options"]["trust_env"] is False
@@ -110,7 +110,7 @@ def test_forward_run_request_skips_local_runtime_owner(monkeypatch):
 
 
 def test_forward_run_request_fails_closed_when_owner_is_offline(monkeypatch):
-    monkeypatch.setenv("AGENT_HOST_INTERNAL_TOKEN", "shared-internal-token")
+    monkeypatch.setenv("AGENT_HOST_INTERNAL_TOKEN", "shared-internal-token-0123456789abcdef")
     remote = manager(worker=None)
 
     with pytest.raises(HTTPException) as error:
@@ -122,8 +122,8 @@ def test_forward_run_request_fails_closed_when_owner_is_offline(monkeypatch):
 
 
 def test_forward_run_request_rejects_forwarding_loop(monkeypatch):
-    monkeypatch.setenv("AGENT_HOST_INTERNAL_TOKEN", "shared-internal-token")
-    request = FakeRequest({"x-agent-host-forward-token": "shared-internal-token"})
+    monkeypatch.setenv("AGENT_HOST_INTERNAL_TOKEN", "shared-internal-token-0123456789abcdef")
+    request = FakeRequest({"x-agent-host-forward-token": "shared-internal-token-0123456789abcdef"})
 
     with pytest.raises(HTTPException) as error:
         asyncio.run(
