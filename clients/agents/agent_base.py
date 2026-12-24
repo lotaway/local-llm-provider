@@ -3,6 +3,9 @@
 from abc import ABC, abstractmethod
 from .untrusted_context import UntrustedContextFormatter
 from typing import Any, Dict, Optional
+from collections.abc import Mapping
+
+from clients.agents.operation_fingerprint import arguments_fingerprint
 from dataclasses import dataclass
 from enum import Enum
 import asyncio
@@ -80,6 +83,50 @@ class BaseAgent(ABC):
         stream_callback=None,
     ) -> AgentResult:
         pass
+
+    @staticmethod
+    def _agent_checkpoint_fingerprint(value: Any) -> str:
+        return arguments_fingerprint(value)
+
+    def _restore_agent_result(self, private_context: Dict[str, Any], fingerprint: str) -> AgentResult | None:
+        checkpoint = (private_context or {}).get("_agent_task_resume_checkpoint")
+        if not isinstance(checkpoint, Mapping):
+            return None
+        if (
+            checkpoint.get("phase") != "agent_result_completed"
+            or checkpoint.get("agent_name") != self.name
+            or checkpoint.get("input_fingerprint") != fingerprint
+            or "result_data" not in checkpoint
+        ):
+            return None
+        metadata = checkpoint.get("metadata")
+        return AgentResult(
+            AgentStatus.SUCCESS,
+            checkpoint["result_data"],
+            str(checkpoint.get("message") or "Agent result restored from checkpoint"),
+            metadata=dict(metadata) if isinstance(metadata, Mapping) else {},
+            next_agent=checkpoint.get("next_agent"),
+        )
+
+    async def _persist_agent_result(
+        self,
+        private_context: Dict[str, Any],
+        fingerprint: str,
+        result: AgentResult,
+    ) -> None:
+        checkpoint = (private_context or {}).get("_agent_task_checkpoint")
+        if not callable(checkpoint) or result.status not in {AgentStatus.SUCCESS, AgentStatus.COMPLETE}:
+            return
+        await checkpoint({
+            "phase": "agent_result_completed",
+            "effect": "read",
+            "agent_name": self.name,
+            "input_fingerprint": fingerprint,
+            "result_data": result.data,
+            "message": result.message,
+            "metadata": result.metadata or {},
+            "next_agent": result.next_agent,
+        })
 
     def _system_message(self, prompt: str) -> Dict[str, str]:
         return {"role": "system", "content": f"{prompt}\n\n{self.UNTRUSTED_CONTEXT_POLICY}"}
