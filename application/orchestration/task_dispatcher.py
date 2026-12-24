@@ -1498,6 +1498,8 @@ class AgentTaskDispatcher:
                             status=AgentTaskStatus.FAILED,
                             error="task retry limit has been reached after side-effect reconciliation",
                             retry_count=retry_count,
+                            pending_id=None,
+                            execution_subject=None,
                             finished_at=now,
                             side_effect_state="not_started",
                         )
@@ -1507,6 +1509,8 @@ class AgentTaskDispatcher:
                             status=AgentTaskStatus.READY,
                             error=None,
                             retry_count=retry_count,
+                            pending_id=None,
+                            execution_subject=None,
                             finished_at=None,
                             side_effect_state="not_started",
                         )
