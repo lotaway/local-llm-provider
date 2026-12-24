@@ -14,7 +14,7 @@
 - [x] 生命周期基础完善（run lock、cancel 接口、shutdown 等待超时、run 级 MCP registry 清理）
 - [x] Client capability 基础绑定（identity 凭证能力校验；admin/* 兼容；未声明能力默认拒绝显式请求能力）
 - [x] 核心回归测试补齐（状态脱敏/非法决策/空ID/授权不丢pending/跨client隔离/并发session/冲突决策/取消/重启后 waiting_human+waiting_client 恢复）
-- [~] （可选增强，延后）独立 DB 存储模型与 running 任务恢复策略；当前 Run Store 为 JSON 快照，仅恢复 waiting Run，不承诺进程崩溃后恢复 running task。该增强与共享 Run 状态/租约/多实例协调一起实施；当前多 Worker 已明确拒绝。
+- [~] （可选增强，延后）独立 DB 存储模型与 running 任务恢复策略；当前 Run Store 为 JSON/Redis 快照，可恢复 waiting Run，但不承诺进程崩溃后恢复 running task。多个独立单进程 Host 实例可通过共享 Redis 和 owner forwarding 协作；owner 丢失后的 Runtime transfer/takeover 仍未实现。
 - [x] 能力声明改为凭证/握手注册唯一来源（identity=身份，authorized_capabilities=授权，registered capabilities=声明；注册/心跳/断开；离线不可委派；多客户端独立）
 
 ## Agent Session Context / Conversation Continuity（P0）
@@ -619,7 +619,7 @@
   - 已新增 Redis lease-based global semaphore，接入 `MAX_AGENT_TASK_CONCURRENCY_GLOBAL` 与 `MAX_LLM_CONCURRENCY_GLOBAL`；通过 Lua 原子 acquire、renew、release，活动期间续租，配置 `GLOBAL_CONCURRENCY_BACKEND=redis`、`GLOBAL_CONCURRENCY_REDIS_PREFIX`、`GLOBAL_CONCURRENCY_LEASE_SECONDS`，默认仍为 memory。
   - 已增加 version-aware shared Run/Session refresh：Run read、context metadata、Session latest、Run ownership lookup 和 Session deletion 会读取较新的 Redis snapshot；发现远端 Run 仍为 running 时 fail closed，不在本地重建并修改远端活动 Run。
   - 当 `AGENT_RUN_STORE_BACKEND=redis` 且 `RESOURCE_LOCK_BACKEND=redis` 时，Session acceptance 和 Run mutation 使用 Redis resource lease；进入临界区后重新读取共享 Run snapshot，fencing token 在进入时校验，避免等待锁期间使用旧状态。
-  - 当前 Redis Run Store、idempotency reservation、Client Registry、Task/LLM global concurrency、Run/Session read refresh 和 mutation locks 已接入；新增 Redis Runtime worker directory，使用 token-safe registration/heartbeat/release 租约，并将 accepting worker ID 写入 Run snapshot。已修复 AgentRunManager 在 File Run Store 模式下未初始化 worker lifecycle 字段的问题；worker ID 默认生成，配置 public URL 时要求显式 worker ID 和 Redis Run Store，并新增启动/关闭及错误配置测试。它目前只提供 worker discovery metadata，尚未实现请求转发、live Runtime ownership transfer 和 active task 跨实例路由；Host 继续拒绝多 Worker。
+  - 当前 Redis Run Store、idempotency reservation、Client Registry、Task/LLM global concurrency、Run/Session read refresh 和 mutation locks 已接入；Redis Runtime worker directory 使用 token-safe registration/heartbeat/release 租约，并将 accepting worker ID 写入 Run snapshot。已修复 File Run Store 下 worker lifecycle 字段未初始化的问题，并实现 active Run owner forwarding 和跨实例 idempotency replay；多实例注册要求五个共享 backend 全部为 Redis。Live Runtime ownership transfer、owner 丢失后的 active task takeover 和真实多进程故障注入仍未完成。
 
 - [x] **AGORCH-042** 建立单 Agent 与多 Agent 的策略开关和降级路径 (`tests/test_runtime_factory_orchestration.py`, `tests/test_runtime_orchestration_entry.py`)
   - 提供服务端配置控制多 Agent 编排启用状态、适用 Agent、最大并发数和预算上限。
