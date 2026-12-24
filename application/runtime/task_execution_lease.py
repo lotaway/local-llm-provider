@@ -271,6 +271,8 @@ class RedisTaskExecutionLeaseStore:
                 }
                 if not required.issubset(checkpoint):
                     checkpoint["recovery_disposition"] = "fail_closed"
+                elif checkpoint.get("effect") not in {"read", "idempotent_write", "non_idempotent_write"}:
+                    checkpoint["recovery_disposition"] = "fail_closed"
                 elif checkpoint.get("effect") in {"idempotent_write", "non_idempotent_write"} and checkpoint.get("side_effect_state") != "committed":
                     checkpoint["recovery_disposition"] = "fail_closed"
                 elif checkpoint.get("effect") == "read" and checkpoint.get("side_effect_state") != "none":
