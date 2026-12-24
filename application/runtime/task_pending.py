@@ -8,7 +8,7 @@ from typing import Any, Mapping
 from domain.runtime.recovery_schema import CURRENT_TOOL_IDENTITY_SCHEMA_VERSION, validate_tool_identity_schema_version
 
 
-TASK_PENDING_SCHEMA_VERSION = 1
+TASK_PENDING_SCHEMA_VERSION = 2
 
 
 class TaskPendingError(ValueError):
@@ -269,10 +269,10 @@ class TaskPendingRegistry:
         version = item.get("schema_version", 0)
         if isinstance(version, bool) or not isinstance(version, int):
             raise TaskPendingError("task pending snapshot schema version is invalid")
-        if version not in {0, TASK_PENDING_SCHEMA_VERSION}:
+        if version not in {0, 1, TASK_PENDING_SCHEMA_VERSION}:
             raise TaskPendingError("task pending snapshot schema version is unsupported")
         migrated = dict(item)
-        if version == 0:
+        if version in {0, 1}:
             payload = migrated.get("payload")
             if not isinstance(payload, Mapping):
                 raise TaskPendingError("legacy task pending payload is invalid")
@@ -301,6 +301,7 @@ class TaskPendingRegistry:
                 nested_payload = dict(nested_payload)
                 nested_payload.setdefault("tool_identity_schema_version", CURRENT_TOOL_IDENTITY_SCHEMA_VERSION)
                 migrated["payload"] = nested_payload
+            migrated.setdefault("execution_id", migrated.get("pending_id"))
             migrated["schema_version"] = TASK_PENDING_SCHEMA_VERSION
         nested_payload = migrated.get("payload")
         if isinstance(nested_payload, Mapping) and nested_payload.get("tool_identity_fingerprint"):
