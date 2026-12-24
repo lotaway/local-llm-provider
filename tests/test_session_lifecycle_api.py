@@ -564,3 +564,45 @@ def test_admin_legal_hold_is_audited_and_blocks_session_deletion(monkeypatch):
     assert held.json()["legal_hold"] is True
     assert deletion.status_code == 409
     assert events[0][0] == "conversation_session_legal_hold_changed"
+
+
+def test_session_delete_endpoint_allows_takeover_when_runtime_owner_is_offline(monkeypatch):
+    from interfaces.http.routes import agent_routes
+    from infrastructure.external_auth import audit
+
+    service = ConversationSessionService(MemorySessionRepository())
+    client = build_client(
+        monkeypatch,
+        service,
+        {"client_id": "owner-a", "token_id": "token-a", "role": "client"},
+    )
+    session = client.post("/v1/agents/sessions").json()
+    events = []
+    monkeypatch.setattr(audit, "emit", lambda event, **fields: events.append((event, fields)))
+
+    class Manager:
+        def get_session_runtime_owner_worker(
+            self,
+            session_id,
+            client_id,
+            client_identity,
+            allow_offline=False,
+        ):
+            assert session_id == session["session_id"]
+            assert client_id == "owner-a"
+            assert allow_offline is True
+            return None
+
+        async def delete_session(self, session_id, owner_id):
+            return {"session_id": session_id, "status": "completed", "job_id": "takeover-job"}
+
+    monkeypatch.setattr(agent_routes, "get_manager", lambda: Manager())
+
+    response = client.delete(f"/v1/agents/sessions/{session['session_id']}")
+
+    assert response.status_code == 200
+    assert response.json()["job_id"] == "takeover-job"
+    assert events == [(
+        "conversation_session_deletion_requested",
+        {"owner_id": "owner-a", "session_id": session["session_id"]},
+    )]
