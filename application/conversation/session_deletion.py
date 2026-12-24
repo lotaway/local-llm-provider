@@ -77,7 +77,13 @@ class SessionDeletionService:
             owner_id = job["owner_id"]
             if not job.get("runs_cleared"):
                 await self._run_manager.delete_session_runs(session_id, owner_id)
-                await asyncio.to_thread(self._jobs.mark_runs_cleared, job["job_id"])
+                marked = await asyncio.to_thread(
+                    self._jobs.mark_runs_cleared,
+                    job["job_id"],
+                    self._worker_id,
+                )
+                if marked is False:
+                    return True
             message_ids = await asyncio.to_thread(
                 self._messages.list_message_ids_for_session, session_id, owner_id
             )
@@ -101,7 +107,7 @@ class SessionDeletionService:
             await asyncio.to_thread(self._memory_jobs.delete_for_session, session_id, owner_id)
             await asyncio.to_thread(self._summaries.delete_for_session, session_id, owner_id)
             await asyncio.to_thread(self._messages.delete_for_session, session_id, owner_id)
-            await asyncio.to_thread(self._jobs.complete, job["job_id"])
+            await asyncio.to_thread(self._jobs.complete, job["job_id"], self._worker_id)
         except asyncio.CancelledError:
             raise
         except Exception as error:
