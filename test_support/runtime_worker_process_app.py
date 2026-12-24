@@ -108,7 +108,7 @@ class TestRunManager:
         return []
 
 
-mongo_client = MongoClient(os.environ["TEST_MONGODB_URI"], serverSelectionTimeoutMS=5000)
+mongo_client = MongoClient(os.environ["TEST_MONGODB_URL"], serverSelectionTimeoutMS=5000)
 mongo_database = mongo_client[os.environ["TEST_MONGO_DB"]]
 
 
