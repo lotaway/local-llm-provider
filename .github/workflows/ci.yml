@@ -100,6 +100,7 @@ jobs:
             tests/test_idempotency_reservation.py \
             tests/test_redis_client_registry.py \
             tests/test_distributed_semaphore.py \
+            tests/test_task_execution_lease.py \
             tests/test_agent_task_pending.py \
             tests/test_agent_result_aggregator.py \
             tests/test_agent_task_cancellation.py \
