@@ -689,21 +689,27 @@
 
 ## 尚未完成的开发任务
 
-- [ ] **AGHOST-001** Active Runtime / Task 跨 Worker 故障接管
-  - 已实现：RedisTaskExecutionLeaseStore 原子 claim/renew、checkpoint CAS、任务 ownership epoch、Run owner epoch、旧 Worker fencing、available/waiting/uncertain/failed/completed 状态转换、task/checkpoint schema version 及未知版本 fail-closed。
-  - 已接入 AgentTaskDispatcher：多 Host 模式申请任务租约、执行期间续租、执行/Pending/结果阶段 checkpoint；成功结果先写入可恢复 checkpoint 再完成租约；完成工具结果可恢复而不重复调用；恢复时补回 TaskResult。
-  - 已接入 TaskDAGScheduler 与 AgentRuntime：持久化完整 DAG、结果快照、Pending 记录、预算和绝对 deadline；恢复时重建结果存储，安全读取任务重新排队，非幂等写中断转为 uncertain。
-  - 已实现 Run owner takeover：owner worker lease 失效后通过 Shared Run Store CAS 递增 runtime_owner_epoch，支持不同 Worker 和同 Worker ID 进程重启；旧 Worker 的 Run Snapshot CAS 和 Task lease owner epoch 写入会被拒绝。
-  - 已实现内置 Agent continuation checkpoint：CallableToolAgent 保存工具开始/完成阶段、tool identity、schema、参数指纹、稳定 operation_id、结果 observation 和 side_effect_state；LLMTaskAgent/RAGTaskAgent 保存输入指纹绑定的最终结果；MCP 客户端执行结果也写入 AgentResult checkpoint。callback 不进入模型提示词，原始敏感参数不写入 checkpoint。
-  - 已实现 Provider fencing Host 端接入：fenced callable 接收 resource token、稳定 operation_id，以及可用时的 run_id/task_id/run_owner_epoch/task_epoch；MCP adapter 校验上下文与显式 epoch 一致后，将其传入 _meta.agent_fencing。
-  - 已实现 interrupted non-idempotent write 的人工 reconciliation：owner takeover 后将过期 tool_execution_started lease 转为 uncertain；根据持久化 operation identity 重建 write_outcome_confirmation Pending；mark_completed 必须提供结果数据，confirm_retry 必须通过显式人工决策且剩余 retry budget 允许；Redis Lua 按 task epoch + Run owner epoch CAS 保存 reconciliation evidence/checkpoint，再恢复 TaskResult、DAG 和 Run。仍未知的结果保持 Pending/uncertain，不自动重放。
-  - 当前限制：单 Agent 的 running Run、尚未写入第一份 orchestration checkpoint 的 Run，以及没有兼容恢复快照的 Run 仍 fail closed；LLM/RAG 目前保存最终结果，不保存任意中间推理状态。
-  - 尚未完成的开发范围：
-    - 为第三方 Provider 增加可选的只读 operation-status 查询适配接口，使 Host 能在创建人工 Pending 前尝试权威查询；没有查询能力时继续使用人工证据流程。
-    - 完善不同版本 Runtime/Agent/Tool schema 的恢复兼容策略；不兼容 checkpoint 必须保持 fail closed，并明确授权变化、capability 撤销、预算恢复失败和外部资源状态冲突的终态语义。
-    - 评估并实现单 Agent Run 的跨 Worker 恢复，以及第一份 orchestration checkpoint 写入前的恢复策略；在实现前继续 fail closed。
-  - 第三方 Provider 是否在副作用事务内原子比较 resource fencing token 与 (run_owner_epoch, task_epoch)，归入 AGTEST-PROVIDER-FENCING 兼容性测试，不再作为 Host 侧开发未完成项。
-  - 完成标准：Provider 查询适配、跨版本恢复兼容和单 Agent Run 恢复策略有明确实现；已支持的恢复路径必须保持旧 Worker fencing、operation idempotency 和 uncertain outcome 人工核实，不得以测试用例替代开发。
+- [x] **AGHOST-001** Orchestration Active Run / Task 跨 Worker 故障接管与 uncertain write reconciliation（开发实现完成，测试验收见 AGTEST）
+  - RedisTaskExecutionLeaseStore 支持原子 claim/renew、checkpoint CAS、Task ownership epoch、Run owner epoch、状态转换、schema version 和未知版本 fail-closed。
+  - AgentTaskDispatcher 接入任务租约、执行期间续租、Agent/Tool/Pending/结果 checkpoint；结果 checkpoint 先于 lease 完成写入，恢复时补回 TaskResult。
+  - TaskDAGScheduler 与 AgentRuntime 持久化并恢复 DAG、结果快照、Pending、预算和绝对 deadline；Run owner takeover 通过 Shared Run Store CAS 递增 runtime_owner_epoch，旧 Worker 的 Run Snapshot 和 Task lease 写入被拒绝。
+  - 内置 Agent continuation 已接入：CallableToolAgent 持久化工具开始/完成阶段、tool identity、schema、参数指纹、稳定 operation_id、结果 observation 和 side_effect_state；LLMTaskAgent/RAGTaskAgent 保存输入指纹绑定的最终结果；MCP/Figma/Skill 继承 CallableToolAgent 的工具边界 checkpoint。
+  - Provider fencing Host 端已接入：fenced callable 接收 resource token、稳定 operation_id，以及可用时的 run_id/task_id/run_owner_epoch/task_epoch；MCP adapter 校验并传递 _meta.agent_fencing。
+  - uncertain non-idempotent write 已接入自动/人工 reconciliation：owner takeover 后将中断操作转为 uncertain；优先调用 Provider 的权威只读状态查询；查询不可用或结果未知时创建 write_outcome_confirmation Pending；mark_completed 必须提供结果数据，confirm_retry 必须有人工确认且遵守 retry budget；Redis Lua 按 Task epoch + Run owner epoch CAS 保存 reconciliation evidence/checkpoint，再幂等恢复 TaskResult、DAG 和 Run。未知结果保持 Pending/uncertain，不自动重放。
+  - MCP Provider 状态查询约定：写工具可通过 x-agent-reconciliation-tool 指定同连接只读状态工具，返回 completed、not_applied 或 unknown；缺失证据、超时和无效响应均按 unknown 处理。
+  - 当前限制：LLM/RAG 保存最终结果，不保存任意中间推理状态；尚未完成第一份 Run checkpoint 的执行继续 fail closed。
+- [ ] **AGHOST-002** Runtime / Agent / Tool 跨版本恢复兼容
+  - 定义 Run Snapshot、Task DAG、Task Execution Lease、Agent checkpoint、Tool identity 和 Pending payload 的独立 schema version。
+  - 实现已发布版本间的显式迁移函数；只允许语义保持的迁移，无法确认 operation identity、side-effect state 或 owner epoch 的旧 checkpoint 必须 fail closed。
+  - 明确旧版本 Runtime 与新版本 Worker 混部时的兼容矩阵、迁移顺序和回滚策略。
+  - 授权变化、capability 撤销、预算快照不一致和外部资源状态冲突必须有确定的恢复终态。
+- [ ] **AGHOST-003** Single-Agent Run 跨 Worker 故障恢复
+  - 为不经过 Orchestrator/TaskDAG 的普通 AgentRuntime Run 建立共享持久化 checkpoint、owner lease 和 fencing epoch。
+  - 持久化单 Agent 执行状态、Pending、工具 operation identity、结果、预算和 deadline；恢复时复用 AGHOST-001 的 uncertain side-effect reconciliation。
+  - 覆盖首个 checkpoint 前崩溃、Agent 切换、工具调用中断、Pending 恢复和旧 Worker 迟到写入。
+  - 未完成实现前，普通 Single-Agent running Run 继续 fail closed。
+- 第三方 Provider 是否在副作用事务内原子比较 resource fencing token 与 (run_owner_epoch, task_epoch)，属于 AGTEST-PROVIDER-FENCING 兼容性测试，不是 Host 侧开发任务。
+- LLM/RAG 任意中间推理状态恢复不是当前完成标准；它们的纯读取/推理步骤允许在没有最终结果 checkpoint 时重新执行，已完成结果则从 checkpoint 恢复。
 
 ## 待执行测试与外部验收（不代表开发未完成）
 
