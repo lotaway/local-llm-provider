@@ -1663,7 +1663,15 @@ async def submit_client_result(run_id: str, req: ClientExecutionResultRequest, r
 @router.get("/sessions/{session_id}/status")
 async def session_status(session_id: str, request: Request):
     identity = _client_identity(request)
-    return get_manager().get_session_status(
+    manager = get_manager()
+    if manager.run_store_backend == "redis":
+        manager._refresh_shared_session_latest()
+    run_id = manager.session_latest.get(session_id)
+    if run_id:
+        forwarded = await forward_run_request(request, run_id, manager)
+        if forwarded is not None:
+            return forwarded
+    return manager.get_session_status(
         session_id, client_id=_client_id(request), client_identity=identity
     )
 
