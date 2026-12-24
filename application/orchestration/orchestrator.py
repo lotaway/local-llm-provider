@@ -1521,9 +1521,9 @@ class MultiAgentOrchestrator:
                 )
                 task = replace(
                     task,
-                    status=AgentTaskStatus.FAILED,
-                    error="interrupted_execution_recovery",
-                    finished_at=now,
+                    status=AgentTaskStatus.READY if side_effect_state == "none" else AgentTaskStatus.FAILED,
+                    error=None if side_effect_state == "none" else "interrupted_execution_recovery",
+                    finished_at=None if side_effect_state == "none" else now,
                     side_effect_state=side_effect_state,
                 )
             recovered.append(task)
