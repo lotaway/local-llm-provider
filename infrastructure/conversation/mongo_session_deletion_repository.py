@@ -81,7 +81,11 @@ class MongoSessionDeletionJobRepository:
             {"$set": {"runs_cleared": True, "updated_at": now}},
         )
 
-    def claim_next(self, worker_id: str | None = None) -> dict[str, Any] | None:
+    def claim_next(
+        self,
+        worker_id: str | None = None,
+        online_worker_ids: list[str] | None = None,
+    ) -> dict[str, Any] | None:
         now = datetime.now(timezone.utc)
         eligible = {
             "$or": [
@@ -99,16 +103,20 @@ class MongoSessionDeletionJobRepository:
             "updated_at": now,
         }
         if worker_id:
+            owner_scope = [
+                {"runtime_owner_worker_id": worker_id},
+                {"runtime_owner_worker_id": {"$exists": False}},
+                {"runtime_owner_worker_id": None},
+            ]
+            if online_worker_ids is not None:
+                online_ids = list(dict.fromkeys(str(item) for item in online_worker_ids if item))
+                if worker_id not in online_ids:
+                    raise RuntimeError("Current Runtime worker is not registered online")
+                owner_scope.append({"runtime_owner_worker_id": {"$nin": online_ids}})
             query = {
                 "$and": [
                     eligible,
-                    {
-                        "$or": [
-                            {"runtime_owner_worker_id": worker_id},
-                            {"runtime_owner_worker_id": {"$exists": False}},
-                            {"runtime_owner_worker_id": None},
-                        ]
-                    },
+                    {"$or": owner_scope},
                 ]
             }
             updates["runtime_owner_worker_id"] = worker_id
