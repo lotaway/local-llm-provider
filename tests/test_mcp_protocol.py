@@ -4,8 +4,6 @@ import sys
 import textwrap
 
 import httpx
-import textwrap
-
 import pytest
 
 from utils.mcp_loader import MCPConnection, MCPToolSpec, _select_tool_specs
