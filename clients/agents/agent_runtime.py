@@ -1664,7 +1664,7 @@ class AgentRuntime:
             "expires_at": None,
             "resume_strategy": "resume_after_decision",
         }
-        for key in ("action", "provider", "resource_metadata", "safety", "scope", "scopes", "authorize_url", "state", "redirect_uri", "effect", "operation", "arguments_fingerprint", "tool_schema_version", "tool_identity_fingerprint", "expires_at", "request_correlation_id"):
+        for key in ("action", "provider", "resource_metadata", "safety", "scope", "scopes", "authorize_url", "state", "redirect_uri", "effect", "operation", "arguments_fingerprint", "tool_schema_version", "tool_identity_fingerprint", "tool_identity_schema_version", "expires_at", "request_correlation_id"):
             if key in data and data.get(key) not in (None, ""):
                 payload[key] = data[key]
         agent = self.agents.get(name)
@@ -1674,6 +1674,7 @@ class AgentRuntime:
         if isinstance(tool_info, dict) and callable(identity_builder):
             payload["tool_identity_fingerprint"] = identity_builder(tool_info)
             payload.setdefault("tool_schema_version", str(tool_info.get("schema_version") or "1"))
+            payload.setdefault("tool_identity_schema_version", CURRENT_TOOL_IDENTITY_SCHEMA_VERSION)
         if "scope" not in payload and "scopes" in payload:
             payload["scope"] = payload.pop("scopes")
         else:
@@ -2006,12 +2007,24 @@ class AgentRuntime:
         schema_version = str(tool_info.get("schema_version") or "1")
         if schema_version != str(pending.get("tool_schema_version") or "1"):
             raise ValueError("registered tool schema changed while pending")
+        try:
+            validate_tool_identity_schema_version(
+                pending.get("tool_identity_schema_version", CURRENT_TOOL_IDENTITY_SCHEMA_VERSION)
+            )
+        except RecoverySchemaError as error:
+            raise ValueError("pending tool identity schema version is unsupported") from error
         identity_fingerprint = str(pending.get("tool_identity_fingerprint") or "")
         identity_builder = getattr(agent, "_tool_identity_fingerprint", None)
         if not identity_fingerprint or not callable(identity_builder):
             raise ValueError("pending tool identity is missing or cannot be verified")
         if identity_builder(tool_info) != identity_fingerprint:
             raise ValueError("registered tool identity changed while pending")
+        try:
+            validate_tool_identity_schema_version(
+                pending.get("tool_identity_schema_version", CURRENT_TOOL_IDENTITY_SCHEMA_VERSION)
+            )
+        except RecoverySchemaError as error:
+            raise ValueError("pending tool identity schema version is unsupported") from error
         arguments = pending.get("arguments")
         if arguments is None:
             arguments = {"description": pending.get("task", "")}
