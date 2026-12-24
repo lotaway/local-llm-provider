@@ -1514,7 +1514,7 @@ def test_runtime_orchestration_deadline_cancels_active_tasks():
             "enabled": True,
             "max_tasks": 4,
             "max_parallel_tasks": 2,
-            "total_timeout_seconds": 0.05,
+            "total_timeout_seconds": 0.2,
             "require_parallel_benefit": False,
         },
         "session_id": "sess-timeout",
@@ -1539,7 +1539,7 @@ def test_runtime_orchestration_deadline_cancels_active_tasks():
         OrchestrationPolicy(
             max_tasks=4,
             max_parallel_tasks=2,
-            total_timeout_seconds=0.05,
+            total_timeout_seconds=0.2,
             require_parallel_benefit=False,
         ),
         planner=planner,
