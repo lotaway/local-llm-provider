@@ -200,7 +200,13 @@ def migrate_pending_snapshot(payload: Any) -> dict[str, Any]:
     if isinstance(nested, Mapping) and nested.get("tool_identity_fingerprint"):
         nested = dict(nested)
         nested.setdefault("tool_identity_schema_version", CURRENT_TOOL_IDENTITY_SCHEMA_VERSION)
-        if nested.get("tool_identity_schema_version") != CURRENT_TOOL_IDENTITY_SCHEMA_VERSION:
+        identity_version = _read_version(
+            nested,
+            "tool_identity_schema_version",
+            CURRENT_TOOL_IDENTITY_SCHEMA_VERSION,
+            "tool_identity",
+        )
+        if identity_version != CURRENT_TOOL_IDENTITY_SCHEMA_VERSION:
             raise RecoverySchemaError("tool_identity", "Pending tool identity schema version is unsupported")
         snapshot["payload"] = nested
     snapshot["pending_schema_version"] = CURRENT_PENDING_SNAPSHOT_SCHEMA_VERSION
