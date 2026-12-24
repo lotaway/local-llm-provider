@@ -259,7 +259,10 @@ class TaskResultAggregator:
             if task.status == AgentTaskStatus.FAILED:
                 if TaskFailurePolicy.assess(task, error=task.error or reason).retryable:
                     retryable.append(task_id)
-            elif task.status == AgentTaskStatus.SUCCEEDED and task.retry_count + 1 < task.retry_policy.max_attempts:
+            elif task.status == AgentTaskStatus.SUCCEEDED and (
+                TaskFailurePolicy.is_output_validation_error(reason)
+                or task.retry_count + 1 < task.retry_policy.max_attempts
+            ):
                 retryable.append(task_id)
         return tuple(retryable)
 
