@@ -490,6 +490,9 @@ class AgentRuntime:
         if owner_epoch > self.runtime_owner_epoch:
             raise RuntimeError("single_agent_checkpoint_owner_epoch_is_from_the_future")
         deadline_at_unix = checkpoint.get("deadline_at_unix")
+        if deadline_at_unix != self.state.context.get("run_deadline_at_unix"):
+            self._mark_recovery_failed("single_agent_run_deadline_snapshot_mismatch")
+            raise RuntimeError("single_agent_run_deadline_snapshot_mismatch")
         if deadline_at_unix is not None:
             if (
                 isinstance(deadline_at_unix, bool)
