@@ -93,6 +93,7 @@ class AgentRuntime:
         self.runtime_owner_epoch = 1
         self.runtime_owner_worker_id = ""
         self.single_agent_fencing_enabled = False
+        self._single_agent_checkpoint_restored = False
         self._stream_event_sink_bound = False
         self._stream_event_sink = None
 
@@ -495,6 +496,7 @@ class AgentRuntime:
         except ValueError as error:
             self._mark_recovery_failed("single_agent_budget_snapshot_incompatible")
             raise RuntimeError("single_agent_budget_snapshot_incompatible") from error
+        self._single_agent_checkpoint_restored = True
 
     def _single_agent_resume_checkpoint(self, current_input: Any = None) -> Optional[Dict[str, Any]]:
         checkpoint = self.state.context.get("single_agent_checkpoint")
@@ -653,7 +655,8 @@ class AgentRuntime:
             orchestrated = await self._maybe_run_orchestration(current_input, stream_callback)
             if orchestrated is not None:
                 return orchestrated
-            self._restore_single_agent_checkpoint_state()
+            if not self._single_agent_checkpoint_restored:
+                self._restore_single_agent_checkpoint_state()
             while self.state.status == RuntimeStatus.RUNNING:
                 deadline_at_unix = self.state.context.get("run_deadline_at_unix")
                 if deadline_at_unix is not None:
