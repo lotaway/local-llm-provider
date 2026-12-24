@@ -5,6 +5,7 @@ import pytest
 
 from clients.agents.callable_tool_agent import CallableToolAgent
 from clients.agents.agent_base import AgentResult, AgentStatus
+from clients.agents.operation_fingerprint import arguments_fingerprint
 
 
 class FakeResourceLockManager:
