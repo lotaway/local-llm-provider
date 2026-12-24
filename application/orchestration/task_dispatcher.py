@@ -514,13 +514,8 @@ class AgentTaskDispatcher:
         if checkpoint_phase == "result_persisted":
             await asyncio.to_thread(store.release, lease, "uncertain", "resumed_result_checkpoint_requires_dag_reconciliation")
             raise RuntimeError("persisted resumed result must be reconciled with the Run DAG")
-        completed_write_checkpoint = (
-            checkpoint_phase == "tool_execution_completed"
-            and checkpoint_effect in {"idempotent_write", "non_idempotent_write"}
-            and checkpoint.get("side_effect_state") == "committed"
-            and "observation" in checkpoint
-        )
-        if checkpoint_phase in {"agent_execution_started", "resume_execution_started", "tool_execution_started", "tool_execution_completed", "agent_checkpoint"} and checkpoint_effect != "read" and not completed_write_checkpoint:
+        completed_write_checkpoint = self._has_committed_execution_checkpoint(checkpoint)
+        if checkpoint_phase in {"agent_execution_started", "resume_execution_started", "tool_execution_started", "tool_execution_completed", "agent_checkpoint", "agent_result_completed"} and checkpoint_effect != "read" and not completed_write_checkpoint:
             await asyncio.to_thread(store.release, lease, "uncertain", "worker_lost_during_non_idempotent_resume")
             raise RuntimeError("interrupted resumed write requires side-effect reconciliation")
         execution_checkpoint = {
@@ -630,7 +625,7 @@ class AgentTaskDispatcher:
         except asyncio.CancelledError:
             next_status = (
                 "available"
-                if self._has_committed_tool_checkpoint(checkpoint_writer.last_checkpoint)
+                if self._has_committed_execution_checkpoint(checkpoint_writer.last_checkpoint)
                 else "uncertain" if task.input.get("effect") == "non_idempotent_write" else "available"
             )
             await asyncio.to_thread(store.release, lease, next_status, "task_resume_cancelled")
@@ -640,7 +635,7 @@ class AgentTaskDispatcher:
         except Exception:
             next_status = (
                 "available"
-                if self._has_committed_tool_checkpoint(checkpoint_writer.last_checkpoint)
+                if self._has_committed_execution_checkpoint(checkpoint_writer.last_checkpoint)
                 else "uncertain" if task.input.get("effect") == "non_idempotent_write" else "available"
             )
             await asyncio.to_thread(store.release, lease, next_status, "task_resume_interrupted")
@@ -955,13 +950,8 @@ class AgentTaskDispatcher:
         if checkpoint_phase == "waiting":
             await asyncio.to_thread(store.release, lease, "waiting", "pending_decision_required")
             raise RuntimeError("task is waiting for an external decision")
-        completed_write_checkpoint = (
-            checkpoint_phase == "tool_execution_completed"
-            and checkpoint_effect in {"idempotent_write", "non_idempotent_write"}
-            and checkpoint.get("side_effect_state") == "committed"
-            and "observation" in checkpoint
-        )
-        if checkpoint_phase in {"agent_execution_started", "resume_execution_started", "tool_execution_started", "tool_execution_completed", "agent_checkpoint"} and checkpoint_effect != "read" and not completed_write_checkpoint:
+        completed_write_checkpoint = self._has_committed_execution_checkpoint(checkpoint)
+        if checkpoint_phase in {"agent_execution_started", "resume_execution_started", "tool_execution_started", "tool_execution_completed", "agent_checkpoint", "agent_result_completed"} and checkpoint_effect != "read" and not completed_write_checkpoint:
             await asyncio.to_thread(store.release, lease, "uncertain", "worker_lost_during_write_execution")
             raise RuntimeError("interrupted write task requires side-effect reconciliation before retry")
         execution_checkpoint = {
@@ -1070,7 +1060,7 @@ class AgentTaskDispatcher:
         except asyncio.CancelledError:
             next_status = (
                 "available"
-                if self._has_committed_tool_checkpoint(checkpoint_writer.last_checkpoint)
+                if self._has_committed_execution_checkpoint(checkpoint_writer.last_checkpoint)
                 else "uncertain" if task.input.get("effect") == "non_idempotent_write" else "available"
             )
             await asyncio.to_thread(store.release, lease, next_status, "task_execution_cancelled")
@@ -1080,7 +1070,7 @@ class AgentTaskDispatcher:
         except Exception:
             next_status = (
                 "available"
-                if self._has_committed_tool_checkpoint(checkpoint_writer.last_checkpoint)
+                if self._has_committed_execution_checkpoint(checkpoint_writer.last_checkpoint)
                 else "uncertain" if task.input.get("effect") == "non_idempotent_write" else "available"
             )
             await asyncio.to_thread(store.release, lease, next_status, "task_execution_interrupted")
@@ -1326,43 +1316,21 @@ class AgentTaskDispatcher:
                 resume_checkpoint = checkpoint.get("resume_checkpoint")
                 if isinstance(resume_checkpoint, Mapping):
                     pending_record = resume_checkpoint.get("pending_record")
-                if checkpoint.get("effect") != "read":
+                if (
+                    checkpoint.get("phase") == "tool_execution_completed"
+                    and checkpoint.get("task_result_terminal") is True
+                ) or (
+                    checkpoint.get("phase") == "agent_result_completed"
+                    and checkpoint.get("side_effect_state") == "committed"
+                ) or checkpoint.get("effect") != "read":
                     pending_record = None
-            elif record.get("status") in {"running", "uncertain"} and checkpoint.get("phase") == "tool_execution_completed":
-                recovered_task = await self._recover_terminal_tool_checkpoint(task, record, checkpoint)
-                if recovered_task is not None:
-                    updates[task.task_id] = recovered_task
-                elif record.get("status") == "uncertain":
-                    pending_record = self._build_uncertain_write_pending_record(task, record)
-                    if isinstance(pending_record, Mapping) and pending_record.get("status") == "pending":
-                        updates[task.task_id] = replace(
-                            task,
-                            status=AgentTaskStatus.WAITING_HUMAN,
-                            error=None,
-                            pending_id=str(pending_record["pending_id"]),
-                            execution_subject=str(pending_record["execution_subject"]),
-                            started_at=task.started_at or now,
-                            finished_at=None,
-                            side_effect_state="uncertain",
-                        )
-                    else:
-                        updates[task.task_id] = replace(
-                            task,
-                            status=AgentTaskStatus.FAILED,
-                            error="uncertain_side_effect_reconciliation_required",
-                            finished_at=now,
-                            side_effect_state="uncertain",
-                        )
-                else:
-                    updates[task.task_id] = replace(
-                        task,
-                        status=AgentTaskStatus.FAILED,
-                        error="uncertain_side_effect_reconciliation_required",
-                        finished_at=now,
-                        side_effect_state="uncertain",
-                    )
             elif record.get("status") == "uncertain":
-                pending_record = self._build_uncertain_write_pending_record(task, record)
+                if not (
+                    checkpoint.get("phase") == "tool_execution_completed"
+                    and checkpoint.get("task_result_terminal") is True
+                    and checkpoint.get("side_effect_state") == "committed"
+                ):
+                    pending_record = self._build_uncertain_write_pending_record(task, record)
             elif record.get("status") != "waiting":
                 pending_record = None
             if isinstance(pending_record, Mapping):
@@ -1439,6 +1407,40 @@ class AgentTaskDispatcher:
                     finished_at=now,
                     side_effect_state=str(checkpoint.get("side_effect_state") or task.side_effect_state),
                 )
+            elif (
+                record.get("status") in {"running", "available"}
+                and isinstance(checkpoint, dict)
+                and checkpoint.get("phase") == "agent_result_completed"
+                and "result_data" in checkpoint
+            ):
+                effect = str(checkpoint.get("effect") or task.input.get("effect") or "unknown")
+                side_effect_state = str(checkpoint.get("side_effect_state") or "")
+                if (
+                    side_effect_state not in {"none", "committed"}
+                    or (
+                        effect in {"idempotent_write", "non_idempotent_write"}
+                        and side_effect_state != "committed"
+                    )
+                    or (effect == "read" and side_effect_state != "none")
+                ):
+                    updates[task.task_id] = replace(
+                        task,
+                        status=AgentTaskStatus.FAILED,
+                        error="agent_result_side_effect_state_is_invalid",
+                        finished_at=now,
+                        side_effect_state="uncertain",
+                    )
+                else:
+                    updates[task.task_id] = replace(
+                        task,
+                        status=AgentTaskStatus.READY,
+                        result_ref=None,
+                        error=None,
+                        pending_id=None,
+                        execution_subject=None,
+                        finished_at=None,
+                        side_effect_state=side_effect_state,
+                    )
             elif (
                 record.get("status") in {"running", "available"}
                 and isinstance(checkpoint, dict)
@@ -1592,14 +1594,19 @@ class AgentTaskDispatcher:
         )
 
     @staticmethod
-    def _has_committed_tool_checkpoint(checkpoint: Mapping[str, Any]) -> bool:
-        return (
-            isinstance(checkpoint, Mapping)
-            and checkpoint.get("phase") == "tool_execution_completed"
-            and checkpoint.get("effect") in {"idempotent_write", "non_idempotent_write"}
-            and checkpoint.get("side_effect_state") == "committed"
-            and "observation" in checkpoint
-        )
+    def _has_committed_execution_checkpoint(checkpoint: Mapping[str, Any]) -> bool:
+        if not isinstance(checkpoint, Mapping):
+            return False
+        if (
+            checkpoint.get("effect") not in {"idempotent_write", "non_idempotent_write"}
+            or checkpoint.get("side_effect_state") != "committed"
+        ):
+            return False
+        if checkpoint.get("phase") == "tool_execution_completed":
+            return "observation" in checkpoint
+        if checkpoint.get("phase") == "agent_result_completed":
+            return "result_data" in checkpoint
+        return False
 
     async def _renew_task_execution_lease(self, lease: Any) -> bool:
         interval = max(1.0, self._task_execution_lease_seconds / 3)
