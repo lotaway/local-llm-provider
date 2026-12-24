@@ -1597,7 +1597,13 @@ async def create_run(
     identity = _client_identity(request)
     manager = get_manager()
     if identity:
-        return await create_run_with_conversation(req, identity, idempotency_key, manager)
+        result = await create_run_with_conversation(req, identity, idempotency_key, manager)
+        run_id = str(result.get("run_id") or "")
+        if run_id and result.get("status") in {"running", "waiting_human", "waiting_client"}:
+            forwarded = await forward_run_request(request, run_id, manager)
+            if forwarded is not None:
+                return forwarded
+        return result
     return await manager.start_run(req, client_identity=identity)
 
 
