@@ -6,6 +6,7 @@ import os
 import time
 import traceback
 import uuid
+from collections.abc import Mapping
 from typing import Dict, Any, Mapping, Optional
 
 from infrastructure.external_auth.audit import emit
