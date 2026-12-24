@@ -260,8 +260,8 @@ class AgentRunManager(AgentRunAcceptanceMixin, AgentRunStoreMixin, AgentRunConve
         self._save_store()
 
     async def _heartbeat_runtime_worker(self, lease_seconds: int) -> None:
-        lease = self.runtime_worker_lease
         registry = self.runtime_worker_registry
+        lease = self.runtime_worker_lease
         if lease is None or registry is None:
             return
         interval = min(
@@ -273,15 +273,25 @@ class AgentRunManager(AgentRunAcceptanceMixin, AgentRunStoreMixin, AgentRunConve
             try:
                 renewed = await asyncio.to_thread(registry.heartbeat, lease)
             except Exception as error:
-                logger.error(
+                logger.warning(
                     "Runtime worker heartbeat failed",
                     extra={"worker_id": self.runtime_worker_id, "error_type": type(error).__name__},
                 )
-                renewed = False
-            if not renewed:
+                continue
+            if renewed:
+                continue
+            try:
+                lease = await asyncio.to_thread(
+                    registry.register,
+                    self.runtime_worker_id,
+                    self.runtime_worker_base_url,
+                    lease_seconds,
+                )
+                self.runtime_worker_lease = lease
+            except Exception as error:
                 logger.error(
-                    "Runtime worker registration lease was lost",
-                    extra={"worker_id": self.runtime_worker_id},
+                    "Runtime worker registration lease could not be recovered",
+                    extra={"worker_id": self.runtime_worker_id, "error_type": type(error).__name__},
                 )
                 self.runtime_worker_lease = None
                 return
