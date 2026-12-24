@@ -8,7 +8,10 @@ import time
 import uuid
 from typing import Any, Dict, Literal, Optional
 
+import httpx
+
 from fastapi import APIRouter, Header, HTTPException, Query, Request
+from fastapi.responses import Response
 from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, model_validator
 
 from clients.agents.agent_runtime import AgentRuntime, RUNTIME_ENVIRONMENT_CONTEXT_KEYS
@@ -817,6 +820,66 @@ class AgentRunManager(AgentRunAcceptanceMixin, AgentRunStoreMixin, AgentRunConve
         if owner and owner != client_id:
             raise HTTPException(status_code=403, detail="Run does not belong to client")
 
+    def get_runtime_owner_worker(
+        self,
+        run_id: str,
+        client_id: str = "",
+        client_identity: Optional[Dict[str, Any]] = None,
+    ) -> Optional[Dict[str, Any]]:
+        if self.run_store_backend != "redis":
+            return None
+        try:
+            stored = self.shared_run_store.get(run_id)
+        except Exception as error:
+            raise HTTPException(status_code=503, detail="Shared Run state is unavailable") from error
+        if stored is None:
+            return None
+        _, snapshot = stored
+        if not isinstance(snapshot, dict):
+            raise HTTPException(status_code=503, detail="Shared Run snapshot is invalid")
+        self._assert_owner(snapshot, client_id, client_identity)
+        response = snapshot.get("stored_response") or {}
+        runtime_state = snapshot.get("runtime_state") or {}
+        status = str(response.get("status") or runtime_state.get("status") or "")
+        if status in {"completed", "failed", "max_iterations", "cancelled"}:
+            return None
+        owner_id = str(snapshot.get("runtime_owner_worker_id") or "").strip()
+        if not owner_id:
+            raise HTTPException(status_code=503, detail="Active Run owner is not recorded")
+        if owner_id == self.runtime_worker_id:
+            return None
+        registry = self.runtime_worker_registry
+        if registry is None:
+            raise HTTPException(status_code=503, detail="Runtime worker registry is unavailable")
+        try:
+            worker = registry.get(owner_id)
+        except Exception as error:
+            raise HTTPException(status_code=503, detail="Runtime worker registry is unavailable") from error
+        if not isinstance(worker, dict) or worker.get("status") != "online":
+            raise HTTPException(status_code=503, detail="Runtime owner worker is unavailable")
+        try:
+            expires_at = float(worker.get("expires_at") or 0)
+        except (TypeError, ValueError):
+            expires_at = 0
+        base_url = str(worker.get("base_url") or "").strip().rstrip("/")
+        if expires_at <= time.time() or not base_url:
+            raise HTTPException(status_code=503, detail="Runtime owner worker lease is unavailable")
+        return worker
+
+    def get_session_runtime_owner_worker(
+        self,
+        session_id: str,
+        client_id: str = "",
+        client_identity: Optional[Dict[str, Any]] = None,
+    ) -> Optional[Dict[str, Any]]:
+        if self.run_store_backend != "redis":
+            return None
+        self._refresh_shared_session_latest()
+        run_id = self.session_latest.get(session_id)
+        if not run_id:
+            return None
+        return self.get_runtime_owner_worker(str(run_id), client_id, client_identity)
+
     def get_run(
         self, run_id: str, client_id: str = "",
         client_identity: Optional[Dict[str, Any]] = None,
@@ -1579,6 +1642,84 @@ def _client_id(request: Request) -> str:
     return str(_client_identity(request).get("client_id") or "")
 
 
+_HOP_BY_HOP_HEADERS = {
+    "connection",
+    "content-length",
+    "host",
+    "keep-alive",
+    "proxy-authenticate",
+    "proxy-authorization",
+    "te",
+    "trailer",
+    "transfer-encoding",
+    "upgrade",
+}
+
+
+async def _forward_request_to_runtime_worker(request: Request, worker: Dict[str, Any]):
+    if request.headers.get("x-agent-host-forwarded") == "1":
+        raise HTTPException(status_code=508, detail="Runtime worker forwarding loop detected")
+    base_url = str(worker.get("base_url") or "").strip().rstrip("/")
+    if not base_url:
+        raise HTTPException(status_code=503, detail="Runtime owner worker URL is unavailable")
+    headers = {
+        key: value
+        for key, value in request.headers.items()
+        if key.lower() not in _HOP_BY_HOP_HEADERS and key.lower() != "x-agent-host-forwarded-by"
+    }
+    headers["X-Agent-Host-Forwarded"] = "1"
+    headers["X-Agent-Host-Forwarded-By"] = get_manager().runtime_worker_id
+    try:
+        timeout_seconds = float(os.getenv("AGENT_HOST_FORWARD_TIMEOUT_SECONDS", "120"))
+    except (TypeError, ValueError):
+        timeout_seconds = 120
+    timeout_seconds = min(max(timeout_seconds, 1), 600)
+    try:
+        async with httpx.AsyncClient(
+            timeout=httpx.Timeout(timeout_seconds, connect=3),
+            follow_redirects=False,
+        ) as client:
+            response = await client.request(
+                request.method,
+                f"{base_url}{request.url.path}",
+                params=request.query_params,
+                headers=headers,
+                content=await request.body(),
+            )
+    except httpx.RequestError as error:
+        raise HTTPException(status_code=503, detail="Runtime owner worker is unavailable") from error
+    response_headers = {
+        key: value
+        for key, value in response.headers.items()
+        if key.lower() not in _HOP_BY_HOP_HEADERS
+    }
+    return Response(content=response.content, status_code=response.status_code, headers=response_headers)
+
+
+async def _forward_run_if_remote_owner(run_id: str, request: Request):
+    manager = get_manager()
+    worker = manager.get_runtime_owner_worker(
+        run_id,
+        client_id=_client_id(request),
+        client_identity=_client_identity(request),
+    )
+    if worker is None:
+        return None
+    return await _forward_request_to_runtime_worker(request, worker)
+
+
+async def _forward_session_if_remote_owner(session_id: str, request: Request):
+    manager = get_manager()
+    worker = manager.get_session_runtime_owner_worker(
+        session_id,
+        client_id=_client_id(request),
+        client_identity=_client_identity(request),
+    )
+    if worker is None:
+        return None
+    return await _forward_request_to_runtime_worker(request, worker)
+
+
 @router.get("/metrics")
 async def get_agent_metrics(request: Request):
     identity = getattr(getattr(request, "state", None), "client_identity", None)
@@ -1602,6 +1743,9 @@ async def create_run(
 
 @router.get("/runs/{run_id}/context")
 async def get_run_context(run_id: str, request: Request):
+    forwarded = await _forward_run_if_remote_owner(run_id, request)
+    if forwarded is not None:
+        return forwarded
     identity = _client_identity(request)
     return get_manager().get_context_metadata(
         run_id, client_id=_client_id(request), client_identity=identity
@@ -1609,12 +1753,15 @@ async def get_run_context(run_id: str, request: Request):
 
 
 @router.get("/runs/{run_id}/events")
-def get_run_events(
+async def get_run_events(
     run_id: str,
     request: Request,
     after_event_id: Optional[str] = None,
     limit: int = Query(100, ge=1, le=500),
 ):
+    forwarded = await _forward_run_if_remote_owner(run_id, request)
+    if forwarded is not None:
+        return forwarded
     identity = _client_identity(request)
     return get_manager().get_run_events(
         run_id,
@@ -1627,6 +1774,9 @@ def get_run_events(
 
 @router.get("/runs/{run_id}")
 async def get_run(run_id: str, request: Request):
+    forwarded = await _forward_run_if_remote_owner(run_id, request)
+    if forwarded is not None:
+        return forwarded
     identity = _client_identity(request)
     return get_manager().get_run(
         run_id, client_id=_client_id(request), client_identity=identity
@@ -1635,6 +1785,9 @@ async def get_run(run_id: str, request: Request):
 
 @router.post("/runs/{run_id}/decisions")
 async def decide_run(run_id: str, req: DecisionRequest, request: Request):
+    forwarded = await _forward_run_if_remote_owner(run_id, request)
+    if forwarded is not None:
+        return forwarded
     identity = _client_identity(request)
     return await get_manager().decide(
         run_id, req, client_id=_client_id(request), client_identity=identity
@@ -1643,6 +1796,9 @@ async def decide_run(run_id: str, req: DecisionRequest, request: Request):
 
 @router.post("/runs/{run_id}/client-results")
 async def submit_client_result(run_id: str, req: ClientExecutionResultRequest, request: Request):
+    forwarded = await _forward_run_if_remote_owner(run_id, request)
+    if forwarded is not None:
+        return forwarded
     identity = _client_identity(request)
     return await get_manager().submit_client_result(
         run_id, req, client_id=_client_id(request), client_identity=identity
@@ -1651,6 +1807,9 @@ async def submit_client_result(run_id: str, req: ClientExecutionResultRequest, r
 
 @router.get("/sessions/{session_id}/status")
 async def session_status(session_id: str, request: Request):
+    forwarded = await _forward_session_if_remote_owner(session_id, request)
+    if forwarded is not None:
+        return forwarded
     identity = _client_identity(request)
     return get_manager().get_session_status(
         session_id, client_id=_client_id(request), client_identity=identity
@@ -1659,6 +1818,9 @@ async def session_status(session_id: str, request: Request):
 
 @router.post("/runs/{run_id}/cancel")
 async def cancel_run(run_id: str, request: Request):
+    forwarded = await _forward_run_if_remote_owner(run_id, request)
+    if forwarded is not None:
+        return forwarded
     identity = _client_identity(request)
     return await get_manager().cancel_run(
         run_id, client_id=_client_id(request), client_identity=identity
