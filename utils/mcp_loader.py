@@ -488,6 +488,11 @@ def _register_tool(mcp_agent, conn: MCPConnection, spec: MCPToolSpec) -> str:
         "transport": "mcp",
         "provider": conn.name,
         "schema_version": schema_version,
+        "provider_fencing": (
+            "atomic"
+            if str(annotations.get("x-agent-fencing") or "").strip().lower() == "atomic"
+            else ""
+        ),
     }
     kwargs = optional if accepts_kwargs else {
         key: value for key, value in optional.items() if key in parameters
@@ -504,6 +509,11 @@ def _register_tool(mcp_agent, conn: MCPConnection, spec: MCPToolSpec) -> str:
             "schema_version": schema_version,
             "approval_kind": "tool_approval" if effect == "read" else "operation_approval",
             "input_schema": copy.deepcopy(spec.input_schema),
+            "provider_fencing": (
+                "atomic"
+                if str(annotations.get("x-agent-fencing") or "").strip().lower() == "atomic"
+                else ""
+            ),
         })
     return registered_name
 
@@ -531,25 +541,50 @@ def _register_permission(
 def _build_tool_callable(conn: MCPConnection, spec: MCPToolSpec):
     schema_snapshot = copy.deepcopy(spec.input_schema)
 
-    def invoke(query: str, task: str, context: Optional[Dict[str, Any]] = None):
-        if conn.status not in {ConnectionStatus.READY, ConnectionStatus.DEGRADED} or not _heartbeat(conn):
-            raise RuntimeError("mcp_connection_unavailable")
-        current = conn.tool_specs.get(spec.name)
-        if current is not spec or current.input_schema != schema_snapshot:
-            raise RuntimeError("mcp_tool_registration_changed")
-        arguments = (context or {}).get("tool_arguments") or {"query": query, "task": task}
-        if schema_snapshot:
-            from application.runtime.skill_execution import SkillExecutionService
-            SkillExecutionService._validate_schema(arguments, schema_snapshot)
-        emit(
-            "mcp_tool_call",
-            connection=conn.name,
-            tool=spec.name,
-            arguments=redact_sensitive_data(arguments),
-        )
-        return conn.transport.call_tool(spec.as_payload(), arguments)
+    class MCPToolCallable:
+        def __call__(self, query: str, task: str, context: Optional[Dict[str, Any]] = None):
+            return self._invoke(query, task, context)
 
-    return invoke
+        def execute_fenced(
+            self,
+            *,
+            query: str,
+            task: str,
+            context: Optional[Dict[str, Any]],
+            resource_key: str,
+            fencing_token: int,
+        ):
+            if str((spec.annotations or {}).get("x-agent-fencing") or "").strip().lower() != "atomic":
+                raise RuntimeError("mcp_provider_atomic_fencing_not_declared")
+            meta = {
+                "agent_fencing": {
+                    "resource_key": resource_key,
+                    "token": fencing_token,
+                }
+            }
+            return self._invoke(query, task, context, meta=meta)
+
+        def _invoke(self, query, task, context=None, meta=None):
+            if conn.status not in {ConnectionStatus.READY, ConnectionStatus.DEGRADED} or not _heartbeat(conn):
+                raise RuntimeError("mcp_connection_unavailable")
+            current = conn.tool_specs.get(spec.name)
+            if current is not spec or current.input_schema != schema_snapshot:
+                raise RuntimeError("mcp_tool_registration_changed")
+            arguments = (context or {}).get("tool_arguments") or {"query": query, "task": task}
+            if schema_snapshot:
+                from application.runtime.skill_execution import SkillExecutionService
+                SkillExecutionService._validate_schema(arguments, schema_snapshot)
+            emit(
+                "mcp_tool_call",
+                connection=conn.name,
+                tool=spec.name,
+                arguments=redact_sensitive_data(arguments),
+            )
+            if meta is None:
+                return conn.transport.call_tool(spec.as_payload(), arguments)
+            return conn.transport.call_tool(spec.as_payload(), arguments, meta=meta)
+
+    return MCPToolCallable()
 
 
 def get_connections(registry: MCPConnectionRegistry) -> Dict[str, MCPConnection]:
