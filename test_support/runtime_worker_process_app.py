@@ -89,8 +89,9 @@ class TestSessionService:
         self.service = ConversationSessionService(MongoConversationSessionRepository(mongo_database))
 
     def delete(self, session_id, owner_id):
+        result = self.service.delete(session_id, owner_id)
         record_cleanup("session", session_id)
-        return self.service.delete(session_id, owner_id)
+        return result
 
     def get(self, session_id, owner_id):
         return self.service.get(session_id, owner_id)
@@ -101,12 +102,14 @@ class TestMessageRepository:
         self.repository = MongoConversationMessageRepository(mongo_database)
 
     def list_message_ids_for_session(self, session_id, owner_id):
+        result = self.repository.list_message_ids_for_session(session_id, owner_id)
         record_cleanup("message_list", session_id)
-        return self.repository.list_message_ids_for_session(session_id, owner_id)
+        return result
 
     def delete_for_session(self, session_id, owner_id):
+        result = self.repository.delete_for_session(session_id, owner_id)
         record_cleanup("message_delete", session_id)
-        return self.repository.delete_for_session(session_id, owner_id)
+        return result
 
 
 class TestSummaryRepository:
@@ -114,8 +117,9 @@ class TestSummaryRepository:
         self.repository = MongoSessionSummaryRepository(mongo_database)
 
     def delete_for_session(self, session_id, owner_id):
+        result = self.repository.delete_for_session(session_id, owner_id)
         record_cleanup("summary_delete", session_id)
-        return self.repository.delete_for_session(session_id, owner_id)
+        return result
 
 
 class TestMemoryRepository:
@@ -123,16 +127,19 @@ class TestMemoryRepository:
         self.repository = MongoConversationMemoryRepository(mongo_database)
 
     def list_for_session(self, session_id, owner_id, message_ids):
+        result = self.repository.list_for_session(session_id, owner_id, message_ids)
         record_cleanup("memory_list", session_id)
-        return self.repository.list_for_session(session_id, owner_id, message_ids)
+        return result
 
     def delete_by_ids(self, owner_id, memory_ids):
+        result = self.repository.delete_by_ids(owner_id, memory_ids)
         record_cleanup("memory_delete_by_ids", session_id)
-        return self.repository.delete_by_ids(owner_id, memory_ids)
+        return result
 
     def delete_for_session(self, session_id, owner_id):
+        result = self.repository.delete_for_session(session_id, owner_id)
         record_cleanup("memory_delete", session_id)
-        return self.repository.delete_for_session(session_id, owner_id)
+        return result
 
 
 class TestMemoryJobRepository:
@@ -140,13 +147,13 @@ class TestMemoryJobRepository:
         self.repository = MongoMemoryExtractionJobRepository(mongo_database)
 
     def delete_for_session(self, session_id, owner_id):
+        result = self.repository.delete_for_session(session_id, owner_id)
         record_cleanup("memory_job_delete", session_id)
-        return self.repository.delete_for_session(session_id, owner_id)
+        return result
 
 
 class TestRunManager:
     async def delete_session_runs(self, session_id, owner_id):
-        record_cleanup("run_delete", session_id)
         deleted = []
         for actual_run_id, version, record in run_store.list():
             record_owner = str(record.get("owner_id") or record.get("client_id") or "")
@@ -154,6 +161,7 @@ class TestRunManager:
                 continue
             if run_store.delete(actual_run_id, version):
                 deleted.append(actual_run_id)
+        record_cleanup("run_delete", session_id)
         return deleted
 
 
