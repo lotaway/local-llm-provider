@@ -1005,6 +1005,7 @@ def test_runtime_marks_revoked_client_capability_as_failed_terminal_state():
             "run_id": "run-1",
             "session_id": "session-1",
             "required_capability": "filesystem",
+            "effect": "read",
             "expires_at": time.time() + 60,
         },
     })
