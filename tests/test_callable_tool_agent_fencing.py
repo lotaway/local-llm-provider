@@ -141,3 +141,31 @@ def test_stale_fencing_token_prevents_provider_execution():
         )
 
     assert provider.calls == []
+
+
+def test_builtin_figma_rest_write_fails_closed_without_downstream_atomic_fencing():
+    from clients.agents.task_agents.figma_agent import FigmaRestAgent
+
+    class FigmaClient:
+        def __init__(self):
+            self.calls = []
+
+        def request(self, *args, **kwargs):
+            self.calls.append((args, kwargs))
+            return {"deleted": True}
+
+    client = FigmaClient()
+    agent = FigmaRestAgent(client=client)
+    agent.resource_lock_manager = FakeResourceLockManager()
+
+    with pytest.raises(RuntimeError, match="does not declare atomic fencing support"):
+        asyncio.run(
+            agent._call_tool_with_lock(
+                agent.tools["figma.delete_file_comment"],
+                "figma.delete_file_comment",
+                "Delete comment",
+                {"tool_arguments": {"file_key": "file-1", "comment_id": "comment-1"}},
+            )
+        )
+
+    assert client.calls == []
