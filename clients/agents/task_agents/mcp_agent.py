@@ -33,6 +33,7 @@ class MCPTaskAgent(CallableToolAgent):
         operation_builder=None,
         schema_version: str = "1",
         approval_kind: str = "tool_approval",
+        provider_fencing: str = "",
     ):
         return super().register_tool(
             tool_name,
@@ -45,6 +46,7 @@ class MCPTaskAgent(CallableToolAgent):
             operation_builder,
             schema_version,
             approval_kind,
+            provider_fencing=provider_fencing,
         )
 
     async def execute(
