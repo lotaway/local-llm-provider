@@ -671,7 +671,7 @@
   - 验证超限、权限拒绝和安全校验失败不会被单 Agent 降级路径绕过。
 - [~] **AGORCH-054** 完成多 Agent 编排文档与运行验收
   - 已新增 `docs/multi-agent-orchestration.md` 并链接到 README，记录职责/时序、Plan schema、Task/Run 状态、Pending 恢复、重试/重规划、权限、API/event schema、配置和故障排查。
-  - 已列出验收清单；per-user/per-Session Redis quota 和共享 Run Store、idempotency、Client Registry、active Run admission、global concurrency、resource lock 的组件级多实例测试已实现。新增 Redis Runtime worker directory、owner worker ID 持久化，以及 Run 读取/context/events、Session status、decision、Client result、cancel 的 owner forwarding；转发保留原客户端认证头并由 owner 重新鉴权，owner lease 缺失/过期时 fail closed。新增 worker 生命周期字段初始化、配置约束、owner 解析、租约失效、权限、转发头/查询参数/循环检测及路由测试。
+  - 已列出验收清单；per-user/per-Session Redis quota 和共享 Run Store、idempotency、Client Registry、active Run admission、global concurrency、resource lock 的组件级多实例测试已实现。新增 Redis Runtime worker directory、owner worker ID 持久化，以及 Run 读取/context/events、Session status、decision、Client result、cancel 的 owner forwarding；跨实例 idempotency replay 直接返回共享 accepted-Run snapshot，不重建远端 Runtime。转发保留原客户端认证头并由 owner 重新鉴权，owner lease 缺失/过期时 fail closed。多实例注册要求 Run Store、active Run admission、resource lock、global concurrency、quota 五个 backend 全部为 Redis；新增 worker 生命周期字段初始化、配置约束、owner 解析、租约失效、权限、转发头/查询参数/循环检测及路由测试。
   - 新增分层 pytest 验收命令：Planner/Runtime、Pending/Host、Aggregator/Verification、Scheduler/Concurrency、Budget recovery 和全量测试。
   - 剩余：provider side-effect fencing 原子校验；owner worker 丢失后的 Runtime transfer/takeover 尚不支持；Session 删除遇到远端 active Run 仍 fail closed；需补两个以上真实 Host 实例共享 Redis 的端到端失败注入矩阵并执行发布验收。PR #110 已关闭为 superseded；其有效的输出修复与恢复失败决策变更已移植到 main，错误的 retry_count + 1 判断未采用。
   - 新增 Redis 多实例共享状态回归：两个独立 Redis client manager 竞争同一 idempotency key、Client Registry 状态同步、active Run admission owner/global limits、quota ledger 和 global semaphore 共享容量。
