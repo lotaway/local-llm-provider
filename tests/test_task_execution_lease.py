@@ -408,3 +408,34 @@ def test_uncertain_resolution_requires_auditable_evidence_and_current_run_owner(
         checkpoint=checkpoint,
     ) is False
     assert store.get("run-1", "task-1")["status"] == "uncertain"
+
+
+def test_uncertain_resolution_can_close_as_failed_when_provider_confirms_not_applied():
+    redis = FakeRedis()
+    store = RedisTaskExecutionLeaseStore(redis)
+    lease = store.claim("run-1", "task-1", "worker-a", lease_seconds=10)
+    assert store.release(lease, "uncertain", "side_effect_uncertain") is True
+
+    assert store.resolve_uncertain(
+        "run-1",
+        "task-1",
+        lease.epoch,
+        "failed",
+        expected_owner_epoch=lease.run_owner_epoch,
+        reconciliation={
+            "source": "provider",
+            "outcome": "not_applied",
+            "evidence_ref": "provider-operation-1",
+        },
+        checkpoint={
+            "phase": "reconciled_failed",
+            "effect": "non_idempotent_write",
+            "retry_count": 1,
+            "error_code": "retry_budget_exhausted",
+            "side_effect_state": "not_started",
+        },
+    ) is True
+
+    record = store.get("run-1", "task-1")
+    assert record["status"] == "failed"
+    assert record["checkpoint"]["phase"] == "reconciled_failed"
