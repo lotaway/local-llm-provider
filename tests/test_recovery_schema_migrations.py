@@ -1,5 +1,9 @@
+import asyncio
+import time
+
 import pytest
 
+from application.runtime.task_pending import TaskPendingRegistry
 from domain.runtime.recovery_schema import (
     CURRENT_AGENT_CHECKPOINT_SCHEMA_VERSION,
     CURRENT_PENDING_SNAPSHOT_SCHEMA_VERSION,
@@ -185,3 +189,26 @@ def test_task_lease_migrates_legacy_read_checkpoint_and_rejects_unknown_versions
 
     with pytest.raises(RecoverySchemaError):
         migrate_task_lease_record({"schema_version": 1, "checkpoint_schema_version": 9})
+
+
+def test_pending_registry_emits_and_restores_versioned_snapshots():
+    registry = TaskPendingRegistry()
+    pending = asyncio.run(registry.register(
+        "run-1",
+        "task-1",
+        "mcp",
+        "pending-1",
+        "browser",
+        "tool_approval",
+        {"tool_identity_fingerprint": "identity"},
+        expires_at=time.time() + 600,
+    ))
+    snapshot = asyncio.run(registry.snapshot_run("run-1"))
+
+    assert snapshot[0]["pending_schema_version"] == CURRENT_PENDING_SNAPSHOT_SCHEMA_VERSION
+    assert snapshot[0]["payload"]["tool_identity_schema_version"] == CURRENT_TOOL_IDENTITY_SCHEMA_VERSION
+
+    restored = asyncio.run(TaskPendingRegistry().restore_run("run-1", snapshot))
+
+    assert len(restored) == 1
+    assert restored[0].execution_id == "pending-1"
