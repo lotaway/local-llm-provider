@@ -265,6 +265,7 @@ def test_execute_emits_durable_checkpoints_around_tool_invocation():
 
     assert result.status == AgentStatus.SUCCESS
     assert len(calls) == 1
+    assert context["tool_call_count"] == 1
     assert [item["phase"] for item in checkpoints] == [
         "tool_execution_started",
         "tool_execution_completed",
