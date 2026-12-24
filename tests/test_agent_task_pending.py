@@ -1007,3 +1007,22 @@ def test_pending_v1_snapshot_migrates_nested_tool_identity_to_v2():
     restored = asyncio.run(TaskPendingRegistry().restore_run("run-1", [legacy]))
 
     assert restored[0].payload["tool_identity_schema_version"] == 1
+
+
+def test_pending_cancellation_can_preserve_uncertain_unclaimed_write_outcome():
+    registry = TaskPendingRegistry()
+    asyncio.run(registry.register(
+        "run-1",
+        "task-1",
+        "task_mcp",
+        "pending-uncertain",
+        "browser",
+        "client_execution_required",
+        {"required_capability": "filesystem", "effect": "non_idempotent_write"},
+        expires_at=time.time() + 600,
+    ))
+
+    expired = asyncio.run(registry.cancel_pending("pending-uncertain", uncertain=True))
+
+    assert expired.status == "expired"
+    assert expired.task_outcome["side_effect_state"] == "uncertain"
