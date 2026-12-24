@@ -211,6 +211,7 @@ class CallableToolAgent(BaseAgent):
                     "arguments_fingerprint": fingerprint,
                     "operation_id": operation_id,
                     "side_effect_state": side_effect_state,
+                    "task_result_terminal": True,
                     "observation": result.data,
                 }
                 if operation is not None:
