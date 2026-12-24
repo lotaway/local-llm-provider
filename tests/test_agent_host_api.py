@@ -224,7 +224,7 @@ def test_final_message_persistence_failure_recovers_on_idempotent_replay(monkeyp
 
     assert replay.status_code == 200
     assert replay.json()["final_message_id"]
-    assert attempts == 3
+    assert attempts == 4
     assert len([item for item in messages.messages.values() if item.role.value == "assistant"]) == 1
 
 
@@ -1967,7 +1967,8 @@ def test_conversation_append_failure_preserves_final_result_for_host_recovery(mo
     recovered_manager = agent_routes.AgentRunManager()
     recovered_record = next(iter(recovered_manager.runs.values()))
     assert recovered_record["runtime_state"]["status"] == "completed"
-    assert recovered_record["runtime_state"]["final_result"] == "ok"
+    assert recovered_record["runtime_state"]["final_result_available"] is True
+    assert "final_result" not in recovered_record["runtime_state"]
 
     replay_client, recovered_manager = _client(
         monkeypatch,
@@ -1981,7 +1982,7 @@ def test_conversation_append_failure_preserves_final_result_for_host_recovery(mo
     assert replay.status_code == 200
     assert replay.json()["status"] == "completed"
     assert replay.json()["final_message_id"]
-    assert append_attempts == 3
+    assert append_attempts == 4
     assert len([item for item in messages.messages.values() if item.role.value == "assistant"]) == 1
 
 
@@ -2030,7 +2031,8 @@ def test_conversation_commit_acknowledgement_loss_reconciles_after_restart(monke
     recovered_manager = agent_routes.AgentRunManager()
     recovered_record = next(iter(recovered_manager.runs.values()))
     assert recovered_record["runtime_state"]["status"] == "completed"
-    assert recovered_record["runtime_state"]["final_result"] == "ok"
+    assert recovered_record["runtime_state"]["final_result_available"] is True
+    assert "final_result" not in recovered_record["runtime_state"]
 
     replay_client, recovered_manager = _client(
         monkeypatch,
@@ -2517,6 +2519,7 @@ def test_host_cancel_racing_with_non_idempotent_write_preserves_uncertain_outcom
             "enable_multi_agent_orchestration": True,
             "orchestration_policy": {
                 "enabled": True,
+                "min_tasks_for_orchestration": 1,
                 "max_tasks": 2,
                 "max_parallel_tasks": 1,
                 "max_replans": 0,
@@ -2539,6 +2542,7 @@ def test_host_cancel_racing_with_non_idempotent_write_preserves_uncertain_outcom
             )
             runtime.orchestrator = MultiAgentOrchestrator(
                 OrchestrationPolicy(
+                    min_tasks_for_orchestration=1,
                     max_tasks=2,
                     max_parallel_tasks=1,
                     max_replans=0,

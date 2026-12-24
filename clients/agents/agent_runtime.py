@@ -1336,17 +1336,16 @@ class AgentRuntime:
     def _log_orchestration_error(self, phase: str, error: Exception) -> None:
         frames = traceback.extract_tb(error.__traceback__) if error.__traceback__ else []
         location = frames[-1] if frames else None
+        error_location = (
+            f"{location.filename.rsplit('/', 1)[-1]}:{location.lineno}:{location.name}"
+            if location is not None
+            else "unknown"
+        )
         self.logger.error(
-            "Orchestration lifecycle error",
-            extra={
-                "phase": phase,
-                "error_type": type(error).__name__,
-                "error_location": (
-                    f"{location.filename.rsplit('/', 1)[-1]}:{location.lineno}:{location.name}"
-                    if location is not None
-                    else "unknown"
-                ),
-            },
+            "Orchestration lifecycle error phase=%s error_type=%s location=%s",
+            phase,
+            type(error).__name__,
+            error_location,
         )
 
     def _record_orchestration_decision(self, mode: str, reason: str, **extra: Any) -> None:

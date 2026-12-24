@@ -96,7 +96,9 @@ def test_llm_budget_rejects_models_outside_the_run_allowlist():
         async def invoke():
             return "reply"
 
-        with pytest.raises(ValueError, match="not allowed"):
+        from application.runtime.llm_budget import LLMBudgetExceededError
+
+        with pytest.raises(LLMBudgetExceededError, match="not in the Run allowlist"):
             await budget.execute([{"role": "user", "content": "prompt"}], invoke, "other-model")
 
         assert budget.snapshot()["requests"] == 0

@@ -295,7 +295,7 @@ def test_plan_redacts_sensitive_tool_arguments_in_records():
 
     dag = asyncio.run(orch.plan(data))
 
-    assert dag is not None, orch.last_plan_record.fallback_reason if orch.last_plan_record else "no plan record"
+    assert dag is not None, orch.last_plan_record.attempts[-1].reason if orch.last_plan_record and orch.last_plan_record.attempts else "no plan record"
     record = orch.last_plan_record
     assert record.raw_plan["plan"][0]["arguments"]["api_key"] == "[REDACTED]"
     assert record.normalized_plan["tasks"][0]["input"]["arguments"]["api_key"] == "[REDACTED]"

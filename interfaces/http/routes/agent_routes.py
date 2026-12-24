@@ -1455,11 +1455,17 @@ class AgentRunManager(AgentRunAcceptanceMixin, AgentRunStoreMixin, AgentRunConve
         active_run_lease_tasks.clear()
         self.tasks.clear()
         if self._memory_worker_task is not None and not self._memory_worker_task.done():
-            self._memory_worker_task.cancel()
-            try:
-                await self._memory_worker_task
-            except asyncio.CancelledError:
-                pass
+            worker = self._memory_worker_task
+            current_loop = asyncio.get_running_loop()
+            worker_loop = worker.get_loop()
+            if worker_loop is current_loop:
+                worker.cancel()
+                try:
+                    await worker
+                except asyncio.CancelledError:
+                    pass
+            elif not worker_loop.is_closed():
+                worker_loop.call_soon_threadsafe(worker.cancel)
         self._memory_worker_task = None
         self._save_store()
         storage = getattr(self, "_shared_context_storage", None)
