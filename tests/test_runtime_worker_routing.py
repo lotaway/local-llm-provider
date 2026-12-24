@@ -400,3 +400,58 @@ def test_two_host_apps_forward_active_run_request_to_owner(monkeypatch):
     assert response.json()["owner_worker_id"] == "worker-a"
     assert owner_calls == ["run-1"]
     assert proxy_calls == []
+
+def test_session_delete_route_forwards_to_active_runtime_owner(monkeypatch):
+    from fastapi import Response
+    from infrastructure.external_auth import audit
+    from interfaces.http.routes import session_routes
+
+    request = make_request(path="/v1/agents/sessions/session-a")
+    request.state.client_identity = {"client_id": "client-a", "role": "client"}
+    worker = {"worker_id": "worker-a", "base_url": "http://worker-a:8000"}
+    manager = SimpleNamespace(
+        get_session_runtime_owner_worker=lambda *args, **kwargs: worker,
+    )
+    forwarded = object()
+
+    async def forward(actual_request, actual_worker):
+        assert actual_request is request
+        assert actual_worker is worker
+        return forwarded
+
+    monkeypatch.setattr(agent_routes, "_manager_for_request", lambda actual_request: manager)
+    monkeypatch.setattr(agent_routes, "_forward_request_to_runtime_worker", forward)
+    audit_calls = []
+    monkeypatch.setattr(audit, "emit", lambda *args, **kwargs: audit_calls.append((args, kwargs)))
+
+    result = asyncio.run(
+        session_routes.delete_session("session-a", request, Response())
+    )
+
+    assert result is forwarded
+    assert audit_calls == []
+
+
+def test_session_delete_route_audits_on_owner_instance(monkeypatch):
+    from fastapi import Response
+    from infrastructure.external_auth import audit
+    from interfaces.http.routes import session_routes
+
+    request = make_request(path="/v1/agents/sessions/session-a")
+    request.state.client_identity = {"client_id": "client-a", "role": "client"}
+    manager = SimpleNamespace(
+        get_session_runtime_owner_worker=lambda *args, **kwargs: None,
+        delete_session=lambda *args: asyncio.sleep(0, result={"status": "completed"}),
+    )
+    audit_calls = []
+    monkeypatch.setattr(agent_routes, "_manager_for_request", lambda actual_request: manager)
+    monkeypatch.setattr(audit, "emit", lambda *args, **kwargs: audit_calls.append((args, kwargs)))
+
+    result = asyncio.run(
+        session_routes.delete_session("session-a", request, Response())
+    )
+
+    assert result == {"status": "completed"}
+    assert len(audit_calls) == 1
+
+
