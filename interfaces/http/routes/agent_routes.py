@@ -1048,6 +1048,11 @@ class AgentRunManager(AgentRunAcceptanceMixin, AgentRunStoreMixin, AgentRunConve
             self._mark_recovery_failed(record, "Run recovery state could not be restored")
             return None
         runtime.state = restored
+        if (
+            restored.status == RuntimeStatus.RUNNING
+            and isinstance(restored.context.get("orchestration_resume_snapshot"), dict)
+        ):
+            runtime._run_prepared = True
         runtime.state.context.update({
             "run_id": str(record.get("run_id") or ""),
             "session_id": str(record.get("session_id") or runtime.session_id or ""),
@@ -1107,7 +1112,16 @@ class AgentRunManager(AgentRunAcceptanceMixin, AgentRunStoreMixin, AgentRunConve
         if not isinstance(state_dict, dict):
             return False
         status = str(state_dict.get("status") or (record.get("stored_response") or {}).get("status") or "")
-        return status in {"waiting_human", "waiting_client"}
+        if status in {"waiting_human", "waiting_client"}:
+            return True
+        context = state_dict.get("context") or {}
+        snapshot = context.get("orchestration_resume_snapshot") if isinstance(context, dict) else None
+        return bool(
+            status == "running"
+            and isinstance(snapshot, dict)
+            and snapshot.get("schema_version") == 2
+            and isinstance(snapshot.get("dag"), dict)
+        )
 
     def _mark_recovery_failed(self, record: Dict[str, Any], message: str) -> None:
         record["runtime_state"] = None
