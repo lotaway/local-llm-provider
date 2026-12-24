@@ -817,11 +817,12 @@ class MultiAgentOrchestrator:
         replacement = await self.plan(replan_input)
         if replacement is None:
             raise OrchestrationError("planner did not produce a replacement plan", phase=self._phase, code="replan_unavailable")
+        validated = await self.validate(replan_input, replacement)
         completed_by_id = {task.task_id: task for task in completed}
-        collisions = set(completed_by_id).intersection(replacement.task_map)
+        collisions = set(completed_by_id).intersection(validated.task_map)
         for task_id in collisions:
             previous = completed_by_id[task_id]
-            candidate = replacement.task_map[task_id]
+            candidate = validated.task_map[task_id]
             if (
                 previous.agent_name != candidate.agent_name
                 or dict(previous.input) != dict(candidate.input)
@@ -829,15 +830,10 @@ class MultiAgentOrchestrator:
                 or dict(previous.output_schema) != dict(candidate.output_schema)
             ):
                 raise PlanValidationError(f"replan attempted to change a completed task: {task_id}")
-        if collisions:
-            replacement = AgentTaskDAG(
-                input_data.run_id,
-                tuple(task for task in replacement.tasks if task.task_id not in collisions),
-            )
-        if not replacement.tasks:
+        unfinished_tasks = tuple(task for task in validated.tasks if task.task_id not in collisions)
+        if not unfinished_tasks:
             raise OrchestrationError("replacement plan contains no unfinished tasks", phase=self._phase, code="replan_empty")
-        validated = await self.validate(replan_input, replacement)
-        combined = AgentTaskDAG(input_data.run_id, (*completed, *validated.tasks))
+        combined = AgentTaskDAG(input_data.run_id, (*completed, *unfinished_tasks))
         full_context, full_policy = build_plan_context(input_data, policy)
         self._validate_dag(input_data, combined, full_context, full_policy)
         if self._plan_records:
