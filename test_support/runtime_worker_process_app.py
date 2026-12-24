@@ -1,9 +1,10 @@
 import os
+from types import SimpleNamespace
 
 import redis
 from fastapi import FastAPI
 
-from infrastructure.external_auth import audit
+import infrastructure.external_auth as external_auth
 
 from application.runtime.runtime_worker_registry import RedisRuntimeWorkerRegistry
 from application.runtime.shared_run_store import RedisRunStore
@@ -70,7 +71,7 @@ async def delete_session(session_id, owner_id):
 
 
 manager.delete_session = delete_session
-audit.emit = lambda *args, **kwargs: None
+external_auth.audit = SimpleNamespace(emit=lambda *args, **kwargs: None)
 
 app = FastAPI()
 
