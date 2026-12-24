@@ -172,6 +172,17 @@ class CallableToolAgent(BaseAgent):
         )
         if (
             isinstance(resume_checkpoint, dict)
+            and resume_checkpoint.get("phase") == "tool_execution_started"
+            and resume_checkpoint.get("effect") in WRITE_EFFECTS
+        ):
+            return AgentResult(
+                AgentStatus.FAILURE,
+                None,
+                "tool_checkpoint_interrupted_write_requires_reconciliation",
+                metadata={"side_effect_state": "uncertain"},
+            )
+        if (
+            isinstance(resume_checkpoint, dict)
             and resume_checkpoint.get("phase") == "tool_execution_completed"
             and resume_checkpoint.get("effect") in WRITE_EFFECTS
             and resume_checkpoint.get("side_effect_state") == "committed"
