@@ -49,6 +49,7 @@ class TaskExecutionOutcome:
 
     def __post_init__(self):
         if self.status not in {
+            AgentTaskStatus.READY,
             AgentTaskStatus.SUCCEEDED,
             AgentTaskStatus.FAILED,
             AgentTaskStatus.WAITING_HUMAN,
@@ -342,6 +343,16 @@ class TaskDAGScheduler:
                 side_effect_state=side_effect,
             )
             await self._emit("task_cancelled", updated, side_effect_state=updated.side_effect_state)
+            return updated
+        if outcome.status == AgentTaskStatus.READY:
+            if task.retry_count + 1 >= task.retry_policy.max_attempts:
+                raise ValueError("task retry limit has been reached")
+            updated = task.transition(
+                AgentTaskStatus.READY,
+                side_effect_state=side_effect,
+            )
+            updated = replace(updated, retry_count=task.retry_count + 1)
+            await self._emit("task_retry_scheduled", updated, error_code=outcome.error)
             return updated
         updated = task.transition(
             outcome.status, error=outcome.error, result_ref=outcome.result_ref,
