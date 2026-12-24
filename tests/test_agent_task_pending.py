@@ -845,3 +845,70 @@ def test_uncertain_non_idempotent_resume_creates_write_outcome_pending():
         assert updated.side_effect_state == "uncertain"
 
     asyncio.run(run())
+
+
+def test_pending_snapshot_v1_includes_schema_version():
+    async def run():
+        registry = TaskPendingRegistry()
+        await registry.register(
+            "run-1",
+            "a",
+            "task_mcp",
+            "pending-a",
+            "client-1",
+            "operation_approval",
+            {"tool": "write"},
+        )
+
+        snapshot = await registry.snapshot_run("run-1")
+
+        assert snapshot[0]["schema_version"] == 1
+
+    asyncio.run(run())
+
+
+def test_pending_registry_migrates_legacy_unversioned_snapshot():
+    async def run():
+        registry = TaskPendingRegistry()
+        expiry = time.time() + 60
+
+        records = await registry.restore_run("run-1", [{
+            "run_id": "run-1",
+            "task_id": "a",
+            "agent_name": "task_mcp",
+            "pending_id": "legacy-pending",
+            "execution_subject": "client-1",
+            "kind": "operation_approval",
+            "payload": {
+                "kind": "operation_approval",
+                "client_id": "client-1",
+                "tool": "write",
+                "expires_at": expiry,
+            },
+            "expires_at": expiry,
+        }])
+
+        assert records[0].execution_id == "legacy-pending"
+        assert records[0].status == "pending"
+        assert records[0].execution_subject == "client-1"
+
+    asyncio.run(run())
+
+
+def test_pending_registry_rejects_unknown_snapshot_schema_version():
+    async def run():
+        registry = TaskPendingRegistry()
+        with pytest.raises(TaskPendingError, match="schema version is unsupported"):
+            await registry.restore_run("run-1", [{
+                "schema_version": 2,
+                "run_id": "run-1",
+                "task_id": "a",
+                "agent_name": "task_mcp",
+                "pending_id": "future-pending",
+                "execution_subject": "client-1",
+                "kind": "operation_approval",
+                "payload": {},
+                "expires_at": time.time() + 60,
+            }])
+
+    asyncio.run(run())
