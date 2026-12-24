@@ -170,6 +170,7 @@ def test_agent_host_requires_worker_id_when_public_url_is_configured(monkeypatch
     from interfaces.http.routes.agent_routes import AgentRunManager
 
     monkeypatch.setenv("AGENT_RUN_STORE_BACKEND", "file")
+    monkeypatch.setenv("RUN_ADMISSION_BACKEND", "memory")
     monkeypatch.setenv("AGENT_HOST_PUBLIC_URL", "http://127.0.0.1:8000")
     monkeypatch.delenv("AGENT_HOST_WORKER_ID", raising=False)
 
@@ -181,6 +182,7 @@ def test_agent_host_requires_redis_store_for_worker_registration(monkeypatch):
     from interfaces.http.routes.agent_routes import AgentRunManager
 
     monkeypatch.setenv("AGENT_RUN_STORE_BACKEND", "file")
+    monkeypatch.setenv("RUN_ADMISSION_BACKEND", "memory")
     monkeypatch.setenv("AGENT_HOST_WORKER_ID", "worker-test")
     monkeypatch.setenv("AGENT_HOST_PUBLIC_URL", "http://127.0.0.1:8000")
 
@@ -218,6 +220,7 @@ def test_agent_host_requires_long_internal_token_for_worker_registration(monkeyp
     from interfaces.http.routes.agent_routes import AgentRunManager
 
     monkeypatch.setenv("AGENT_RUN_STORE_BACKEND", "redis")
+    monkeypatch.setenv("RUN_ADMISSION_BACKEND", "memory")
     monkeypatch.setenv("AGENT_HOST_WORKER_ID", "worker-test")
     monkeypatch.setenv("AGENT_HOST_PUBLIC_URL", "http://127.0.0.1:8000")
     monkeypatch.setenv("AGENT_HOST_INTERNAL_TOKEN", "too-short")
