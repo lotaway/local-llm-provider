@@ -154,9 +154,6 @@ class AgentRunManager(AgentRunAcceptanceMixin, AgentRunStoreMixin, AgentRunConve
         self.locks: Dict[str, asyncio.Lock] = {}
         self.run_admission_lock = asyncio.Lock()
         self.run_reservations: Dict[str, int] = {}
-        from application.runtime.active_run_admission import get_active_run_admission
-        self.active_run_admission = get_active_run_admission()
-        self.active_run_lease_tasks: Dict[str, asyncio.Task] = {}
         self.client_registry: Dict[str, Dict[str, Any]] = {}
         self.shared_client_registry = None
         self._shared_context_storage = None
@@ -199,6 +196,9 @@ class AgentRunManager(AgentRunAcceptanceMixin, AgentRunStoreMixin, AgentRunConve
             raise RuntimeError("Runtime worker registration requires AGENT_RUN_STORE_BACKEND=redis")
         if self.runtime_worker_base_url and len(self.runtime_worker_internal_token) < 32:
             raise RuntimeError("Multi-instance Host registration requires AGENT_HOST_INTERNAL_TOKEN with at least 32 characters")
+        from application.runtime.active_run_admission import get_active_run_admission
+        self.active_run_admission = get_active_run_admission()
+        self.active_run_lease_tasks: Dict[str, asyncio.Task] = {}
         self.store_enabled = (
             self.run_store_backend == "redis"
             or os.getenv("AGENT_RUN_STORE_ENABLED", "").lower() in {"1","true","yes"}
