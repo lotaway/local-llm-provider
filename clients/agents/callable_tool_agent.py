@@ -123,8 +123,6 @@ class CallableToolAgent(BaseAgent):
         permission_error = self._check_permissions(name, desc, context)
         if permission_error:
             return permission_error
-        if not self._reserve_tool_call(context):
-            return AgentResult(AgentStatus.FAILURE, None, "tool_call_budget_exhausted")
         private = private_context or {}
         checkpoint = private.get("_agent_task_checkpoint")
         resume_checkpoint = private.get("_agent_task_resume_checkpoint")
@@ -193,6 +191,8 @@ class CallableToolAgent(BaseAgent):
                 metadata={"effect": effect, "side_effect_state": resume_checkpoint["side_effect_state"]},
             )
         else:
+            if not self._reserve_tool_call(context):
+                return AgentResult(AgentStatus.FAILURE, None, "tool_call_budget_exhausted")
             checkpoint_payload = {
                 "phase": "tool_execution_started",
                 "tool_checkpoint_schema_version": CURRENT_TOOL_CHECKPOINT_SCHEMA_VERSION,
