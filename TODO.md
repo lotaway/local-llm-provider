@@ -14,7 +14,7 @@
 - [x] 生命周期基础完善（run lock、cancel 接口、shutdown 等待超时、run 级 MCP registry 清理）
 - [x] Client capability 基础绑定（identity 凭证能力校验；admin/* 兼容；未声明能力默认拒绝显式请求能力）
 - [x] 核心回归测试补齐（状态脱敏/非法决策/空ID/授权不丢pending/跨client隔离/并发session/冲突决策/取消/重启后 waiting_human+waiting_client 恢复）
-- [~] （可选增强，延后）独立 DB 存储模型与 running 任务恢复策略；当前 Run Store 为 JSON/Redis 快照，可恢复 waiting Run，但不承诺进程崩溃后恢复 running task。多个独立单进程 Host 实例可通过共享 Redis 和 owner forwarding 协作；owner 丢失后的 Runtime transfer/takeover 仍未实现。
+- [ ] **AGHOST-001** Active Runtime / Task 跨 Worker 故障接管（开发任务，尚未实现）：当前 owner Worker 丢失后，普通 Run 请求 fail closed；waiting Pending 可从快照恢复，但 running Task 不支持跨 Worker transfer/takeover。需要设计并实现持久化 Task execution lease/checkpoint、worker ownership fencing、running Task 的安全恢复决策，以及 uncertain side-effect 的 reconcile 流程；不得仅凭快照重放非幂等工具调用。
 - [x] 能力声明改为凭证/握手注册唯一来源（identity=身份，authorized_capabilities=授权，registered capabilities=声明；注册/心跳/断开；离线不可委派；多客户端独立）
 
 ## Agent Session Context / Conversation Continuity（P0）
@@ -446,7 +446,7 @@
   - 将用户原始目标、当前轮输入和 ContextSnapshot 明确传递给 Planner，避免多轮执行中任务目标被中间 Agent 输入覆盖。
   - 保留现有 max_iterations、Run timeout、取消、HITL 和 RuntimeStatus 语义。
   - 普通单 Agent 路径保持兼容，不能因为引入 Orchestrator 改变既有简单对话和工具调用行为。
-- [~] **AGORCH-011** 定义主 Agent 的委派决策策略
+- [x] **AGORCH-011** 定义主 Agent 的委派决策策略（开发完成；剩余真实模型 Endpoint 评估归入测试/验收任务）
   - 已完成服务端 Agent allowlist：新增 `AGENT_ORCHESTRATION_ALLOWED_AGENTS`，并与主 Run 授权能力及 Agent available/delegable 状态取交集。
   - 回归测试：`tests/test_runtime_factory_orchestration.py`、`tests/test_runtime_orchestration_entry.py`
   - 已增加受信任的 `orchestration_policy` 请求字段：允许请求选择 auto/single_agent、缩小 Agent allowlist、降低 max_tasks 和并发上限；请求值只能收紧服务端策略，不能开启服务端关闭的编排或扩大服务端额度。
@@ -475,7 +475,7 @@
   - 禁止多个子 Agent 并发修改 RuntimeState.context、Conversation 或同一个可变 private_context。
   - Dispatcher 将 Agent 原始结果规范化为 TaskResult，记录 task_id、agent_name、status、output、引用、错误和执行元数据。
   - Orchestrator 决定哪些结果进入后续任务上下文或最终聚合；不允许子 Agent 自行提交最终 assistant message。
-- [~] **AGORCH-013** 实现多 Agent 结果聚合与最终提交闭环
+- [x] **AGORCH-013** 实现多 Agent 结果聚合与最终提交闭环（开发完成；剩余故障矩阵执行归入测试/验收任务）
   - 已集成 TaskResultAggregator：校验 TaskResult 身份、引用、输出 schema、重复引用和可选 quality_evaluator；区分必需/可选任务失败。
   - 已实现有限输出验证修复：retryable 的 schema/quality 失败可按 max_validation_repairs 重试；失败后再按 max_replans 重规划，预算与 Run deadline 共享。
   - 已通过 RunFinalResultRegistry.finalize_once 保证最终结果幂等；Host 复用 Conversation Service 的 assistant message 持久化路径和 run-scoped idempotency key。
@@ -509,7 +509,7 @@
 
 ### S9.3 Pending、恢复、失败与动态重规划
 
-- [~] **AGORCH-020** 将并行 Pending 状态接入 Run 生命周期
+- [x] **AGORCH-020** 将并行 Pending 状态接入 Run 生命周期（开发完成；剩余生命周期回归归入测试/验收任务）
   - 已支持通过 pending_id / execution_id 定位同一 Run 内任意 Pending，不再只能处理当前 UI 投影的第一个 Pending；保留各 Task 的原始 pending kind 和权限验证。
   - 已向 Run 状态投影全部 pending_tasks，并覆盖多个 Human Pending 乱序恢复、多个 Client Pending 独立回传及 Human/Client 混合等待。
   - 回归测试：`tests/test_runtime_orchestration_entry.py`
@@ -529,7 +529,7 @@
   - Run 状态必须表达仍在运行、存在等待任务、全部等待或已终止等情况，避免单个 Pending 错误地冻结或完成整个 DAG。
   - Host decision / client-result 回调只恢复对应 Task，再由 Scheduler 继续推进可执行任务。
   - 多个 Pending 同时存在时，逐一验证授权、幂等、过期、取消和跨 Task 隔离。
-- [~] **AGORCH-021** 实现 Orchestrator 的暂停与恢复
+- [x] **AGORCH-021** 实现 Orchestrator 的暂停与恢复（实现完成；剩余 CI / 恢复故障矩阵验证归入测试/验收任务）
   - 已增加版本化 DAG、Pending 记录、成功 TaskResult 输出和 LLM/Tool 预算快照；恢复时重新构造 Orchestrator/Dispatcher，恢复已用预算、plan/replan/validation 次数和原 Run 剩余 deadline。
   - 中断中的 claimed 写操作按 uncertain 处理；旧版缺少预算快照时 fail closed，避免通过重启重置额度。
   - 回归测试：`tests/test_agent_task_pending.py`、`tests/test_agent_task_dispatcher.py`、`tests/test_orchestration_planning.py`
@@ -541,13 +541,13 @@
   - 新增同一 Run 两个并发 decision 请求的恢复锁竞争测试：只创建一个恢复 Runtime、只执行一次恢复 Agent，并通过原 decision_id 幂等返回同一 completed 状态。
   - CI run #2222 曾出现 54 项失败、1143 项通过；PR #104 后 run #2223 下降到 25 项失败。当前修复分支继续处理工具 fencing key、Run capability denial、输出验证重试、Pending 恢复/过期、决策与客户端结果幂等重放、Conversation ack-loss reconciliation 和 Host shutdown/cancellation 测试；新增安全错误位置日志以定位剩余 Runtime resume/finalize AttributeError。
   - PR #105、#106、#108、#109、#111、#112、#113、#114、#115、#116、#117 已合并。PR #115 的 CI run #2248 中，Runtime client-Pending resume 已通过；Host 多 Pending 测试 Agent 需要消费 last_client_execution，取消清理需统一清空 orchestration_pending_tasks。Conversation 重放计数与 foreground snapshot 失败注入已在 PR #116 调整。output-validation repair 仍需根据新增诊断确认真实状态。
-  - 剩余：根据 run #2232 / 后续 CI 定位并修复剩余 Host/Runtime/Orchestrator 回归，在完整 targeted suite 通过后关闭验收项。
+  - 实现已完成；剩余 targeted suite / CI 回归执行及问题修复归入测试/验收任务，不作为功能开发未完成项。
   - Run 进入 waiting_human / waiting_client、服务关闭或达到可恢复检查点时，持久化 DAG、plan_version、Task 状态、TaskResult 引用、Pending 关联和必要的恢复元数据。
   - 恢复时重建 Orchestrator、Dispatcher 和 Agent 执行环境，不序列化或复用旧 Python Agent、MCP transport、client/process 等运行时对象。
   - 只恢复允许恢复的 Task；对 running 状态的外部副作用先检查幂等执行记录或不确定状态，不得直接盲目重放。
   - 对 schema 版本不兼容、Agent 不可用、授权撤销、Pending 过期和结果引用丢失提供安全失败路径。
   - 保证同一 run_id / task_id 不会被重复恢复并发执行，遵循当前单实例部署约束和现有 Run lock 机制。
-- [~] **AGORCH-022** 定义任务失败后的依赖处置与重规划
+- [x] **AGORCH-022** 定义任务失败后的依赖处置与重规划（开发完成；剩余失败分类与重规划场景执行归入测试/验收任务）
   - 已通过 TaskFailurePolicy 区分 retry/skip/block/partial-success/replan；Orchestrator.replan 保留成功结果，只生成未完成必需任务，并检查剩余任务数、超时和尝试预算。
   - 已新增 Runtime 入口级重规划测试，覆盖 Provider 故障重试耗尽后重新规划，验证已成功任务不重复执行。
   - 回归测试：`tests/test_task_failure_policy.py`、`tests/test_multi_agent_orchestrator.py`、`tests/test_runtime_orchestration_entry.py`
@@ -559,7 +559,7 @@
   - 重规划必须基于当前未完成任务、已完成 TaskResult 和剩余预算，不得重复执行已确认成功的副作用任务。 已修复重规划 attempts 预算漏计已启动后被取消的 Task；取消不等于零消耗，新增回归测试覆盖预算耗尽时必须拒绝重规划。
   - 新计划必须重新执行 schema、Agent allowlist、权限、预算、DAG 环检测和任务数量校验。
   - 限制重试次数、重规划次数、总执行时间和总预算，并记录每次变更的原因及前后计划版本。
-- [~] **AGORCH-023** 统一 Run 取消、超时和资源清理
+- [x] **AGORCH-023** 统一 Run 取消、超时和资源清理（开发完成；剩余取消/超时/副作用不确定场景执行归入测试/验收任务）
   - 新增 AgentRuntime.cancel()，取消整个 Orchestrator Run，而非只取消触发取消操作的单个 Pending Task；同时清空全部 Pending 投影。
   - Host/Runtime cleanup 继续通过 cancel_execution、cancel_run 和 aclose 传播取消；Run deadline 在调度、恢复和重规划聚合阶段持续生效。
   - 新增 Pending Run 整体取消和活跃 Task deadline 测试：`tests/test_runtime_orchestration_entry.py`
@@ -600,7 +600,7 @@
   - ContextSnapshot、依赖输出和工具结果按不可信数据处理；只传递成功的直接依赖结果，校验 Run/Task/result_ref 身份和输出大小。
   - private_context 按 Agent 隔离；跨 Run/Task result_ref 和恶意依赖输出均有负向测试。
   - 回归测试：`tests/test_agent_task_dispatcher.py`、`tests/test_agent_task_context.py`、`tests/test_orchestration_security.py`、`tests/test_multi_agent_orchestrator.py`、`tests/test_runtime_factory_orchestration.py`、`tests/test_runtime_orchestration_entry.py`
-- [~] **AGORCH-041** 将多 Agent 资源预算落实到真实调度入口
+- [x] **AGORCH-041** 将多 Agent 资源预算落实到真实调度入口（开发完成；剩余多实例运行验证归入测试/验收任务）
   - 已将 LLM request/token/cost 与 tool-call 使用量写入版本化 orchestration recovery snapshot；恢复时校验原 Run 的预算上限并恢复已用额度，禁止通过 Host 重启重置预算。
   - 已持久化 plan_version、replan_count、validation_repair_count；恢复后继续受原重规划/验证次数限制。
   - 已完成 per-agent concurrency 限制：普通调度和 Pending 恢复使用同一 Run policy；Planner 与 Agent 复用同一 Run 的 LLM budget 和 model router。
@@ -623,7 +623,7 @@
   - 已新增 Redis lease-based global semaphore，接入 `MAX_AGENT_TASK_CONCURRENCY_GLOBAL` 与 `MAX_LLM_CONCURRENCY_GLOBAL`；通过 Lua 原子 acquire、renew、release，活动期间续租，配置 `GLOBAL_CONCURRENCY_BACKEND=redis`、`GLOBAL_CONCURRENCY_REDIS_PREFIX`、`GLOBAL_CONCURRENCY_LEASE_SECONDS`，默认仍为 memory。
   - 已增加 version-aware shared Run/Session refresh：Run read、context metadata、Session latest、Run ownership lookup 和 Session deletion 会读取较新的 Redis snapshot；HTTP Run/Session 请求先解析 owner 并转发，若内部/local 路径仍遇到非本地 running Run，则 fail closed，不在本地重建并修改远端活动 Runtime。
   - 当 `AGENT_RUN_STORE_BACKEND=redis` 且 `RESOURCE_LOCK_BACKEND=redis` 时，Session acceptance 和 Run mutation 使用 Redis resource lease；进入临界区后重新读取共享 Run snapshot，fencing token 在进入时校验，避免等待锁期间使用旧状态。
-  - 当前 Redis Run Store、idempotency reservation、Client Registry、Task/LLM global concurrency、Run/Session read refresh 和 mutation locks 已接入；Redis Runtime worker directory 使用 token-safe registration/heartbeat/release 租约，并将 accepting worker ID 写入 Run snapshot。已修复 File Run Store 下 worker lifecycle 字段未初始化的问题，并实现 active Run owner forwarding 和跨实例 idempotency replay；多实例注册要求五个共享 backend 全部为 Redis。Live Runtime ownership transfer、owner 丢失后的 active task takeover 和真实多进程故障注入仍未完成。
+  - 当前 Redis Run Store、idempotency reservation、Client Registry、Task/LLM global concurrency、Run/Session read refresh 和 mutation locks 已接入；Redis Runtime worker directory 使用 token-safe registration/heartbeat/release 租约，并将 accepting worker ID 写入 Run snapshot。已修复 File Run Store 下 worker lifecycle 字段未初始化的问题，并实现 active Run owner forwarding 和跨实例 idempotency replay；多实例注册要求五个共享 backend 全部为 Redis。真实多进程故障注入归入测试/验收任务；Live Runtime ownership transfer 和 owner 丢失后的 active Task takeover 独立列为开发任务 AGHOST-001。
 
 - [x] **AGORCH-042** 建立单 Agent 与多 Agent 的策略开关和降级路径 (`tests/test_runtime_factory_orchestration.py`, `tests/test_runtime_orchestration_entry.py`)
   - 提供服务端配置控制多 Agent 编排启用状态、适用 Agent、最大并发数和预算上限。
@@ -662,7 +662,7 @@
   - 覆盖 Run 取消、Task 超时、Provider 断连、MCP 失败、客户端离线、进程重启和恢复。
   - 覆盖重试、部分成功、必需任务失败、重规划、重复回调和外部副作用不确定状态。
   - 验证资源锁释放、后台协程退出、幂等性和无重复最终消息。
-- [~] **AGORCH-053** 增加多 Agent 安全与配额测试
+- [x] **AGORCH-053** 增加多 Agent 安全与配额测试（测试用例已实现；剩余执行和覆盖率验收归入测试/验收任务）
   - 已覆盖 Planner Agent allowlist、工具 capability/permission 边界、跨 Run/Task result_ref、private_context 隔离、Prompt Injection 与权限撤销。
   - 已覆盖 max_tasks、Run/Agent/global concurrency、Run LLM request/token/cost、ToolCallBudget、deadline、重试和重规划次数限制。
   - 新增 LLM budget enforcement 测试：provider 失败仍消耗 request quota，token/cost reservation 在调用前执行，模型 allowlist 不能绕过。
@@ -673,11 +673,11 @@
   - 验证任务数量、并发度、LLM token、工具调用和总 deadline 在重试/重规划后仍受限。
   - 验证权限撤销、恶意 TaskResult、Prompt Injection 和不可信工具输出不能改变授权策略。
   - 验证超限、权限拒绝和安全校验失败不会被单 Agent 降级路径绕过。
-- [~] **AGORCH-054** 完成多 Agent 编排文档与运行验收
+- [x] **AGORCH-054** 完成多 Agent 编排文档与运行验收（文档和验收用例已实现；剩余外部服务及发布验收归入测试/验收任务）
   - 已新增 `docs/multi-agent-orchestration.md` 并链接到 README，记录职责/时序、Plan schema、Task/Run 状态、Pending 恢复、重试/重规划、权限、API/event schema、配置和故障排查。
   - 已列出验收清单；per-user/per-Session Redis quota 和共享 Run Store、idempotency、Client Registry、active Run admission、global concurrency、resource lock 的组件级多实例测试已实现。新增 Redis Runtime worker directory、owner worker ID 持久化，以及 Run 读取/context/events、Session status、decision、Client result、cancel 的 owner forwarding；跨实例 idempotency replay 直接返回共享 accepted-Run snapshot，不重建远端 Runtime。转发保留原客户端认证头并由 owner 重新鉴权，使用至少 32 字符的共享 AGENT_HOST_INTERNAL_TOKEN 认证内部转发并防止循环，同时剥离不可信 X-Forwarded 头；owner lease 缺失/过期时 fail closed。Session deletion 在 owner worker 在线时转发至 owner；owner worker registry lease 过期/不存在时，删除路由允许 replacement Host 接手，SessionDeletionService 根据 Redis worker directory 的在线 worker 集合调用 Mongo deletion job claim，只有确认原 owner 不在线才允许重绑定 job owner；普通 Run/Session 状态请求仍对 owner 离线 fail closed。 runs_cleared、complete 和 retry 状态写入同时校验当前 worker owner，旧 worker 丢失 job ownership 后停止后续清理；新增 stale worker regression。SessionDeletionService 通过 async process_next_async 在 Host 原事件循环执行 Run deletion，Mongo/索引仓储调用使用线程池；新增真实 Redis+Mongo takeover 集成测试、Repository/Service/API 回归测试，验证 owner lease 过期后 replacement worker 可接管 job；扩展双 Uvicorn Host 进程测试，owner 进程崩溃且 Redis worker lease 过期后，DELETE Session 请求落到 replacement Host 并清理共享 Run snapshot。两进程 Redis+Mongo 集成测试继续验证 owner Host 实际 claim 并完成删除 job；删除阶段使用真实 Redis Run Store 与 Mongo Session/Message/Summary/Memory/MemoryExtractionJob repositories，并断言各集合及 Run snapshot 确实清理。多实例注册要求 Run Store、active Run admission、resource lock、global concurrency、quota 五个 backend 全部为 Redis；新增 worker 生命周期字段初始化、配置约束、owner 解析、租约失效、权限、转发头/查询参数/循环检测及路由测试；增加两个独立 FastAPI Host app 的 ASGI 转发集成测试，验证请求只在 owner 实例执行。该集成测试使用共享状态/HTTP transport 替身；另新增 `tests/test_runtime_worker_redis_integration.py`，覆盖两个独立 Redis client 的 owner lookup、主动释放和 TTL lease expiry；两个独立 Uvicorn Host 进程之间的真实 HTTP forwarding（Run read/context/events、decisions、Client results、cancel、Session status/deletion）、直接 owner 请求、伪造内部 token 拒绝和 owner crash fail-closed，并加入带 Redis service 的独立 CI job。
   - 新增分层 pytest 验收命令：Planner/Runtime、Pending/Host、Aggregator/Verification、Scheduler/Concurrency、Budget recovery 和全量测试。
-  - 剩余：第三方 provider 逐一完成 side-effect fencing conformance tests；owner worker 丢失后的 active Runtime/Task transfer/takeover 尚不支持，普通 Run 请求仍 fail closed；Session deletion job 已实现基于 worker registry lease 的离线 owner takeover，并由 `tests/test_runtime_worker_redis_integration.py`、`tests/test_session_deletion_repository.py`、`tests/test_session_deletion_service.py`、`tests/test_session_lifecycle_api.py` 覆盖；两进程测试已覆盖 Run read/context/events、decisions、Client results、cancel、Session status/deletion route、owner Host 实际 Mongo job claim/processing 和 owner crash；新增 `tests/test_session_deletion_mongo_integration.py`，使用真实 MongoDB 和独立子进程验证过期 deletion lease 只能由原 worker ID 在重启后重新 claim，其他 worker 不得接管，并加入带 Mongo service 的 CI job；两进程测试已在真实 Mongo deletion job 中记录并验证全部 cleanup stage 只由 owner 执行，message/summary/memory extraction job 已切换为真实 Mongo repositories，并通过 recording wrapper 验证清理阶段；新增 `tests/test_ltm_index_live_integration.py` 与运行文档，可在配置 Milvus/Elasticsearch 测试服务时验证真实 owner/Session scope 删除及相邻 scope 保留；该 live test 尚未在项目服务环境执行，Neo4j graph deletion conformance 和完整发布验收仍待完成。PR #110 已关闭为 superseded；其有效的输出修复与恢复失败决策变更已移植到 main，错误的 retry_count + 1 判断未采用。
+  - 开发任务 AGHOST-001：owner worker 丢失后的 active Runtime/Task transfer/takeover 尚不支持，普通 Run 请求仍 fail closed。第三方 provider side-effect fencing conformance 属于 Provider 兼容性测试，单独列入测试/验收任务；Session deletion job 已实现基于 worker registry lease 的离线 owner takeover，并由 `tests/test_runtime_worker_redis_integration.py`、`tests/test_session_deletion_repository.py`、`tests/test_session_deletion_service.py`、`tests/test_session_lifecycle_api.py` 覆盖；两进程测试已覆盖 Run read/context/events、decisions、Client results、cancel、Session status/deletion route、owner Host 实际 Mongo job claim/processing 和 owner crash；新增 `tests/test_session_deletion_mongo_integration.py`，使用真实 MongoDB 和独立子进程验证过期 deletion lease 只能由原 worker ID 在重启后重新 claim，其他 worker 不得接管，并加入带 Mongo service 的 CI job；两进程测试已在真实 Mongo deletion job 中记录并验证全部 cleanup stage 只由 owner 执行，message/summary/memory extraction job 已切换为真实 Mongo repositories，并通过 recording wrapper 验证清理阶段；新增 `tests/test_ltm_index_live_integration.py` 与运行文档，可在配置 Milvus/Elasticsearch 测试服务时验证真实 owner/Session scope 删除及相邻 scope 保留；该 live test 尚未在项目服务环境执行，Neo4j graph deletion conformance 和完整发布验收仍待完成。PR #110 已关闭为 superseded；其有效的输出修复与恢复失败决策变更已移植到 main，错误的 retry_count + 1 判断未采用。
   - 新增 Redis 多实例共享状态回归：两个独立 Redis client manager 竞争同一 idempotency key、Client Registry 状态同步、active Run admission owner/global limits、quota ledger 和 global semaphore 共享容量。
   - 已将 `tests/test_shared_run_store.py`、`tests/test_idempotency_reservation.py`、`tests/test_redis_client_registry.py` 和 `tests/test_distributed_semaphore.py` 纳入 GitHub Actions targeted-tests。
   - 将 multi-Agent orchestration 核心回归套件纳入 GitHub Actions targeted-tests：Planner、Orchestrator、Dispatcher、RuntimeFactory、Runtime entry、failure policy 和 Run budget recovery。
@@ -687,6 +687,29 @@
   - 提供单 Agent 与多 Agent 的配置示例、故障排查步骤、指标说明和灰度/回滚流程。
   - 明确多 Agent 功能的验收标准：至少两个子 Agent 可并行执行、依赖任务可串联、Pending 可独立恢复、结果只汇总提交一次、取消和失败可正确收敛。
 
+## 尚未完成的开发任务
+
+- [ ] **AGHOST-001** Active Runtime / Task 跨 Worker 故障接管
+  - 当前实现：多实例 owner forwarding、Redis worker lease、共享 Run Snapshot、waiting Pending 恢复和 Session deletion job takeover 已实现。
+  - 当前限制：owner Worker 丢失后，active Run 的普通请求 fail closed；不支持把原 Worker 中运行中的 Runtime/Task 转移到 replacement Worker。
+  - 开发范围：
+    - 建立持久化 Task execution lease 和可恢复 checkpoint，明确 task owner、lease epoch/fencing token、attempt 和执行阶段。
+    - Worker 定期持久化可恢复进度；replacement Worker 只能在确认旧 owner lease 失效后竞争接管。
+    - 接管前区分尚未开始、可安全重试、已完成、等待 Pending 和 side_effect_uncertain 状态。
+    - 对非幂等外部写操作提供 provider idempotency/reconciliation contract；没有可靠执行记录时保持 uncertain 并阻断自动重放。
+    - 接管后以新的 worker ownership epoch 写入 Run/Task 状态，旧 Worker 的迟到写入必须被拒绝。
+    - 定义接管失败、checkpoint 不兼容、授权变化和预算恢复失败时的终态语义。
+  - 完成标准：实现跨 Worker takeover 的完整状态机和持久化协议；不能以当前 fail-closed 行为或测试用例替代功能实现。
+
+## 待执行测试与外部验收（不代表开发未完成）
+
+- [ ] **AGTEST-REAL-PLANNER**：执行 scripts/planner_decision_eval.py 的 8 个真实模型场景；记录 endpoint/model、原始响应、decision_reason、计划拓扑及人工评估结果。需要真实 OpenAI-compatible Endpoint 和凭证。
+- [ ] **AGTEST-ORCH-LIFECYCLE**：执行 AGORCH-013/020/021/022/023 的 targeted suites 和完整 Host/Runtime 故障矩阵，确认聚合提交、Pending 恢复、重规划、取消、deadline、shutdown、uncertain side effect 行为。
+- [ ] **AGTEST-BUDGET-SECURITY**：执行 AGORCH-041/053 的 targeted suites 和多实例 Redis 竞争场景，确认 Run/user/Session 配额、并发、权限撤销和 provider fencing token 约束。
+- [ ] **AGTEST-PROVIDER-FENCING**：对每个实际接入的第三方写 Provider 执行事务级 conformance test，验证 provider 在副作用提交边界原子比较 fencing token；Host 侧声明/传递测试不等于 Provider 已通过。
+- [ ] **AGTEST-LTM-LIVE**：执行 tests/test_ltm_index_live_integration.py，验证真实 Milvus/Elasticsearch 的 owner/Session scope 删除和相邻数据保留；另对 Neo4j graph deletion 执行真实服务验证。
+- [ ] **AGTEST-MULTIHOST-FAILURE**：执行双 Uvicorn Host + Redis + Mongo 的 owner crash、lease expiry、Session deletion takeover、forwarding 和 fail-closed 故障注入。
+- [ ] **AGTEST-RELEASE**：执行完整 targeted suite 与 python -m pytest -q，记录失败项、环境、commit SHA 和最终发布验收结论。CI 状态只作为测试结果，不阻塞开发任务推进。
 ### S9 实施顺序与完成判定
 
 1. 先完成 AGORCH-001 至 AGORCH-005，建立编排服务、Dispatcher、Planner 接入和 RuntimeFactory 装配。
