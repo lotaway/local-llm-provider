@@ -38,6 +38,10 @@ class AggregationReport:
     can_replan: bool
     plan_version: int
 
+    @property
+    def missing_required(self) -> tuple[str, ...]:
+        return tuple(self.failures)
+
     def __post_init__(self):
         object.__setattr__(self, "outputs", MappingProxyType(dict(self.outputs)))
         object.__setattr__(self, "failures", MappingProxyType(dict(self.failures)))
