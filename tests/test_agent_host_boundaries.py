@@ -61,6 +61,27 @@ def test_agent_host_allows_single_worker_deployment(monkeypatch):
     _assert_single_process_deployment()
 
 
+def test_run_record_persists_accepting_runtime_worker_identity(monkeypatch):
+    from interfaces.http.routes.agent_routes import AgentRunManager
+
+    monkeypatch.setenv("AGENT_HOST_WORKER_ID", "worker-test")
+    manager = AgentRunManager()
+    record = manager._record(
+        "run-worker",
+        "session-worker",
+        None,
+        None,
+        client_id="client-1",
+    )
+
+    snapshot = manager._build_snapshot(record)
+    restored = manager._restore_run_record(snapshot)
+
+    assert record["runtime_owner_worker_id"] == "worker-test"
+    assert snapshot["runtime_owner_worker_id"] == "worker-test"
+    assert restored["runtime_owner_worker_id"] == "worker-test"
+
+
 def test_runtime_state_round_trips_cancelled_status():
     from clients.agents.runtime_state import RuntimeState, RuntimeStatus
 
