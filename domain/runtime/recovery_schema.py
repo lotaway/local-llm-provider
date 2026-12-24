@@ -207,15 +207,19 @@ def migrate_pending_snapshot(payload: Any) -> dict[str, Any]:
     )
     if any(key not in snapshot for key in required):
         raise RecoverySchemaError("pending_snapshot", "Pending snapshot identity is incomplete")
-    snapshot.setdefault("execution_id", snapshot.get("pending_id"))
+    if version == 0:
+        snapshot.setdefault("execution_id", snapshot.get("pending_id"))
+    elif not snapshot.get("execution_id"):
+        raise RecoverySchemaError("pending_snapshot", "Current Pending snapshot has no execution id")
     nested = snapshot.get("payload")
     if isinstance(nested, Mapping) and nested.get("tool_identity_fingerprint"):
         nested = dict(nested)
-        nested.setdefault("tool_identity_schema_version", CURRENT_TOOL_IDENTITY_SCHEMA_VERSION)
+        if version == 0:
+            nested.setdefault("tool_identity_schema_version", CURRENT_TOOL_IDENTITY_SCHEMA_VERSION)
         identity_version = _read_version(
             nested,
             "tool_identity_schema_version",
-            CURRENT_TOOL_IDENTITY_SCHEMA_VERSION,
+            CURRENT_TOOL_IDENTITY_SCHEMA_VERSION if version == 0 else -1,
             "tool_identity",
         )
         if identity_version != CURRENT_TOOL_IDENTITY_SCHEMA_VERSION:
