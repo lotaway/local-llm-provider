@@ -195,12 +195,18 @@ class MCPTaskAgent(CallableToolAgent):
             context.setdefault("skills_used", []).append(f"mcp:{name}")
             if context.pop("_approved_tool_execution", False):
                 emit("mcp_tool_approved", tool=name, status="success")
+            effect = str(tool.get("effect") or "unknown")
             return AgentResult(
                 AgentStatus.SUCCESS,
                 untrusted_observation,
                 f"Tool {name} executed",
                 next_agent="verification",
                 tool_calls=[trace],
+                metadata={
+                    "side_effect_state": "committed"
+                    if effect in {"idempotent_write", "non_idempotent_write"}
+                    else "none"
+                },
             )
         except MCPAuthRequiredError as error:
             return self._auth_required(name, desc, context, error)
