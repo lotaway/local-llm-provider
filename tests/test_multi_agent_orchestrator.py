@@ -16,9 +16,9 @@ from application.orchestration.orchestrator import (
 from application.orchestration.planning import PlanOutput, build_plan_context
 from application.orchestration.task_dispatcher import AgentTaskDispatcher
 from application.runtime.task_pending import TaskPendingRegistry
-from application.runtime.task_result_aggregator import TaskResultAggregator
+from application.runtime.task_result_aggregator import ResolvedTaskOutput, TaskResultAggregator
 from clients.agents.agent_base import AgentResult, AgentStatus
-from domain.runtime.task_dag import AgentTask, AgentTaskDAG, AgentTaskStatus
+from domain.runtime.task_dag import AgentTask, AgentTaskDAG, AgentTaskStatus, TaskRetryPolicy
 
 
 def _snapshot(run_id="run-1", session_id="sess-1"):
@@ -691,3 +691,37 @@ def test_orchestrator_cancel_signal_cancels_active_scheduler_run():
     orchestrator = asyncio.run(run())
     assert orchestrator.phase == OrchestrationPhase.CANCEL
     assert orchestrator.run_state.tasks[0].status.value == "cancelled"
+
+
+def test_output_validation_repair_does_not_consume_task_retry_attempts():
+    async def run():
+        task = AgentTask(
+            task_id="T1",
+            run_id="run-validation",
+            agent_name="task_llm",
+            input={"required": True},
+            status=AgentTaskStatus.SUCCEEDED,
+            result_ref="result://T1",
+            retry_policy=TaskRetryPolicy(max_attempts=1),
+            output_schema={
+                "type": "object",
+                "properties": {"answer": {"type": "string"}},
+                "required": ["answer"],
+            },
+        )
+        dag = AgentTaskDAG("run-validation", (task,))
+        aggregator = TaskResultAggregator(
+            lambda result_ref: ResolvedTaskOutput(
+                run_id="run-validation",
+                task_id="T1",
+                result_ref=result_ref,
+                value={},
+            )
+        )
+
+        report = await aggregator.aggregate(dag)
+
+        assert report.failures["T1"] == "task output is missing required fields"
+        assert report.retryable_task_ids == ("T1",)
+
+    asyncio.run(run())
