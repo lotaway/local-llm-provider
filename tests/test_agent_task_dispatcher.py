@@ -806,8 +806,11 @@ def test_dispatcher_recovers_approval_record_from_interrupted_read_resume():
         worker_id="worker-b",
     )
 
-    recovered = asyncio.run(
-        dispatcher.recover_task_pending_snapshots(AgentTaskDAG("run-1", (task(),)))
-    )
+    running = task(status=AgentTaskStatus.RUNNING)
+    dag = AgentTaskDAG("run-1", (running,))
+    recovered = asyncio.run(dispatcher.recover_task_pending_snapshots(dag))
+    reconciled = asyncio.run(dispatcher.reconcile_task_execution_leases(dag))
 
     assert recovered == [pending_record]
+    assert reconciled.task_map["a"].status == AgentTaskStatus.WAITING_HUMAN
+    assert reconciled.task_map["a"].pending_id == "pending-1"
