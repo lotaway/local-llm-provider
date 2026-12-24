@@ -692,7 +692,7 @@
 - [ ] **AGHOST-001** Active Runtime / Task 跨 Worker 故障接管
   - 当前实现：多实例 owner forwarding、Redis worker lease、共享 Run Snapshot、waiting Pending 恢复和 Session deletion job takeover 已实现。
   - 当前限制：owner Worker 丢失后，active Run 的普通请求 fail closed；不支持把原 Worker 中运行中的 Runtime/Task 转移到 replacement Worker。
-  - 已实现第一阶段：新增 RedisTaskExecutionLeaseStore，支持 worker lease 原子 claim/renew、checkpoint CAS、完成状态、ownership epoch 递增和 stale worker fencing；checkpoint 在 lease 过期后继续保留供接管决策读取。新增 tests/test_task_execution_lease.py 并纳入 CI targeted-tests。
+  - 已实现第一阶段存储原语：新增 RedisTaskExecutionLeaseStore，支持原子 claim/renew、checkpoint CAS、ownership epoch 递增、lease 到期后的 checkpoint 保留、available/waiting/uncertain/failed 状态转换、uncertain outcome 显式 reconcile，以及 completed 防重复 claim；旧 epoch/旧 token 的续租、checkpoint、完成和释放会被拒绝。新增 tests/test_task_execution_lease.py 并纳入 CI targeted-tests。
   - 尚未完成的开发范围：
     - 将 Task execution lease 注入 AgentTaskDispatcher，并在执行开始、运行续租、checkpoint 和完成提交时实际使用；
     - Worker 定期持久化可恢复进度；replacement Worker 只能在确认旧 owner lease 失效后竞争接管。
