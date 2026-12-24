@@ -518,6 +518,7 @@ class AgentRunManager(AgentRunAcceptanceMixin, AgentRunStoreMixin, AgentRunConve
             container.memory_extraction_job_repository(),
             self,
             indexer,
+            worker_id=self.runtime_worker_id,
         )
         return self._session_deletion_service_instance
 
