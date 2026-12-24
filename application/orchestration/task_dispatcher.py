@@ -1186,6 +1186,203 @@ class AgentTaskDispatcher:
             side_effect_state=side_effect_state,
         )
 
+    async def _try_provider_reconciliation(
+        self,
+        task: AgentTask,
+        record: Mapping[str, Any],
+    ) -> dict[str, Any] | None:
+        checkpoint = record.get("checkpoint")
+        task_input = task.input if isinstance(task.input, Mapping) else {}
+        if (
+            not isinstance(checkpoint, Mapping)
+            or checkpoint.get("phase") != "tool_execution_started"
+            or checkpoint.get("effect") != "non_idempotent_write"
+            or record.get("status") != "uncertain"
+            or record.get("run_owner_epoch") != self._run_owner_epoch
+        ):
+            return None
+        binding = self._agents.get(task.agent_name)
+        if binding is None or not binding.available or not binding.delegable:
+            return None
+        arguments = task_input.get("arguments")
+        if not isinstance(arguments, Mapping):
+            return None
+        agent = binding.agent
+        task_scoped = binding.factory is not None
+        try:
+            descriptor = self._descriptors.get(task.agent_name)
+            await self._authorize(task, descriptor)
+            if task_scoped:
+                agent = binding.factory(task.agent_name)
+                if inspect.isawaitable(agent):
+                    agent = await agent
+            reconcile = getattr(agent, "reconcile_tool_operation", None)
+            if not callable(reconcile):
+                return None
+            context = dict(self._base_context)
+            context.update({
+                "run_id": task.run_id,
+                "task_id": task.task_id,
+                "tool_arguments": dict(arguments),
+                "operation_id": str(checkpoint.get("operation_id") or ""),
+                "agent_fencing": {
+                    "run_id": task.run_id,
+                    "task_id": task.task_id,
+                    "worker_id": self._worker_id,
+                    "epoch": int(record.get("epoch") or 0),
+                    "run_owner_epoch": self._run_owner_epoch,
+                },
+            })
+            result = reconcile(str(checkpoint.get("tool_name") or ""), dict(checkpoint), context)
+            if inspect.isawaitable(result):
+                result = await result
+            return result if isinstance(result, dict) else None
+        except Exception:
+            return None
+        finally:
+            if task_scoped and agent is not None:
+                await self._cleanup(agent)
+
+    async def _apply_provider_reconciliation(
+        self,
+        task: AgentTask,
+        record: Mapping[str, Any],
+        provider_result: Mapping[str, Any],
+    ) -> bool:
+        store = self._task_execution_lease_store
+        outcome = provider_result.get("outcome")
+        evidence_ref = provider_result.get("evidence_ref")
+        if outcome not in {"completed", "not_applied"} or not isinstance(evidence_ref, str) or not evidence_ref.strip():
+            return False
+        epoch = record.get("epoch")
+        if isinstance(epoch, bool) or not isinstance(epoch, int) or epoch < 1:
+            return False
+        evidence = {
+            "source": "provider",
+            "outcome": outcome,
+            "evidence_ref": evidence_ref,
+            "provider": str(record.get("checkpoint", {}).get("provider") or ""),
+            "operation_id": str(record.get("checkpoint", {}).get("operation_id") or ""),
+        }
+        retry_count = task.retry_count + 1
+        if outcome == "not_applied":
+            if retry_count >= task.retry_policy.max_attempts:
+                checkpoint = {
+                    "phase": "reconciled_failed",
+                    "effect": "non_idempotent_write",
+                    "operation_id": evidence["operation_id"],
+                    "retry_count": retry_count,
+                    "reconciliation": evidence,
+                }
+                resolved = await asyncio.to_thread(
+                    store.resolve_uncertain,
+                    task.run_id,
+                    task.task_id,
+                    epoch,
+                    "failed",
+                    expected_owner_epoch=self._run_owner_epoch,
+                    reconciliation=evidence,
+                    checkpoint=checkpoint,
+                )
+                if not resolved:
+                    return False
+                now = datetime.now(timezone.utc)
+                await self._results.save_task_result(TaskResult(
+                    task_id=task.task_id,
+                    run_id=task.run_id,
+                    agent_name=task.agent_name,
+                    status=AgentTaskStatus.FAILED,
+                    result_ref=None,
+                    error_code="provider_confirmed_not_applied_retry_exhausted",
+                    retry_count=retry_count,
+                    started_at=task.started_at or now,
+                    finished_at=now,
+                    metadata={
+                        "source": "agent_dispatcher",
+                        "side_effect_state": "not_started",
+                        "reconciliation_source": "provider",
+                        "reconciliation_evidence_ref": evidence_ref,
+                    },
+                ))
+                return True
+            checkpoint = {
+                "phase": "reconciled_retry",
+                "effect": "non_idempotent_write",
+                "operation_id": evidence["operation_id"],
+                "retry_count": retry_count,
+                "reconciliation": evidence,
+            }
+            resolved = await asyncio.to_thread(
+                store.resolve_uncertain,
+                task.run_id,
+                task.task_id,
+                epoch,
+                "retry",
+                expected_owner_epoch=self._run_owner_epoch,
+                reconciliation=evidence,
+                checkpoint=checkpoint,
+            )
+            return bool(resolved)
+
+        result_value = provider_result.get("result")
+        if result_value is None:
+            return False
+        quality_score = provider_result.get("quality_score", 1.0)
+        if isinstance(quality_score, bool) or not isinstance(quality_score, (int, float)) or not math.isfinite(quality_score) or not 0 <= quality_score <= 1:
+            return False
+        result_ref = self._result_ref(task)
+        finished_at = datetime.now(timezone.utc)
+        await self._results.save_output(ResolvedTaskOutput(
+            task.run_id,
+            task.task_id,
+            result_ref,
+            result_value,
+            float(quality_score),
+        ))
+        checkpoint = {
+            "phase": "result_persisted",
+            "result_ref": result_ref,
+            "value": result_value,
+            "quality_score": float(quality_score),
+            "agent_name": task.agent_name,
+            "retry_count": task.retry_count,
+            "side_effect_state": "committed",
+            "effect": "non_idempotent_write",
+            "operation_id": evidence["operation_id"],
+            "reconciliation": evidence,
+        }
+        resolved = await asyncio.to_thread(
+            store.resolve_uncertain,
+            task.run_id,
+            task.task_id,
+            epoch,
+            "completed",
+            result_ref,
+            expected_owner_epoch=self._run_owner_epoch,
+            reconciliation=evidence,
+            checkpoint=checkpoint,
+        )
+        if not resolved:
+            return False
+        await self._results.save_task_result(TaskResult(
+            task_id=task.task_id,
+            run_id=task.run_id,
+            agent_name=task.agent_name,
+            status=AgentTaskStatus.SUCCEEDED,
+            result_ref=result_ref,
+            error_code=None,
+            retry_count=task.retry_count,
+            started_at=task.started_at or finished_at,
+            finished_at=finished_at,
+            metadata={
+                "source": "agent_dispatcher",
+                "side_effect_state": "committed",
+                "reconciliation_source": "provider",
+                "reconciliation_evidence_ref": evidence_ref,
+            },
+        ))
+        return True
+
     def _build_uncertain_write_pending_record(
         self,
         task: AgentTask,
@@ -1364,7 +1561,16 @@ class AgentTaskDispatcher:
                         side_effect_state="uncertain",
                     )
             elif record.get("status") == "uncertain":
-                pending_record = self._build_uncertain_write_pending_record(task, record)
+                provider_result = await self._try_provider_reconciliation(task, record)
+                if isinstance(provider_result, Mapping) and provider_result.get("outcome") in {"completed", "not_applied"}:
+                    await self._apply_provider_reconciliation(task, record, provider_result)
+                    record = await asyncio.to_thread(store.get, task.run_id, task.task_id) or record
+                    checkpoint = record.get("checkpoint")
+                pending_record = (
+                    self._build_uncertain_write_pending_record(task, record)
+                    if record.get("status") == "uncertain"
+                    else None
+                )
             elif record.get("status") != "waiting":
                 pending_record = None
             if isinstance(pending_record, Mapping):
