@@ -297,6 +297,9 @@ class RedisTaskExecutionLeaseStore:
                 except RecoverySchemaError:
                     checkpoint["recovery_disposition"] = "fail_closed"
                 else:
+                    checkpoint.setdefault("task_id", record.get("task_id"))
+                    checkpoint.setdefault("task_epoch", record.get("epoch"))
+                    checkpoint.setdefault("run_owner_epoch", record.get("run_owner_epoch"))
                     if checkpoint.get("effect") == "read" and checkpoint.get("side_effect_state") == "none":
                         checkpoint["recovery_disposition"] = "replay_read"
                     elif checkpoint.get("effect") in WRITE_EFFECTS and checkpoint.get("side_effect_state") == "committed":
@@ -309,6 +312,9 @@ class RedisTaskExecutionLeaseStore:
                 except RecoverySchemaError:
                     checkpoint["recovery_disposition"] = "fail_closed"
                 else:
+                    checkpoint.setdefault("task_id", record.get("task_id"))
+                    checkpoint.setdefault("task_epoch", record.get("epoch"))
+                    checkpoint.setdefault("run_owner_epoch", record.get("run_owner_epoch"))
                     effect = checkpoint.get("effect")
                     if effect == "read":
                         checkpoint["recovery_disposition"] = "replay_read"
