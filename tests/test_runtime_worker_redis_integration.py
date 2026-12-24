@@ -111,7 +111,7 @@ def _free_port():
         return server.getsockname()[1]
 
 
-def _start_worker_process(worker_id, port, run_id, run_prefix, worker_prefix, secret, redis_url, repo_root):
+def _start_worker_process(worker_id, port, run_id, run_prefix, worker_prefix, secret, redis_url, mongo_uri, mongo_db, repo_root):
     import subprocess
     import sys
 
@@ -119,6 +119,8 @@ def _start_worker_process(worker_id, port, run_id, run_prefix, worker_prefix, se
     env = os.environ.copy()
     env.update({
         "REDIS_URL": redis_url,
+        "TEST_MONGODB_URI": mongo_uri,
+        "TEST_MONGO_DB": mongo_db,
         "TEST_WORKER_ID": worker_id,
         "TEST_RUN_ID": run_id,
         "TEST_WORKER_PUBLIC_URL": public_url,
@@ -173,14 +175,23 @@ def _wait_for_worker(process, base_url):
     raise TimeoutError(f"Runtime worker did not become ready: {base_url}")
 
 
+@pytest.mark.skipif(
+    not os.getenv("MONGODB_URI", "").strip(),
+    reason="MONGODB_URI is required for the Mongo Session deletion integration",
+)
 def test_two_host_processes_forward_and_fail_closed_after_owner_crash():
     import subprocess
     from pathlib import Path
 
     import httpx
+    from pymongo import MongoClient
 
     redis_url = os.environ["REDIS_URL"]
+    mongo_uri = os.environ["MONGODB_URI"]
+    mongo_db = f"runtime_worker_{uuid4().hex}"
     redis_client = redis.Redis.from_url(redis_url, decode_responses=True)
+    mongo_client = MongoClient(mongo_uri, serverSelectionTimeoutMS=5000)
+    mongo_client.admin.command("ping")
     namespace = f"runtime-worker-process:{uuid4().hex}"
     run_prefix = f"{namespace}:runs:"
     worker_prefix = f"{namespace}:workers:"
@@ -213,6 +224,8 @@ def test_two_host_processes_forward_and_fail_closed_after_owner_crash():
             worker_prefix,
             secret,
             redis_url,
+            mongo_uri,
+            mongo_db,
             repo_root,
         )
         proxy_process, proxy_url = _start_worker_process(
@@ -257,7 +270,6 @@ def test_two_host_processes_forward_and_fail_closed_after_owner_crash():
             ),
             ("POST", f"/v1/agents/runs/{run_id}/cancel", None, "cancel"),
             ("GET", "/v1/agents/sessions/session-a/status", None, "session-status"),
-            ("DELETE", "/v1/agents/sessions/session-a", None, "session-delete"),
         ]
 
         for method, path, payload, endpoint in requests:
@@ -275,8 +287,23 @@ def test_two_host_processes_forward_and_fail_closed_after_owner_crash():
                 assert response.json()["decision"] == "approve"
             if endpoint == "client-result":
                 assert response.json()["execution_id"] == "execution-1"
-            if endpoint == "session-delete":
-                assert response.json()["session_id"] == "session-a"
+        deletion = httpx.delete(
+            f"{proxy_url}/v1/agents/sessions/session-a",
+            headers=headers,
+            timeout=10,
+        )
+
+        assert deletion.status_code == 200
+        assert deletion.json()["session_id"] == "session-a"
+        assert deletion.json()["status"] == "completed"
+
+        job = mongo_client[mongo_db]["conversation_session_deletion_jobs"].find_one({
+            "session_id": "session-a",
+            "owner_id": "client-a",
+        })
+
+        assert job["runtime_owner_worker_id"] == owner_id
+        assert job["status"] == "completed"
 
         owner_process.kill()
         owner_process.wait(timeout=5)
@@ -302,3 +329,5 @@ def test_two_host_processes_forward_and_fail_closed_after_owner_crash():
         if keys:
             redis_client.delete(*keys)
         redis_client.close()
+        mongo_client.drop_database(mongo_db)
+        mongo_client.close()
