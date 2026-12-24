@@ -2518,12 +2518,16 @@ class AgentRuntime:
         if any(checkpoint.get(key) != value for key, value in identity.items()):
             raise ValueError("Single-Agent uncertain checkpoint identity mismatch")
         checkpoint_owner_epoch = checkpoint.get("run_owner_epoch")
+        pending_owner_epoch = pending.get("run_owner_epoch")
         if (
             isinstance(checkpoint_owner_epoch, bool)
             or not isinstance(checkpoint_owner_epoch, int)
             or checkpoint_owner_epoch > self.runtime_owner_epoch
+            or pending_owner_epoch != checkpoint_owner_epoch
+            or pending.get("effect") != checkpoint.get("effect")
+            or pending.get("operation") != checkpoint.get("operation")
         ):
-            raise ValueError("Single-Agent uncertain checkpoint owner epoch is invalid")
+            raise ValueError("Single-Agent uncertain checkpoint owner epoch or operation is invalid")
         if resolution not in {"completed", "retry"}:
             raise ValueError("Single-Agent uncertain resolution is invalid")
         resolved = dict(checkpoint)
