@@ -886,6 +886,10 @@ def test_runtime_retries_output_validation_failure_within_repair_budget():
         "decisions": state.context.get("orchestration_decisions"),
         "retry_policy": runtime.orchestrator.dag.task_map["T1"].retry_policy.max_attempts,
         "retry_count": runtime.orchestrator.dag.task_map["T1"].retry_count,
+        "task_status": runtime.orchestrator.dag.task_map["T1"].status.value,
+        "task_error": runtime.orchestrator.dag.task_map["T1"].error,
+        "side_effect_state": runtime.orchestrator.dag.task_map["T1"].side_effect_state,
+        "task_results": runtime.state.context.get("orchestration_task_results"),
     }
     assert llm.calls == 2
     assert rag.calls == 1
