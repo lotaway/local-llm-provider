@@ -21,7 +21,14 @@ class FakeRedis:
             run_id, task_id, lease_ms, worker_id, token, owner_epoch = args
             if record and record["status"] in {"completed", "failed", "uncertain"}:
                 return None
-            if record and record["status"] == "running" and record["expires_at"] > self.now:
+            if record and record["run_owner_epoch"] > int(owner_epoch):
+                return None
+            if (
+                record
+                and record["status"] == "running"
+                and record["run_owner_epoch"] >= int(owner_epoch)
+                and record["expires_at"] > self.now
+            ):
                 return None
             epoch = int(record["epoch"]) + 1 if record else 1
             value = {
