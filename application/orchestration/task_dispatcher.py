@@ -118,11 +118,16 @@ class TaskExecutionCheckpointWriter:
         self._store = store
         self._lease = lease
         self._version = version
+        self._last_checkpoint: dict[str, Any] = {}
         self._lock = asyncio.Lock()
 
     @property
     def version(self) -> int:
         return self._version
+
+    @property
+    def last_checkpoint(self) -> Mapping[str, Any]:
+        return dict(self._last_checkpoint)
 
     async def __call__(self, checkpoint: Mapping[str, Any]) -> int:
         if not isinstance(checkpoint, Mapping):
@@ -137,6 +142,7 @@ class TaskExecutionCheckpointWriter:
             if version is None:
                 raise RuntimeError("task execution checkpoint ownership was lost")
             self._version = version
+            self._last_checkpoint = dict(checkpoint)
             return version
 
 
@@ -541,6 +547,7 @@ class AgentTaskDispatcher:
                         "agent_name": task.agent_name,
                         "retry_count": task.retry_count,
                         "side_effect_state": outcome.side_effect_state,
+                        "effect": task.input.get("effect") or checkpoint_writer.last_checkpoint.get("effect"),
                     },
                     checkpoint_writer.version,
                 )
@@ -791,6 +798,7 @@ class AgentTaskDispatcher:
                         "agent_name": task.agent_name,
                         "retry_count": task.retry_count,
                         "side_effect_state": result.outcome.side_effect_state,
+                        "effect": task.input.get("effect") or checkpoint_writer.last_checkpoint.get("effect"),
                     },
                     checkpoint_writer.version,
                 )
@@ -804,6 +812,7 @@ class AgentTaskDispatcher:
                     lease,
                     {
                         "phase": "waiting",
+                        "effect": task.input.get("effect") or checkpoint_writer.last_checkpoint.get("effect"),
                         "pending_id": result.outcome.pending_id,
                         "pending_kind": result.outcome.pending_kind,
                         "pending_record": {
@@ -878,7 +887,7 @@ class AgentTaskDispatcher:
                 continue
             checkpoint = record.get("checkpoint")
             if isinstance(checkpoint, dict) and checkpoint.get("phase") == "result_persisted":
-                effect = task.input.get("effect")
+                effect = checkpoint.get("effect") or task.input.get("effect")
                 side_effect_state = str(checkpoint.get("side_effect_state") or "none")
                 if side_effect_state == "uncertain" or (
                     effect in {"idempotent_write", "non_idempotent_write"}
