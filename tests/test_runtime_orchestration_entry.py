@@ -5,6 +5,7 @@ from application.orchestration.planning import PlanOutput
 from application.orchestration.task_dispatcher import AgentTaskDispatcher
 from application.runtime.task_result_aggregator import TaskResultAggregator
 from application.runtime.llm_budget import LLMCallBudget
+from application.runtime.tool_call_budget import ToolCallBudget
 from clients.agents.agent_base import AgentResult, AgentStatus
 from clients.agents.agent_runtime import AgentRuntime
 from clients.agents.runtime_state import RuntimeStatus
