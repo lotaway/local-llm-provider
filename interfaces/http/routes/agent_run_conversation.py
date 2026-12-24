@@ -105,7 +105,7 @@ class AgentRunConversationMixin:
                 "Failed to persist final Conversation message",
                 extra={"error_type": type(error).__name__},
             )
-            return False
+            return self._reconcile_existing_final_message(record)
         record["final_message_id"] = message.message_id
         self._enqueue_memory_extraction_if_available(record)
         return True
