@@ -301,7 +301,13 @@ async def delete_session(session_id: str, request: Request, response: Response):
         owner_lookup = getattr(manager, "get_session_runtime_owner_worker", None)
         worker = None
         if callable(owner_lookup):
-            worker = await asyncio.to_thread(owner_lookup, session_id, owner_id, identity)
+            worker = await asyncio.to_thread(
+                owner_lookup,
+                session_id,
+                owner_id,
+                identity,
+                allow_offline=True,
+            )
         if worker is not None:
             return await _forward_request_to_runtime_worker(request, worker)
         from infrastructure.external_auth import audit
