@@ -1,4 +1,5 @@
 import asyncio
+from types import SimpleNamespace
 from datetime import datetime, timezone
 
 import pytest
@@ -464,3 +465,129 @@ def test_dispatcher_rejects_tool_identity_mismatch_and_revoked_permission():
     assert denied.task_result.error_code == "authorization_denied"
 
 
+
+
+class FakeTaskExecutionLeaseStore:
+    def __init__(self, *, active=False, checkpoint=None):
+        self.record = {
+            "status": "running" if active else "available",
+            "worker_id": "worker-other" if active else None,
+            "epoch": 1 if active else 0,
+            "checkpoint": checkpoint,
+            "checkpoint_version": 1 if checkpoint else 0,
+        }
+        self.claims = 0
+        self.renewals = 0
+        self.checkpoints = []
+        self.completions = []
+        self.releases = []
+
+    def claim(self, run_id, task_id, worker_id, lease_seconds=30):
+        self.claims += 1
+        if self.record["status"] == "running":
+            return None
+        self.record["status"] = "running"
+        self.record["worker_id"] = worker_id
+        self.record["epoch"] += 1
+        return SimpleNamespace(
+            run_id=run_id,
+            task_id=task_id,
+            worker_id=worker_id,
+            token=f"token-{self.record['epoch']}",
+            epoch=self.record["epoch"],
+            lease_ms=lease_seconds * 1000,
+            checkpoint=self.record["checkpoint"],
+            checkpoint_version=self.record["checkpoint_version"],
+        )
+
+    def get(self, run_id, task_id):
+        return dict(self.record)
+
+    def save_checkpoint(self, lease, checkpoint, expected_version):
+        if self.record["status"] != "running" or self.record["epoch"] != lease.epoch:
+            return None
+        if self.record["checkpoint_version"] != expected_version:
+            return None
+        self.record["checkpoint"] = dict(checkpoint)
+        self.record["checkpoint_version"] += 1
+        self.checkpoints.append(dict(checkpoint))
+        return self.record["checkpoint_version"]
+
+    def renew(self, lease):
+        self.renewals += 1
+        return self.record["status"] == "running" and self.record["epoch"] == lease.epoch
+
+    def complete(self, lease, result_ref):
+        if self.record["status"] != "running" or self.record["epoch"] != lease.epoch:
+            return False
+        self.record["status"] = "completed"
+        self.record["result_ref"] = result_ref
+        self.completions.append(result_ref)
+        return True
+
+    def release(self, lease, next_status, error_code=""):
+        if self.record["status"] != "running" or self.record["epoch"] != lease.epoch:
+            return False
+        self.record["status"] = next_status
+        self.record["error_code"] = error_code
+        self.releases.append((next_status, error_code))
+        return True
+
+
+def test_dispatcher_claims_and_completes_task_execution_lease_with_fencing_context():
+    agent = FakeAgent()
+    lease_store = FakeTaskExecutionLeaseStore()
+    dispatcher = dispatcher_for(
+        agent,
+        task_execution_lease_store=lease_store,
+        worker_id="worker-a",
+    )
+
+    result = asyncio.run(dispatcher.execute(task()))
+
+    assert result.outcome.status == AgentTaskStatus.SUCCEEDED
+    assert lease_store.claims == 1
+    assert lease_store.record["status"] == "completed"
+    assert lease_store.completions == [result.outcome.result_ref]
+    assert lease_store.checkpoints[0]["phase"] == "agent_execution_started"
+    assert agent.calls[0][1]["agent_fencing"] == {
+        "run_id": "run-1",
+        "task_id": "a",
+        "worker_id": "worker-a",
+        "epoch": 1,
+    }
+
+
+def test_dispatcher_does_not_execute_when_another_worker_owns_task_lease():
+    agent = FakeAgent()
+    lease_store = FakeTaskExecutionLeaseStore(active=True)
+    dispatcher = dispatcher_for(
+        agent,
+        task_execution_lease_store=lease_store,
+        worker_id="worker-a",
+    )
+
+    with pytest.raises(RuntimeError, match="lease is not available"):
+        asyncio.run(dispatcher.execute(task()))
+
+    assert agent.calls == []
+    assert lease_store.claims == 1
+
+
+def test_dispatcher_marks_interrupted_non_idempotent_task_uncertain():
+    agent = FakeAgent(error=RuntimeError("provider connection lost"))
+    lease_store = FakeTaskExecutionLeaseStore()
+    dispatcher = dispatcher_for(
+        agent,
+        task_execution_lease_store=lease_store,
+        worker_id="worker-a",
+    )
+
+    result = asyncio.run(dispatcher.execute(task(input={
+        "description": "write",
+        "effect": "non_idempotent_write",
+    })))
+
+    assert result.outcome.status == AgentTaskStatus.FAILED
+    assert lease_store.record["status"] == "uncertain"
+    assert lease_store.releases[-1][0] == "uncertain"
