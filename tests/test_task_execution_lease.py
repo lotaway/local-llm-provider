@@ -18,7 +18,7 @@ class FakeRedis:
         record = json.loads(current) if current is not None else None
 
         if "local epoch = 1" in script:
-            run_id, task_id, lease_ms, worker_id, token = args
+            run_id, task_id, lease_ms, worker_id, token, owner_epoch = args
             if record and record["status"] in {"completed", "failed", "uncertain"}:
                 return None
             if record and record["status"] == "running" and record["expires_at"] > self.now:
@@ -30,6 +30,7 @@ class FakeRedis:
                 "worker_id": worker_id,
                 "token": token,
                 "epoch": epoch,
+                "run_owner_epoch": int(owner_epoch),
                 "status": "running",
                 "expires_at": self.now + int(lease_ms) / 1000,
                 "checkpoint": record.get("checkpoint") if record else None,
@@ -39,8 +40,8 @@ class FakeRedis:
             return json.dumps(value)
 
         if "record.expires_at = now + tonumber(ARGV[4])" in script:
-            worker_id, token, epoch, lease_ms = args
-            if not self._owns(record, worker_id, token, epoch):
+            worker_id, token, epoch, lease_ms, owner_epoch = args
+            if not self._owns(record, worker_id, token, epoch, owner_epoch):
                 return None
             if record["expires_at"] <= self.now:
                 return None
@@ -49,8 +50,8 @@ class FakeRedis:
             return json.dumps(record)
 
         if "local expected = tonumber(ARGV[4])" in script:
-            worker_id, token, epoch, expected, payload = args
-            if not self._owns(record, worker_id, token, epoch):
+            worker_id, token, epoch, expected, payload, owner_epoch = args
+            if not self._owns(record, worker_id, token, epoch, owner_epoch):
                 return None
             if record["expires_at"] <= self.now or record["checkpoint_version"] != int(expected):
                 return None
@@ -61,8 +62,8 @@ class FakeRedis:
             return json.dumps(record)
 
         if "local next_status = ARGV[4]" in script:
-            worker_id, token, epoch, next_status, retention_ms, error_code = args
-            if not self._owns(record, worker_id, token, epoch) or record["expires_at"] <= self.now:
+            worker_id, token, epoch, next_status, retention_ms, error_code, owner_epoch = args
+            if not self._owns(record, worker_id, token, epoch, owner_epoch) or record["expires_at"] <= self.now:
                 return None
             record["status"] = next_status
             record.pop("worker_id", None)
@@ -92,8 +93,8 @@ class FakeRedis:
             return 1
 
         if 'record.status = "completed"' in script:
-            worker_id, token, epoch, result_ref, retention_ms = args
-            if not self._owns(record, worker_id, token, epoch):
+            worker_id, token, epoch, result_ref, retention_ms, owner_epoch = args
+            if not self._owns(record, worker_id, token, epoch, owner_epoch):
                 return None
             if record["expires_at"] <= self.now:
                 return None
@@ -107,13 +108,14 @@ class FakeRedis:
         raise AssertionError("unexpected Redis script")
 
     @staticmethod
-    def _owns(record, worker_id, token, epoch):
+    def _owns(record, worker_id, token, epoch, owner_epoch):
         return bool(
             record
             and record["status"] == "running"
             and record["worker_id"] == worker_id
             and record["token"] == token
             and record["epoch"] == int(epoch)
+            and record["run_owner_epoch"] == int(owner_epoch)
         )
 
 
@@ -290,3 +292,30 @@ def test_explicit_uncertain_retry_resets_interrupted_execution_checkpoint():
 
     assert second.checkpoint == {"phase": "reconciled_retry"}
     assert second.checkpoint_version == 2
+
+
+def test_new_run_owner_epoch_can_take_over_before_old_task_lease_expires():
+    redis = FakeRedis()
+    store = RedisTaskExecutionLeaseStore(redis)
+    old = store.claim("run-1", "task-1", "worker-a", lease_seconds=30, owner_epoch=1)
+
+    replacement = store.claim("run-1", "task-1", "worker-b", lease_seconds=30, owner_epoch=2)
+
+    assert replacement.epoch == old.epoch + 1
+    assert replacement.run_owner_epoch == 2
+    assert store.renew(old) is False
+    assert store.save_checkpoint(old, {"phase": "stale"}, old.checkpoint_version) is None
+    assert store.complete(old, "stale-result") is False
+    assert store.complete(replacement, "current-result") is True
+
+
+def test_task_lease_rejects_a_stale_run_owner_epoch():
+    redis = FakeRedis()
+    store = RedisTaskExecutionLeaseStore(redis)
+    current = store.claim("run-1", "task-1", "worker-b", lease_seconds=30, owner_epoch=2)
+
+    stale = store.claim("run-1", "task-1", "worker-a", lease_seconds=30, owner_epoch=1)
+
+    assert stale is None
+    assert store.get("run-1", "task-1")["worker_id"] == "worker-b"
+    assert store.get("run-1", "task-1")["run_owner_epoch"] == 2
