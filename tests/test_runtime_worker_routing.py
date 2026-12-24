@@ -169,7 +169,7 @@ def test_forward_request_preserves_auth_and_query_and_strips_hop_by_hop_headers(
             return FakeResponse()
 
     monkeypatch.setattr(agent_routes.httpx, "AsyncClient", lambda **kwargs: FakeClient())
-    monkeypatch.setattr(agent_routes, "get_manager", lambda: SimpleNamespace(runtime_worker_id="worker-b"))
+    monkeypatch.setattr(agent_routes, "get_manager", lambda request=None: SimpleNamespace(runtime_worker_id="worker-b"))
 
     request = make_request()
     response = asyncio.run(agent_routes._forward_request_to_runtime_worker(
@@ -217,7 +217,7 @@ def test_run_route_forwards_before_local_runtime_refresh(monkeypatch):
         assert actual_worker is worker
         return forwarded
 
-    monkeypatch.setattr(agent_routes, "get_manager", lambda: manager)
+    monkeypatch.setattr(agent_routes, "get_manager", lambda request=None: manager)
     monkeypatch.setattr(agent_routes, "_forward_request_to_runtime_worker", forward)
 
     result = asyncio.run(agent_routes.get_run("run-1", request))
@@ -317,7 +317,7 @@ def test_session_status_route_forwards_to_latest_run_owner(monkeypatch):
         assert actual_worker is worker
         return forwarded
 
-    monkeypatch.setattr(agent_routes, "get_manager", lambda: manager)
+    monkeypatch.setattr(agent_routes, "get_manager", lambda request=None: manager)
     monkeypatch.setattr(agent_routes, "_forward_request_to_runtime_worker", forward)
 
     result = asyncio.run(agent_routes.session_status("session-a", request))
