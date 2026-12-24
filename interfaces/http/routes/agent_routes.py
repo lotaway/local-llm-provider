@@ -560,7 +560,11 @@ class AgentRunManager(AgentRunAcceptanceMixin, AgentRunStoreMixin, AgentRunConve
             deletion_service = getattr(self, "_session_deletion_service_instance", None)
             if deletion_service is not None:
                 try:
-                    deleted = await asyncio.to_thread(deletion_service.process_next)
+                    process_next = getattr(deletion_service, "process_next_async", None)
+                    if callable(process_next):
+                        deleted = await process_next()
+                    else:
+                        deleted = await asyncio.to_thread(deletion_service.process_next)
                     processed = bool(deleted) or processed
                 except asyncio.CancelledError:
                     raise
