@@ -290,6 +290,12 @@ class CallableToolAgent(BaseAgent):
             }
             if operation is not None:
                 checkpoint_payload["operation"] = operation
+            elif effect in WRITE_EFFECTS:
+                checkpoint_payload["operation"] = {
+                    "effect": effect,
+                    "arguments_fingerprint": fingerprint,
+                    "tool_schema_version": schema_version,
+                }
             checkpoint_fencing = context.get("agent_fencing") if isinstance(context.get("agent_fencing"), Mapping) else {}
             checkpoint_identity = {
                 "task_id": context.get("task_id") or checkpoint_fencing.get("task_id"),
@@ -334,6 +340,12 @@ class CallableToolAgent(BaseAgent):
                 }
                 if operation is not None:
                     checkpoint_payload["operation"] = operation
+                elif effect in WRITE_EFFECTS:
+                    checkpoint_payload["operation"] = {
+                        "effect": effect,
+                        "arguments_fingerprint": fingerprint,
+                        "tool_schema_version": schema_version,
+                    }
                 checkpoint_fencing = context.get("agent_fencing") if isinstance(context.get("agent_fencing"), Mapping) else {}
                 checkpoint_identity = {
                     "task_id": context.get("task_id") or checkpoint_fencing.get("task_id"),
