@@ -15,13 +15,27 @@ class RAGTaskAgent(BaseAgent):
         stream_callback=None,
     ) -> AgentResult:
         query = self._format_query(input_data, context)
-        
+        task = input_data if isinstance(input_data, dict) else {}
+        model_id = task.get("model_id")
+        fingerprint = self._agent_checkpoint_fingerprint({
+            "query": query,
+            "model_id": model_id,
+        })
+        restored = self._restore_agent_result(private_context, fingerprint)
+        if restored is not None:
+            context["last_agent_type"] = "rag"
+            context.setdefault("skills_used", []).append("rag")
+            retrieved_ids = restored.metadata.get("retrieved_chunk_ids")
+            if isinstance(retrieved_ids, list):
+                context["last_retrieved_chunk_ids"] = retrieved_ids
+            return restored
+
         try:
             self._ensure_rag()
-            task = input_data if isinstance(input_data, dict) else {}
-            model_id = task.get("model_id")
             res = await self.rag.generate_answer(query, stream_callback, model_id=model_id) if model_id else await self.rag.generate_answer(query, stream_callback)
-            return self._wrap_result(res, context)
+            result = self._wrap_result(res, context)
+            await self._persist_agent_result(private_context, fingerprint, result)
+            return result
         except Exception as e:
             return AgentResult(AgentStatus.FAILURE, None, f"RAGError: {str(e)}")
 
@@ -39,15 +53,18 @@ class RAGTaskAgent(BaseAgent):
 
     def _wrap_result(self, res: Dict[str, str], context: Dict[str, Any]) -> AgentResult:
         context["last_agent_type"] = "rag"
+        retrieved_ids = []
         if hasattr(self.rag, "last_retrieved_chunk_ids"):
-            context["last_retrieved_chunk_ids"] = self.rag.last_retrieved_chunk_ids or []
-            
+            retrieved_ids = self.rag.last_retrieved_chunk_ids or []
+            context["last_retrieved_chunk_ids"] = retrieved_ids
+
         context.setdefault("skills_used", []).append("rag")
-        
+
         return AgentResult(
-            AgentStatus.SUCCESS, 
-            res.get("answer"), 
-            "RAGTaskComplete", 
-            next_agent="verification", 
-            thought_process=res.get("thought")
+            AgentStatus.SUCCESS,
+            res.get("answer"),
+            "RAGTaskComplete",
+            metadata={"retrieved_chunk_ids": retrieved_ids},
+            next_agent="verification",
+            thought_process=res.get("thought"),
         )
