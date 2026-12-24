@@ -151,15 +151,13 @@ if not current then
     return false
 end
 local record = cjson.decode(current)
-if record.status ~= "uncertain" or tonumber(record.epoch) ~= tonumber(ARGV[1]) then
+if record.status ~= "uncertain" or tonumber(record.epoch) ~= tonumber(ARGV[1]) or tonumber(record.run_owner_epoch or 0) ~= tonumber(ARGV[5]) then
     return false
 end
 local resolution = ARGV[2]
+local resolution_data = cjson.decode(ARGV[6])
 if resolution == "retry" then
     record.status = "available"
-    record.checkpoint = { phase = "reconciled_retry" }
-    record.checkpoint_schema_version = 1
-    record.checkpoint_version = tonumber(record.checkpoint_version or 0) + 1
 elseif resolution == "failed" then
     record.status = "failed"
 elseif resolution == "completed" then
@@ -171,6 +169,8 @@ elseif resolution == "completed" then
 else
     return false
 end
+record.reconciliation = resolution_data.evidence
+record.checkpoint = resolution_data.checkpoint
 local now_parts = redis.call("TIME")
 local now = tonumber(now_parts[1]) + tonumber(now_parts[2]) / 1000000
 record.resolved_at = now
@@ -341,15 +341,45 @@ class RedisTaskExecutionLeaseStore:
         expected_epoch: int,
         resolution: str,
         result_ref: str = "",
+        *,
+        expected_owner_epoch: int = 1,
+        reconciliation: Mapping[str, Any],
+        checkpoint: Mapping[str, Any],
     ) -> bool:
         run_id = self._required_text(run_id, "run_id")
         task_id = self._required_text(task_id, "task_id")
         if isinstance(expected_epoch, bool) or not isinstance(expected_epoch, int) or expected_epoch < 1:
             raise ValueError("expected_epoch must be a positive integer")
+        if isinstance(expected_owner_epoch, bool) or not isinstance(expected_owner_epoch, int) or expected_owner_epoch < 1:
+            raise ValueError("expected_owner_epoch must be a positive integer")
         if resolution not in {"retry", "failed", "completed"}:
             raise ValueError("resolution is invalid")
         if resolution == "completed":
             result_ref = self._required_text(result_ref, "result_ref")
+        if not isinstance(reconciliation, Mapping) or not isinstance(checkpoint, Mapping):
+            raise TypeError("reconciliation evidence and checkpoint must be mappings")
+        source = reconciliation.get("source")
+        outcome = reconciliation.get("outcome")
+        evidence_ref = reconciliation.get("evidence_ref")
+        if source not in {"provider", "operator"}:
+            raise ValueError("reconciliation source is invalid")
+        expected_outcome = "not_applied" if resolution == "retry" else "completed" if resolution == "completed" else "failed"
+        if outcome != expected_outcome:
+            raise ValueError("reconciliation outcome does not match resolution")
+        self._required_text(evidence_ref, "evidence_ref")
+        if source == "operator":
+            self._required_text(reconciliation.get("decision_id"), "decision_id")
+        if resolution == "retry" and checkpoint.get("phase") != "reconciled_retry":
+            raise ValueError("retry resolution requires a reconciled_retry checkpoint")
+        if resolution == "completed" and checkpoint.get("phase") != "result_persisted":
+            raise ValueError("completed resolution requires a result_persisted checkpoint")
+        resolution_data = redact_persisted_data({
+            "evidence": dict(reconciliation),
+            "checkpoint": dict(checkpoint),
+        })
+        payload = json.dumps(resolution_data, ensure_ascii=False, separators=(",", ":"), allow_nan=False)
+        if len(payload.encode("utf-8")) > self.max_checkpoint_bytes:
+            raise ValueError("reconciliation payload exceeds configured size limit")
         result = self.client.eval(
             _RESOLVE_UNCERTAIN_SCRIPT,
             1,
@@ -358,6 +388,8 @@ class RedisTaskExecutionLeaseStore:
             resolution,
             result_ref,
             self.completed_retention_seconds * 1000,
+            expected_owner_epoch,
+            payload,
         )
         return bool(result)
 
