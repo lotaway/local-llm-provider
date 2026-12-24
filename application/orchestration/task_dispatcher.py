@@ -512,16 +512,17 @@ class AgentTaskDispatcher:
         if checkpoint_phase in {"agent_execution_started", "resume_execution_started", "tool_execution_started", "tool_execution_completed", "agent_checkpoint"} and checkpoint_effect != "read":
             await asyncio.to_thread(store.release, lease, "uncertain", "worker_lost_during_non_idempotent_resume")
             raise RuntimeError("interrupted resumed write requires side-effect reconciliation")
+        execution_checkpoint = {
+            "phase": "resume_execution_started",
+            "decision": str(decision),
+            "effect": str(task.input.get("effect") or checkpoint_effect or "read"),
+            "retry_count": task.retry_count,
+            **({"resume_checkpoint": dict(resume_checkpoint)} if isinstance(resume_checkpoint, Mapping) else {}),
+        }
         checkpoint_version = await asyncio.to_thread(
             store.save_checkpoint,
             lease,
-            {
-                "phase": "resume_execution_started",
-                "decision": str(decision),
-                "effect": str(task.input.get("effect") or checkpoint_effect or "read"),
-                "retry_count": task.retry_count,
-                **({"resume_checkpoint": dict(resume_checkpoint)} if isinstance(resume_checkpoint, Mapping) else {}),
-            },
+            execution_checkpoint,
             checkpoint_version,
         )
         if checkpoint_version is None:
@@ -802,7 +803,7 @@ class AgentTaskDispatcher:
         if checkpoint_version is None:
             await asyncio.to_thread(store.release, lease, "uncertain", "task_checkpoint_write_failed")
             raise RuntimeError("task execution checkpoint could not be persisted")
-        checkpoint_writer = TaskExecutionCheckpointWriter(store, lease, checkpoint_version, resume_execution_checkpoint)
+        checkpoint_writer = TaskExecutionCheckpointWriter(store, lease, checkpoint_version, execution_checkpoint)
         execution_task = asyncio.create_task(
             self._execute_unleased(
                 task,
