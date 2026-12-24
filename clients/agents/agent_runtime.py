@@ -831,6 +831,35 @@ class AgentRuntime:
             return input_data.policy.total_timeout_seconds
         return max(0.0, deadline - loop.time())
 
+    def _mark_recovery_failed(self, error_code: str) -> None:
+        self.state.status = RuntimeStatus.FAILED
+        self.state.error_message = str(error_code)
+        self.state.context.pop("pending_client_execution", None)
+        self.state.context.pop("last_client_execution", None)
+        self._save_current_state()
+
+    async def _cancel_revoked_client_pending(self, pending: Mapping[str, Any], execution_id: str) -> None:
+        if pending.get("orchestration") is True:
+            registry = self._orchestration_pending_registry()
+            await registry.cancel_pending(execution_id)
+            if self._orchestration_resume is None:
+                await self._restore_orchestration_resume(pending)
+            elif self.orchestrator is not None:
+                run_id = str(self.state.context.get("run_id") or "")
+                records = await registry.snapshot_run(run_id)
+                resume = self._orchestration_resume
+                resume["dag"] = await self.orchestrator.reconcile_pending_records(
+                    resume["input_data"],
+                    resume["dag"],
+                    records,
+                )
+                self.state.context["task_pending_records"] = records
+        self.state.context.pop("pending_client_execution", None)
+        self.state.context.pop("last_client_execution", None)
+        self.state.status = RuntimeStatus.FAILED
+        self.state.error_message = "client_capability_revoked"
+        self._save_current_state()
+
     async def _restore_orchestration_resume(self, pending=None):
         if isinstance(self._orchestration_resume, dict):
             resume = self._orchestration_resume
@@ -848,20 +877,33 @@ class AgentRuntime:
         snapshot = self.state.context.get("orchestration_resume_snapshot")
         if not isinstance(snapshot, dict):
             return None
-        snapshot = migrate_run_snapshot(
-            snapshot,
-            budgets_enabled=self.llm_budget is not None or self.tool_call_budget is not None,
-        )
+        try:
+            snapshot = migrate_run_snapshot(
+                snapshot,
+                budgets_enabled=self.llm_budget is not None or self.tool_call_budget is not None,
+            )
+        except RecoverySchemaError as error:
+            self._mark_recovery_failed(f"recovery_schema_incompatible:{error.schema_name}")
+            raise
         version = snapshot.get("schema_version", 1)
         if self.orchestrator is None or self.orchestration_dispatcher is None:
             return None
         from application.orchestration.planning import deserialize_dag
         run_id = str(self.state.context.get("run_id") or "")
-        dag = deserialize_dag(snapshot.get("dag") or {})
+        try:
+            dag = deserialize_dag(snapshot.get("dag") or {})
+        except (ValueError, RuntimeError) as error:
+            self._mark_recovery_failed("orchestration_dag_snapshot_incompatible")
+            raise
         if dag.run_id != run_id:
+            self._mark_recovery_failed("orchestration_dag_run_identity_mismatch")
             raise ValueError("orchestration DAG snapshot belongs to another Run")
         if version == 2:
-            self._restore_orchestration_budget_snapshot(snapshot.get("budgets"))
+            try:
+                self._restore_orchestration_budget_snapshot(snapshot.get("budgets"))
+            except ValueError:
+                self._mark_recovery_failed("orchestration_budget_snapshot_incompatible")
+                raise
         registry = self._orchestration_pending_registry()
         pending_snapshots = list(snapshot.get("task_pending_records") or [])
         pending_indexes = {
@@ -2315,7 +2357,13 @@ class AgentRuntime:
             pending.get("orchestration") is True and self.state.status == RuntimeStatus.WAITING_HUMAN
         ):
             raise Exception("Agent is not waiting for client execution result")
-        self._validate_client_result(pending, success, result_data, error)
+        try:
+            self._validate_client_result(pending, success, result_data, error)
+        except RuntimeError as validation_error:
+            if str(validation_error).startswith("client capability not allowed"):
+                await self._cancel_revoked_client_pending(pending, exec_id)
+                return self.state
+            raise
         self._store_client_result(exec_id, result_data, success, error)
         if pending.get("orchestration") is True:
             if self._orchestration_resume is None:
