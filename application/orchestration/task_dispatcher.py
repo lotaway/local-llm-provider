@@ -823,7 +823,7 @@ class AgentTaskDispatcher:
             if not isinstance(record, dict):
                 continue
             checkpoint = record.get("checkpoint")
-            if record.get("status") == "completed" and isinstance(checkpoint, dict) and checkpoint.get("phase") == "result_persisted":
+            if record.get("status") in {"completed", "running"} and isinstance(checkpoint, dict) and checkpoint.get("phase") == "result_persisted":
                 result_ref = str(checkpoint.get("result_ref") or record.get("result_ref") or "")
                 if not result_ref or "value" not in checkpoint:
                     continue
