@@ -634,6 +634,8 @@ class AgentRuntime:
             status = AgentStatus(str(item.get("status") or ""))
         except ValueError as error:
             raise RuntimeError("single_agent_result_checkpoint_status_invalid") from error
+        if checkpoint.get("result_status") is not None and checkpoint.get("result_status") != status.value:
+            raise RuntimeError("single_agent_result_checkpoint_status_mismatch")
         if item.get("iteration") != checkpoint.get("task_epoch"):
             raise RuntimeError("single_agent_result_checkpoint_iteration_mismatch")
         return AgentResult(
