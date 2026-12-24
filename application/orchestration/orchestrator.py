@@ -1543,10 +1543,13 @@ class MultiAgentOrchestrator:
     ) -> AgentTaskDAG:
         if not isinstance(dag, AgentTaskDAG) or dag.run_id != input_data.run_id:
             raise ValueError("pending reconciliation DAG belongs to another Run")
+        def record_value(record, key, default=None):
+            return record.get(key, default) if isinstance(record, Mapping) else getattr(record, key, default)
+
         pending_by_id = {
-            record.pending_id: record
+            record_value(record, "pending_id"): record
             for record in pending_records
-            if getattr(record, "pending_id", None)
+            if record_value(record, "pending_id")
         }
         updated_tasks = []
         changed = []
@@ -1558,12 +1561,13 @@ class MultiAgentOrchestrator:
             }:
                 updated_tasks.append(task)
                 continue
-            if pending.status == "cancelled":
+            pending_status = record_value(pending, "status")
+            if pending_status == "cancelled":
                 updated = task.transition(AgentTaskStatus.CANCELLED)
                 event_type = "task_cancelled"
                 error_code = None
-            elif pending.status == "expired":
-                outcome = pending.task_outcome or {}
+            elif pending_status == "expired":
+                outcome = record_value(pending, "task_outcome") or {}
                 interrupted = outcome.get("error") == "claimed_action_interrupted"
                 side_effect_state = outcome.get("side_effect_state") or task.side_effect_state
                 error_code = "pending_interrupted" if interrupted else "pending_expired"
