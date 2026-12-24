@@ -690,16 +690,15 @@
 ## 尚未完成的开发任务
 
 - [ ] **AGHOST-001** Active Runtime / Task 跨 Worker 故障接管
-  - 当前实现：多实例 owner forwarding、Redis worker lease、共享 Run Snapshot、waiting Pending 恢复和 Session deletion job takeover 已实现。
-  - 当前限制：owner Worker 丢失后，active Run 的普通请求 fail closed；不支持把原 Worker 中运行中的 Runtime/Task 转移到 replacement Worker。
-  - 已实现第一阶段存储原语：新增 RedisTaskExecutionLeaseStore，支持原子 claim/renew、checkpoint CAS、ownership epoch 递增、lease 到期后的 checkpoint 保留、available/waiting/uncertain/failed 状态转换、uncertain outcome 显式 reconcile，以及 completed 防重复 claim；旧 epoch/旧 token 的续租、checkpoint、完成和释放会被拒绝。
-  - 已接入 AgentTaskDispatcher：多 Host 模式从 Redis 原子申请任务租约；执行期间后台续租；启动、等待 Pending 时持久化阶段 checkpoint；成功提交 result_ref；失败释放或进入 uncertain；取消/异常对非幂等写操作 fail closed。租约 epoch 已进入 AgentExecutionRequest 的 agent_fencing 上下文，MCP 请求的 agent_fencing 元数据同时携带 run_id/task_id/worker_id/epoch。新增 dispatcher 与 MCP metadata 回归用例并纳入 targeted CI。
+  - 已实现：RedisTaskExecutionLeaseStore 原子 claim/renew、checkpoint CAS、任务 ownership epoch、Run owner epoch、旧 Worker fencing、available/waiting/uncertain/failed/completed 状态转换和 uncertain 显式 reconcile。
+  - 已接入 AgentTaskDispatcher：多 Host 模式申请任务租约、执行期间续租、执行/Pending/结果阶段 checkpoint；成功结果先写入可恢复 checkpoint 再完成租约；MCP metadata 传递 task epoch 与 Run owner epoch。
+  - 已接入 TaskDAGScheduler 与 AgentRuntime：每批任务执行前后持久化完整 DAG、结果快照、Pending 记录、预算和绝对 deadline；恢复时重建结果存储，完成任务从 lease checkpoint 补回结果，安全读取任务重新排队，写操作中断保持 uncertain。
+  - 已实现 Run owner takeover：owner worker lease 失效后通过 Shared Run Store CAS 递增 runtime_owner_epoch，支持不同 Worker 和同 Worker ID 进程重启；重建 Runtime 并继续恢复的 orchestration Run。旧 Worker 的 Run Snapshot CAS 和 Task lease owner epoch 写入会被拒绝。
+  - 当前限制：单 Agent 的 running Run、尚未写入第一份 orchestration checkpoint 的 Run，以及没有兼容恢复快照的 Run 仍 fail closed；Agent 内部任意步骤尚不能自动 checkpoint。
   - 尚未完成的开发范围：
-    - 持久化完整 Run/Task DAG、任务结果与调度器状态；当前 TaskResultStore 和 live Runtime 仍是进程内对象，replacement Worker 尚不能从 Redis lease checkpoint 重建完整 Run。
-    - 实现 owner lease 过期后的 Run owner takeover、Run Snapshot ownership epoch CAS 和恢复调度；不能仅靠 Task lease 认领就启动另一个 Worker 的 Runtime。
-    - 在 Agent/Tool 的可恢复边界持续写入业务 checkpoint；目前 checkpoint 记录执行阶段和 Pending 状态，不包含任意 Agent 内部进度。
-    - 为每个实际 Provider 实现并验证 task_execution epoch 的原子拒绝旧执行；MCP 已传递 metadata，但下游 Provider 必须在副作用事务边界持久化并比较 run_id/task_id/epoch。
-    - 定义预算、授权快照、依赖结果和资源锁在跨 Worker 恢复时的恢复/重新校验规则。
+    - 在 Agent/Tool 的可恢复业务边界持续写入业务 checkpoint；目前恢复粒度是任务级，不能恢复 Agent 内部任意中间步骤。
+    - 为每个实际 Provider 实现并验证 (run_owner_epoch, task_epoch) 的事务级原子拒绝旧执行；MCP 已传递 metadata，但下游 Provider 必须在副作用事务边界持久化并比较。
+    - 完善不同版本 Runtime/Agent/Tool schema 的恢复兼容策略；授权和 capability 在恢复执行时重新校验，预算快照与外部资源状态的冲突需明确终态处理。
   - 完成标准：实现跨 Worker takeover 的完整状态机和持久化协议；不能以当前 fail-closed 行为或测试用例替代功能实现。
 
 ## 待执行测试与外部验收（不代表开发未完成）
