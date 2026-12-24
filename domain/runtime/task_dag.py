@@ -168,7 +168,7 @@ _ALLOWED_TRANSITIONS = {
     AgentTaskStatus.PENDING: {AgentTaskStatus.READY, AgentTaskStatus.CANCELLED, AgentTaskStatus.SKIPPED},
     AgentTaskStatus.READY: {AgentTaskStatus.RUNNING, AgentTaskStatus.CANCELLED, AgentTaskStatus.SKIPPED},
     AgentTaskStatus.RUNNING: {
-        AgentTaskStatus.WAITING_HUMAN, AgentTaskStatus.WAITING_CLIENT,
+        AgentTaskStatus.READY, AgentTaskStatus.WAITING_HUMAN, AgentTaskStatus.WAITING_CLIENT,
         AgentTaskStatus.SUCCEEDED, AgentTaskStatus.FAILED, AgentTaskStatus.CANCELLED,
     },
     AgentTaskStatus.WAITING_HUMAN: {AgentTaskStatus.RUNNING, AgentTaskStatus.FAILED, AgentTaskStatus.CANCELLED},
