@@ -1718,7 +1718,7 @@ async def _forward_request_to_runtime_worker(request: Request, worker: Dict[str,
 
 
 async def _forward_run_if_remote_owner(run_id: str, request: Request):
-    manager = get_manager()
+    manager = get_manager(request)
     worker = manager.get_runtime_owner_worker(
         run_id,
         client_id=_client_id(request),
@@ -1730,7 +1730,7 @@ async def _forward_run_if_remote_owner(run_id: str, request: Request):
 
 
 async def _forward_session_if_remote_owner(session_id: str, request: Request):
-    manager = get_manager()
+    manager = get_manager(request)
     worker = manager.get_session_runtime_owner_worker(
         session_id,
         client_id=_client_id(request),
@@ -1756,7 +1756,7 @@ async def create_run(
     idempotency_key: Optional[str] = Header(default=None, alias="Idempotency-Key"),
 ):
     identity = _client_identity(request)
-    manager = get_manager()
+    manager = get_manager(request)
     if identity:
         return await create_run_with_conversation(req, identity, idempotency_key, manager)
     return await manager.start_run(req, client_identity=identity)
@@ -1768,7 +1768,7 @@ async def get_run_context(run_id: str, request: Request):
     if forwarded is not None:
         return forwarded
     identity = _client_identity(request)
-    return get_manager().get_context_metadata(
+    return get_manager(request).get_context_metadata(
         run_id, client_id=_client_id(request), client_identity=identity
     )
 
@@ -1784,7 +1784,7 @@ async def get_run_events(
     if forwarded is not None:
         return forwarded
     identity = _client_identity(request)
-    return get_manager().get_run_events(
+    return get_manager(request).get_run_events(
         run_id,
         client_id=_client_id(request),
         client_identity=identity,
@@ -1799,7 +1799,7 @@ async def get_run(run_id: str, request: Request):
     if forwarded is not None:
         return forwarded
     identity = _client_identity(request)
-    return get_manager().get_run(
+    return get_manager(request).get_run(
         run_id, client_id=_client_id(request), client_identity=identity
     )
 
@@ -1810,7 +1810,7 @@ async def decide_run(run_id: str, req: DecisionRequest, request: Request):
     if forwarded is not None:
         return forwarded
     identity = _client_identity(request)
-    return await get_manager().decide(
+    return await get_manager(request).decide(
         run_id, req, client_id=_client_id(request), client_identity=identity
     )
 
@@ -1821,7 +1821,7 @@ async def submit_client_result(run_id: str, req: ClientExecutionResultRequest, r
     if forwarded is not None:
         return forwarded
     identity = _client_identity(request)
-    return await get_manager().submit_client_result(
+    return await get_manager(request).submit_client_result(
         run_id, req, client_id=_client_id(request), client_identity=identity
     )
 
@@ -1832,7 +1832,7 @@ async def session_status(session_id: str, request: Request):
     if forwarded is not None:
         return forwarded
     identity = _client_identity(request)
-    return get_manager().get_session_status(
+    return get_manager(request).get_session_status(
         session_id, client_id=_client_id(request), client_identity=identity
     )
 
@@ -1843,7 +1843,7 @@ async def cancel_run(run_id: str, request: Request):
     if forwarded is not None:
         return forwarded
     identity = _client_identity(request)
-    return await get_manager().cancel_run(
+    return await get_manager(request).cancel_run(
         run_id, client_id=_client_id(request), client_identity=identity
     )
 
@@ -1851,23 +1851,23 @@ async def cancel_run(run_id: str, request: Request):
 @router.post("/clients/register")
 async def register_client(req: ClientRegistrationRequest, request: Request):
     identity = _client_identity(request)
-    return get_manager().register_client(_client_id(request), identity, req)
+    return get_manager(request).register_client(_client_id(request), identity, req)
 
 
 @router.post("/clients/heartbeat")
 async def heartbeat_client(request: Request):
-    return get_manager().heartbeat_client(_client_id(request))
+    return get_manager(request).heartbeat_client(_client_id(request))
 
 
 @router.post("/clients/disconnect")
 async def disconnect_client(request: Request):
-    return get_manager().disconnect_client(_client_id(request))
+    return get_manager(request).disconnect_client(_client_id(request))
 
 
 @router.get("/clients/me")
 async def get_client_me(request: Request):
     identity = _client_identity(request)
-    return get_manager().get_client_registration(_client_id(request), identity)
+    return get_manager(request).get_client_registration(_client_id(request), identity)
 
 
 class MemoryCorrectionRequest(BaseModel):
@@ -1882,7 +1882,7 @@ async def forget_memory(memory_id: str, request: Request):
     owner_id = _client_id(request)
     if not owner_id:
         raise HTTPException(status_code=401, detail="Authenticated owner is required")
-    service = get_manager()._memory_extraction_service()
+    service = get_manager(request)._memory_extraction_service()
     invalidated = service.forget(memory_id, owner_id)
     return {"invalidated": invalidated}
 
@@ -1892,7 +1892,7 @@ async def correct_memory(memory_id: str, payload: MemoryCorrectionRequest, reque
     owner_id = _client_id(request)
     if not owner_id:
         raise HTTPException(status_code=401, detail="Authenticated owner is required")
-    corrected = get_manager()._memory_extraction_service().correct(
+    corrected = get_manager(request)._memory_extraction_service().correct(
         memory_id, owner_id, payload.content, payload.source_message_id, payload.run_id
     )
     if corrected is None:
@@ -1910,5 +1910,5 @@ async def list_memories(request: Request, limit: int = Query(default=50, ge=1, l
     owner_id = _client_id(request)
     if not owner_id:
         raise HTTPException(status_code=401, detail="Authenticated owner is required")
-    memories = get_manager()._memory_extraction_service().list_active(owner_id, limit)
+    memories = get_manager(request)._memory_extraction_service().list_active(owner_id, limit)
     return {"items": memories}
