@@ -2,6 +2,7 @@ import asyncio
 import hmac
 import json
 import logging
+import math
 import os
 import threading
 from types import SimpleNamespace
@@ -1724,6 +1725,8 @@ async def _forward_request_to_runtime_worker(request: Request, worker: Dict[str,
     try:
         timeout_seconds = float(os.getenv("AGENT_HOST_FORWARD_TIMEOUT_SECONDS", "120"))
     except (TypeError, ValueError):
+        timeout_seconds = 120
+    if not math.isfinite(timeout_seconds):
         timeout_seconds = 120
     timeout_seconds = min(max(timeout_seconds, 1), 600)
     try:
