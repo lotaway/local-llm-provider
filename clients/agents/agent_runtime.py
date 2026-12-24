@@ -8,6 +8,7 @@ import traceback
 import uuid
 from typing import Dict, Any, Mapping, Optional
 
+from domain.runtime.recovery_schema import CURRENT_RUN_SNAPSHOT_SCHEMA_VERSION, migrate_run_snapshot
 from infrastructure.external_auth.audit import emit
 from application.conversation.session_context import SessionContextService
 from .agent_base import BaseAgent, AgentResult, AgentStatus
@@ -716,7 +717,7 @@ class AgentRuntime:
         self.state.context["orchestration_waiting_task_ids"] = waiting_task_ids
         self.state.context["orchestration_pending_tasks"] = pending_tasks
         self.state.context["orchestration_resume_snapshot"] = {
-            "schema_version": 2,
+            "schema_version": CURRENT_RUN_SNAPSHOT_SCHEMA_VERSION,
             "dag": serialize_dag(dag, len(self.orchestrator.plan_records) or 1),
             "plan_version": len(self.orchestrator.plan_records) or 1,
             "replan_count": len(self.orchestrator.replan_records),
@@ -777,7 +778,7 @@ class AgentRuntime:
         pending_records = await registry.snapshot_run(run_id)
         result_records = await self.orchestration_dispatcher.result_snapshot()
         self.state.context["orchestration_resume_snapshot"] = {
-            "schema_version": 2,
+            "schema_version": CURRENT_RUN_SNAPSHOT_SCHEMA_VERSION,
             "dag": serialize_dag(dag, len(self.orchestrator.plan_records) or 1),
             "plan_version": len(self.orchestrator.plan_records) or 1,
             "replan_count": len(self.orchestrator.replan_records),
@@ -846,11 +847,11 @@ class AgentRuntime:
         snapshot = self.state.context.get("orchestration_resume_snapshot")
         if not isinstance(snapshot, dict):
             return None
-        version = snapshot.get("schema_version")
-        if version not in {1, 2}:
-            raise ValueError("orchestration recovery snapshot version is unsupported")
-        if version == 1 and (self.llm_budget is not None or self.tool_call_budget is not None):
-            raise ValueError("legacy orchestration snapshot does not contain Run budget usage")
+        snapshot = migrate_run_snapshot(
+            snapshot,
+            budgets_enabled=self.llm_budget is not None or self.tool_call_budget is not None,
+        )
+        version = snapshot.get("schema_version", 1)
         if self.orchestrator is None or self.orchestration_dispatcher is None:
             return None
         from application.orchestration.planning import deserialize_dag
@@ -1158,7 +1159,7 @@ class AgentRuntime:
             from application.orchestration.planning import serialize_dag
             registry = self._orchestration_pending_registry()
             self.state.context["orchestration_resume_snapshot"] = {
-                "schema_version": 2,
+                "schema_version": CURRENT_RUN_SNAPSHOT_SCHEMA_VERSION,
                 "dag": serialize_dag(execution.dag, len(orchestrator.plan_records) or 1),
                 "plan_version": len(orchestrator.plan_records) or 1,
                 "replan_count": len(orchestrator.replan_records),
