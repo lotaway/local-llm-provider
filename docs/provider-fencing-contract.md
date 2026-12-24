@@ -5,7 +5,7 @@
 When Redis resource locking is enabled, `CallableToolAgent` applies fencing to write-capable tools:
 
 - A write provider must declare `provider_fencing="atomic"`.
-- Its callable must implement `execute_fenced(query, task, context, resource_key, fencing_token, run_id, task_id, run_owner_epoch, task_epoch)`; the Run/Task arguments are optional only for non-distributed calls.
+- Its callable must implement `execute_fenced(query, task, context, resource_key, fencing_token, operation_id, run_id, task_id, run_owner_epoch, task_epoch)`; the Run/Task arguments are optional only for non-distributed calls.
 - The Host validates the token immediately before dispatch and fails closed when the declaration, executor, or current-token validation is missing.
 - During the call, the execution context contains `_resource_fencing_key` and `_resource_fencing_token`. When a distributed Task lease is active, the provider also receives `run_id`, `task_id`, `run_owner_epoch`, and `task_epoch` as explicit arguments; malformed epochs are rejected before provider invocation.
 - The Host does not fall back to the ordinary callable for a write operation when Redis fencing is active.
@@ -13,6 +13,24 @@ When Redis resource locking is enabled, `CallableToolAgent` applies fencing to w
 MCP providers may declare `x-agent-fencing: atomic`. The MCP HTTP/stdio adapter passes the resource key, fencing token, and optional operation ID through `_meta.agent_fencing`. In distributed AgentTaskDispatcher execution, the same metadata also contains `task_execution: { run_id, task_id, worker_id, epoch, run_owner_epoch }`. A provider that supports task takeover must persist the highest accepted `(run_owner_epoch, task_epoch)` pair for each `(run_id, task_id)` and atomically reject a lexicographically older pair at the side-effect commit boundary. The task and Run owner epochs supplement resource fencing; they do not replace the resource-scoped token or operation idempotency. A higher Run owner epoch permits a replacement Host to claim the task before the previous task lease TTL expires, so providers must reject the previous epoch pair even if the old worker is still executing.
 
 The Host-side check prevents dispatch with a token that is already stale at check time. It does not make an external side effect atomic with that check.
+
+
+## Authoritative operation reconciliation
+
+A non-idempotent write tool may declare an optional read-only status tool in its MCP annotations:
+
+- `x-agent-fencing: atomic`
+- `x-agent-reconciliation-tool: get_operation_status`
+
+The named reconciliation tool must be registered on the same MCP connection and classified as `read`. Its input schema must accept `operation_id`, `resource_key`, `run_id`, `task_id`, `run_owner_epoch`, and `task_epoch`. It may additionally accept the original operation descriptor.
+
+The reconciliation tool returns one of:
+
+- `{"outcome":"completed","result":...,"evidence_ref":"..."}`
+- `{"outcome":"not_applied","evidence_ref":"..."}`
+- `{"outcome":"unknown"}`
+
+The provider must make this query authoritative for the operation ID and fencing identity. A timeout, malformed response, missing evidence reference, or unavailable status tool is treated as unknown and falls back to the operator Pending flow. The Host never interprets a missing record as not-applied unless the provider contract explicitly guarantees that conclusion.
 
 ## Provider requirements
 
