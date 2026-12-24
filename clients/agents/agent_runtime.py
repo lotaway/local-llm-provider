@@ -471,6 +471,7 @@ class AgentRuntime:
             or not isinstance(owner_epoch, int)
             or owner_epoch < 1
             or owner_epoch > self.runtime_owner_epoch
+            or checkpoint.get("runtime_owner_worker_id", "") != str(self.runtime_owner_worker_id or "")
         ):
             self._mark_recovery_failed("single_agent_checkpoint_owner_epoch_invalid")
             raise RuntimeError("single_agent_checkpoint_owner_epoch_invalid")
