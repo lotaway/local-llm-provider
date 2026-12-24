@@ -699,12 +699,15 @@
   - uncertain non-idempotent write 已接入自动/人工 reconciliation：owner takeover 后将中断操作转为 uncertain；优先调用 Provider 的权威只读状态查询；查询不可用或结果未知时创建 write_outcome_confirmation Pending；mark_completed 必须提供结果数据，confirm_retry 必须有人工确认且遵守 retry budget；Redis Lua 按 Task epoch + Run owner epoch CAS 保存 reconciliation evidence/checkpoint，再幂等恢复 TaskResult、DAG 和 Run。未知结果保持 Pending/uncertain，不自动重放。
   - MCP Provider 状态查询约定：写工具可通过 x-agent-reconciliation-tool 指定同连接只读状态工具，返回 completed、not_applied 或 unknown；缺失证据、超时和无效响应均按 unknown 处理。
   - 当前限制：LLM/RAG 保存最终结果，不保存任意中间推理状态；尚未完成第一份 Run checkpoint 的执行继续 fail closed。
-- [ ] **AGHOST-002** Runtime / Agent / Tool 跨版本恢复兼容
+- [x] **AGHOST-002** Runtime / Agent / Tool 跨版本恢复兼容（开发实现完成，迁移兼容性测试执行归入 AGTEST）
   - 已实现 Task Execution Lease checkpoint v0/v1 到当前 schema 的安全迁移：只读旧 checkpoint 标记 replay_read；缺少 operation identity 的旧写操作标记 fail_closed；waiting/result_persisted 仅在必要字段完整时保留；claim 时持久化迁移结果。
-  - 定义 Run Snapshot、Task DAG、Agent checkpoint、Tool identity 和 Pending payload 的独立 schema version，并实现相应迁移函数。
-  - 实现已发布版本间的显式迁移函数；只允许语义保持的迁移，无法确认 operation identity、side-effect state 或 owner epoch 的旧 checkpoint 必须 fail closed。
-  - 明确旧版本 Runtime 与新版本 Worker 混部时的兼容矩阵、迁移顺序和回滚策略。
-  - 授权变化、capability 撤销、预算快照不一致和外部资源状态冲突必须有确定的恢复终态。
+  - 新增独立恢复 Schema Registry，分别定义 Run Snapshot v2、Task DAG v1、Task Pending v1、Task Execution Checkpoint v2、Agent Checkpoint v1、Tool Checkpoint v1 和 Tool Identity v1；外层 Run Snapshot 版本不覆盖嵌套 payload 版本。
+  - Run Snapshot v1 仅在未启用 Run LLM/Tool budget 时迁移到 v2；预算已启用但旧快照缺失预算用量时 fail closed；未知未来版本拒绝恢复。
+  - Agent Checkpoint v0 仅在 phase、Agent identity、输入指纹和完整结果齐全且 effect 为 read 时迁移到 v1；写操作和不完整结果拒绝恢复。
+  - Tool Checkpoint / Tool Identity 使用独立 schema version 校验；恢复结果必须同时匹配工具身份、Provider/Transport、工具 schema、参数指纹和 operation_id，副作用状态不一致时拒绝恢复。
+  - Task DAG 与 Pending 继续由各自模块执行显式版本迁移和结构/身份校验；无法确认 operation identity、side-effect state 或 owner epoch 的旧 checkpoint 必须 fail closed。
+  - 新增 docs/runtime-recovery-schema-compatibility.md，明确混部发布顺序、兼容矩阵、回滚约束和未知版本处理。
+  - 新增 tests/test_recovery_schema_compatibility.py；执行和跨版本真实 Worker 混部验收归入 AGTEST。
 - [ ] **AGHOST-003** Single-Agent Run 跨 Worker 故障恢复
   - 为不经过 Orchestrator/TaskDAG 的普通 AgentRuntime Run 建立共享持久化 checkpoint、owner lease 和 fencing epoch。
   - 持久化单 Agent 执行状态、Pending、工具 operation identity、结果、预算和 deadline；恢复时复用 AGHOST-001 的 uncertain side-effect reconciliation。
