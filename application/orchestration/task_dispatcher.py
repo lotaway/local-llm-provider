@@ -980,6 +980,29 @@ class AgentTaskDispatcher:
                     finished_at=now,
                     side_effect_state=str(checkpoint.get("side_effect_state") or task.side_effect_state),
                 )
+            elif (
+                record.get("status") == "running"
+                and isinstance(checkpoint, dict)
+                and checkpoint.get("phase") in {"resume_execution_started", "tool_execution_started", "tool_execution_completed"}
+                and checkpoint.get("effect") == "read"
+            ):
+                resume_checkpoint = checkpoint.get("resume_checkpoint")
+                pending_record = resume_checkpoint.get("pending_record") if isinstance(resume_checkpoint, Mapping) else None
+                if isinstance(pending_record, Mapping):
+                    pending_status = (
+                        AgentTaskStatus.WAITING_CLIENT
+                        if pending_record.get("kind") == "client_execution_required"
+                        else AgentTaskStatus.WAITING_HUMAN
+                    )
+                    updates[task.task_id] = replace(
+                        task,
+                        status=pending_status,
+                        pending_id=str(pending_record.get("pending_id") or checkpoint.get("pending_id") or ""),
+                        execution_subject=str(pending_record.get("execution_subject") or ""),
+                        started_at=task.started_at or now,
+                        finished_at=None,
+                        side_effect_state=task.side_effect_state,
+                    )
             elif record.get("status") == "waiting" and isinstance(checkpoint, dict) and checkpoint.get("phase") == "waiting":
                 pending_record = checkpoint.get("pending_record")
                 if isinstance(pending_record, Mapping):
