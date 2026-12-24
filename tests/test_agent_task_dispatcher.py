@@ -678,6 +678,9 @@ def test_dispatcher_restores_result_checkpoint_when_lease_completion_races_with_
     output = asyncio.run(dispatcher.result_store.load("result://recovered"))
     assert output.value == {"answer": "recovered"}
     assert output.quality_score == 0.8
+    task_result = asyncio.run(dispatcher.result_store.get_task_result("run-1", "a"))
+    assert task_result.status == AgentTaskStatus.SUCCEEDED
+    assert task_result.result_ref == "result://recovered"
     assert agent.calls == []
 
 
