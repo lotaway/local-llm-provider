@@ -430,6 +430,99 @@ class AgentTaskDispatcher:
         *,
         executor: Callable[..., Any] | None = None,
     ) -> TaskExecutionOutcome:
+        store = self._task_execution_lease_store
+        if store is None:
+            return await self._resume_unleased(task, pending, decision, result, executor=executor)
+        lease = await asyncio.to_thread(
+            store.claim,
+            task.run_id,
+            task.task_id,
+            self._worker_id,
+            lease_seconds=self._task_execution_lease_seconds,
+        )
+        if lease is None:
+            record = await asyncio.to_thread(store.get, task.run_id, task.task_id) or {}
+            raise RuntimeError(f"task resume lease is not available: {record.get('status') or 'unknown'}")
+        checkpoint_version = lease.checkpoint_version
+        checkpoint = lease.checkpoint or {}
+        if checkpoint.get("phase") == "resume_execution_started" and task.input.get("effect") == "non_idempotent_write":
+            await asyncio.to_thread(store.release, lease, "uncertain", "worker_lost_during_non_idempotent_resume")
+            raise RuntimeError("non-idempotent resumed task requires side-effect reconciliation")
+        checkpoint_version = await asyncio.to_thread(
+            store.save_checkpoint,
+            lease,
+            {
+                "phase": "resume_execution_started",
+                "decision": str(decision),
+                "effect": str(task.input.get("effect") or "read"),
+                "retry_count": task.retry_count,
+            },
+            checkpoint_version,
+        )
+        if checkpoint_version is None:
+            await asyncio.to_thread(store.release, lease, "uncertain", "resume_checkpoint_write_failed")
+            raise RuntimeError("task resume checkpoint could not be persisted")
+        execution_task = asyncio.create_task(
+            self._resume_unleased(
+                task,
+                pending,
+                decision,
+                result,
+                executor=executor,
+                fencing={
+                    "run_id": task.run_id,
+                    "task_id": task.task_id,
+                    "worker_id": lease.worker_id,
+                    "epoch": lease.epoch,
+                },
+            )
+        )
+        heartbeat_task = asyncio.create_task(self._renew_task_execution_lease(lease))
+        try:
+            done, _ = await asyncio.wait(
+                {execution_task, heartbeat_task},
+                return_when=asyncio.FIRST_COMPLETED,
+            )
+            if heartbeat_task in done and not heartbeat_task.result():
+                execution_task.cancel()
+                await asyncio.gather(execution_task, return_exceptions=True)
+                raise RuntimeError("task resume lease was lost while the agent was running")
+            outcome = await execution_task
+            if outcome.status == AgentTaskStatus.SUCCEEDED:
+                if not await asyncio.to_thread(store.complete, lease, outcome.result_ref or ""):
+                    raise RuntimeError("resumed task result was produced after lease ownership was lost")
+            elif outcome.status in {AgentTaskStatus.WAITING_HUMAN, AgentTaskStatus.WAITING_CLIENT}:
+                if not await asyncio.to_thread(store.release, lease, "waiting", "task_resume_waiting"):
+                    raise RuntimeError("resumed task waiting state could not be committed")
+            elif outcome.side_effect_state == "uncertain" or task.input.get("effect") == "non_idempotent_write":
+                await asyncio.to_thread(store.release, lease, "uncertain", "task_resume_outcome_uncertain")
+            else:
+                await asyncio.to_thread(store.release, lease, "available", outcome.error or "task_resume_failed")
+            return outcome
+        except asyncio.CancelledError:
+            next_status = "uncertain" if task.input.get("effect") == "non_idempotent_write" else "available"
+            await asyncio.to_thread(store.release, lease, next_status, "task_resume_cancelled")
+            execution_task.cancel()
+            await asyncio.gather(execution_task, return_exceptions=True)
+            raise
+        except Exception:
+            next_status = "uncertain" if task.input.get("effect") == "non_idempotent_write" else "available"
+            await asyncio.to_thread(store.release, lease, next_status, "task_resume_interrupted")
+            raise
+        finally:
+            heartbeat_task.cancel()
+            await asyncio.gather(heartbeat_task, return_exceptions=True)
+
+    async def _resume_unleased(
+        self,
+        task: AgentTask,
+        pending: Any,
+        decision: str,
+        result: Any = None,
+        *,
+        executor: Callable[..., Any] | None = None,
+        fencing: Mapping[str, Any] | None = None,
+    ) -> TaskExecutionOutcome:
         self._assert_task(task)
         if pending.run_id != task.run_id or pending.task_id != task.task_id or pending.agent_name != task.agent_name:
             raise ValueError("pending decision does not match the dispatched task")
@@ -460,6 +553,8 @@ class AgentTaskDispatcher:
             "result": result,
         }
         context["approved_pending_id"] = pending.pending_id
+        if fencing is not None:
+            context["agent_fencing"] = dict(fencing)
         request = AgentExecutionRequest(
             task_id=request.task_id,
             run_id=request.run_id,
@@ -471,7 +566,7 @@ class AgentTaskDispatcher:
             context_snapshot=request.context_snapshot,
             llm_budget=request.llm_budget,
             model_router=request.model_router,
-            metadata=request.metadata,
+            metadata={**dict(request.metadata), **({"agent_fencing": dict(fencing)} if fencing is not None else {})},
         )
         task_scoped = binding.factory is not None
         agent = None
@@ -594,6 +689,18 @@ class AgentTaskDispatcher:
                 if not await asyncio.to_thread(store.complete, lease, result.outcome.result_ref or ""):
                     raise RuntimeError("task result was produced after execution lease ownership was lost")
             elif result.outcome.status in {AgentTaskStatus.WAITING_HUMAN, AgentTaskStatus.WAITING_CLIENT}:
+                waiting_version = await asyncio.to_thread(
+                    store.save_checkpoint,
+                    lease,
+                    {
+                        "phase": "waiting",
+                        "pending_id": result.outcome.pending_id,
+                        "pending_kind": result.outcome.pending_kind,
+                    },
+                    checkpoint_version,
+                )
+                if waiting_version is None:
+                    raise RuntimeError("task waiting checkpoint could not be persisted")
                 if not await asyncio.to_thread(store.release, lease, "waiting", "task_waiting_for_external_input"):
                     raise RuntimeError("task waiting state could not be committed to its execution lease")
             elif result.outcome.side_effect_state == "uncertain" or task.input.get("effect") == "non_idempotent_write":
