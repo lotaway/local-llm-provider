@@ -141,6 +141,7 @@ class BaseAgent(ABC):
         private_context: Dict[str, Any],
         fingerprint: str,
         result: AgentResult,
+        context: Optional[Dict[str, Any]] = None,
     ) -> None:
         checkpoint = (private_context or {}).get("_agent_task_checkpoint")
         if not callable(checkpoint) or result.status not in {AgentStatus.SUCCESS, AgentStatus.COMPLETE}:
@@ -151,7 +152,7 @@ class BaseAgent(ABC):
             metadata.get("side_effect_state")
             or ("none" if effect == "read" else "uncertain")
         )
-        await checkpoint({
+        payload = {
             "agent_checkpoint_schema_version": CURRENT_AGENT_CHECKPOINT_SCHEMA_VERSION,
             "phase": "agent_result_completed",
             "effect": effect,
@@ -162,7 +163,16 @@ class BaseAgent(ABC):
             "message": result.message,
             "metadata": metadata,
             "next_agent": result.next_agent,
-        })
+        }
+        expected_context = context or {}
+        fencing = expected_context.get("agent_fencing") if isinstance(expected_context.get("agent_fencing"), Mapping) else {}
+        identity = {
+            "task_id": expected_context.get("task_id") or fencing.get("task_id"),
+            "task_epoch": expected_context.get("task_epoch") or fencing.get("epoch"),
+            "run_owner_epoch": expected_context.get("run_owner_epoch") or fencing.get("run_owner_epoch"),
+        }
+        payload.update({key: value for key, value in identity.items() if value is not None})
+        await checkpoint(payload)
 
     def _system_message(self, prompt: str) -> Dict[str, str]:
         return {"role": "system", "content": f"{prompt}\n\n{self.UNTRUSTED_CONTEXT_POLICY}"}
