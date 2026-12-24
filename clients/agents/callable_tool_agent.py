@@ -123,25 +123,45 @@ class CallableToolAgent(BaseAgent):
             return permission_error
         if not self._reserve_tool_call(context):
             return AgentResult(AgentStatus.FAILURE, None, "tool_call_budget_exhausted")
-        checkpoint = (private_context or {}).get("_agent_task_checkpoint")
+        private = private_context or {}
+        checkpoint = private.get("_agent_task_checkpoint")
+        resume_checkpoint = private.get("_agent_task_resume_checkpoint")
         tool = self.tools[name]
         effect = str(tool.get("effect") or "unknown")
         fingerprint = arguments_fingerprint(context.get("tool_arguments") or {})
-        if callable(checkpoint):
-            await checkpoint({
-                "phase": "tool_execution_started",
-                "tool_name": name,
-                "effect": effect,
-                "arguments_fingerprint": fingerprint,
-            })
-        result = await self._invoke_tool(name, desc, context)
-        if callable(checkpoint) and result.status in {AgentStatus.SUCCESS, AgentStatus.CONTINUE, AgentStatus.COMPLETE}:
-            await checkpoint({
-                "phase": "tool_execution_completed",
-                "tool_name": name,
-                "effect": effect,
-                "arguments_fingerprint": fingerprint,
-            })
+        if (
+            isinstance(resume_checkpoint, dict)
+            and resume_checkpoint.get("phase") == "tool_execution_completed"
+            and resume_checkpoint.get("tool_name") == name
+            and resume_checkpoint.get("effect") == "read"
+            and resume_checkpoint.get("arguments_fingerprint") == fingerprint
+            and "observation" in resume_checkpoint
+        ):
+            result = AgentResult(
+                AgentStatus.SUCCESS,
+                resume_checkpoint["observation"],
+                f"Tool {name} result restored from checkpoint",
+                metadata={"side_effect_state": "none"},
+            )
+        else:
+            if callable(checkpoint):
+                await checkpoint({
+                    "phase": "tool_execution_started",
+                    "tool_name": name,
+                    "effect": effect,
+                    "arguments_fingerprint": fingerprint,
+                })
+            result = await self._invoke_tool(name, desc, context)
+            if callable(checkpoint) and result.status in {AgentStatus.SUCCESS, AgentStatus.CONTINUE, AgentStatus.COMPLETE}:
+                checkpoint_payload = {
+                    "phase": "tool_execution_completed",
+                    "tool_name": name,
+                    "effect": effect,
+                    "arguments_fingerprint": fingerprint,
+                }
+                if effect == "read":
+                    checkpoint_payload["observation"] = result.data
+                await checkpoint(checkpoint_payload)
         return result
 
     def _reserve_tool_call(self, context):
