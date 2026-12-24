@@ -506,7 +506,7 @@ class AgentTaskDispatcher:
                     raise RuntimeError("resumed task waiting checkpoint could not be persisted")
                 if not await asyncio.to_thread(store.release, lease, "waiting", "task_resume_waiting"):
                     raise RuntimeError("resumed task waiting state could not be committed")
-            elif outcome.side_effect_state == "uncertain" or task.input.get("effect") == "non_idempotent_write":
+            elif outcome.side_effect_state == "uncertain":
                 await asyncio.to_thread(store.release, lease, "uncertain", "task_resume_outcome_uncertain")
             else:
                 await asyncio.to_thread(store.release, lease, "available", outcome.error or "task_resume_failed")
@@ -715,7 +715,7 @@ class AgentTaskDispatcher:
                     raise RuntimeError("task waiting checkpoint could not be persisted")
                 if not await asyncio.to_thread(store.release, lease, "waiting", "task_waiting_for_external_input"):
                     raise RuntimeError("task waiting state could not be committed to its execution lease")
-            elif result.outcome.side_effect_state == "uncertain" or task.input.get("effect") == "non_idempotent_write":
+            elif result.outcome.side_effect_state == "uncertain":
                 await asyncio.to_thread(store.release, lease, "uncertain", "task_execution_outcome_uncertain")
             else:
                 await asyncio.to_thread(store.release, lease, "available", result.task_result.error_code or "task_failed")
