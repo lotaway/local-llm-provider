@@ -117,14 +117,21 @@ class BaseAgent(ABC):
         checkpoint = (private_context or {}).get("_agent_task_checkpoint")
         if not callable(checkpoint) or result.status not in {AgentStatus.SUCCESS, AgentStatus.COMPLETE}:
             return
+        metadata = result.metadata or {}
+        effect = str(metadata.get("effect") or "read")
+        side_effect_state = str(
+            metadata.get("side_effect_state")
+            or ("none" if effect == "read" else "uncertain")
+        )
         await checkpoint({
             "phase": "agent_result_completed",
-            "effect": "read",
+            "effect": effect,
+            "side_effect_state": side_effect_state,
             "agent_name": self.name,
             "input_fingerprint": fingerprint,
             "result_data": result.data,
             "message": result.message,
-            "metadata": result.metadata or {},
+            "metadata": metadata,
             "next_agent": result.next_agent,
         })
 
