@@ -579,7 +579,34 @@ class AgentRunManager(AgentRunAcceptanceMixin, AgentRunStoreMixin, AgentRunConve
             return
         runtime._host_persistence_bound = True
         if self.store_enabled:
-            runtime._persist_callback = self._save_store
+            def persist_owned_run():
+                run_id = str(runtime.state.context.get("run_id") or "")
+                record = self.runs.get(run_id)
+                owner_epoch = int(getattr(runtime, "runtime_owner_epoch", 1) or 1)
+                if (
+                    not isinstance(record, dict)
+                    or record.get("runtime_owner_worker_id") != self.runtime_worker_id
+                    or record.get("runtime_owner_epoch") != owner_epoch
+                    or getattr(runtime, "runtime_owner_worker_id", "") != self.runtime_worker_id
+                ):
+                    raise RuntimeError("run_owner_fence_lost")
+                if getattr(self, "run_store_backend", "file") == "redis":
+                    stored = self.shared_run_store.get(run_id)
+                    if not isinstance(stored, tuple) or len(stored) != 2:
+                        raise RuntimeError("run_owner_fence_lost")
+                    version, snapshot = stored
+                    if (
+                        not isinstance(snapshot, dict)
+                        or snapshot.get("runtime_owner_worker_id") != self.runtime_worker_id
+                        or snapshot.get("runtime_owner_epoch") != owner_epoch
+                    ):
+                        raise RuntimeError("run_owner_fence_lost")
+                    self._store_versions[run_id] = version
+                if not self._save_store():
+                    raise RuntimeError("run_owner_fence_lost")
+                return True
+
+            runtime._persist_callback = persist_owned_run
         observability = getattr(runtime, "task_observability", None)
         add_event_sink = getattr(observability, "add_event_sink", None)
         if callable(add_event_sink):
@@ -595,7 +622,9 @@ class AgentRunManager(AgentRunAcceptanceMixin, AgentRunStoreMixin, AgentRunConve
                         del events[:len(events) - 2000]
                     should_save = self.store_enabled and len(events) % 25 == 0
                 if should_save:
-                    await asyncio.to_thread(self._save_store)
+                    persist = getattr(runtime, "_persist_callback", None)
+                    if callable(persist):
+                        await asyncio.to_thread(persist)
 
             add_event_sink(sink)
 
@@ -754,6 +783,7 @@ class AgentRunManager(AgentRunAcceptanceMixin, AgentRunStoreMixin, AgentRunConve
         runtime = record.get("runtime")
         if runtime is not None:
             runtime.runtime_owner_epoch = int(record.get("runtime_owner_epoch") or 1)
+            runtime.runtime_owner_worker_id = str(record.get("runtime_owner_worker_id") or self.runtime_worker_id)
             self._bind_runtime_persistence(runtime)
         task = asyncio.create_task(self._run_background(record, query, start_agent, context))
         self.tasks[run_id] = task
@@ -779,7 +809,11 @@ class AgentRunManager(AgentRunAcceptanceMixin, AgentRunStoreMixin, AgentRunConve
         finally:
             await self._cleanup_runtime_mcp_if_terminal(record)
             message_saved = self._persist_final_message(record)
-            store_saved = not self.store_enabled or self._save_store()
+            persist = getattr(runtime, "_persist_callback", None)
+            try:
+                store_saved = not self.store_enabled or bool(persist() if callable(persist) else self._save_store())
+            except Exception:
+                store_saved = False
             if not message_saved:
                 logger.error("Completed Run is awaiting final Conversation message persistence")
             if not store_saved:
