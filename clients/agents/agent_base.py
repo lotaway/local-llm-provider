@@ -6,6 +6,10 @@ from typing import Any, Dict, Optional
 from collections.abc import Mapping
 
 from clients.agents.operation_fingerprint import arguments_fingerprint
+from application.runtime.recovery_schema import (
+    AGENT_CHECKPOINT_SCHEMA_VERSION,
+    migrate_agent_checkpoint,
+)
 from dataclasses import dataclass
 from enum import Enum
 import asyncio
