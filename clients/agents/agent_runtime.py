@@ -717,7 +717,7 @@ class AgentRuntime:
         self.state.context["orchestration_waiting_task_ids"] = waiting_task_ids
         self.state.context["orchestration_pending_tasks"] = pending_tasks
         self.state.context["orchestration_resume_snapshot"] = {
-            "schema_version": 2,
+            "schema_version": CURRENT_RUN_SNAPSHOT_SCHEMA_VERSION,
             "dag": serialize_dag(dag, len(self.orchestrator.plan_records) or 1),
             "plan_version": len(self.orchestrator.plan_records) or 1,
             "replan_count": len(self.orchestrator.replan_records),
@@ -778,7 +778,7 @@ class AgentRuntime:
         pending_records = await registry.snapshot_run(run_id)
         result_records = await self.orchestration_dispatcher.result_snapshot()
         self.state.context["orchestration_resume_snapshot"] = {
-            "schema_version": 2,
+            "schema_version": CURRENT_RUN_SNAPSHOT_SCHEMA_VERSION,
             "dag": serialize_dag(dag, len(self.orchestrator.plan_records) or 1),
             "plan_version": len(self.orchestrator.plan_records) or 1,
             "replan_count": len(self.orchestrator.replan_records),
@@ -830,6 +830,13 @@ class AgentRuntime:
             return input_data.policy.total_timeout_seconds
         return max(0.0, deadline - loop.time())
 
+    def _mark_recovery_failed(self, error_code: str) -> None:
+        self.state.status = RuntimeStatus.FAILED
+        self.state.error_message = str(error_code)
+        self.state.context.pop("pending_client_execution", None)
+        self.state.context.pop("last_client_execution", None)
+        self._save_current_state()
+
     async def _restore_orchestration_resume(self, pending=None):
         if isinstance(self._orchestration_resume, dict):
             resume = self._orchestration_resume
@@ -847,20 +854,33 @@ class AgentRuntime:
         snapshot = self.state.context.get("orchestration_resume_snapshot")
         if not isinstance(snapshot, dict):
             return None
-        version = snapshot.get("schema_version")
-        if version not in {1, 2}:
-            raise ValueError("orchestration recovery snapshot version is unsupported")
-        if version == 1 and (self.llm_budget is not None or self.tool_call_budget is not None):
-            raise ValueError("legacy orchestration snapshot does not contain Run budget usage")
+        try:
+            snapshot = migrate_run_snapshot(
+                snapshot,
+                budgets_enabled=self.llm_budget is not None or self.tool_call_budget is not None,
+            )
+        except RecoverySchemaError as error:
+            self._mark_recovery_failed(f"recovery_schema_incompatible:{error.schema_name}")
+            raise
+        version = snapshot.get("schema_version", 1)
         if self.orchestrator is None or self.orchestration_dispatcher is None:
             return None
         from application.orchestration.planning import deserialize_dag
         run_id = str(self.state.context.get("run_id") or "")
-        dag = deserialize_dag(snapshot.get("dag") or {})
+        try:
+            dag = deserialize_dag(snapshot.get("dag") or {})
+        except (ValueError, RuntimeError):
+            self._mark_recovery_failed("orchestration_dag_snapshot_incompatible")
+            raise
         if dag.run_id != run_id:
+            self._mark_recovery_failed("orchestration_dag_run_identity_mismatch")
             raise ValueError("orchestration DAG snapshot belongs to another Run")
-        if version == 2:
-            self._restore_orchestration_budget_snapshot(snapshot.get("budgets"))
+        if version == CURRENT_RUN_SNAPSHOT_SCHEMA_VERSION:
+            try:
+                self._restore_orchestration_budget_snapshot(snapshot.get("budgets"))
+            except ValueError:
+                self._mark_recovery_failed("orchestration_budget_snapshot_incompatible")
+                raise
         registry = self._orchestration_pending_registry()
         pending_snapshots = list(snapshot.get("task_pending_records") or [])
         pending_indexes = {
@@ -1159,7 +1179,7 @@ class AgentRuntime:
             from application.orchestration.planning import serialize_dag
             registry = self._orchestration_pending_registry()
             self.state.context["orchestration_resume_snapshot"] = {
-                "schema_version": 2,
+                "schema_version": CURRENT_RUN_SNAPSHOT_SCHEMA_VERSION,
                 "dag": serialize_dag(execution.dag, len(orchestrator.plan_records) or 1),
                 "plan_version": len(orchestrator.plan_records) or 1,
                 "replan_count": len(orchestrator.replan_records),
