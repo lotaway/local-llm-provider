@@ -496,7 +496,11 @@ class AgentTaskDispatcher:
         checkpoint_version = lease.checkpoint_version
         checkpoint = lease.checkpoint or {}
         checkpoint_phase = str(checkpoint.get("phase") or "")
-        resume_checkpoint = checkpoint.get("resume_checkpoint") if checkpoint_phase == "resume_execution_started" else checkpoint
+        resume_checkpoint = (
+            checkpoint.get("resume_checkpoint")
+            if checkpoint_phase in {"agent_execution_started", "resume_execution_started"}
+            else checkpoint
+        )
         if not isinstance(resume_checkpoint, Mapping) or resume_checkpoint.get("phase") in {"result_persisted", "waiting", "reconciled_retry"}:
             resume_checkpoint = None
         checkpoint_effect = checkpoint.get("effect", task.input.get("effect"))
