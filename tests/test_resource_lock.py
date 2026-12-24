@@ -305,29 +305,77 @@ def test_callable_tool_agent_propagates_valid_fencing_token_to_provider():
         def validate_fencing_token(self, key, token):
             return token == 7
 
+    class Provider:
+        async def execute_fenced(self, *, query, task, context, resource_key, fencing_token):
+            return {
+                "token": fencing_token,
+                "key": resource_key,
+                "context_token": context["_resource_fencing_token"],
+            }
+
     agent = CallableToolAgent()
     agent.resource_lock_manager = ValidLockManager()
-
-    async def invoke(query, task, context):
-        return {
-            "token": context["_resource_fencing_token"],
-            "key": context["_resource_fencing_key"],
-        }
 
     async def run():
         context = {}
         result = await agent._call_tool_with_lock(
-            {"effect": "idempotent_write", "callable": invoke},
+            {
+                "effect": "idempotent_write",
+                "callable": Provider(),
+                "provider_fencing": "atomic",
+            },
             "write",
             "write resource",
             context,
         )
         assert result["token"] == 7
+        assert result["context_token"] == 7
         assert result["key"].startswith("callable:")
         assert "_resource_fencing_token" not in context
         assert "_resource_fencing_key" not in context
 
     asyncio.run(run())
+
+
+def test_callable_tool_agent_fails_closed_without_provider_atomic_fencing():
+    from contextlib import asynccontextmanager
+
+    from clients.agents.callable_tool_agent import CallableToolAgent
+
+    class ValidLockManager:
+        @asynccontextmanager
+        async def acquire(self, key):
+            yield 7
+
+        def validate_fencing_token(self, key, token):
+            return token == 7
+
+    called = False
+
+    async def invoke(query, task, context):
+        nonlocal called
+        called = True
+        return {"ok": True}
+
+    agent = CallableToolAgent()
+    agent.resource_lock_manager = ValidLockManager()
+
+    async def run():
+        with pytest.raises(RuntimeError, match="atomic fencing support"):
+            await agent._call_tool_with_lock(
+                {
+                    "effect": "non_idempotent_write",
+                    "callable": invoke,
+                },
+                "write",
+                "write resource",
+                {},
+            )
+
+    asyncio.run(run())
+
+    assert not called
+
 
 
 def test_validated_resource_lock_context_rejects_stale_token_and_releases():
