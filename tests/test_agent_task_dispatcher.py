@@ -932,3 +932,49 @@ def test_rag_task_agent_restores_completed_result_and_retrieval_metadata():
         assert checkpoints[-1]["phase"] == "agent_result_completed"
 
     asyncio.run(run())
+
+
+def test_scheduler_requeues_task_after_explicit_safe_retry_confirmation():
+    from application.runtime.task_dag_scheduler import TaskExecutionOutcome
+    from domain.runtime.task_dag import TaskRetryPolicy
+
+    async def run():
+        scheduler = TaskDAGScheduler()
+        running = task(
+            status=AgentTaskStatus.RUNNING,
+            retry_policy=TaskRetryPolicy(max_attempts=2),
+        )
+
+        updated = await scheduler._apply_outcome(
+            running,
+            TaskExecutionOutcome(
+                AgentTaskStatus.READY,
+                side_effect_state="not_started",
+            ),
+        )
+
+        assert updated.status == AgentTaskStatus.READY
+        assert updated.retry_count == 1
+        assert updated.side_effect_state == "not_started"
+        assert updated.finished_at is None
+
+    asyncio.run(run())
+
+
+def test_scheduler_rejects_safe_retry_confirmation_when_attempt_budget_is_exhausted():
+    from application.runtime.task_dag_scheduler import TaskExecutionOutcome
+
+    async def run():
+        scheduler = TaskDAGScheduler()
+        running = task(status=AgentTaskStatus.RUNNING)
+
+        with pytest.raises(ValueError, match="retry limit"):
+            await scheduler._apply_outcome(
+                running,
+                TaskExecutionOutcome(
+                    AgentTaskStatus.READY,
+                    side_effect_state="not_started",
+                ),
+            )
+
+    asyncio.run(run())
