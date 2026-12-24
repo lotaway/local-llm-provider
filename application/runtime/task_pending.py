@@ -7,6 +7,9 @@ from types import MappingProxyType
 from typing import Any, Mapping
 
 
+TASK_PENDING_SCHEMA_VERSION = 1
+
+
 class TaskPendingError(ValueError):
     pass
 
@@ -205,6 +208,7 @@ class TaskPendingRegistry:
             records = [record for record in self._records.values() if record.run_id == run_id]
             return [
                 {
+                    "schema_version": TASK_PENDING_SCHEMA_VERSION,
                     "run_id": record.run_id,
                     "task_id": record.task_id,
                     "agent_name": record.agent_name,
@@ -225,6 +229,39 @@ class TaskPendingRegistry:
                 for record in records
             ]
 
+    @staticmethod
+    def _migrate_snapshot(item: Mapping[str, Any], run_id: str, now: float) -> dict[str, Any]:
+        try:
+            version = int(item.get("schema_version", 0))
+        except (TypeError, ValueError) as error:
+            raise TaskPendingError("task pending snapshot schema version is invalid") from error
+        if version not in {0, TASK_PENDING_SCHEMA_VERSION}:
+            raise TaskPendingError("task pending snapshot schema version is unsupported")
+        migrated = dict(item)
+        if version == 0:
+            payload = migrated.get("payload")
+            if not isinstance(payload, Mapping):
+                raise TaskPendingError("legacy task pending payload is invalid")
+            migrated.setdefault("task_id", payload.get("task_id"))
+            migrated.setdefault("agent_name", payload.get("agent_name") or payload.get("agent"))
+            migrated.setdefault("pending_id", payload.get("pending_id"))
+            migrated.setdefault("execution_id", migrated.get("pending_id"))
+            migrated.setdefault("kind", payload.get("kind") or payload.get("action"))
+            migrated.setdefault(
+                "execution_subject",
+                payload.get("client_id") or payload.get("owner_id"),
+            )
+            migrated.setdefault("status", "pending")
+            migrated.setdefault("expires_at", payload.get("expires_at"))
+            if migrated.get("expires_at") is None:
+                raise TaskPendingError("legacy task pending expiry is missing")
+            if migrated.get("created_at") is None:
+                migrated["created_at"] = min(now, float(migrated["expires_at"]))
+            migrated["schema_version"] = TASK_PENDING_SCHEMA_VERSION
+        if migrated.get("run_id") != run_id:
+            raise TaskPendingError("task pending snapshot belongs to another Run")
+        return migrated
+
     async def restore_run(self, run_id: str, snapshots: Any) -> tuple[TaskPending, ...]:
         if not isinstance(run_id, str) or not run_id.strip():
             raise TaskPendingError("run_id is required")
@@ -233,9 +270,10 @@ class TaskPendingRegistry:
         restored = []
         now = time.time()
         async with self._lock:
-            for item in snapshots:
-                if not isinstance(item, Mapping) or item.get("run_id") != run_id:
-                    raise TaskPendingError("task pending snapshot belongs to another Run")
+            for raw_item in snapshots:
+                if not isinstance(raw_item, Mapping):
+                    raise TaskPendingError("task pending snapshot is invalid")
+                item = self._migrate_snapshot(raw_item, run_id, now)
                 status = str(item.get("status") or "pending")
                 if status not in {"pending", "claimed", "completed", "cancelled", "expired"}:
                     raise TaskPendingError("task pending snapshot status is invalid")
