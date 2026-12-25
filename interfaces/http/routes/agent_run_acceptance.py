@@ -105,8 +105,8 @@ class AgentRunAcceptanceMixin:
             },
         )
         if req.background:
-            return self._start_background(record, query, req.start_agent, context)
-        return await self._execute_foreground(record, query, req.start_agent, context)
+            return self._start_background(record, query, "orchestrator", context)
+        return await self._execute_foreground(record, query, "orchestrator", context)
 
     async def _reserve_run_slot(self, owner_id: str):
         from application.runtime.active_run_admission import (
@@ -259,7 +259,7 @@ class AgentRunAcceptanceMixin:
         context = self._prepared_context(req, client_id, client_identity)
         context.update({"run_id": run_id, "session_id": session_id})
         runtime = self._create_initialized_runtime(
-            session_id, run_id, query, req.start_agent, context
+            session_id, run_id, query, "orchestrator", context
         )
         try:
             self._refresh_runtime_client_context(runtime, client_id, client_identity)
