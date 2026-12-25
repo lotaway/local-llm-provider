@@ -1798,6 +1798,11 @@ def test_legacy_single_agent_pending_decision_fails_closed():
     runtime.state.context["pending_human_tool"] = {
         "pending_id": "legacy-pending",
         "kind": "tool_approval",
+        "tool": "legacy_tool",
+        "agent": "task_mcp",
+        "arguments": {},
+        "status": "pending",
+        "expires_at": __import__("time").time() + 60,
     }
 
     state = asyncio.run(runtime.handle_decision(
