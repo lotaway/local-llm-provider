@@ -37,11 +37,11 @@
   - 为编译/构建/测试/解析等工具能力补齐机器可读的执行元数据和 Task schema。
   - 统一任务耗时阈值、最大并发、预算、超时、优先级和委派策略；请求只能收紧服务端限制，不能关闭编排或扩大权限。
   - 对不具备安全委派条件的工具明确拒绝或要求主 Agent 在授权范围内处理，不得绕过现有 HITL 和 fencing。MCP/REST/Skill 能力均可声明执行模式、是否需要等待及预估耗时；Task validator 将元数据带入子任务，并按预估耗时调整 deadline。
-- [ ] **AGMAIN-007** 统一主 Agent 与子 Agent 的恢复、取消和最终提交
+- [x] **AGMAIN-007** 统一主 Agent 与子 Agent 的恢复、取消和最终提交（`clients/agents/agent_runtime.py`、`interfaces/http/routes/agent_routes.py`、`application/runtime/task_dag_scheduler.py`、`application/runtime/task_execution_lease.py`）
   - Run checkpoint 必须覆盖主 Agent 决策状态、计划版本、活动 Task、子任务结果、Pending、预算和绝对 deadline。
   - Host 接管后恢复同一主 Agent 编排状态，不重新执行已提交的 Task，不自动重放 uncertain write。
   - Run 取消、超时或失败时统一清理主 Agent 与全部子 Agent 任务。
-  - 只有主 Agent 完成聚合和最终验证后，Run 才能 completed，Host 只写入一条 assistant message。
+  - 只有主 Agent 完成聚合和最终验证后，Run 才能 completed，Host 只写入一条 assistant message。Checkpoint 复用 Run snapshot + DAG + TaskResult + Pending + budget + absolute deadline，Host 接管时重建同一 Orchestrator 并对齐 Task Lease。
 - [ ] **AGMAIN-008** 清理 API、Schema、配置和旧数据兼容语义
   - 移除或废弃所有允许客户端选择 Single-Agent 执行路径的字段和配置。
   - 对旧 snapshot 中的 single_agent 状态制定显式迁移；无法安全迁移时 fail closed，不得自动恢复到旧执行路径。
