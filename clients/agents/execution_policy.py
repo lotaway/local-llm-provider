@@ -95,7 +95,7 @@ def requires_external_execution(goal: Any) -> bool:
         text,
     )
     action = re.search(
-        r"^\s*(?:please\s+)?(?:compile|build|package|run tests?|execute tests?|deploy|lint|benchmark)\s*$|\b(?:compile|build|package|run tests?|execute tests?|test|deploy|lint|benchmark|download|crawl|index)\b.{0,100}\b(?:project|repository|repo|code|source|file|tests?|test suite|dataset|api|interface|app|application|package|binary|artifact|container|image|video)\b|\b(?:project|repository|repo|code|source|file|tests?|test suite|dataset|api|interface|app|application|package|binary|artifact|container|image|video)\b.{0,100}\b(?:compile|build|package|run tests?|execute tests?|test|deploy|lint|benchmark|download|crawl|index)\b|编译|构建|打包|运行.*测试|执行测试|测试.*(?:项目|代码|用例|套件|接口)|部署|静态分析|基准测试|下载|爬取|索引",
+        r"^\s*(?:please\s+)?(?:compile|build|package|run tests?|execute tests?|deploy|lint|benchmark)\s*$|\b(?:compile|build|package|run tests?|execute tests?|test|deploy|lint|benchmark|download|crawl|index)\b.{0,100}\b(?:project|repository|repo|code|source|file|tests?|test suite|dataset|api|interface|app|application|package|binary|artifact|container|image|video|this|that|it)\b|\b(?:project|repository|repo|code|source|file|tests?|test suite|dataset|api|interface|app|application|package|binary|artifact|container|image|video|this|that|it)\b.{0,100}\b(?:compile|build|package|run tests?|execute tests?|test|deploy|lint|benchmark|download|crawl|index)\b|编译|构建|打包|运行.*测试|执行测试|测试.*(?:项目|代码|用例|套件|接口)|部署|静态分析|基准测试|下载|爬取|索引",
         text,
     )
     if instructional and (action is None or instructional.start() < action.start()):
