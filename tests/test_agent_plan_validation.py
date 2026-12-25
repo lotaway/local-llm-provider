@@ -249,3 +249,52 @@ def test_planner_preserves_optional_task_requiredness_and_rejects_invalid_values
             context(),
             "run-1",
         )
+
+
+
+def test_planner_propagates_capability_execution_metadata_and_sizes_task_timeout():
+    data = context()
+    data["capabilities"][0].update({
+        "execution_mode": "long_running",
+        "requires_wait": True,
+        "estimated_duration_seconds": 120,
+    })
+    task = plan_task(agent_type="mcp", tool_name="list_files", arguments={"path": "/tmp"})
+    dag = AgentPlanValidator(data["planning_policy"]).validate(plan([task]), data, "run-1")
+
+    child = dag.tasks[0]
+    assert child.execution_mode == "long_running"
+    assert child.requires_wait is True
+    assert child.estimated_duration_seconds == 120
+    assert child.timeout_seconds >= 240
+
+
+def test_planner_rejects_llm_only_build_and_test_tasks():
+    data = context()
+    data["original_query"] = "Please build this project"
+
+    with pytest.raises(PlanValidationError, match="registered tool or client capability"):
+        AgentPlanValidator(data["planning_policy"]).validate(
+            plan([plan_task(agent_type="llm")]),
+            data,
+            "run-1",
+        )
+
+
+def test_planner_marks_client_build_tasks_as_long_running_and_waitable():
+    data = context()
+    data["original_query"] = "Please build this project"
+    data["client_capabilities"] = ["shell"]
+    data["authorized_capabilities"] = ["shell"]
+    task = plan_task(
+        agent_type="mcp",
+        description="Build the project",
+        tool_name="shell",
+        execution_location="client",
+        arguments={"command": "build"},
+    )
+
+    dag = AgentPlanValidator(data["planning_policy"]).validate(plan([task]), data, "run-1")
+
+    assert dag.tasks[0].execution_mode == "long_running"
+    assert dag.tasks[0].requires_wait is True
