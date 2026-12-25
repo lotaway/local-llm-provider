@@ -94,13 +94,20 @@ Return only JSON:
 
     @staticmethod
     def _requires_delegation(goal: Any) -> bool:
+        if isinstance(goal, list):
+            parts = [
+                item.get("content")
+                for item in goal
+                if isinstance(item, dict) and isinstance(item.get("content"), str)
+            ]
+            goal = " ".join(parts)
         if not isinstance(goal, str):
             return False
         text = goal.lower()
         patterns = (
-            r"(?:请|帮我|替我|直接|自动)?\s*(?:编译|构建|打包|运行(?:一下)?测试|执行测试|跑(?:一下)?测试|测试(?:一下)?(?:项目|代码|用例|套件)|解析(?:一下)?(?:文件|代码|项目|日志)|静态分析|代码分析|基准测试|压测|批量处理|批量转换|爬取|下载|索引)",
-            r"\b(?:please\s+)?(?:compile|build|package|run tests?|execute tests?|test|lint|benchmark|parse|index|crawl|download)\b.{0,100}\b(?:project|repository|repo|code|source|file|tests?|test suite|benchmark|dataset)\b",
-            r"\b(?:project|repository|repo|code|source|file|tests?|test suite|dataset)\b.{0,100}\b(?:compile|build|package|run tests?|execute tests?|lint|benchmark|parse|index|crawl|download)\b",
+            r"(?:请|帮我|替我|直接|自动)?\s*(?:编译|构建|打包|运行(?:一下)?(?:单元|集成|回归)?测试|执行测试|跑(?:一下)?测试|测试(?:一下)?(?:.{0,8})?(?:项目|代码|用例|套件|接口)|解析(?:一下)?(?:.{0,8})?(?:文件|代码|项目|日志|文档|pdf|json|xml|csv)|(?:分析|检查|扫描)(?:一下)?(?:.{0,8})?(?:代码|项目|文件|仓库|日志|文档)|静态分析|代码分析|基准测试|压测|批量处理|批量转换|爬取|下载|索引)",
+            r"\b(?:please\s+)?(?:compile|build|package|run tests?|execute tests?|test|lint|benchmark|parse|analy[sz]e|index|crawl|download)\b.{0,100}\b(?:project|repository|repo|code|source|file|tests?|test suite|benchmark|dataset|api|interface)\b",
+            r"\b(?:project|repository|repo|code|source|file|tests?|test suite|dataset|api|interface)\b.{0,100}\b(?:compile|build|package|run tests?|execute tests?|lint|benchmark|parse|analy[sz]e|index|crawl|download)\b",
         )
         return any(re.search(pattern, text) for pattern in patterns)
 
