@@ -337,7 +337,7 @@ class RuntimeFactory:
             if name.strip()
         )
         runtime.state.context["orchestration_policy"] = {
-             "max_tasks": max_tasks,
+            "max_tasks": max_tasks,
             "max_parallel_tasks": max_parallel_tasks,
             "max_parallel_tasks_per_agent": max_parallel_tasks_per_agent,
             "allowed_agent_names": allowed_agent_names or None,
@@ -650,6 +650,6 @@ class RuntimeFactory:
             ),
             when_to_use=tool.get("description") or name,
             execution_mode=tool.get("execution_mode", "normal"),
-            requires_wait=bool(tool.get("requires_wait")),
+            requires_wait=tool.get("requires_wait") is True,
             estimated_duration_seconds=tool.get("estimated_duration_seconds"),
         ).to_dict()
