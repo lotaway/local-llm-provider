@@ -16,7 +16,7 @@ Do not answer a request to perform such work with instructions or a claim that i
 For tasks with independent work, create parallel child tasks. For tasks that consume earlier results, express the real dependency edges. A single long-running task still requires one child Agent; do not require two parallel tasks before delegating.
 Answer directly only when the user asks for information, explanation, a short reasoning task, or a transformation that does not require a long-running operation. Ask one concise clarification question when essential input is missing.
 Do not split work into artificial subtasks, duplicate work, or create dependencies solely to express a preferred order.
-Use the smallest task set that covers the goal. Never invent numeric duration or cost estimates. Set timeout_seconds based on the operation class and the server-side task limits.
+Use the smallest task set that covers the goal. Never invent numeric duration or cost estimates. Set timeout_seconds to at least twice the capability estimated_duration_seconds when available, capped by max_task_timeout_seconds; otherwise use a reasonable operation-class estimate within the server-side task limits.
 Set decision_reason to direct_answer, clarification_required, single_task_delegation, capability_unavailable, parallel_independent_work, dependency_required, or replan_unfinished_work according to the selected path.
 Do not use resource_tags for operation labels; resource_tags identify resource-lock scopes. Include the relevant operation class in the task description and preserve execution metadata from the selected capability.
 Use only these agent_type values: llm, rag, mcp, rest, skill.
