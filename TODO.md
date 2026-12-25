@@ -506,11 +506,11 @@
   - 不再把多 Agent 执行表达为简单切换 current_agent 的顺序循环；由 Orchestrator 管理一个 Run 内的多个 Task。
   - 将用户原始目标、当前轮输入和 ContextSnapshot 明确传递给 Planner，避免多轮执行中任务目标被中间 Agent 输入覆盖。
   - 保留现有 max_iterations、Run timeout、取消、HITL 和 RuntimeStatus 语义。
-  - 普通单 Agent 路径保持兼容，不能因为引入 Orchestrator 改变既有简单对话和工具调用行为。
+  - 简单对话由主 Agent Planner 直接完成；需要工具执行的请求仍通过已注册子 Agent 能力执行。
 - [x] **AGORCH-011** 定义主 Agent 的委派决策策略（开发完成；剩余真实模型 Endpoint 评估归入测试/验收任务）
   - 已完成服务端 Agent allowlist：新增 `AGENT_ORCHESTRATION_ALLOWED_AGENTS`，并与主 Run 授权能力及 Agent available/delegable 状态取交集。
   - 回归测试：`tests/test_runtime_factory_orchestration.py`、`tests/test_runtime_orchestration_entry.py`
-  - 已增加受信任的 `orchestration_policy` 请求字段：允许请求选择 auto/single_agent、缩小 Agent allowlist、降低 max_tasks 和并发上限；请求值只能收紧服务端策略，不能开启服务端关闭的编排或扩大服务端额度。
+  - 已增加受信任的 `orchestration_policy` 请求字段：不提供执行模式选择，只允许请求缩小 Agent allowlist、降低 max_tasks 和并发上限；请求值只能收紧服务端策略。
   - Agent allowlist 与服务端 allowlist 取交集；Agent 仍须 registered、available、delegable。请求上下文中伪造的策略字段会先被清理，再由经过 schema 校验的顶层字段写入。
   - 新增 RunRequest schema 与 AgentRuntime 策略合并测试，覆盖额度 clamp、allowlist intersection 和客户端不能关闭服务端主 Agent 编排。
   - Planner 输出现在明确区分 direct completion 与 clarification_required；缺少关键输入时返回一个具体澄清问题，不伪造任务计划。
@@ -686,12 +686,7 @@
   - 当 `AGENT_RUN_STORE_BACKEND=redis` 且 `RESOURCE_LOCK_BACKEND=redis` 时，Session acceptance 和 Run mutation 使用 Redis resource lease；进入临界区后重新读取共享 Run snapshot，fencing token 在进入时校验，避免等待锁期间使用旧状态。
   - 当前 Redis Run Store、idempotency reservation、Client Registry、Task/LLM global concurrency、Run/Session read refresh 和 mutation locks 已接入；Redis Runtime worker directory 使用 token-safe registration/heartbeat/release 租约，并将 accepting worker ID 写入 Run snapshot。已修复 File Run Store 下 worker lifecycle 字段未初始化的问题，并实现 active Run owner forwarding 和跨实例 idempotency replay；多实例注册要求五个共享 backend 全部为 Redis。真实多进程故障注入归入测试/验收任务；Live Runtime ownership transfer 和 owner 丢失后的 active Task takeover 独立列为开发任务 AGHOST-001。
 
-- [x] **AGORCH-042** 历史版本曾实现策略开关和降级路径；其产品语义已由 AGMAIN-005 移除
-  - 提供服务端配置控制多 Agent 编排启用状态、适用 Agent、最大并发数和预算上限。
-  - 支持按 Run / Agent 配置关闭委派；未启用时保持现有顺序执行行为。
-  - Orchestrator 初始化失败或计划不可用时按策略回退到单 Agent，权限错误和安全校验失败不得通过回退绕过。
-  - 记录实际采用的执行模式及降级原因，便于灰度和问题定位。
-  - 为配置热更新和已有 Run 的策略一致性定义明确规则。
+- [x] **AGORCH-042** 历史版本曾实现策略开关和降级路径；其产品语义已由 AGMAIN-005 移除。服务端仅保留 Agent allowlist、并发、预算等安全限制，不再允许关闭委派或回退旧 Agent loop。
 
 ### S9.6 集成测试、端到端验收与文档
 
