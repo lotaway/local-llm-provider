@@ -156,3 +156,25 @@ def test_failed_waiting_task_gets_valid_execution_timestamps():
     assert failed.started_at == task.created_at
     assert failed.finished_at is not None
     assert failed.finished_at >= failed.started_at
+
+
+
+def test_task_execution_metadata_is_validated_and_preserved_across_transitions():
+    created = task(
+        "long-running",
+        execution_mode="long_running",
+        requires_wait=True,
+        estimated_duration_seconds=120,
+    )
+    ready = created.transition(AgentTaskStatus.READY)
+
+    assert ready.execution_mode == "long_running"
+    assert ready.requires_wait is True
+    assert ready.estimated_duration_seconds == 120
+
+    with pytest.raises(ValueError, match="execution_mode"):
+        task("invalid-mode", execution_mode="single_agent")
+    with pytest.raises(ValueError, match="requires_wait"):
+        task("invalid-wait", requires_wait="yes")
+    with pytest.raises(ValueError, match="estimated_duration_seconds"):
+        task("invalid-estimate", estimated_duration_seconds=float("inf"))
