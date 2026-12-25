@@ -1178,6 +1178,7 @@ class AgentRuntime:
                     payload,
                     result_payload.get("data") if isinstance(result_payload, dict) else result_payload,
                     approval_required=True,
+                    resume_context=request.context,
                 )
                 if replay_result.status in {AgentStatus.FAILURE, AgentStatus.NEEDS_HUMAN}:
                     return replay_result
@@ -1895,7 +1896,13 @@ class AgentRuntime:
         if effect not in {"read", "idempotent_write", "non_idempotent_write"}:
             raise ValueError("tool effect is missing or unsupported; authorization resume is blocked")
 
-    async def _execute_pending(self, pending: Dict[str, Any], data: Any, approval_required: bool = False) -> Any:
+    async def _execute_pending(
+        self,
+        pending: Dict[str, Any],
+        data: Any,
+        approval_required: bool = False,
+        resume_context: Optional[Dict[str, Any]] = None,
+    ) -> AgentResult:
         self._validate_pending_identity(pending)
         tool = str(pending.get("tool") or "")
         agent_name = str(pending.get("agent") or "")
@@ -1948,66 +1955,16 @@ class AgentRuntime:
         try:
             self._validate_pending_identity(pending, context)
         except ValueError as error:
-            self.state.status = RuntimeStatus.FAILED
-            self.state.error_message = redact_persisted_text(str(error))
-            return AgentResult(AgentStatus.FAILURE, None, self.state.error_message)
+            return AgentResult(AgentStatus.FAILURE, None, redact_persisted_text(str(error)))
+        if isinstance(resume_context, dict):
+            context.update(resume_context)
+        if approval_required and tool_info.get("effect") == "non_idempotent_write":
+            context.setdefault("request_correlation_id", pending.get("request_correlation_id") or str(uuid.uuid4()))
         if approval_required:
             context["_active_operation_approval"] = pending["pending_id"]
-        recovery_pending = None
-        if (
-            approval_required
-            and not pending.get("recovery_checkpoint")
-            and tool_info.get("transport") in {"rest", "skill", "mcp"}
-            and tool_info.get("effect") == "non_idempotent_write"
-        ):
-            if not callable(self._persist_callback):
-                return AgentResult(AgentStatus.FAILURE, None, "Unable to persist non-idempotent write recovery checkpoint")
-            if not isinstance(saved_operation, dict):
-                return AgentResult(AgentStatus.FAILURE, None, "Non-idempotent operation cannot be checkpointed without an operation snapshot")
-            now = time.time()
-            correlation_id = str(uuid.uuid4())
-            recovery_pending = {
-                "pending_id": str(uuid.uuid4()),
-                "run_id": self.state.context.get("run_id", ""),
-                "session_id": self.state.context.get("session_id") or self.session_id or "",
-                "owner_id": self.state.context.get("owner_id", ""),
-                "client_id": self.state.context.get("client_id", ""),
-                "kind": "write_outcome_confirmation",
-                "action": "write_outcome_confirmation",
-                "agent": agent_name,
-                "tool": tool,
-                "task": pending.get("task", ""),
-                "arguments": arguments,
-                "provider": tool_info.get("provider", ""),
-                "effect": tool_info.get("effect"),
-                "operation": saved_operation,
-                "arguments_fingerprint": self._canonical_fingerprint(arguments),
-                "tool_schema_version": tool_info.get("schema_version", "1"),
-                "tool_identity_fingerprint": agent._tool_identity_fingerprint(tool_info),
-                "request_correlation_id": correlation_id,
-                "approval_pending_id": pending.get("pending_id"),
-                "created_at": now,
-                "expires_at": now + 600,
-                "recovery_checkpoint": True,
-            }
-            self.state.context["pending_human_tool"] = recovery_pending
-            self.state.status = RuntimeStatus.WAITING_HUMAN
-            try:
-                persisted = self._persist_callback()
-            except Exception:
-                persisted = False
-            if not persisted:
-                self.state.context.pop("pending_human_tool", None)
-                return AgentResult(AgentStatus.FAILURE, None, "Unable to persist non-idempotent write recovery checkpoint")
-            self.state.context.pop("pending_human_tool", None)
-            self.state.status = RuntimeStatus.RUNNING
-            context["request_correlation_id"] = correlation_id
         task = {"tool_name": tool, "description": pending.get("task", ""), "arguments": arguments}
         result = await execute(task, context, self.state.private_contexts.get(agent_name, {}), None)
         self.state.context.pop("_active_operation_approval", None)
-        if recovery_pending is not None:
-            self.state.context.pop("pending_human_tool", None)
-            self.state.status = RuntimeStatus.RUNNING
         approval_record = (self.state.context.get("operation_approvals") or {}).get(pending.get("pending_id"))
         if isinstance(approval_record, dict):
             approval_record.pop("consumed_for_execution", None)
