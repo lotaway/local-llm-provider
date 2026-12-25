@@ -30,6 +30,7 @@ _DECISION_REASONS = frozenset({
     "direct_answer",
     "clarification_required",
     "single_task_delegation",
+    "capability_unavailable",
     "parallel_independent_work",
     "dependency_required",
     "replan_unfinished_work",
