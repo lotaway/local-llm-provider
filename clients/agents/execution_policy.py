@@ -136,6 +136,11 @@ def _has_no_server_capability(task: Dict[str, Any], context: Dict[str, Any]) -> 
     available = set(context.get("available_mcp_tools") or [])
     if tool and tool in available:
         return False
+    for capability in context.get("capabilities") or []:
+        if not isinstance(capability, dict):
+            continue
+        if str(capability.get("name") or "") == tool and str(capability.get("kind") or "").lower() in {"mcp", "rest", "skill"}:
+            return False
     return True
 
 
