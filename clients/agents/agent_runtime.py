@@ -584,6 +584,13 @@ class AgentRuntime:
         if not isinstance(request_policy, dict):
             request_policy = {}
         policy_data = dict(policy_data)
+        for legacy_key in (
+            "enabled",
+            "require_parallel_benefit",
+            "min_tasks_for_orchestration",
+            "allow_single_agent_fallback",
+        ):
+            policy_data.pop(legacy_key, None)
         for field_name in ("max_tasks", "max_parallel_tasks", "max_parallel_tasks_per_agent"):
             requested = request_policy.get(field_name)
             configured = policy_data.get(field_name)
