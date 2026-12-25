@@ -2361,31 +2361,10 @@ class AgentRuntime:
             result = await self._resume_orchestration_after_client(pending, success, result_data, error)
             self._save_current_state()
             return result
-        from clients.agents.untrusted_context import UntrustedContextFormatter
-        formatter = UntrustedContextFormatter()
-        current_input = (
-            formatter.format_data("client_execution", result_data)
-            if success
-            else formatter.format_data("client_execution_error", error)
-        )
-        budget_snapshot = self.state.context.pop("single_agent_budget_snapshot", None)
-        if self.single_agent_recovery is not None and isinstance(budget_snapshot, dict):
-            self._restore_single_agent_budget_snapshot(budget_snapshot)
-        self.state.status = RuntimeStatus.RUNNING
-        if self.single_agent_recovery is not None and pending.get("task_id") and pending.get("task_execution_epoch"):
-            self.state.context["single_agent_resume"] = {
-                "task_id": str(pending["task_id"]),
-                "agent_name": str(pending.get("agent") or self.state.current_agent or ""),
-                "iteration_count": self.state.iteration_count + 1,
-                "input_data": current_input,
-                "budgets": self._single_agent_budget_snapshot(),
-                "deadline_at_unix": self.state.context.get("single_agent_deadline_at_unix"),
-            }
-            if callable(self._persist_callback) and not self._persist_callback():
-                raise RuntimeError("Single-agent client continuation could not be persisted")
-        result = await self._run_loop(current_input)
+        self.state.status = RuntimeStatus.FAILED
+        self.state.error_message = "legacy_single_agent_client_pending_requires_migration"
         self._save_current_state()
-        return result
+        return self.state
 
     def _client_result_fingerprint(self, success: bool, result_data: Any, error: str) -> str:
         import hashlib, json
