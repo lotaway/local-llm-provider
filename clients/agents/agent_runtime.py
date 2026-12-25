@@ -527,9 +527,6 @@ class AgentRuntime:
         if callable(binder):
             binder()
 
-    def _orchestration_enabled(self) -> bool:
-        return self.orchestrator is not None
-
     def _build_orchestration_input(self, current_input: Any = None):
         from application.conversation.context_snapshot import ContextSnapshot
         from application.orchestration.orchestrator import AgentDescriptor, OrchestrationInput, OrchestrationPolicy
