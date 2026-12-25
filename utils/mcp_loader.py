@@ -509,6 +509,20 @@ def _register_tool(mcp_agent, conn: MCPConnection, spec: MCPToolSpec) -> str:
             "schema_version": schema_version,
             "approval_kind": "tool_approval" if effect == "read" else "operation_approval",
             "input_schema": copy.deepcopy(spec.input_schema),
+            "execution_mode": (
+                str(annotations.get("x-agent-execution-mode") or "normal").strip().lower()
+                if str(annotations.get("x-agent-execution-mode") or "normal").strip().lower() in {"normal", "long_running", "interactive"}
+                else "normal"
+            ),
+            "requires_wait": annotations.get("x-agent-requires-wait") is True,
+            "estimated_duration_seconds": (
+                float(annotations["x-agent-estimated-duration-seconds"])
+                if isinstance(annotations.get("x-agent-estimated-duration-seconds"), (int, float))
+                and not isinstance(annotations.get("x-agent-estimated-duration-seconds"), bool)
+                and math.isfinite(float(annotations["x-agent-estimated-duration-seconds"]))
+                and float(annotations["x-agent-estimated-duration-seconds"]) > 0
+                else None
+            ),
             "provider_fencing": (
                 "atomic"
                 if str(annotations.get("x-agent-fencing") or "").strip().lower() == "atomic"
