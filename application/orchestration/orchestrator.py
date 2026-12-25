@@ -103,10 +103,6 @@ class AgentDescriptor:
 
 @dataclass(frozen=True, slots=True)
 class OrchestrationPolicy:
-    enabled: bool = True
-    allow_single_agent_fallback: bool = True
-    require_parallel_benefit: bool = True
-    min_tasks_for_orchestration: int = 2
     max_tasks: int = 16
     max_parallel_tasks: int = 4
     max_parallel_tasks_per_agent: int = 2
@@ -117,7 +113,7 @@ class OrchestrationPolicy:
     metadata: Mapping[str, Any] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
-        for name in ("enabled", "allow_single_agent_fallback", "require_parallel_benefit", "allow_waiting_tasks"):
+        for name in ("allow_waiting_tasks",):
             if not isinstance(getattr(self, name), bool):
                 raise ValueError(f"{name} must be a boolean")
         int_fields = {
@@ -936,13 +932,13 @@ class MultiAgentOrchestrator:
                     "planner_completed",
                     "planner_clarification",
                 }
-                if not planner_completion and not policy.allow_single_agent_fallback:
+                if not planner_completion:
                     raise OrchestrationError(
                         output.fallback_reason,
                         phase=self._phase,
-                        code="single_agent_fallback_disabled",
+                        code="planner_execution_failed",
                     )
-                self._record_fallback(
+                self._record_planner_completion(
                     input_data,
                     version,
                     raw_plan,
@@ -970,49 +966,6 @@ class MultiAgentOrchestrator:
                 feedback = f"Plan validation failed: {reason}. Return a corrected plan only."
                 continue
 
-            if not is_replan and not self.should_orchestrate(input_data, len(dag.tasks)):
-                reason = "below_min_tasks"
-                attempts.append(PlanAttempt(
-                    attempt_number,
-                    "rejected",
-                    output.model_id,
-                    safe_raw_plan,
-                    reason,
-                ))
-                if not policy.allow_single_agent_fallback:
-                    raise OrchestrationError(reason, phase=self._phase, code=reason)
-                self._record_fallback(
-                    input_data,
-                    version,
-                    raw_plan,
-                    tuple(attempts),
-                    reason,
-                    model_id=output.model_id,
-                    policy_version=policy_version,
-                )
-                return None
-
-            if not is_replan and policy.require_parallel_benefit and self._parallel_width(dag) < 2:
-                reason = "no_parallel_benefit"
-                attempts.append(PlanAttempt(
-                    attempt_number,
-                    "rejected",
-                    output.model_id,
-                    safe_raw_plan,
-                    reason,
-                ))
-                if not policy.allow_single_agent_fallback:
-                    raise OrchestrationError(reason, phase=self._phase, code=reason)
-                self._record_fallback(
-                    input_data,
-                    version,
-                    raw_plan,
-                    tuple(attempts),
-                    reason,
-                    model_id=output.model_id,
-                    policy_version=policy_version,
-                )
-                return None
 
             attempts.append(PlanAttempt(attempt_number, "accepted", output.model_id, safe_raw_plan))
             decision_reason = output.metadata.get("decision_reason") or raw_plan.get("decision_reason")
@@ -1069,17 +1022,6 @@ class MultiAgentOrchestrator:
             return dag
 
         reason = "plan_validation_failed"
-        if policy.allow_single_agent_fallback:
-            self._record_fallback(
-                input_data,
-                version,
-                previous_plan or {},
-                tuple(attempts),
-                reason,
-                model_id=attempts[-1].model_id if attempts else None,
-                policy_version=policy_version,
-            )
-            return None
         raise OrchestrationError(
             f"plan validation failed after {max_attempts} attempt(s)",
             phase=self._phase,
@@ -1142,7 +1084,7 @@ class MultiAgentOrchestrator:
         )
         return scheduler
 
-    def _record_fallback(
+    def _record_planner_completion(
         self,
         input_data: OrchestrationInput,
         version: int,
@@ -1158,6 +1100,8 @@ class MultiAgentOrchestrator:
         allowed_reasons = {
             "direct_answer",
             "clarification_required",
+            "single_task_delegation",
+            "capability_unavailable",
             "parallel_independent_work",
             "dependency_required",
             "replan_unfinished_work",
@@ -1183,22 +1127,14 @@ class MultiAgentOrchestrator:
             policy_version=policy_version,
         )
         self._plan_records.append(record)
-        reason_code = {
-            "planner_completed": "planner_completed",
-            "planner_clarification": "planner_clarification",
-            "orchestration_disabled": "orchestration_disabled",
-            "insufficient_allowed_agents": "insufficient_allowed_agents",
-            "below_min_tasks": "below_min_tasks",
-            "plan_validation_failed": "plan_validation_failed",
-        }.get(reason, "single_agent_fallback")
+        reason_code = "planner_clarification" if reason == "planner_clarification" else "planner_completed"
         self._schedule_run_event(
-            "orchestration_fallback",
+            "main_agent_completed",
             input_data,
             phase=self._phase.value,
             plan_version=version,
-            execution_mode="single_agent",
+            execution_mode="main_agent",
             reason_code=reason_code,
-            fallback_reason=reason_code,
             decision_reason=normalized_decision_reason,
         )
         self._run_deadlines.pop(input_data.run_id, None)
