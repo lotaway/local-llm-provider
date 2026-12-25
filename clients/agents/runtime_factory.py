@@ -546,6 +546,9 @@ class RuntimeFactory:
                     permission=tool.get("permission"),
                     capability_aliases=list(tool.get("capability_aliases") or []),
                     requires_approval=tool.get("effect") != "read",
+                    execution_mode=tool.get("execution_mode", "normal"),
+                    requires_wait=bool(tool.get("requires_wait")),
+                    estimated_duration_seconds=tool.get("estimated_duration_seconds"),
                 ).to_dict())
         return caps
 
