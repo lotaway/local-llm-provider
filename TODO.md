@@ -11,12 +11,12 @@
   - 移除 request policy 的 single_agent 模式和由其关闭 Orchestrator 的逻辑。
   - 不允许因配置缺失、Planner 暂时不可用或计划未达到并行阈值而静默回到旧 Agent loop；缺少 Orchestrator、规划失败、无效计划均明确失败。
   - 保留主 Agent 对简单问题直接回答、澄清和无需委派任务的能力；这属于同一主 Agent 生命周期，不是 Single-Agent 执行分支。
-- [ ] **AGMAIN-002** 建立耗时任务自动识别与委派策略
+- [x] **AGMAIN-002** 建立耗时任务自动识别与委派策略（`clients/agents/planning_agent.py`、`clients/agents/plan_validator.py`、`schemas/capability.py`、`utils/mcp_loader.py`、`clients/agents/runtime_factory.py`、`application/orchestration/planning.py`）
   - Planner 必须识别编译、构建、测试、静态分析、代码/文档解析、批量转换、长时间检索及其他可判定为耗时的操作。
   - 结合工具/Skill/MCP 的 metadata（执行类型、预估耗时、是否阻塞、是否有副作用、输入输出 schema）识别需要委派的工作，不能只依赖用户显式要求“使用子 Agent”。
   - 对可独立执行的任务自动创建并行子任务；存在前后依赖时建立 DAG。
   - 简单、短时、不可拆分的工作由主 Agent 直接完成；不得为了形式上的多 Agent 而创建空任务。
-  - Planner 输出无法确定是否耗时时，采用明确的保守策略，并记录 decision_reason。
+  - Planner 输出无法确定是否耗时时，采用明确的保守策略，并记录 decision_reason。已增加单个长任务委派决策、执行意图检查和 MCP 工具执行元数据（execution_mode/requires_wait/estimated_duration_seconds）；真实模型判断准确性归后续测试验收。
 - [ ] **AGMAIN-003** 建立主 Agent 持续推进与子 Agent 非阻塞执行机制
   - 子 Agent 任务提交后立即返回可跟踪的 Task 状态，不让主 Agent 的执行协程同步等待单个长任务。
   - 主 Agent 可在子 Agent 执行期间继续处理其他独立工作、补充计划或响应其他已就绪任务。
