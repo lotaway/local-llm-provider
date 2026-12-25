@@ -618,4 +618,13 @@ class RuntimeFactory:
             permission=p_name,
             capability_aliases=list(tool.get("capability_aliases") or []),
             requires_approval=needs_human,
+            latency_hint=(
+                f"{tool.get('estimated_duration_seconds')}s"
+                if tool.get("estimated_duration_seconds") is not None
+                else tool.get("execution_mode")
+            ),
+            when_to_use=tool.get("description") or name,
+            execution_mode=tool.get("execution_mode", "normal"),
+            requires_wait=bool(tool.get("requires_wait")),
+            estimated_duration_seconds=tool.get("estimated_duration_seconds"),
         ).to_dict()
