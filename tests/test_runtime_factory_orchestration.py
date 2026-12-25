@@ -70,7 +70,7 @@ def _input(run_id="run-1", session_id="sess-1"):
             AgentDescriptor(name="task_llm", description="answer"),
             AgentDescriptor(name="task_rag", description="research"),
         ),
-        policy=OrchestrationPolicy(require_parallel_benefit=True),
+        policy=OrchestrationPolicy(),
         metadata={"planning_policy": {"max_tasks": 4}, "capabilities": []},
     )
 
@@ -183,8 +183,7 @@ def test_runtime_factory_and_agent_runtime_execute_orchestration_end_to_end(monk
                 "max_replans": 1,
                 "max_validation_repairs": 1,
                 "total_timeout_seconds": 300,
-                "require_parallel_benefit": False,
-            },
+                            },
             "runtime_environment_version": "1",
         })
 
@@ -216,7 +215,7 @@ def test_runtime_factory_and_agent_runtime_execute_orchestration_end_to_end(monk
     assert len(results) == 2
 
 
-def test_runtime_factory_assembles_orchestration_and_can_execute_multi_agent_plan(monkeypatch):
+def test_runtime_factory_assembles_main_agent_and_child_agent_plan(monkeypatch):
     monkeypatch.setattr(RuntimeFactory, "_ensure_rag", staticmethod(lambda llm, instance=None: FakeRAG()))
     monkeypatch.setattr(RuntimeFactory, "_ensure_permission_manager", staticmethod(lambda pm: FakePermissionManager()))
     monkeypatch.setattr(RuntimeFactory, "_load_mcp", staticmethod(lambda mcp, runtime: runtime.state.context.setdefault("available_mcp_tools", [])))
@@ -344,7 +343,7 @@ def test_runtime_factory_verification_is_disabled_by_default(monkeypatch):
     monkeypatch.setattr(RuntimeFactory, "_ensure_rag", staticmethod(lambda llm, instance=None: FakeRAG()))
     monkeypatch.setattr(RuntimeFactory, "_ensure_permission_manager", staticmethod(lambda pm: FakePermissionManager()))
     monkeypatch.setattr(RuntimeFactory, "_setup_context", staticmethod(lambda runtime, perm: runtime.state.context.update({
-        "orchestration_policy": {"enabled": True, "max_tasks": 4, "max_parallel_tasks": 2},
+        "orchestration_policy": {"max_tasks": 4, "max_parallel_tasks": 2},
         "planning_policy": {"max_tasks": 4},
         "capabilities": [],
         "authorized_capabilities": [],
@@ -356,25 +355,23 @@ def test_runtime_factory_verification_is_disabled_by_default(monkeypatch):
     assert runtime.orchestration_result_aggregator._quality_evaluator is None
 
 
-def test_runtime_factory_orchestration_policy_is_disabled_by_default(monkeypatch):
+def test_runtime_factory_always_configures_main_agent_orchestration(monkeypatch):
     from clients.agents.agent_runtime import AgentRuntime
 
-    monkeypatch.delenv("AGENT_MULTI_AGENT_ORCHESTRATION_ENABLED", raising=False)
     runtime = AgentRuntime(FakeLLM(), max_iterations=10)
     RuntimeFactory._setup_orchestration_policy(runtime)
 
-    assert runtime.state.context["enable_multi_agent_orchestration"] is False
-    assert runtime.state.context["orchestration_policy"]["enabled"] is False
+    assert "enable_multi_agent_orchestration" not in runtime.state.context
+    assert "enabled" not in runtime.state.context["orchestration_policy"]
     assert runtime.state.context["orchestration_policy"]["max_tasks"] == 12
     assert runtime.state.context["orchestration_policy"]["max_parallel_tasks"] == 4
     assert runtime.state.context["orchestration_policy"]["max_parallel_tasks_per_agent"] == 2
     assert runtime.state.context["orchestration_policy"]["max_validation_repairs"] == 1
 
 
-def test_runtime_factory_orchestration_policy_reads_bounded_environment(monkeypatch):
+def test_runtime_factory_main_agent_policy_reads_bounded_environment(monkeypatch):
     from clients.agents.agent_runtime import AgentRuntime
 
-    monkeypatch.setenv("AGENT_MULTI_AGENT_ORCHESTRATION_ENABLED", "true")
     monkeypatch.setenv("AGENT_ORCHESTRATION_MAX_TASKS", "5")
     monkeypatch.setenv("AGENT_ORCHESTRATION_MAX_PARALLEL_TASKS", "9")
     monkeypatch.setenv("AGENT_ORCHESTRATION_MAX_PARALLEL_PER_AGENT", "3")
@@ -386,7 +383,7 @@ def test_runtime_factory_orchestration_policy_reads_bounded_environment(monkeypa
     RuntimeFactory._setup_orchestration_policy(runtime)
 
     policy = runtime.state.context["orchestration_policy"]
-    assert policy["enabled"] is True
+    assert "enabled" not in policy
     assert policy["max_tasks"] == 5
     assert policy["max_parallel_tasks"] == 5
     assert policy["max_parallel_tasks_per_agent"] == 3
