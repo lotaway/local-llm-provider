@@ -27,11 +27,11 @@
   - 子 Agent 只接收完成当前 Task 所需的输入、只读 ContextSnapshot 和直接依赖结果；各自拥有隔离的 task_context/private_context。
   - 子 Agent 不得修改 Conversation、Run 最终状态或绕过主 Agent 提交最终回复。
   - 主 Agent 必须基于 TaskResult 验证完整性、冲突、来源和质量，再决定继续委派、重规划或完成。
-- [ ] **AGMAIN-005** 移除 Single-Agent 降级与双路径配置
+- [x] **AGMAIN-005** 移除 Single-Agent 降级与双路径配置（`application/orchestration/orchestrator.py`、`clients/agents/agent_runtime.py`、`clients/agents/runtime_factory.py`、`interfaces/http/routes/agent_routes.py`、`interfaces/http/routes/agent_run_acceptance.py`）
   - 删除 allow_single_agent_fallback、single_agent request mode、enable_multi_agent_orchestration 等双路径开关及其运行时分支。
   - Planner/Orchestrator/Dispatcher/Scheduler 不可用或失败时，按失败策略使 Run 明确进入等待、失败或可恢复状态，不得静默改由旧 Agent loop 执行。
   - 权限拒绝、预算耗尽、子 Agent 不可用和不安全副作用必须 fail closed。
-  - 将 AGHOST-003 的 SingleAgentRunRecovery 能力收敛到统一 Run/Task checkpoint 与恢复模型；不再为普通 Agent step 维护第二套恢复协议。
+  - 已移除 RuntimeFactory 对 SingleAgentRunRecovery 的装配、AgentRuntime 的旧 Agent-step 执行/恢复分支和 Host 对旧 checkpoint 的接管；所有新 Run 仅恢复 orchestration DAG/Task checkpoint。旧 single-agent snapshot、Pending 和 client continuation 明确 fail closed。
 - [ ] **AGMAIN-006** 统一自动委派配置、工具元数据和运行时策略
   - RuntimeFactory 为主 Agent、Planner、Orchestrator、Dispatcher、Scheduler 装配唯一依赖链。
   - 为编译/构建/测试/解析等工具能力补齐机器可读的执行元数据和 Task schema。
@@ -55,7 +55,7 @@
 
 - [ ] **AGMAIN-TEST-001** 验证每个 Run 必经主 Agent 编排入口，旧 single_agent 参数/配置不能关闭编排。
 - [ ] **AGMAIN-TEST-002** 使用真实模型验证编译、构建、测试、代码解析等任务能被自动识别并委派，简单问题不会产生无意义子任务。
-- [ ] **AGMAIN-TEST-003** 验证主 Agent 在子 Agent 执行期间可继续推进独立工作，且能正确消费完成事件和结果。
+- [ ] **AGMAIN-TEST-003** 验证长任务以后台 Run 异步执行，Host/API 不被阻塞；主 Agent 保持 Run 等待状态，子任务完成后恢复并消费结果，完成前不提交最终答复。
 - [ ] **AGMAIN-TEST-004** 验证 DAG 并行/依赖、部分失败、Pending、重规划、取消、超时和结果聚合。
 - [ ] **AGMAIN-TEST-005** 验证预算、权限、工具元数据、Prompt Injection、uncertain side effect 和 Provider fencing。
 - [ ] **AGMAIN-TEST-006** 验证 Host 重启/跨 Worker 接管后主 Agent 与子 Agent 状态一致，不重复执行已提交任务。
@@ -686,7 +686,7 @@
   - 当 `AGENT_RUN_STORE_BACKEND=redis` 且 `RESOURCE_LOCK_BACKEND=redis` 时，Session acceptance 和 Run mutation 使用 Redis resource lease；进入临界区后重新读取共享 Run snapshot，fencing token 在进入时校验，避免等待锁期间使用旧状态。
   - 当前 Redis Run Store、idempotency reservation、Client Registry、Task/LLM global concurrency、Run/Session read refresh 和 mutation locks 已接入；Redis Runtime worker directory 使用 token-safe registration/heartbeat/release 租约，并将 accepting worker ID 写入 Run snapshot。已修复 File Run Store 下 worker lifecycle 字段未初始化的问题，并实现 active Run owner forwarding 和跨实例 idempotency replay；多实例注册要求五个共享 backend 全部为 Redis。真实多进程故障注入归入测试/验收任务；Live Runtime ownership transfer 和 owner 丢失后的 active Task takeover 独立列为开发任务 AGHOST-001。
 
-- [x] **AGORCH-042** 建立单 Agent 与多 Agent 的策略开关和降级路径 (`tests/test_runtime_factory_orchestration.py`, `tests/test_runtime_orchestration_entry.py`)
+- [x] **AGORCH-042** 历史版本曾实现策略开关和降级路径；其产品语义已由 AGMAIN-005 移除
   - 提供服务端配置控制多 Agent 编排启用状态、适用 Agent、最大并发数和预算上限。
   - 支持按 Run / Agent 配置关闭委派；未启用时保持现有顺序执行行为。
   - Orchestrator 初始化失败或计划不可用时按策略回退到单 Agent，权限错误和安全校验失败不得通过回退绕过。
@@ -782,7 +782,7 @@
 ## 待执行测试与外部验收（不代表开发未完成）
 
 - [ ] **AGTEST-RECOVERY-SCHEMA**：执行 Run/DAG/Lease/Agent/Tool/Pending schema migration、legacy write fail-closed、tool identity drift、capability revocation、budget mismatch 和 old/new Worker compatibility suites。
-- [ ] **AGTEST-SINGLE-AGENT-RECOVERY**：执行 tests/test_single_agent_run_recovery.py、单 Agent Host takeover、Agent/Tool/Pending/Client continuation、预算/deadline 恢复、非幂等写 uncertain reconciliation、Provider identity drift 和旧 Worker 延迟写入故障注入。
+- [ ] **AGTEST-UNIFIED-RUN-RECOVERY**：验证唯一主 Agent + 子 Agent 架构的 Run/DAG/Task lease takeover、Task/Tool/Pending/Client continuation、预算/deadline 恢复、非幂等写 uncertain reconciliation、Provider identity drift 和旧 Worker 延迟写入故障注入；旧 single-agent snapshot 必须 fail closed。
 - [ ] **AGTEST-REAL-PLANNER**：执行 scripts/planner_decision_eval.py 的 8 个真实模型场景；记录 endpoint/model、原始响应、decision_reason、计划拓扑及人工评估结果。需要真实 OpenAI-compatible Endpoint 和凭证。
 - [ ] **AGTEST-ORCH-LIFECYCLE**：执行 AGORCH-013/020/021/022/023 的 targeted suites 和完整 Host/Runtime 故障矩阵，确认聚合提交、Pending 恢复、重规划、取消、deadline、shutdown、uncertain side effect 行为。
 - [ ] **AGTEST-BUDGET-SECURITY**：执行 AGORCH-041/053 的 targeted suites 和多实例 Redis 竞争场景，确认 Run/user/Session 配额、并发、权限撤销和 provider fencing token 约束。
