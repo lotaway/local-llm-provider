@@ -760,7 +760,8 @@
   - [x] 旧写 checkpoint 缺少 committed state、Tool identity/arguments/operation id 不匹配、interrupted write 和未知 schema 均 fail closed；只读 checkpoint 仅在语义保持时允许 replay。
   - [x] 明确旧版本 Runtime 与新版本 Worker 混部的 reader-first rollout、兼容矩阵和 rollback 策略：docs/recovery-schema-compatibility.md。
   - [x] 权限撤销由 Agent permission gate 终止；client capability 撤销取消对应 Pending 并将 Run 置为 FAILED；预算快照不兼容以 recovery failure 终止；Provider outcome=unknown 保持 uncertain/Pending，不自动重放。
-- [x] **AGHOST-003** 历史 SingleAgentRunRecovery 协议（已由 AGMAIN-005 退役；运行时不再装配或接管该协议，历史文件仅暂时保留供迁移审计）。\n- 第三方 Provider 是否在副作用事务内原子比较 resource fencing token 与 (run_owner_epoch, task_epoch)，属于 AGTEST-PROVIDER-FENCING 兼容性测试，不是 Host 侧开发任务。
+- [x] **AGHOST-003** 历史 SingleAgentRunRecovery 协议（已由 AGMAIN-005 退役；运行时不再装配或接管该协议，历史文件仅暂时保留供迁移审计）。
+- 第三方 Provider 是否在副作用事务内原子比较 resource fencing token 与 (run_owner_epoch, task_epoch)，属于 AGTEST-PROVIDER-FENCING 兼容性测试，不是 Host 侧开发任务。
 - LLM/RAG 任意中间推理状态恢复不是当前完成标准；它们的纯读取/推理步骤允许在没有最终结果 checkpoint 时重新执行，已完成结果则从 checkpoint 恢复。
 
 ## 待执行测试与外部验收（不代表开发未完成）
@@ -780,6 +781,7 @@
 2. 再完成 AGORCH-010 至 AGORCH-013，接入 AgentRuntime 主链路并打通结果回传与最终提交。
 3. 随后完成 AGORCH-020 至 AGORCH-023，打通 Pending、恢复、失败策略、重规划和取消清理。
 4. 再完成 AGORCH-030 至 AGORCH-042，补齐客户端状态、事件、安全和配额策略。
-5. AGORCH 项目仅完成编排基础设施；最终产品架构必须完成本文开头的 AGMAIN-001 至 AGMAIN-009。\n6. 所有开发任务完成后，再执行 AGMAIN-TEST-001 至 AGMAIN-TEST-007 和既有 AGTEST 验收任务。
+5. AGORCH 项目仅完成编排基础设施；最终产品架构必须完成本文开头的 AGMAIN-001 至 AGMAIN-009。
+6. 所有开发任务完成后，再执行 AGMAIN-TEST-001 至 AGMAIN-TEST-007 和既有 AGTEST 验收任务。
 
 > S9 全部任务完成前，不得仅凭 S5 的 DAG / Scheduler 单元测试通过，就宣称主 Agent 已具备完整的自主多子 Agent 委派与并行执行能力。
