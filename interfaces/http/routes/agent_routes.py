@@ -1122,14 +1122,12 @@ class AgentRunManager(AgentRunAcceptanceMixin, AgentRunStoreMixin, AgentRunConve
         if not isinstance(state_dict, dict):
             return False
         status = str(state_dict.get("status") or (record.get("stored_response") or {}).get("status") or "")
-        if status in {"waiting_human", "waiting_client"}:
-            return True
         context = state_dict.get("context") or {}
         if not isinstance(context, dict) or context.get("initial_input") is None:
             return False
         snapshot = context.get("orchestration_resume_snapshot")
         if (
-            status == "running"
+            status in {"running", "waiting_human", "waiting_client"}
             and isinstance(snapshot, dict)
             and snapshot.get("schema_version") == 2
             and isinstance(snapshot.get("dag"), dict)
