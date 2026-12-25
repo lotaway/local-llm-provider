@@ -127,7 +127,6 @@ def test_planner_orchestrator_dispatcher_scheduler_pipeline_runs_parallel_and_re
                 max_tasks=4,
                 max_parallel_tasks=2,
                 max_parallel_tasks_per_agent=1,
-                require_parallel_benefit=True,
             ),
         )
         orchestrator = MultiAgentOrchestrator(
@@ -163,7 +162,7 @@ def test_orchestrator_emits_auditable_plan_created_event():
                 AgentDescriptor(name="task_llm", capabilities=("llm",)),
                 AgentDescriptor(name="task_rag", capabilities=("rag",)),
             ),
-            policy=OrchestrationPolicy(require_parallel_benefit=False),
+            policy=OrchestrationPolicy(),
         )
         observability = TaskObservability()
         planner = lambda request: PlanOutput({"completed": False, "plan": [
@@ -195,7 +194,7 @@ def test_orchestrator_emits_auditable_plan_created_event():
         await observability.flush()
 
         event = next(item for item in observability.events(data.run_id) if item.event_type == "plan_created")
-        assert event.metadata["execution_mode"] == "multi_agent"
+        assert event.metadata["execution_mode"] == "main_agent"
         assert event.metadata["reason_code"] == "initial_plan_accepted"
         assert event.metadata["task_count"] == 2
         assert event.metadata["plan_version"] == 1
@@ -203,7 +202,7 @@ def test_orchestrator_emits_auditable_plan_created_event():
     asyncio.run(run())
 
 
-def test_orchestrator_emits_safe_fallback_reason_event():
+def test_orchestrator_emits_main_agent_completion_event():
     from application.runtime.task_observability import TaskObservability
 
     async def run():
@@ -227,10 +226,9 @@ def test_orchestrator_emits_safe_fallback_reason_event():
         await asyncio.sleep(0)
         await observability.flush()
 
-        event = next(item for item in observability.events(data.run_id) if item.event_type == "orchestration_fallback")
-        assert event.metadata["execution_mode"] == "single_agent"
+        event = next(item for item in observability.events(data.run_id) if item.event_type == "main_agent_completed")
+        assert event.metadata["execution_mode"] == "main_agent"
         assert event.metadata["reason_code"] == "planner_clarification"
-        assert event.metadata["fallback_reason"] == "planner_clarification"
         assert "final_answer" not in event.metadata
 
     asyncio.run(run())
@@ -278,7 +276,7 @@ def test_policy_rejects_invalid_limits():
     with pytest.raises(ValueError, match="max_parallel_tasks"):
         OrchestrationPolicy(max_tasks=2, max_parallel_tasks=3)
 
-    with pytest.raises(ValueError, match="min_tasks_for_orchestration"):
+    with pytest.raises(TypeError):
         OrchestrationPolicy(min_tasks_for_orchestration=1)
 
     with pytest.raises(ValueError, match="max_parallel_tasks_per_agent"):
@@ -309,22 +307,19 @@ def test_invalid_phase_transition_is_rejected():
     assert err.value.phase == OrchestrationPhase.PLAN
 
 
-def test_simple_task_does_not_force_multi_agent_orchestration():
+def test_single_task_plan_uses_the_main_agent_orchestration_path():
     data = _input()
     orch = MultiAgentOrchestrator()
 
-    assert orch.select_execution_mode(data, planned_task_count=1) == "single_agent"
-    assert orch.should_orchestrate(data, planned_task_count=1) is False
-    assert orch.should_orchestrate(data, planned_task_count=2) is True
+    assert orch.select_execution_mode(data, planned_task_count=1) == "main_agent"
+    assert orch.should_orchestrate(data, planned_task_count=1) is True
 
 
-def test_selection_conditions_require_enabled_policy_and_multiple_allowed_agents():
+def test_execution_path_does_not_depend_on_opt_in_or_agent_count():
     orch = MultiAgentOrchestrator()
-    disabled = _input(policy=OrchestrationPolicy(enabled=False))
-    single = _input(available_agents=(AgentDescriptor(name="solo"),))
+    data = _input(available_agents=(AgentDescriptor(name="solo"),))
 
-    assert orch.select_execution_mode(disabled, planned_task_count=3) == "single_agent"
-    assert orch.select_execution_mode(single, planned_task_count=3) == "single_agent"
+    assert orch.select_execution_mode(data, planned_task_count=3) == "main_agent"
 
 
 def test_begin_replan_records_reason_and_transitions():
@@ -868,7 +863,6 @@ def test_parallel_child_agents_share_one_run_llm_request_budget():
                 max_tasks=2,
                 max_parallel_tasks=2,
                 max_parallel_tasks_per_agent=1,
-                require_parallel_benefit=True,
             ),
         )
         orchestrator = MultiAgentOrchestrator(
@@ -969,7 +963,6 @@ def test_parallel_child_agents_cannot_exceed_shared_run_request_budget():
                 max_tasks=2,
                 max_parallel_tasks=2,
                 max_parallel_tasks_per_agent=1,
-                require_parallel_benefit=True,
             ),
         )
         orchestrator = MultiAgentOrchestrator(
