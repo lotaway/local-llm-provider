@@ -1807,3 +1807,23 @@ def test_legacy_single_agent_pending_decision_fails_closed():
 
     assert state.status == RuntimeStatus.FAILED
     assert state.error_message == "legacy_single_agent_pending_requires_migration"
+
+
+
+def test_request_policy_cannot_expand_default_server_task_limits():
+    runtime = AgentRuntime(None, max_iterations=3)
+    runtime.register_agent("task_llm", FakeAgent("task_llm", "llm"))
+    runtime.initialize({
+        "orchestration_request_policy": {
+            "max_tasks": 128,
+            "max_parallel_tasks": 64,
+            "max_parallel_tasks_per_agent": 64,
+        },
+    })
+    runtime.initialize_run("run-limits", "goal")
+
+    policy = runtime._build_orchestration_input("goal").policy
+
+    assert policy.max_tasks == 16
+    assert policy.max_parallel_tasks == 4
+    assert policy.max_parallel_tasks_per_agent == 2
