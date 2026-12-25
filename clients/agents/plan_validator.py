@@ -166,8 +166,11 @@ class AgentPlanValidator:
             raise PlanValidationError("client execution is only allowed for local machine tasks")
         if task["execution_location"] == "client":
             task["effect"] = "non_idempotent_write"
-        if task["execution_location"] == "client" and not client_capability_allowed(task, context):
-            raise PlanValidationError("client capability is not authorized")
+        if task["execution_location"] == "client":
+            if not client_capability_allowed(task, context):
+                raise PlanValidationError("client capability is not authorized")
+            task["execution_mode"] = "long_running"
+            task["requires_wait"] = True
         if agent_type in {"mcp", "rest", "skill"} and task["execution_location"] != "client":
             self._validate_tool_capability(task, agent_type, capabilities)
         elif task.get("tool_name") and task["execution_location"] != "client":
