@@ -42,9 +42,9 @@
   - Host 接管后恢复同一主 Agent 编排状态，不重新执行已提交的 Task，不自动重放 uncertain write。
   - Run 取消、超时或失败时统一清理主 Agent 与全部子 Agent 任务。
   - 只有主 Agent 完成聚合和最终验证后，Run 才能 completed，Host 只写入一条 assistant message。Checkpoint 复用 Run snapshot + DAG + TaskResult + Pending + budget + absolute deadline，Host 接管时重建同一 Orchestrator 并对齐 Task Lease。
-- [ ] **AGMAIN-008** 清理 API、Schema、配置和旧数据兼容语义
+- [x] **AGMAIN-008** 清理 API、Schema、配置和旧数据兼容语义（`interfaces/http/routes/agent_routes.py`、`clients/agents/agent_runtime.py`、`interfaces/http/routes/agent_run_acceptance.py`）
   - 移除或废弃所有允许客户端选择 Single-Agent 执行路径的字段和配置。
-  - 对旧 snapshot 中的 single_agent 状态制定显式迁移；无法安全迁移时 fail closed，不得自动恢复到旧执行路径。
+  - RunRequest 不再公开 start_agent，OrchestrationRequestPolicy 不再公开 mode，旧字段由严格 Schema 拒绝；初始 Context 不能覆盖服务端 orchestration_policy 或注入内部 checkpoint，旧 single-agent snapshot 不进入 Host takeover。
   - 更新 API schema、配置说明、环境变量示例和客户端协议。
 - [ ] **AGMAIN-009** 更新架构文档与运行手册
   - 重写 `docs/multi-agent-orchestration.md`，明确唯一主 Agent + 子 Agent 架构、自动委派条件、非阻塞执行、任务元数据、恢复和失败策略。
