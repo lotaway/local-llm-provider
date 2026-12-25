@@ -32,7 +32,7 @@ CLIENT_FORBIDDEN_CONTEXT_KEYS = frozenset({
     "approval_token",
     "single_agent_resume",
     "single_agent_budget_snapshot",
-    "single_agent_deadline_at_unix",
+    "run_deadline_at_unix",
     "task_id",
     "task_execution_epoch",
     "run_owner_epoch",
@@ -365,18 +365,18 @@ class AgentRuntime:
             initial_input=current_input,
             original_query=current_input,
         )
-        deadline = context.get("single_agent_deadline_at_unix") or context.get("deadline_at_unix")
+        deadline = context.get("run_deadline_at_unix") or context.get("deadline_at_unix")
         if deadline is None:
             try:
-                timeout = float(os.getenv("AGENT_SINGLE_RUN_TIMEOUT_SECONDS", "300"))
+                timeout = float(os.getenv("AGENT_RUN_TIMEOUT_SECONDS", "300"))
             except (TypeError, ValueError):
                 timeout = 300.0
             if not math.isfinite(timeout) or timeout <= 0:
                 timeout = 300.0
             deadline = time.time() + min(timeout, 3600.0)
         if isinstance(deadline, bool) or not isinstance(deadline, (int, float)) or not math.isfinite(deadline):
-            raise ValueError("single-agent Run deadline is invalid")
-        self.state.context["single_agent_deadline_at_unix"] = float(deadline)
+            raise ValueError("Run deadline is invalid")
+        self.state.context["run_deadline_at_unix"] = float(deadline)
         self.state.current_agent = start_agent
         self._refresh_orchestration_binding()
         self._run_prepared = True
