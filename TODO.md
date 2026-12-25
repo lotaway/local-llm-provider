@@ -6,10 +6,10 @@
 
 ### 开发任务（按顺序执行，全部完成后再执行测试验收）
 
-- [ ] **AGMAIN-001** 将 AgentRuntime 收敛为唯一主 Agent 编排入口
+- [x] **AGMAIN-001** 将 AgentRuntime 收敛为唯一主 Agent 编排入口（`clients/agents/agent_runtime.py`、`application/orchestration/orchestrator.py`、`clients/agents/runtime_factory.py`）
   - 每个 Run 从统一入口进入主 Agent 决策流程，不再通过 orchestration enabled 开关选择执行架构。
   - 移除 request policy 的 single_agent 模式和由其关闭 Orchestrator 的逻辑。
-  - 不允许因配置缺失、Planner 暂时不可用或计划未达到并行阈值而静默回到旧 Agent loop。
+  - 不允许因配置缺失、Planner 暂时不可用或计划未达到并行阈值而静默回到旧 Agent loop；缺少 Orchestrator、规划失败、无效计划均明确失败。
   - 保留主 Agent 对简单问题直接回答、澄清和无需委派任务的能力；这属于同一主 Agent 生命周期，不是 Single-Agent 执行分支。
 - [ ] **AGMAIN-002** 建立耗时任务自动识别与委派策略
   - Planner 必须识别编译、构建、测试、静态分析、代码/文档解析、批量转换、长时间检索及其他可判定为耗时的操作。
