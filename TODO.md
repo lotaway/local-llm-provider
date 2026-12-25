@@ -52,11 +52,11 @@
 
 ### 最后执行的测试与验收任务
 
-- [ ] **AGMAIN-TEST-001** 验证每个 Run 必经主 Agent 编排入口，旧 single_agent 参数/配置不能关闭编排。
-- [ ] **AGMAIN-TEST-002** 使用真实模型验证编译、构建、测试、代码解析等任务能被自动识别并委派，简单问题不会产生无意义子任务。
+- [ ] **AGMAIN-TEST-001** 验证每个 Run 必经主 Agent 编排入口，旧 `start_agent` / `mode` / opt-in 配置不能关闭编排；验证 Task DAG snapshot v0/v1 迁移到 v2，未知版本和旧 Single-Agent Pending 接管 fail closed。
+- [ ] **AGMAIN-TEST-002** 使用真实模型验证中英文编译、构建、测试、解析请求能自动委派；验证如何操作类问题直接回答、无执行能力时明确报告 capability_unavailable、不得生成 LLM-only 假执行任务。
 - [ ] **AGMAIN-TEST-003** 验证长任务以后台 Run 异步执行，Host/API 不被阻塞；主 Agent 保持 Run 等待状态，子任务完成后恢复并消费结果，完成前不提交最终答复。
 - [ ] **AGMAIN-TEST-004** 验证 DAG 并行/依赖、部分失败、Pending、重规划、取消、超时和结果聚合。
-- [ ] **AGMAIN-TEST-005** 验证预算、权限、工具元数据、Prompt Injection、uncertain side effect 和 Provider fencing。
+- [ ] **AGMAIN-TEST-005** 验证预算、权限、MCP/REST/Skill/Client execution metadata、Client shell capability、Prompt Injection、uncertain side effect 和 Provider fencing。
 - [ ] **AGMAIN-TEST-006** 验证 Host 重启/跨 Worker 接管后主 Agent 与子 Agent 状态一致，不重复执行已提交任务。
 - [ ] **AGMAIN-TEST-007** 执行完整回归和发布验收，记录 endpoint/model、commit SHA、环境、失败项和结论。
 
