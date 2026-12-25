@@ -565,7 +565,6 @@ def test_run_request_accepts_bounded_orchestration_policy():
     request = agent_routes.RunRequest.model_validate({
         "query": "compare two sources",
         "orchestration_policy": {
-            "mode": "auto",
             "allowed_agents": ["task_llm", "task_rag"],
             "max_tasks": 8,
             "max_parallel_tasks": 3,
@@ -2649,3 +2648,31 @@ def test_host_cancel_racing_with_non_idempotent_write_preserves_uncertain_outcom
     assert runtime.state.context.get("pending_human_tool") is None
     assert runtime.state.context.get("pending_client_execution") is None
     assert runtime.state.context.get("orchestration_pending_tasks") == []
+
+
+
+def test_run_request_rejects_legacy_agent_and_execution_mode_fields():
+    import pytest
+
+    with pytest.raises(ValueError):
+        agent_routes.RunRequest.model_validate({
+            "query": "build this project",
+            "start_agent": "task_mcp",
+        })
+
+    with pytest.raises(ValueError):
+        agent_routes.RunRequest.model_validate({
+            "query": "build this project",
+            "orchestration_policy": {"mode": "single_agent"},
+        })
+
+
+def test_run_request_distinguishes_unspecified_and_empty_agent_allowlists():
+    unrestricted = agent_routes.RunRequest.model_validate({"query": "simple request"})
+    restricted = agent_routes.RunRequest.model_validate({
+        "query": "simple request",
+        "orchestration_policy": {"allowed_agents": []},
+    })
+
+    assert unrestricted.orchestration_policy.allowed_agents is None
+    assert restricted.orchestration_policy.allowed_agents == []
