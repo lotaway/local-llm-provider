@@ -603,7 +603,7 @@ class AgentRuntime:
         )
         configured_agents = policy_data.get("allowed_agent_names")
         requested_agents = request_policy.get("allowed_agents")
-        if isinstance(requested_agents, (list, tuple)) and requested_agents:
+        if isinstance(requested_agents, (list, tuple)):
             requested_set = {name for name in requested_agents if isinstance(name, str) and name.strip()}
             configured_set = (
                 {name for name in configured_agents if isinstance(name, str) and name.strip()}
