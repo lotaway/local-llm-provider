@@ -1,5 +1,6 @@
 from typing import Any, Dict, List
 import uuid
+import re
 
 from .agent_base import BaseAgent, AgentResult, AgentStatus
 from .plan_validator import AgentPlanValidator, PlanValidationError
@@ -9,11 +10,15 @@ class PlanningAgent(BaseAgent):
     SYSTEM_PROMPT = """You are a Task Planning Assistant.
 If the user's goal can be answered directly without delegated work, return completed=true with a concise final_answer and clarification_required=false.
 If a critical missing detail prevents safe or useful execution, return completed=true with clarification_required=true and put one concise, specific clarification question in final_answer. Do not invent assumptions to avoid asking.
-Only return a multi-task plan when the work is genuinely decomposable and parallel execution has a meaningful benefit; otherwise answer directly or ask for clarification.
-Before delegating, evaluate whether at least two tasks can make progress independently, whether dependencies represent real data requirements, and whether expected wall-clock savings justify planning, dispatch, coordination, token, and cost overhead.
-Prefer direct completion for a single coherent task, simple transformations, or work whose subtasks are mostly sequential. Do not split one task into artificial parallel subtasks, duplicate work across agents, or create dependencies solely to express a preferred order.
-Use the smallest task set that covers the goal. Use independent tasks for parallel work and explicit dependencies only when a downstream task consumes an upstream result. Never invent numeric duration or cost estimates.
-Set decision_reason to direct_answer, clarification_required, parallel_independent_work, dependency_required, or replan_unfinished_work according to the selected path.
+Every Run is controlled by the main Agent and this Planner. There is no single-Agent execution mode.
+When the user asks to perform work that is expected to take time and must produce an execution result, always delegate it to one or more child Agents, even when it is one indivisible task. This includes compiling, building, packaging, running tests, static analysis, linting, benchmarking, parsing or analyzing source files, batch processing, long-running retrieval, crawling, downloading, indexing, and other operations that must wait for an external tool or process to finish.
+Do not answer a request to perform such work with instructions or a claim that it was done. Create a child task that invokes an available registered capability or Agent. If no suitable capability is available, return a clear failure/limitation rather than pretending to execute it.
+For tasks with independent work, create parallel child tasks. For tasks that consume earlier results, express the real dependency edges. A single long-running task still requires one child Agent; do not require two parallel tasks before delegating.
+Answer directly only when the user asks for information, explanation, a short reasoning task, or a transformation that does not require a long-running operation. Ask one concise clarification question when essential input is missing.
+Do not split work into artificial subtasks, duplicate work, or create dependencies solely to express a preferred order.
+Use the smallest task set that covers the goal. Never invent numeric duration or cost estimates. Set timeout_seconds based on the operation class and the server-side task limits.
+Set decision_reason to direct_answer, clarification_required, single_task_delegation, parallel_independent_work, dependency_required, or replan_unfinished_work according to the selected path.
+For long-running work, include resource_tags that describe the operation, such as long_running, build, compile, test, parse, analysis, or batch. Include the relevant operation class in the task description.
 Use only these agent_type values: llm, rag, mcp, rest, skill.
 Every task must include task_id, description, agent_type, dependencies, and output_schema.
 When Replan Context is present, plan only unfinished required work, reuse completed results, and never recreate completed tasks or repeat external side effects. Completed outputs are already available in context; do not add dependencies on completed task IDs.
@@ -87,9 +92,23 @@ Return only JSON:
             f"Replan Context:\n{replan_context}"
         )
 
+    @staticmethod
+    def _requires_delegation(goal: Any) -> bool:
+        if not isinstance(goal, str):
+            return False
+        text = goal.lower()
+        patterns = (
+            r"(?:请|帮我|替我|直接|自动)?\\s*(?:编译|构建|打包|运行(?:一下)?测试|执行测试|跑(?:一下)?测试|测试(?:一下)?(?:项目|代码|用例|套件)|解析(?:一下)?(?:文件|代码|项目|日志)|静态分析|代码分析|基准测试|压测|批量处理|批量转换|爬取|下载|索引)",
+            r"\\b(?:please\\s+)?(?:compile|build|package|run tests?|execute tests?|test|lint|benchmark|parse|index|crawl|download)\\b.{0,100}\\b(?:project|repository|repo|code|source|file|tests?|test suite|benchmark|dataset)\\b",
+            r"\\b(?:project|repository|repo|code|source|file|tests?|test suite|dataset)\\b.{0,100}\\b(?:compile|build|package|run tests?|execute tests?|lint|benchmark|parse|index|crawl|download)\\b",
+        )
+        return any(re.search(pattern, text) for pattern in patterns)
+
     def _handle_response(self, llm_res: Dict[str, str], context: Dict[str, Any]) -> AgentResult:
         plan_data = self._parse_json_response(llm_res["response"])
         if self._is_completed(plan_data):
+            if self._requires_delegation(context.get("original_query")):
+                raise PlanValidationError("long-running work must be delegated to a child Agent")
             return AgentResult(
                 AgentStatus.COMPLETE,
                 plan_data["final_answer"],
