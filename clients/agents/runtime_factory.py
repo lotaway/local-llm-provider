@@ -321,7 +321,6 @@ class RuntimeFactory:
 
     @staticmethod
     def _setup_orchestration_policy(runtime):
-        enabled = True
         max_tasks = RuntimeFactory._bounded_env_int("AGENT_ORCHESTRATION_MAX_TASKS", 12, 128)
         max_parallel_tasks = min(
             RuntimeFactory._bounded_env_int("AGENT_ORCHESTRATION_MAX_PARALLEL_TASKS", 4, 64),
