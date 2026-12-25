@@ -390,19 +390,10 @@ class RuntimeFactory:
                     "AGENT_TASK_EXECUTION_LEASE_SECONDS", 30, 3600
                 ),
             )
-            runtime.single_agent_recovery = None
             if worker_id and os.getenv("AGENT_HOST_PUBLIC_URL", "").strip():
                 from application.runtime.task_execution_lease import get_redis_task_execution_lease_store
 
                 task_execution_lease_store = get_redis_task_execution_lease_store()
-                if os.getenv("AGENT_RUN_STORE_BACKEND", "file").strip().lower() == "redis":
-                    from application.runtime.single_agent_recovery import SingleAgentRunRecovery
-
-                    runtime.single_agent_recovery = SingleAgentRunRecovery(
-                        task_execution_lease_store,
-                        worker_id,
-                        lease_seconds,
-                    )
             dispatcher = AgentTaskDispatcher(
                 run_id=run_id,
                 agents=dict(runtime.agents),
