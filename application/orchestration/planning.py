@@ -25,6 +25,7 @@ if TYPE_CHECKING:
 
 
 _PLAN_ID_NAMESPACE = uuid.uuid5(uuid.NAMESPACE_URL, "local-llm-provider/orchestration/plan")
+DAG_SNAPSHOT_SCHEMA_VERSION = 2
 _REVERSE_AGENT_NAMES = {agent_name: agent_type for agent_type, agent_name in AGENT_NAMES.items()}
 _DECISION_REASONS = frozenset({
     "direct_answer",
@@ -455,6 +456,9 @@ def serialize_dag(
                 "output_schema": _clone(task.output_schema),
                 "model_id": task.model_id,
                 "required": task.required,
+                "execution_mode": task.execution_mode,
+                "requires_wait": task.requires_wait,
+                "estimated_duration_seconds": task.estimated_duration_seconds,
                 "pending_id": task.pending_id,
                 "execution_subject": task.execution_subject,
                 "side_effect_state": task.side_effect_state,
@@ -471,10 +475,10 @@ def _migrate_dag_snapshot(snapshot: Mapping[str, Any]) -> dict[str, Any]:
     if not isinstance(snapshot, Mapping):
         raise PlanGenerationError("invalid_dag_snapshot", "DAG snapshot must be an object")
     version = snapshot.get("schema_version", 0)
-    if isinstance(version, bool) or not isinstance(version, int) or version not in {0, DAG_SNAPSHOT_SCHEMA_VERSION}:
+    if isinstance(version, bool) or not isinstance(version, int) or version not in {0, 1, DAG_SNAPSHOT_SCHEMA_VERSION}:
         raise PlanGenerationError("unsupported_dag_snapshot", "DAG snapshot schema is unsupported")
     migrated = dict(snapshot)
-    if version == 0:
+    if version in {0, 1}:
         tasks = migrated.get("tasks")
         if not isinstance(tasks, list):
             raise PlanGenerationError("invalid_dag_snapshot", "Legacy DAG tasks are invalid")
@@ -483,18 +487,22 @@ def _migrate_dag_snapshot(snapshot: Mapping[str, Any]) -> dict[str, Any]:
             if not isinstance(raw_task, Mapping):
                 raise PlanGenerationError("invalid_dag_snapshot", "Legacy DAG task is invalid")
             item = dict(raw_task)
-            item.setdefault("run_id", migrated.get("run_id"))
-            item.setdefault("status", "pending")
-            item.setdefault("retry_count", 0)
-            item.setdefault("priority", 0)
-            item.setdefault("timeout_seconds", 300)
-            item.setdefault("retry_policy", {})
-            item.setdefault("dependencies", [])
-            item.setdefault("resource_tags", [])
-            item.setdefault("input_schema", {"type": "object"})
-            item.setdefault("output_schema", {})
-            item.setdefault("required", True)
-            item.setdefault("side_effect_state", "none")
+            if version == 0:
+                item.setdefault("run_id", migrated.get("run_id"))
+                item.setdefault("status", "pending")
+                item.setdefault("retry_count", 0)
+                item.setdefault("priority", 0)
+                item.setdefault("timeout_seconds", 300)
+                item.setdefault("retry_policy", {})
+                item.setdefault("dependencies", [])
+                item.setdefault("resource_tags", [])
+                item.setdefault("input_schema", {"type": "object"})
+                item.setdefault("output_schema", {})
+                item.setdefault("required", True)
+                item.setdefault("side_effect_state", "none")
+            item.setdefault("execution_mode", "normal")
+            item.setdefault("requires_wait", False)
+            item.setdefault("estimated_duration_seconds", None)
             normalized_tasks.append(item)
         migrated["tasks"] = normalized_tasks
         migrated["schema_version"] = DAG_SNAPSHOT_SCHEMA_VERSION
@@ -537,6 +545,9 @@ def deserialize_dag(snapshot: Mapping[str, Any]) -> AgentTaskDAG:
                 output_schema=dict(item.get("output_schema") or {}),
                 model_id=item.get("model_id"),
                 required=item.get("required", True),
+                execution_mode=item.get("execution_mode", "normal"),
+                requires_wait=item.get("requires_wait", False),
+                estimated_duration_seconds=item.get("estimated_duration_seconds"),
                 pending_id=item.get("pending_id"),
                 execution_subject=item.get("execution_subject"),
                 side_effect_state=item.get("side_effect_state") or "none",
