@@ -618,10 +618,10 @@ class MultiAgentOrchestrator:
             raise ValueError("input_data must be an OrchestrationInput")
         if isinstance(planned_task_count, bool) or not isinstance(planned_task_count, int) or planned_task_count < 0:
             raise ValueError("planned_task_count must be a non-negative integer")
-        return "multi_agent"
+        return "main_agent"
 
     def should_orchestrate(self, input_data: OrchestrationInput, planned_task_count: int) -> bool:
-        return self.select_execution_mode(input_data, planned_task_count) == "multi_agent"
+        return self.select_execution_mode(input_data, planned_task_count) == "main_agent"
 
     def begin_replan(
         self,
