@@ -963,7 +963,7 @@ def test_legacy_enabled_false_does_not_restore_the_old_agent_loop():
     runtime.register_agent("qa", qa)
     runtime.register_agent("task_llm", FakeAgent("task_llm", "llm-answer"))
     runtime.register_agent("task_rag", FakeAgent("task_rag", "rag-answer"))
-    runtime.initialize({"orchestration_policy": {}, "session_id": "sess-1"})
+    runtime.initialize({"orchestration_policy": {"enabled": False}, "session_id": "sess-1"})
     runtime.initialize_run("run-1", "hello", start_agent="qa", initial_context={"session_id": "sess-1"})
     dispatcher = AgentTaskDispatcher("run-1", {"task_llm": runtime.agents["task_llm"], "task_rag": runtime.agents["task_rag"]}, session_id="sess-1", runtime_context=dict(runtime.state.context))
     runtime.orchestrator = MultiAgentOrchestrator(
