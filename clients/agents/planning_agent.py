@@ -18,7 +18,7 @@ Answer directly only when the user asks for information, explanation, a short re
 Do not split work into artificial subtasks, duplicate work, or create dependencies solely to express a preferred order.
 Use the smallest task set that covers the goal. Never invent numeric duration or cost estimates. Set timeout_seconds based on the operation class and the server-side task limits.
 Set decision_reason to direct_answer, clarification_required, single_task_delegation, capability_unavailable, parallel_independent_work, dependency_required, or replan_unfinished_work according to the selected path.
-For long-running work, include resource_tags that describe the operation, such as long_running, build, compile, test, parse, analysis, or batch. Include the relevant operation class in the task description.
+Do not use resource_tags for operation labels; resource_tags identify resource-lock scopes. Include the relevant operation class in the task description and preserve execution metadata from the selected capability.
 Use only these agent_type values: llm, rag, mcp, rest, skill.
 Every task must include task_id, description, agent_type, dependencies, and output_schema.
 When Replan Context is present, plan only unfinished required work, reuse completed results, and never recreate completed tasks or repeat external side effects. Completed outputs are already available in context; do not add dependencies on completed task IDs.
