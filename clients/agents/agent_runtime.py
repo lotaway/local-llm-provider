@@ -43,7 +43,6 @@ CLIENT_FORBIDDEN_CONTEXT_KEYS = frozenset({
     "available_figma_tools",
     "available_skills",
     "skill_load_errors",
-    "client_capabilities",
     "orchestration_pending_tasks",
     "task_pending_records",
     "task_result_records",
