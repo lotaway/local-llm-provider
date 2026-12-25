@@ -1,4 +1,5 @@
 import logging
+import math
 import os
 from typing import List, Dict, Any, Optional, Mapping
 from .agent_runtime import AgentRuntime
@@ -536,6 +537,17 @@ class RuntimeFactory:
             for t_name, tool in rest_agent.tools.items():
                 if not RuntimeFactory._tool_authorized(t_name, tool, "rest", authorized_capabilities):
                     continue
+                execution_mode = str(tool.get("execution_mode") or "normal").strip().lower()
+                if execution_mode not in {"normal", "long_running", "interactive"}:
+                    execution_mode = "normal"
+                estimated_duration = tool.get("estimated_duration_seconds")
+                if (
+                    isinstance(estimated_duration, bool)
+                    or not isinstance(estimated_duration, (int, float))
+                    or not math.isfinite(estimated_duration)
+                    or estimated_duration <= 0
+                ):
+                    estimated_duration = None
                 caps.append(Capability(
                     id=f"rest.{t_name}",
                     kind=CapabilityKind.REST,
@@ -546,9 +558,9 @@ class RuntimeFactory:
                     permission=tool.get("permission"),
                     capability_aliases=list(tool.get("capability_aliases") or []),
                     requires_approval=tool.get("effect") != "read",
-                    execution_mode=tool.get("execution_mode", "normal"),
-                    requires_wait=bool(tool.get("requires_wait")),
-                    estimated_duration_seconds=tool.get("estimated_duration_seconds"),
+                    execution_mode=execution_mode,
+                    requires_wait=tool.get("requires_wait") is True,
+                    estimated_duration_seconds=estimated_duration,
                 ).to_dict())
         return caps
 
