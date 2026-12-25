@@ -98,9 +98,9 @@ Return only JSON:
             return False
         text = goal.lower()
         patterns = (
-            r"(?:请|帮我|替我|直接|自动)?\\s*(?:编译|构建|打包|运行(?:一下)?测试|执行测试|跑(?:一下)?测试|测试(?:一下)?(?:项目|代码|用例|套件)|解析(?:一下)?(?:文件|代码|项目|日志)|静态分析|代码分析|基准测试|压测|批量处理|批量转换|爬取|下载|索引)",
-            r"\\b(?:please\\s+)?(?:compile|build|package|run tests?|execute tests?|test|lint|benchmark|parse|index|crawl|download)\\b.{0,100}\\b(?:project|repository|repo|code|source|file|tests?|test suite|benchmark|dataset)\\b",
-            r"\\b(?:project|repository|repo|code|source|file|tests?|test suite|dataset)\\b.{0,100}\\b(?:compile|build|package|run tests?|execute tests?|lint|benchmark|parse|index|crawl|download)\\b",
+            r"(?:请|帮我|替我|直接|自动)?\s*(?:编译|构建|打包|运行(?:一下)?测试|执行测试|跑(?:一下)?测试|测试(?:一下)?(?:项目|代码|用例|套件)|解析(?:一下)?(?:文件|代码|项目|日志)|静态分析|代码分析|基准测试|压测|批量处理|批量转换|爬取|下载|索引)",
+            r"\b(?:please\s+)?(?:compile|build|package|run tests?|execute tests?|test|lint|benchmark|parse|index|crawl|download)\b.{0,100}\b(?:project|repository|repo|code|source|file|tests?|test suite|benchmark|dataset)\b",
+            r"\b(?:project|repository|repo|code|source|file|tests?|test suite|dataset)\b.{0,100}\b(?:compile|build|package|run tests?|execute tests?|lint|benchmark|parse|index|crawl|download)\b",
         )
         return any(re.search(pattern, text) for pattern in patterns)
 
