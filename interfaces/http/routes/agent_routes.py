@@ -1057,10 +1057,7 @@ class AgentRunManager(AgentRunAcceptanceMixin, AgentRunStoreMixin, AgentRunConve
         runtime.runtime_owner_epoch = int(record.get("runtime_owner_epoch") or 1)
         if (
             restored.status == RuntimeStatus.RUNNING
-            and (
-                isinstance(restored.context.get("orchestration_resume_snapshot"), dict)
-                or isinstance(restored.context.get("single_agent_resume"), dict)
-            )
+            and isinstance(restored.context.get("orchestration_resume_snapshot"), dict)
         ):
             runtime._run_prepared = True
         runtime.state.context.update({
@@ -1135,18 +1132,7 @@ class AgentRunManager(AgentRunAcceptanceMixin, AgentRunStoreMixin, AgentRunConve
             and isinstance(snapshot.get("dag"), dict)
         ):
             return True
-        marker = context.get("single_agent_resume")
-        return bool(
-            status == "running"
-            and isinstance(marker, dict)
-            and isinstance(marker.get("task_id"), str)
-            and marker.get("task_id")
-            and isinstance(marker.get("agent_name"), str)
-            and marker.get("agent_name") == state_dict.get("current_agent")
-            and os.getenv("AGENT_RUN_STORE_BACKEND", "file").strip().lower() == "redis"
-            and os.getenv("AGENT_HOST_WORKER_ID", "").strip()
-            and os.getenv("AGENT_HOST_PUBLIC_URL", "").strip()
-        )
+        return False
 
     def _mark_recovery_failed(self, record: Dict[str, Any], message: str) -> None:
         record["runtime_state"] = None
