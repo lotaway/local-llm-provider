@@ -575,6 +575,14 @@ class AgentRuntime:
             configured = policy_data.get(field_name)
             if isinstance(requested, int) and not isinstance(requested, bool):
                 policy_data[field_name] = min(requested, configured) if isinstance(configured, int) else requested
+        total_timeout = float(policy_data.get("total_timeout_seconds", 300.0))
+        run_deadline = self.state.context.get("run_deadline_at_unix")
+        if run_deadline is not None:
+            if isinstance(run_deadline, bool) or not isinstance(run_deadline, (int, float)) or not math.isfinite(run_deadline):
+                raise ValueError("Run deadline is invalid")
+            total_timeout = min(total_timeout, max(0.0, float(run_deadline) - time.time()))
+        if total_timeout <= 0:
+            raise TimeoutError("Run deadline exceeded before orchestration planning")
         policy = OrchestrationPolicy(
             max_tasks=int(policy_data.get("max_tasks", 16)),
             max_parallel_tasks=min(
@@ -588,7 +596,7 @@ class AgentRuntime:
             ),
             max_replans=int(policy_data.get("max_replans", 1)),
             max_validation_repairs=int(policy_data.get("max_validation_repairs", 1)),
-            total_timeout_seconds=float(policy_data.get("total_timeout_seconds", 300.0)),
+            total_timeout_seconds=total_timeout,
         )
         configured_agents = policy_data.get("allowed_agent_names")
         requested_agents = request_policy.get("allowed_agents")
