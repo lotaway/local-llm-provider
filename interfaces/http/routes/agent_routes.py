@@ -68,6 +68,7 @@ def _quota_bytes(value: Any, name: str, default: int) -> None:
 
 
 class OrchestrationRequestPolicy(BaseModel):
+    model_config = ConfigDict(extra="forbid")
     allowed_agents: list[str] = Field(default_factory=list, max_length=5)
     max_tasks: Optional[int] = Field(default=None, ge=1, le=128)
     max_parallel_tasks: Optional[int] = Field(default=None, ge=1, le=64)
@@ -83,6 +84,7 @@ class OrchestrationRequestPolicy(BaseModel):
 
 
 class RunRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
     query: Any = None
     messages: Optional[list] = None
     session_id: Optional[str] = Field(default=None, max_length=128)
