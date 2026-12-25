@@ -1,5 +1,66 @@
 # TODO — 未完成任务列表
 
+## 主 Agent + 子 Agent 唯一执行架构（P0，当前最高优先级）
+
+> 架构约束：每个 Run 都由主 Agent 统一负责理解目标、规划、调度、监督、结果验证和最终答复。系统不存在可切换的 Single-Agent / Multi-Agent 两套执行路径，也不允许通过配置或请求参数关闭主 Agent 编排。简单请求由主 Agent 直接完成；当任务包含编译、构建、测试、代码/文档解析、批量处理、长时间检索或其他耗时且需要等待结果的工作时，主 Agent 必须自动拆分并委派给一个或多个子 Agent。委派后主 Agent 可以继续推进其他工作，并在子任务完成时消费结果。子 Agent 不创建独立 Session/顶层 Run，最终结果由主 Agent 统一验证和提交。
+
+### 开发任务（按顺序执行，全部完成后再执行测试验收）
+
+- [ ] **AGMAIN-001** 将 AgentRuntime 收敛为唯一主 Agent 编排入口
+  - 每个 Run 从统一入口进入主 Agent 决策流程，不再通过 orchestration enabled 开关选择执行架构。
+  - 移除 request policy 的 single_agent 模式和由其关闭 Orchestrator 的逻辑。
+  - 不允许因配置缺失、Planner 暂时不可用或计划未达到并行阈值而静默回到旧 Agent loop。
+  - 保留主 Agent 对简单问题直接回答、澄清和无需委派任务的能力；这属于同一主 Agent 生命周期，不是 Single-Agent 执行分支。
+- [ ] **AGMAIN-002** 建立耗时任务自动识别与委派策略
+  - Planner 必须识别编译、构建、测试、静态分析、代码/文档解析、批量转换、长时间检索及其他可判定为耗时的操作。
+  - 结合工具/Skill/MCP 的 metadata（执行类型、预估耗时、是否阻塞、是否有副作用、输入输出 schema）识别需要委派的工作，不能只依赖用户显式要求“使用子 Agent”。
+  - 对可独立执行的任务自动创建并行子任务；存在前后依赖时建立 DAG。
+  - 简单、短时、不可拆分的工作由主 Agent 直接完成；不得为了形式上的多 Agent 而创建空任务。
+  - Planner 输出无法确定是否耗时时，采用明确的保守策略，并记录 decision_reason。
+- [ ] **AGMAIN-003** 建立主 Agent 持续推进与子 Agent 非阻塞执行机制
+  - 子 Agent 任务提交后立即返回可跟踪的 Task 状态，不让主 Agent 的执行协程同步等待单个长任务。
+  - 主 Agent 可在子 Agent 执行期间继续处理其他独立工作、补充计划或响应其他已就绪任务。
+  - 主 Agent 通过事件/状态变化等待、轮询或恢复子任务结果；优先使用现有 Scheduler、Pending、Task event 和 Run lifecycle，不重复建设任务系统。
+  - 处理所有子任务完成、部分完成、失败、超时、取消和等待人工/客户端执行的状态转换。
+- [ ] **AGMAIN-004** 固化主 Agent 与子 Agent 的职责及上下文协议
+  - 主 Agent 持有用户目标、全局计划、任务依赖、整体预算和最终答复责任。
+  - 子 Agent 只接收完成当前 Task 所需的输入、只读 ContextSnapshot 和直接依赖结果；各自拥有隔离的 task_context/private_context。
+  - 子 Agent 不得修改 Conversation、Run 最终状态或绕过主 Agent 提交最终回复。
+  - 主 Agent 必须基于 TaskResult 验证完整性、冲突、来源和质量，再决定继续委派、重规划或完成。
+- [ ] **AGMAIN-005** 移除 Single-Agent 降级与双路径配置
+  - 删除 allow_single_agent_fallback、single_agent request mode、enable_multi_agent_orchestration 等双路径开关及其运行时分支。
+  - Planner/Orchestrator/Dispatcher/Scheduler 不可用或失败时，按失败策略使 Run 明确进入等待、失败或可恢复状态，不得静默改由旧 Agent loop 执行。
+  - 权限拒绝、预算耗尽、子 Agent 不可用和不安全副作用必须 fail closed。
+  - 将 AGHOST-003 的 SingleAgentRunRecovery 能力收敛到统一 Run/Task checkpoint 与恢复模型；不再为普通 Agent step 维护第二套恢复协议。
+- [ ] **AGMAIN-006** 统一自动委派配置、工具元数据和运行时策略
+  - RuntimeFactory 为主 Agent、Planner、Orchestrator、Dispatcher、Scheduler 装配唯一依赖链。
+  - 为编译/构建/测试/解析等工具能力补齐机器可读的执行元数据和 Task schema。
+  - 统一任务耗时阈值、最大并发、预算、超时、优先级和委派策略；请求只能收紧服务端限制，不能关闭编排或扩大权限。
+  - 对不具备安全委派条件的工具明确拒绝或要求主 Agent 在授权范围内处理，不得绕过现有 HITL 和 fencing。
+- [ ] **AGMAIN-007** 统一主 Agent 与子 Agent 的恢复、取消和最终提交
+  - Run checkpoint 必须覆盖主 Agent 决策状态、计划版本、活动 Task、子任务结果、Pending、预算和绝对 deadline。
+  - Host 接管后恢复同一主 Agent 编排状态，不重新执行已提交的 Task，不自动重放 uncertain write。
+  - Run 取消、超时或失败时统一清理主 Agent 与全部子 Agent 任务。
+  - 只有主 Agent 完成聚合和最终验证后，Run 才能 completed，Host 只写入一条 assistant message。
+- [ ] **AGMAIN-008** 清理 API、Schema、配置和旧数据兼容语义
+  - 移除或废弃所有允许客户端选择 Single-Agent 执行路径的字段和配置。
+  - 对旧 snapshot 中的 single_agent 状态制定显式迁移；无法安全迁移时 fail closed，不得自动恢复到旧执行路径。
+  - 更新 API schema、配置说明、环境变量示例和客户端协议。
+- [ ] **AGMAIN-009** 更新架构文档与运行手册
+  - 重写 `docs/multi-agent-orchestration.md`，明确唯一主 Agent + 子 Agent 架构、自动委派条件、非阻塞执行、任务元数据、恢复和失败策略。
+  - 删除单 Agent / 多 Agent 双路径、显式 opt-in 和降级路径示例。
+  - 更新运行时序图、配置说明、可观测性指标和排障说明。
+
+### 最后执行的测试与验收任务
+
+- [ ] **AGMAIN-TEST-001** 验证每个 Run 必经主 Agent 编排入口，旧 single_agent 参数/配置不能关闭编排。
+- [ ] **AGMAIN-TEST-002** 使用真实模型验证编译、构建、测试、代码解析等任务能被自动识别并委派，简单问题不会产生无意义子任务。
+- [ ] **AGMAIN-TEST-003** 验证主 Agent 在子 Agent 执行期间可继续推进独立工作，且能正确消费完成事件和结果。
+- [ ] **AGMAIN-TEST-004** 验证 DAG 并行/依赖、部分失败、Pending、重规划、取消、超时和结果聚合。
+- [ ] **AGMAIN-TEST-005** 验证预算、权限、工具元数据、Prompt Injection、uncertain side effect 和 Provider fencing。
+- [ ] **AGMAIN-TEST-006** 验证 Host 重启/跨 Worker 接管后主 Agent 与子 Agent 状态一致，不重复执行已提交任务。
+- [ ] **AGMAIN-TEST-007** 执行完整回归和发布验收，记录 endpoint/model、commit SHA、环境、失败项和结论。
+
 ## Agent Host API / HITL（后续硬化）
 
 - [x] Run/Session/Decision/Client Result 基础接口（`/v1/agents/*`）
@@ -164,9 +225,9 @@
   - 工具调用仍经过现有 PermissionManager、HITL 和客户端能力授权，不因历史记录中出现过批准行为而自动授权。
   - 增加包含恶意历史消息、恶意 RAG 文档和伪造工具指令的安全测试。
 
-### S5. Agent Planner / 多 Agent 并行编排（P1）
+### S5. Agent Planner / 子 Agent 编排基础设施（P1，基础能力已实现）
 
-> 目标：在现有 Planning / Routing / Task Agent 体系内支持依赖感知的并行任务执行。并行是 Run 内的编排能力，不意味着每个子任务创建独立 Session，也不意味着绕过统一的 Agent Host、权限和 HITL。
+> 本节 AGPAR 项目仅代表 DAG、Dispatcher、Scheduler、隔离、预算和结果聚合等基础设施已实现，不代表最终执行架构已满足产品目标。唯一执行架构及自动委派行为以本文开头的 AGMAIN 任务为准；禁止将本节解释为可选的 Multi-Agent 模式。
 
 - [x] **AGPAR-001** 定义 Agent Task DAG 数据模型 (`tests/test_agent_task_dag.py`)
   - Task 至少包含 task_id、run_id、agent_name、input、dependencies、status、result_ref、error、retry_count、created_at、started_at、finished_at。
@@ -735,6 +796,6 @@
 2. 再完成 AGORCH-010 至 AGORCH-013，接入 AgentRuntime 主链路并打通结果回传与最终提交。
 3. 随后完成 AGORCH-020 至 AGORCH-023，打通 Pending、恢复、失败策略、重规划和取消清理。
 4. 再完成 AGORCH-030 至 AGORCH-042，补齐客户端状态、事件、安全、配额和降级策略。
-5. 最后完成 AGORCH-050 至 AGORCH-054，完成集成测试、端到端测试、文档和发布验收。
+5. AGORCH 项目仅完成编排基础设施；最终产品架构必须完成本文开头的 AGMAIN-001 至 AGMAIN-009。\n6. 所有开发任务完成后，再执行 AGMAIN-TEST-001 至 AGMAIN-TEST-007 和既有 AGTEST 验收任务。
 
 > S9 全部任务完成前，不得仅凭 S5 的 DAG / Scheduler 单元测试通过，就宣称主 Agent 已具备完整的自主多子 Agent 委派与并行执行能力。
