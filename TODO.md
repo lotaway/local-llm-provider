@@ -32,11 +32,11 @@
   - Planner/Orchestrator/Dispatcher/Scheduler 不可用或失败时，按失败策略使 Run 明确进入等待、失败或可恢复状态，不得静默改由旧 Agent loop 执行。
   - 权限拒绝、预算耗尽、子 Agent 不可用和不安全副作用必须 fail closed。
   - 已移除 RuntimeFactory 对 SingleAgentRunRecovery 的装配、AgentRuntime 的旧 Agent-step 执行/恢复分支和 Host 对旧 checkpoint 的接管；所有新 Run 仅恢复 orchestration DAG/Task checkpoint。旧 single-agent snapshot、Pending 和 client continuation 明确 fail closed。
-- [ ] **AGMAIN-006** 统一自动委派配置、工具元数据和运行时策略
+- [x] **AGMAIN-006** 统一自动委派配置、工具元数据和运行时策略（`clients/agents/runtime_factory.py`、`clients/agents/plan_validator.py`、`schemas/capability.py`、`skills/skill_registry.py`、`utils/mcp_loader.py`）
   - RuntimeFactory 为主 Agent、Planner、Orchestrator、Dispatcher、Scheduler 装配唯一依赖链。
   - 为编译/构建/测试/解析等工具能力补齐机器可读的执行元数据和 Task schema。
   - 统一任务耗时阈值、最大并发、预算、超时、优先级和委派策略；请求只能收紧服务端限制，不能关闭编排或扩大权限。
-  - 对不具备安全委派条件的工具明确拒绝或要求主 Agent 在授权范围内处理，不得绕过现有 HITL 和 fencing。
+  - 对不具备安全委派条件的工具明确拒绝或要求主 Agent 在授权范围内处理，不得绕过现有 HITL 和 fencing。MCP/REST/Skill 能力均可声明执行模式、是否需要等待及预估耗时；Task validator 将元数据带入子任务，并按预估耗时调整 deadline。
 - [ ] **AGMAIN-007** 统一主 Agent 与子 Agent 的恢复、取消和最终提交
   - Run checkpoint 必须覆盖主 Agent 决策状态、计划版本、活动 Task、子任务结果、Pending、预算和绝对 deadline。
   - Host 接管后恢复同一主 Agent 编排状态，不重新执行已提交的 Task，不自动重放 uncertain write。
