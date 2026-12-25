@@ -278,6 +278,27 @@ class RuntimeFactory:
             "max_task_timeout_seconds": 600,
             "max_total_attempts": 24,
             "max_repair_attempts": 1,
+            "automatic_delegation": {
+                "always_delegate_operations": [
+                    "compile",
+                    "build",
+                    "package",
+                    "test",
+                    "static_analysis",
+                    "lint",
+                    "benchmark",
+                    "parse",
+                    "source_analysis",
+                    "batch_processing",
+                    "long_running_retrieval",
+                    "crawl",
+                    "download",
+                    "index",
+                ],
+                "single_task_delegation": True,
+                "parallelize_independent_tasks": True,
+                "await_required_results_before_completion": True,
+            },
             "allowed_model_ids": list(runtime.model_router.allowed_model_ids),
         }
         from application.runtime.tool_call_budget import ToolCallBudget
