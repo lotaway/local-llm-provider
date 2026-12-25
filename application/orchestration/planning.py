@@ -29,6 +29,7 @@ _REVERSE_AGENT_NAMES = {agent_name: agent_type for agent_type, agent_name in AGE
 _DECISION_REASONS = frozenset({
     "direct_answer",
     "clarification_required",
+    "single_task_delegation",
     "parallel_independent_work",
     "dependency_required",
     "replan_unfinished_work",
