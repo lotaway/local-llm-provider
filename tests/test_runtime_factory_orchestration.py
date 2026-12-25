@@ -389,3 +389,22 @@ def test_runtime_factory_main_agent_policy_reads_bounded_environment(monkeypatch
     assert policy["max_replans"] == 10
     assert policy["max_validation_repairs"] == 10
     assert policy["total_timeout_seconds"] == 300.0
+
+
+
+def test_mcp_capability_execution_metadata_is_exposed_to_planner():
+    capability = RuntimeFactory._mcp_to_cap(
+        "build_project",
+        {
+            "description": "Build the current project",
+            "input_schema": {"type": "object"},
+            "execution_mode": "long_running",
+            "requires_wait": True,
+            "estimated_duration_seconds": 120,
+        },
+        None,
+    )
+
+    assert capability["execution_mode"] == "long_running"
+    assert capability["requires_wait"] is True
+    assert capability["estimated_duration_seconds"] == 120
