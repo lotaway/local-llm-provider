@@ -337,11 +337,7 @@ class RuntimeFactory:
             if name.strip()
         )
         runtime.state.context["orchestration_policy"] = {
-            "enabled": enabled,
-            "allow_single_agent_fallback": False,
-            "require_parallel_benefit": True,
-            "min_tasks_for_orchestration": 2,
-            "max_tasks": max_tasks,
+             "max_tasks": max_tasks,
             "max_parallel_tasks": max_parallel_tasks,
             "max_parallel_tasks_per_agent": max_parallel_tasks_per_agent,
             "allowed_agent_names": allowed_agent_names or None,
