@@ -75,7 +75,7 @@ MCP tools may declare these values in tool annotations:
 
 Skill tools declare the same fields in their manifest. REST capabilities may provide the same metadata in their registered tool definition. Metadata is a planning hint, not authorization: the capability must still be registered, available, permitted and schema-valid.
 
-The Planner treats `execution_mode=long_running`, `requires_wait=true` and a positive estimated duration as strong delegation signals. The Task validator copies the metadata into the child Task and uses the estimate to size its timeout, capped by the server's `max_task_timeout_seconds`.
+The Planner treats `execution_mode=long_running`, `requires_wait=true` and a positive estimated duration as strong delegation signals. The Task validator copies the metadata into the child Task and uses the estimate to size its timeout, capped by the server's `max_task_timeout_seconds`. Client-executed Tasks are always marked `long_running` and `requires_wait=true`; local compile/build/test operations require an authorized client `shell` capability.
 
 ## 4. Planner and Task contract
 
