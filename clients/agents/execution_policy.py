@@ -28,6 +28,13 @@ LOCAL_RESOURCE_HINTS = (
     "local_process",
     "localhost_app",
     "native_app",
+    "workspace",
+    "repository",
+    "repo",
+    "project",
+    "工作区",
+    "仓库",
+    "项目",
     "文件",
     "目录",
     "文件夹",
@@ -48,6 +55,18 @@ LOCAL_ACTION_HINTS = (
     "delete",
     "exists",
     "run",
+    "compile",
+    "build",
+    "package",
+    "test",
+    "lint",
+    "benchmark",
+    "deploy",
+    "编译",
+    "构建",
+    "打包",
+    "测试",
+    "部署",
     "执行",
     "创建",
     "检查",
@@ -122,7 +141,7 @@ def _has_no_server_capability(task: Dict[str, Any], context: Dict[str, Any]) -> 
 
 def required_client_capability(task: Dict[str, Any]) -> str:
     text = _task_text(task)
-    if _has_hint(text, ("shell", "terminal", "process", "command", "命令", "终端", "进程")):
+    if _has_hint(text, ("shell", "terminal", "process", "command", "compile", "build", "package", "test", "lint", "benchmark", "deploy", "编译", "构建", "打包", "测试", "部署", "命令", "终端", "进程")):
         return "shell"
     if _has_hint(text, ("desktop", "app", "应用", "窗口", "桌面")):
         return "desktop"
