@@ -470,35 +470,16 @@ class AgentRuntime:
         current_task = asyncio.current_task()
         self._active_run_task = current_task
         try:
-            if not isinstance(self.state.context.get("single_agent_resume"), dict):
-                orchestrated = await self._maybe_run_orchestration(current_input, stream_callback)
-                if orchestrated is not None:
-                    return orchestrated
-            resume = self.state.context.get("single_agent_resume")
-            if isinstance(resume, dict):
-                if resume.get("agent_name") != self.state.current_agent:
-                    raise RuntimeError("Single-agent recovery target does not match the active Agent")
-                if "input_data" not in resume:
-                    raise RuntimeError("Single-agent recovery checkpoint has no continuation input")
-                if isinstance(resume.get("budgets"), dict):
-                    self._restore_single_agent_budget_snapshot(resume["budgets"])
-                current_input = resume["input_data"]
-            while self.state.status == RuntimeStatus.RUNNING:
-                if self.state.iteration_count >= self.state.max_iterations:
-                    self._handle_iteration_limit()
-                    break
-
-                self.state.iteration_count += 1
-                agent = self.agents.get(self.state.current_agent)
-
-                if not agent:
-                    self._handle_missing_agent(self.state.current_agent)
-                    break
-
-                result = await self._step_agent(agent, current_input, stream_callback)
-                current_input = await self._process_result(result)
-
-            return self.state
+            if isinstance(self.state.context.get("single_agent_resume"), dict):
+                self.state.status = RuntimeStatus.FAILED
+                self.state.error_message = "legacy_single_agent_checkpoint_requires_migration"
+                return self.state
+            result = await self._maybe_run_orchestration(current_input, stream_callback)
+            if result is None:
+                self.state.status = RuntimeStatus.FAILED
+                self.state.error_message = "orchestration_did_not_produce_run_result"
+                return self.state
+            return result
         finally:
             if self._active_run_task is current_task:
                 self._active_run_task = None
@@ -624,15 +605,7 @@ class AgentRuntime:
             binder()
 
     def _orchestration_enabled(self) -> bool:
-        if self.orchestrator is None:
-            return False
-        request_policy = self.state.context.get("orchestration_request_policy")
-        if isinstance(request_policy, dict) and request_policy.get("mode") == "single_agent":
-            return False
-        policy = self.state.context.get("orchestration_policy")
-        if isinstance(policy, dict):
-            return bool(policy.get("enabled"))
-        return self.state.context.get("enable_multi_agent_orchestration") is True
+        return self.orchestrator is not None
 
     def _build_orchestration_input(self, current_input: Any = None):
         from application.conversation.context_snapshot import ContextSnapshot
@@ -673,8 +646,7 @@ class AgentRuntime:
         request_policy = self.state.context.get("orchestration_request_policy") or {}
         if not isinstance(request_policy, dict):
             request_policy = {}
-        if request_policy.get("mode") == "single_agent":
-            policy_data = {**policy_data, "enabled": False}
+        policy_data = {**policy_data, "enabled": True, "allow_single_agent_fallback": False}
         for field_name in ("max_tasks", "max_parallel_tasks", "max_parallel_tasks_per_agent"):
             requested = request_policy.get(field_name)
             configured = policy_data.get(field_name)
@@ -1651,12 +1623,6 @@ class AgentRuntime:
         decisions.append(record)
         self.logger.info("orchestration_decision %s", record)
 
-    def _orchestration_fallback_allowed(self) -> bool:
-        policy = self.state.context.get("orchestration_policy") or {}
-        if not isinstance(policy, dict):
-            return True
-        return bool(policy.get("allow_single_agent_fallback", True))
-
     async def _maybe_run_orchestration(self, current_input: Any, stream_callback=None) -> RuntimeState | None:
         if self.state.status != RuntimeStatus.RUNNING:
             return None
@@ -1671,23 +1637,21 @@ class AgentRuntime:
                 return self.state
             return await self._continue_orchestration_dag(resume["input_data"], resume["dag"])
         if self.orchestrator is None:
-            return None
-        if self.state.iteration_count != 0:
-            return None
-        if self.state.current_agent not in {"qa", "planning"}:
-            return None
-        if not self._orchestration_enabled():
-            self._record_orchestration_decision("single_agent", "policy_or_availability")
-            return None
+            self.state.status = RuntimeStatus.FAILED
+            self.state.error_message = "orchestrator_unavailable"
+            return self.state
         self._refresh_orchestration_binding()
         orchestrator = self.orchestrator
         if orchestrator is None:
-            return None
+            self.state.status = RuntimeStatus.FAILED
+            self.state.error_message = "orchestrator_unavailable"
+            return self.state
         input_data = self._build_orchestration_input(current_input)
         mode = orchestrator.select_execution_mode(input_data, planned_task_count=input_data.policy.min_tasks_for_orchestration)
         if mode != "multi_agent":
-            self._record_orchestration_decision("single_agent", "policy_or_availability")
-            return None
+            self.state.status = RuntimeStatus.FAILED
+            self.state.error_message = "invalid_orchestration_mode"
+            return self.state
         self._bind_orchestration_stream(stream_callback)
         self._record_orchestration_decision("multi_agent_candidate", "policy_allows", allowed_agents=list(input_data.allowed_agent_names))
         try:
@@ -1702,13 +1666,10 @@ class AgentRuntime:
                 self.state.error_message = "orchestration_cancelled" if error.code == "cancelled" else "orchestration_deadline_exceeded"
                 self._record_orchestration_decision("multi_agent_cancelled" if error.code == "cancelled" else "multi_agent_timed_out", error.code)
                 return self.state
-            self._record_orchestration_decision("single_agent", "planner_error", error_type=type(error).__name__)
-            if self._orchestration_fallback_allowed():
-                if orchestrator.phase.value not in {"complete", "fail", "cancel"}:
-                    await orchestrator.cancel_execution(input_data, message="single_agent_fallback")
-                    await self.task_observability.flush()
-                return None
-            raise
+            self._record_orchestration_decision("orchestration_failed", "planner_error", error_type=type(error).__name__)
+            self.state.status = RuntimeStatus.FAILED
+            self.state.error_message = f"planner_error:{type(error).__name__}"
+            return self.state
         if dag is None:
             record = orchestrator.last_plan_record
             reason = record.fallback_reason if record else "planner_fallback"
@@ -1721,18 +1682,17 @@ class AgentRuntime:
                     reason,
                 )
                 return self.state
-            self._record_orchestration_decision("single_agent", reason)
-            return None
+            self._record_orchestration_decision("orchestration_failed", reason)
+            self.state.status = RuntimeStatus.FAILED
+            self.state.error_message = f"planner_no_plan:{reason}"
+            return self.state
         try:
             validated = await orchestrator.validate(input_data, dag)
         except Exception as error:
-            self._record_orchestration_decision("single_agent", "validation_error", error_type=type(error).__name__)
-            if self._orchestration_fallback_allowed():
-                if orchestrator.phase.value not in {"complete", "fail", "cancel"}:
-                    await orchestrator.cancel_execution(input_data, dag, message="single_agent_fallback")
-                    await self.task_observability.flush()
-                return None
-            raise
+            self._record_orchestration_decision("orchestration_failed", "validation_error", error_type=type(error).__name__)
+            self.state.status = RuntimeStatus.FAILED
+            self.state.error_message = f"plan_validation_error:{type(error).__name__}"
+            return self.state
         try:
             execution = await orchestrator.dispatch(input_data, validated)
             return await self._finish_orchestration(input_data, execution)
