@@ -593,6 +593,9 @@ class RuntimeFactory:
             output_schema=tool.output_schema,
             safety_level=SafetyLevel.LOW.name,
             permission=permission,
+            execution_mode=tool.execution_mode,
+            requires_wait=tool.requires_wait,
+            estimated_duration_seconds=tool.estimated_duration_seconds,
         ).to_dict()
         capability["skill_name"] = skill.name
         capability["skill_version"] = skill.version
