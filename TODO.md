@@ -46,7 +46,7 @@
   - 移除或废弃所有允许客户端选择 Single-Agent 执行路径的字段和配置。
   - RunRequest 不再公开 start_agent，OrchestrationRequestPolicy 不再公开 mode，旧字段由严格 Schema 拒绝；初始 Context 不能覆盖服务端 orchestration_policy 或注入内部 checkpoint，旧 single-agent snapshot 不进入 Host takeover。
   - 更新 API schema、配置说明、环境变量示例和客户端协议。
-- [x] **AGMAIN-009** 更新架构文档与运行手册（`docs/multi-agent-orchestration.md`、`docs/single-agent-run-recovery.md`、`docs/agent-host-operations.md`、`.env.example`）
+- [x] **AGMAIN-009** 更新架构文档与运行手册（`docs/multi-agent-orchestration.md`、`docs/single-agent-run-recovery.md`、`docs/agent-host-operations.md`、`docs/agent-host-api.md`、`.env.example`）
   - 已重写主 Agent + 子 Agent 架构文档，明确直接完成与子任务委派属于同一主 Agent 生命周期；更新运行时序图、自动委派、元数据、Task/Run 生命周期、恢复、失败、API、环境变量和排障说明。
   - 已将 SingleAgentRunRecovery 文档标记为退役历史协议，并更新 Host 运维文档和 `.env.example`，移除多 Agent opt-in 开关。
 
@@ -781,7 +781,7 @@
 2. 再完成 AGORCH-010 至 AGORCH-013，接入 AgentRuntime 主链路并打通结果回传与最终提交。
 3. 随后完成 AGORCH-020 至 AGORCH-023，打通 Pending、恢复、失败策略、重规划和取消清理。
 4. 再完成 AGORCH-030 至 AGORCH-042，补齐客户端状态、事件、安全和配额策略。
-5. AGORCH 项目仅完成编排基础设施；最终产品架构必须完成本文开头的 AGMAIN-001 至 AGMAIN-009。
-6. 所有开发任务完成后，再执行 AGMAIN-TEST-001 至 AGMAIN-TEST-007 和既有 AGTEST 验收任务。
+5. AGORCH 项目完成编排基础设施，AGMAIN-001 至 AGMAIN-009 已完成唯一主 Agent + 子 Agent 架构收敛。
+6. 当前仅剩真实模型、跨 Worker/外部服务及完整回归验收任务；按本文测试列表执行。
 
-> S9 全部任务完成前，不得仅凭 S5 的 DAG / Scheduler 单元测试通过，就宣称主 Agent 已具备完整的自主多子 Agent 委派与并行执行能力。
+> 编排基础设施开发完成不等于真实模型自动委派准确性、端到端故障矩阵和发布验收已通过。
