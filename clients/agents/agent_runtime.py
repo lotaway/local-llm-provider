@@ -1659,6 +1659,383 @@ class AgentRuntime:
             if key in RUNTIME_ENVIRONMENT_CONTEXT_KEYS
         }
 
+    async def handle_decision(
+        self,
+        approved: bool = False,
+        feedback: str = "",
+        data: Any = None,
+        decision: str = "",
+        pending_id: str = "",
+    ) -> RuntimeState:
+        pending = self.state.context.get("pending_human_tool", {})
+        if pending_id and (
+            str(pending.get("pending_id") or "") != pending_id
+            or pending.get("orchestration") is True
+        ):
+            orchestration_pending = await self._orchestration_pending_payload(pending_id)
+            if orchestration_pending is not None:
+                pending = orchestration_pending
+            elif self.state.status in {RuntimeStatus.COMPLETED, RuntimeStatus.FAILED, RuntimeStatus.CANCELLED}:
+                return self.state
+        action = self._normalize_decision(decision, approved)
+        if action not in self.ALLOWED_DECISIONS:
+            raise ValueError(f"invalid decision: {action}")
+        idem = self._idempotent_decision(pending_id, pending, action)
+        if idem is not None:
+            return idem
+        if self.state.status != RuntimeStatus.WAITING_HUMAN:
+            raise ValueError("Run is not waiting for a human decision")
+        self._assert_pending(pending_id, pending)
+        expires_at = pending.get("expires_at")
+        if expires_at is not None and float(expires_at) <= time.time():
+            raise ValueError("pending has expired")
+        self._validate_pending_decision(pending, action)
+        if pending.get("orchestration") is not True:
+            self.state.status = RuntimeStatus.FAILED
+            self.state.error_message = "legacy_single_agent_pending_requires_migration"
+            self._save_current_state()
+            return self.state
+        if self._orchestration_resume is None:
+            await self._restore_orchestration_resume(pending)
+        self._validate_pending_identity(pending)
+        if action == "cancel":
+            self._record_decision(pending, action, feedback, data)
+            return await self.cancel("user_cancelled")
+        if action == "authorization_completed":
+            self._assert_authorized(pending)
+            self._validate_auth_resume_effect(pending)
+            self._validate_registered_pending(pending)
+        if (
+            action in {"approve", "confirm_retry"}
+            and pending.get("kind") in {"operation_approval", "tool_approval", "write_outcome_confirmation"}
+            and pending.get("tool_identity_fingerprint")
+        ):
+            self._validate_operation_pending(pending)
+            self._validate_registered_pending(pending)
+        if action == "mark_completed":
+            self._validate_operation_pending(pending)
+            self._validate_registered_pending(pending)
+        self._record_decision(pending, action, feedback, data)
+        self.state.context.pop("pending_human_tool", None)
+        self.state.status = RuntimeStatus.RUNNING
+        result = await self._resume_orchestration_after_human(pending, action, feedback, data)
+        self._save_current_state()
+        return result
+
+    def _idempotent_decision(self, pending_id: str, pending: Dict[str, Any], action: str = ""):
+        current = str(pending.get("pending_id") or "")
+        decided = self.state.context.get("decided_pending_ids", {})
+        prev = decided.get(pending_id)
+        if pending_id and prev and pending_id != current:
+            if action and prev.get("decision") and prev.get("decision") != action:
+                raise ValueError("decision conflicts with previous submission")
+            return self.state
+        return None
+
+    def _assert_pending(self, pending_id: str, pending: Dict[str, Any]) -> None:
+        current = str(pending.get("pending_id") or "")
+        decided = self.state.context.get("decided_pending_ids", {})
+        if not pending_id:
+            raise ValueError("pending_id is required")
+        if not current:
+            raise ValueError("no pending action")
+        if pending_id != current:
+            if pending_id in decided:
+                raise ValueError("pending action already decided")
+            raise ValueError("pending_id does not match current pending action")
+        if current in decided:
+            raise ValueError("pending action already decided")
+
+    @staticmethod
+    def _normalize_decision(decision: str, approved: bool) -> str:
+        if decision:
+            return decision
+        return "approve" if approved else "reject"
+
+    def _record_decision(self, pending, action, feedback, data) -> None:
+        pid = str(pending.get("pending_id") or "")
+        decided = self.state.context.setdefault("decided_pending_ids", {})
+        if pid:
+            decided[pid] = {"decision": action, "at": time.time()}
+        self.state.context["human_decision"] = {
+            "approved": action in {"approve", "authorization_completed"},
+            "decision": action, "feedback": feedback, "data": data,
+        }
+
+    def _validate_pending_decision(self, pending: Dict[str, Any], action: str) -> None:
+        kind = str(pending.get("kind") or "")
+        allowed = self.PENDING_DECISIONS.get(kind)
+        if not allowed or action not in allowed:
+            raise ValueError(f"decision {action} is not allowed for pending kind {kind or 'unknown'}")
+
+    @staticmethod
+    def _canonical_fingerprint(value: Any) -> str:
+        from .operation_fingerprint import arguments_fingerprint
+
+        return arguments_fingerprint(value)
+
+    def _validate_registered_pending(self, pending: Dict[str, Any]) -> None:
+        self._validate_pending_identity(pending)
+        agent_name = str(pending.get("agent") or "")
+        tool_name = str(pending.get("tool") or "")
+        agent = self.agents.get(agent_name)
+        tool_registry = getattr(agent, "tools", {})
+        tool_info = tool_registry.get(tool_name) if isinstance(tool_registry, dict) else None
+        if not isinstance(tool_info, dict):
+            raise ValueError("pending tool is no longer registered")
+        effect = str(tool_info.get("effect") or "unknown")
+        if effect != str(pending.get("effect") or "unknown"):
+            raise ValueError("registered tool effect changed while pending")
+        schema_version = str(tool_info.get("schema_version") or "1")
+        if schema_version != str(pending.get("tool_schema_version") or "1"):
+            raise ValueError("registered tool schema changed while pending")
+        try:
+            validate_tool_identity_schema_version(
+                pending.get("tool_identity_schema_version", CURRENT_TOOL_IDENTITY_SCHEMA_VERSION)
+            )
+        except RecoverySchemaError as error:
+            raise ValueError("pending tool identity schema is unsupported") from error
+        identity_fingerprint = str(pending.get("tool_identity_fingerprint") or "")
+        identity_builder = getattr(agent, "_tool_identity_fingerprint", None)
+        if not identity_fingerprint or not callable(identity_builder):
+            raise ValueError("pending tool identity is missing or cannot be verified")
+        if identity_builder(tool_info) != identity_fingerprint:
+            raise ValueError("registered tool identity changed while pending")
+        arguments = pending.get("arguments")
+        if arguments is None:
+            arguments = {"description": pending.get("task", "")}
+        fingerprint = pending.get("arguments_fingerprint")
+        if fingerprint and self._canonical_fingerprint(arguments) != fingerprint:
+            raise ValueError("pending arguments fingerprint mismatch")
+        saved_operation = pending.get("operation")
+        if saved_operation is not None:
+            builder = getattr(agent, "_build_operation", None)
+            if not callable(builder):
+                raise ValueError("pending operation cannot be verified by the registered tool")
+            if builder(tool_name, arguments) != saved_operation:
+                raise ValueError("pending operation does not match registered tool definition")
+
+    def _validate_pending_identity(self, pending, context=None):
+        current = context if isinstance(context, dict) else self.state.context
+        fields = {
+            "run_id": current.get("run_id", ""),
+            "session_id": current.get("session_id") or self.session_id or "",
+            "owner_id": current.get("owner_id", ""),
+            "client_id": current.get("client_id", ""),
+        }
+        for key, value in fields.items():
+            pending_value = pending.get(key)
+            if not value or not pending_value or pending_value == value:
+                continue
+            if key == "client_id":
+                raise ValueError("pending decision identity mismatch")
+            if key == "owner_id":
+                raise ValueError("pending decision owner mismatch")
+            raise ValueError("pending decision belongs to another Run identity")
+
+    def _validate_operation_pending(self, pending: Dict[str, Any]) -> None:
+        arguments = pending.get("arguments")
+        if not isinstance(arguments, (dict, list, str, int, float, bool)) and arguments is not None:
+            raise ValueError("operation arguments must contain JSON values")
+        fingerprint = self._canonical_fingerprint(arguments)
+        expected = str(pending.get("arguments_fingerprint") or "")
+        if not expected or fingerprint != expected:
+            raise ValueError("operation arguments fingerprint mismatch")
+        expires_at = pending.get("expires_at")
+        if expires_at is not None and float(expires_at) <= time.time():
+            raise ValueError("operation approval has expired")
+        try:
+            validate_tool_identity_schema_version(
+                pending.get("tool_identity_schema_version", CURRENT_TOOL_IDENTITY_SCHEMA_VERSION)
+            )
+        except RecoverySchemaError as error:
+            raise ValueError("operation tool identity schema is unsupported") from error
+        operation = pending.get("operation")
+        if not isinstance(operation, dict) or not operation.get("effect"):
+            raise ValueError("operation metadata is required")
+        if operation.get("effect") not in {"idempotent_write", "non_idempotent_write"}:
+            raise ValueError("operation approval requires a write effect")
+        if pending.get("kind") == "write_outcome_confirmation" and operation.get("effect") != "non_idempotent_write":
+            raise ValueError("write outcome confirmation requires a non-idempotent write")
+
+    def _validate_auth_resume_effect(self, pending: Dict[str, Any]) -> None:
+        effect = str(pending.get("effect") or "")
+        if effect not in {"read", "idempotent_write", "non_idempotent_write"}:
+            raise ValueError("tool effect is missing or unsupported; authorization resume is blocked")
+
+    async def _execute_pending(self, pending: Dict[str, Any], data: Any, approval_required: bool = False) -> Any:
+        self._validate_pending_identity(pending)
+        tool = str(pending.get("tool") or "")
+        agent_name = str(pending.get("agent") or "")
+        agent = self.agents.get(agent_name)
+        execute = getattr(agent, "execute", None)
+        if not tool or not callable(execute):
+            emit("replay_failed", tool=tool, reason="missing_execution_handler")
+            return self._fallback_input(data)
+        arguments = pending.get("arguments")
+        if arguments is None:
+            arguments = {"description": pending.get("task", "")}
+        tool_registry = getattr(agent, "tools", {})
+        tool_info = tool_registry.get(tool)
+        if not isinstance(tool_info, dict):
+            raise ValueError("pending tool is no longer registered")
+        identity_fingerprint = str(pending.get("tool_identity_fingerprint") or "")
+        identity_builder = getattr(agent, "_tool_identity_fingerprint", None)
+        if not identity_fingerprint or not callable(identity_builder):
+            raise ValueError("pending tool identity is missing or cannot be verified")
+        if identity_builder(tool_info) != identity_fingerprint:
+            raise ValueError("registered tool identity changed while pending")
+        if str(tool_info.get("effect") or "unknown") != str(pending.get("effect") or "unknown"):
+            raise ValueError("registered tool effect changed while pending")
+        if str(tool_info.get("schema_version") or "1") != str(pending.get("tool_schema_version") or "1"):
+            raise ValueError("registered tool schema changed while pending")
+        builder = getattr(agent, "_build_operation", None)
+        saved_operation = pending.get("operation")
+        if saved_operation is not None and callable(builder):
+            rebuilt_operation = builder(tool, arguments)
+            if rebuilt_operation != saved_operation:
+                raise ValueError("pending operation does not match registered tool definition")
+        if approval_required:
+            approvals = self.state.context.setdefault("operation_approvals", {})
+            approvals[pending["pending_id"]] = {
+                "run_id": self.state.context.get("run_id", ""),
+                "session_id": self.session_id or "",
+                "owner_id": self.state.context.get("owner_id", ""),
+                "client_id": self.state.context.get("client_id", ""),
+                "agent": agent_name,
+                "pending_id": pending["pending_id"],
+                "tool": tool,
+                "tool_identity_fingerprint": identity_fingerprint,
+                "arguments_fingerprint": self._canonical_fingerprint(arguments),
+                "issued_at": time.time(),
+                "expires_at": time.time() + 600,
+                "consumed_at": time.time(),
+                "consumed_for_execution": True,
+            }
+        context = self._replay_context(pending)
+        try:
+            self._validate_pending_identity(pending, context)
+        except ValueError as error:
+            self.state.status = RuntimeStatus.FAILED
+            self.state.error_message = redact_persisted_text(str(error))
+            return AgentResult(AgentStatus.FAILURE, None, self.state.error_message)
+        if approval_required:
+            context["_active_operation_approval"] = pending["pending_id"]
+        recovery_pending = None
+        if (
+            approval_required
+            and not pending.get("recovery_checkpoint")
+            and tool_info.get("transport") in {"rest", "skill", "mcp"}
+            and tool_info.get("effect") == "non_idempotent_write"
+        ):
+            if not callable(self._persist_callback):
+                self.state.status = RuntimeStatus.FAILED
+                self.state.error_message = "Unable to persist non-idempotent write recovery checkpoint"
+                return AgentResult(AgentStatus.FAILURE, None, self.state.error_message)
+            if not isinstance(saved_operation, dict):
+                self.state.status = RuntimeStatus.FAILED
+                self.state.error_message = "Non-idempotent operation cannot be checkpointed without an operation snapshot"
+                return AgentResult(AgentStatus.FAILURE, None, self.state.error_message)
+            now = time.time()
+            correlation_id = str(uuid.uuid4())
+            recovery_pending = {
+                "pending_id": str(uuid.uuid4()),
+                "run_id": self.state.context.get("run_id", ""),
+                "session_id": self.state.context.get("session_id") or self.session_id or "",
+                "owner_id": self.state.context.get("owner_id", ""),
+                "client_id": self.state.context.get("client_id", ""),
+                "kind": "write_outcome_confirmation",
+                "action": "write_outcome_confirmation",
+                "agent": agent_name,
+                "tool": tool,
+                "task": pending.get("task", ""),
+                "arguments": arguments,
+                "provider": tool_info.get("provider", ""),
+                "effect": tool_info.get("effect"),
+                "operation": saved_operation,
+                "arguments_fingerprint": self._canonical_fingerprint(arguments),
+                "tool_schema_version": tool_info.get("schema_version", "1"),
+                "tool_identity_fingerprint": agent._tool_identity_fingerprint(tool_info),
+                "request_correlation_id": correlation_id,
+                "approval_pending_id": pending.get("pending_id"),
+                "created_at": now,
+                "expires_at": now + 600,
+                "recovery_checkpoint": True,
+            }
+            self.state.context["pending_human_tool"] = recovery_pending
+            self.state.status = RuntimeStatus.WAITING_HUMAN
+            try:
+                persisted = self._persist_callback()
+            except Exception:
+                persisted = False
+            if not persisted:
+                self.state.context.pop("pending_human_tool", None)
+                self.state.status = RuntimeStatus.FAILED
+                self.state.error_message = "Unable to persist non-idempotent write recovery checkpoint"
+                return AgentResult(AgentStatus.FAILURE, None, self.state.error_message)
+            self.state.context.pop("pending_human_tool", None)
+            self.state.status = RuntimeStatus.RUNNING
+            context["request_correlation_id"] = correlation_id
+        task = {"tool_name": tool, "description": pending.get("task", ""), "arguments": arguments}
+        result = await execute(task, context, self.state.private_contexts.get(agent_name, {}), None)
+        self.state.context.pop("_active_operation_approval", None)
+        if recovery_pending is not None:
+            self.state.context.pop("pending_human_tool", None)
+            self.state.status = RuntimeStatus.RUNNING
+        approval_record = (self.state.context.get("operation_approvals") or {}).get(pending.get("pending_id"))
+        if isinstance(approval_record, dict):
+            approval_record.pop("consumed_for_execution", None)
+        if result.private_data:
+            self.state.private_contexts.setdefault(agent_name, {}).update(result.private_data)
+        if result.status == AgentStatus.NEEDS_HUMAN:
+            self.state.context["pending_human_tool"] = self._pending_payload(agent_name, result)
+            self.state.status = RuntimeStatus.WAITING_HUMAN
+        self.state.add_to_history(agent_name, result)
+        event = "replay_succeeded" if result.status != AgentStatus.FAILURE else "replay_failed"
+        emit(event, tool=tool, agent=agent_name, status=result.status.value)
+        return self._after_replay(result, data, context)
+
+    def _assert_authorized(self, pending: Dict[str, Any]) -> None:
+        provider = str(pending.get("provider") or "")
+        if not provider:
+            raise ValueError("provider identity is missing; authorization resume is blocked")
+        from infrastructure.mcp_transport.headers import AuthHeaders
+
+        token_info = AuthHeaders(provider).token_info()
+        status = str(token_info.get("status") or "missing")
+        if status != "connected":
+            raise ValueError(f"provider {provider} is not authorized: {status}")
+        required_scopes = pending.get("scopes") or pending.get("scope") or []
+        if isinstance(required_scopes, str):
+            required_scopes = required_scopes.split()
+        if not isinstance(required_scopes, (list, tuple, set)):
+            raise ValueError("pending oauth scopes are invalid")
+        granted_scopes = set(str(token_info.get("scope") or "").split())
+        missing_scopes = {str(scope) for scope in required_scopes if str(scope)} - granted_scopes
+        if missing_scopes:
+            raise ValueError(f"provider {provider} is missing required scopes: {', '.join(sorted(missing_scopes))}")
+
+    def _replay_context(self, pending: Dict[str, Any]) -> Dict[str, Any]:
+        context = dict(self.state.context)
+        arguments = pending.get("arguments")
+        context["tool_arguments"] = arguments if arguments is not None else {"description": pending.get("task", "")}
+        context["original_query"] = pending.get("original_query", "")
+        context["approval_agent"] = pending.get("agent", "")
+        return context
+
+    def _after_replay(self, result, data: Any, replay_context: Optional[Dict[str, Any]] = None) -> Any:
+        if replay_context is not None:
+            for key in ("last_agent_type", "skills_used", "tool_arguments", "last_tool_result"):
+                if key in replay_context:
+                    self.state.context[key] = replay_context[key]
+        if result.next_agent:
+            self.state.current_agent = result.next_agent
+        if result.status == AgentStatus.FAILURE:
+            self.state.status = RuntimeStatus.FAILED
+            self.state.error_message = redact_persisted_text(result.message or "")
+        return result.data if result.data is not None else self._fallback_input(data)
+
+
     def _pending_payload(self, name, result) -> Dict[str, Any]:
         data = result.data if isinstance(result.data, dict) else {}
         payload = {
