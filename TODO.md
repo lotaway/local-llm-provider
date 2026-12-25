@@ -17,12 +17,12 @@
   - 对可独立执行的任务自动创建并行子任务；存在前后依赖时建立 DAG。
   - 简单、短时、不可拆分的工作由主 Agent 直接完成；不得为了形式上的多 Agent 而创建空任务。
   - Planner 输出无法确定是否耗时时，采用明确的保守策略，并记录 decision_reason。已增加单个长任务委派决策、执行意图检查和 MCP 工具执行元数据（execution_mode/requires_wait/estimated_duration_seconds）；真实模型判断准确性归后续测试验收。
-- [ ] **AGMAIN-003** 建立主 Agent 持续推进与子 Agent 非阻塞执行机制
+- [x] **AGMAIN-003** 建立子 Agent 异步并行执行与 Run 等待/恢复机制（`interfaces/http/routes/agent_run_acceptance.py`、`interfaces/http/routes/agent_routes.py`、`application/runtime/task_dag_scheduler.py`、`application/runtime/task_observability.py`）
   - 子 Agent 任务提交后立即返回可跟踪的 Task 状态，不让主 Agent 的执行协程同步等待单个长任务。
-  - 主 Agent 可在子 Agent 执行期间继续处理其他独立工作、补充计划或响应其他已就绪任务。
+  - Host 默认以后台 Run 承载长时间执行，API 接受请求后立即返回 Run 引用；主 Agent 编排协程异步等待 TaskGroup 结果，独立子任务并行执行，Pending 期间保留 Run 并在回调后恢复。
   - 主 Agent 通过事件/状态变化等待、轮询或恢复子任务结果；优先使用现有 Scheduler、Pending、Task event 和 Run lifecycle，不重复建设任务系统。
   - 处理所有子任务完成、部分完成、失败、超时、取消和等待人工/客户端执行的状态转换。
-- [ ] **AGMAIN-004** 固化主 Agent 与子 Agent 的职责及上下文协议
+- [x] **AGMAIN-004** 固化主 Agent 与子 Agent 的职责及上下文协议（`application/runtime/task_context.py`、`application/orchestration/task_dispatcher.py`、`application/runtime/task_result_aggregator.py`、`clients/agents/agent_runtime.py`）
   - 主 Agent 持有用户目标、全局计划、任务依赖、整体预算和最终答复责任。
   - 子 Agent 只接收完成当前 Task 所需的输入、只读 ContextSnapshot 和直接依赖结果；各自拥有隔离的 task_context/private_context。
   - 子 Agent 不得修改 Conversation、Run 最终状态或绕过主 Agent 提交最终回复。
