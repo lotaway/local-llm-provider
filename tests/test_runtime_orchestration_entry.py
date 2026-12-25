@@ -29,7 +29,7 @@ def test_runtime_uses_orchestrator_when_explicitly_enabled():
     runtime.register_agent("task_llm", FakeAgent("task_llm", "llm-answer"))
     runtime.register_agent("task_rag", FakeAgent("task_rag", "rag-answer"))
     runtime.initialize({
-        "enable_multi_agent_orchestration": True,
+        "enable_main_agent_orchestration": True,
         "orchestration_policy": {"enabled": True, "require_parallel_benefit": True},
         "session_id": "sess-1",
     })
@@ -53,7 +53,7 @@ def test_runtime_uses_orchestrator_when_explicitly_enabled():
     assert "llm-answer" in state.final_result
     assert "rag-answer" in state.final_result
     assert state.final_meta["orchestrated"] is True
-    assert any(d["mode"] == "multi_agent_completed" for d in state.context["orchestration_decisions"])
+    assert any(d["mode"] == "main_agent_completed" for d in state.context["orchestration_decisions"])
 
 
 def test_runtime_builds_policy_with_per_agent_concurrency_limit():
@@ -62,10 +62,9 @@ def test_runtime_builds_policy_with_per_agent_concurrency_limit():
     runtime.register_agent("task_llm", FakeAgent("task_llm", "llm"))
     runtime.register_agent("task_rag", FakeAgent("task_rag", "rag"))
     runtime.initialize({
-        "enable_multi_agent_orchestration": True,
+        "enable_main_agent_orchestration": True,
         "orchestration_policy": {
-            "enabled": True,
-            "max_parallel_tasks": 4,
+                        "max_parallel_tasks": 4,
             "max_parallel_tasks_per_agent": 1,
         },
         "session_id": "sess-1",
@@ -100,10 +99,9 @@ def test_run_request_policy_clamps_limits_and_intersects_agent_allowlist():
     runtime.register_agent("task_llm", FakeAgent("task_llm", "llm"))
     runtime.register_agent("task_rag", FakeAgent("task_rag", "rag"))
     runtime.initialize({
-        "enable_multi_agent_orchestration": True,
+        "enable_main_agent_orchestration": True,
         "orchestration_policy": {
-            "enabled": True,
-            "max_tasks": 8,
+                        "max_tasks": 8,
             "max_parallel_tasks": 3,
             "max_parallel_tasks_per_agent": 2,
             "allowed_agent_names": ["task_llm", "task_rag"],
@@ -135,7 +133,7 @@ def test_run_request_policy_cannot_enable_server_disabled_orchestration():
     runtime.register_agent("task_llm", FakeAgent("task_llm", "llm"))
     runtime.register_agent("task_rag", FakeAgent("task_rag", "rag"))
     runtime.initialize({
-        "enable_multi_agent_orchestration": False,
+        "enable_main_agent_orchestration": False,
         "orchestration_policy": {"enabled": False},
         "orchestration_request_policy": {"mode": "auto", "max_tasks": 12},
         "session_id": "sess-disabled",
@@ -143,7 +141,7 @@ def test_run_request_policy_cannot_enable_server_disabled_orchestration():
     runtime.initialize_run("run-disabled", "goal", start_agent="qa", initial_context={"session_id": "sess-disabled"})
 
     assert runtime._build_orchestration_input("goal").policy.enabled is False
-    assert runtime._orchestration_enabled() is False
+    assert runtime.orchestrator is not None is False
 
 
 def test_run_request_policy_can_select_single_agent_without_overriding_server_default():
@@ -152,15 +150,15 @@ def test_run_request_policy_can_select_single_agent_without_overriding_server_de
     runtime.register_agent("task_llm", FakeAgent("task_llm", "llm"))
     runtime.register_agent("task_rag", FakeAgent("task_rag", "rag"))
     runtime.initialize({
-        "enable_multi_agent_orchestration": True,
+        "enable_main_agent_orchestration": True,
         "orchestration_policy": {"enabled": True},
-        "orchestration_request_policy": {"mode": "single_agent"},
+        "orchestration_request_policy": {"mode": "main_agent"},
         "session_id": "sess-single",
     })
     runtime.initialize_run("run-single", "goal", start_agent="qa", initial_context={"session_id": "sess-single"})
 
     assert runtime._build_orchestration_input("goal").policy.enabled is False
-    assert runtime._orchestration_enabled() is False
+    assert runtime.orchestrator is not None is False
 
 
 def test_runtime_filters_delegation_by_server_allowlist_and_agent_availability():
@@ -174,10 +172,9 @@ def test_runtime_filters_delegation_by_server_allowlist_and_agent_availability()
     runtime.register_agent("task_rag", rag)
     runtime.register_agent("task_mcp", unavailable)
     runtime.initialize({
-        "enable_multi_agent_orchestration": True,
+        "enable_main_agent_orchestration": True,
         "orchestration_policy": {
-            "enabled": True,
-            "allowed_agent_names": ["task_llm"],
+                        "allowed_agent_names": ["task_llm"],
         },
         "session_id": "sess-1",
     })
@@ -227,7 +224,7 @@ def test_runtime_restores_orchestration_pending_snapshot():
         runtime.register_agent("task_llm", FakeAgent("task_llm", "llm"))
         runtime.register_agent("task_rag", FakeAgent("task_rag", "rag"))
         runtime.initialize({
-            "enable_multi_agent_orchestration": True,
+            "enable_main_agent_orchestration": True,
             "orchestration_policy": {"enabled": True, "require_parallel_benefit": False},
             "session_id": "sess-restore",
         })
@@ -240,7 +237,7 @@ def test_runtime_restores_orchestration_pending_snapshot():
         )
         runtime.orchestration_dispatcher = dispatcher
         runtime.orchestrator = MultiAgentOrchestrator(
-            OrchestrationPolicy(require_parallel_benefit=False),
+            OrchestrationPolicy(),
             planner=lambda request: plan,
             dispatcher=dispatcher,
             pending_registry=runtime.task_pending_registry,
@@ -529,15 +526,13 @@ def test_runtime_replans_failed_required_task_and_preserves_completed_output():
     runtime.register_agent("task_llm", llm)
     runtime.register_agent("task_rag", rag)
     runtime.initialize({
-        "enable_multi_agent_orchestration": True,
+        "enable_main_agent_orchestration": True,
         "orchestration_policy": {
-            "enabled": True,
-            "max_tasks": 4,
+                        "max_tasks": 4,
             "max_parallel_tasks": 2,
             "max_replans": 1,
             "total_timeout_seconds": 600,
-            "require_parallel_benefit": False,
-        },
+                    },
         "session_id": "sess-replan",
     })
     runtime.initialize_run("run-replan", "goal", start_agent="qa", initial_context={"session_id": "sess-replan"})
@@ -553,8 +548,7 @@ def test_runtime_replans_failed_required_task_and_preserves_completed_output():
             max_parallel_tasks=2,
             max_replans=1,
             total_timeout_seconds=600,
-            require_parallel_benefit=False,
-        ),
+                    ),
         planner=planner,
         dispatcher=dispatcher,
         pending_registry=runtime.task_pending_registry,
@@ -575,7 +569,7 @@ def test_runtime_replans_failed_required_task_and_preserves_completed_output():
     assert tool_budget.used == 3
     assert llm_budget.snapshot()["requests"] == 2
     assert llm_budget.snapshot()["used_tokens"] == 18
-    assert any(item["mode"] == "multi_agent_replanning" for item in state.context["orchestration_decisions"])
+    assert any(item["mode"] == "main_agent_replanning" for item in state.context["orchestration_decisions"])
 
 
 def test_runtime_replan_can_pause_for_pending_and_resume_with_original_budgets():
@@ -686,15 +680,13 @@ def test_runtime_replan_can_pause_for_pending_and_resume_with_original_budgets()
     runtime.register_agent("task_llm", llm)
     runtime.register_agent("task_rag", rag)
     runtime.initialize({
-        "enable_multi_agent_orchestration": True,
+        "enable_main_agent_orchestration": True,
         "orchestration_policy": {
-            "enabled": True,
-            "max_tasks": 4,
+                        "max_tasks": 4,
             "max_parallel_tasks": 2,
             "max_replans": 1,
             "total_timeout_seconds": 600,
-            "require_parallel_benefit": False,
-        },
+                    },
         "session_id": "sess-replan-pending",
     })
     runtime.initialize_run(
@@ -716,8 +708,7 @@ def test_runtime_replan_can_pause_for_pending_and_resume_with_original_budgets()
             max_parallel_tasks=2,
             max_replans=1,
             total_timeout_seconds=600,
-            require_parallel_benefit=False,
-        ),
+                    ),
         planner=planner,
         dispatcher=dispatcher,
         pending_registry=runtime.task_pending_registry,
@@ -843,16 +834,14 @@ def test_runtime_retries_output_validation_failure_within_repair_budget():
     runtime.register_agent("task_llm", llm)
     runtime.register_agent("task_rag", rag)
     runtime.initialize({
-        "enable_multi_agent_orchestration": True,
+        "enable_main_agent_orchestration": True,
         "orchestration_policy": {
-            "enabled": True,
-            "max_tasks": 4,
+                        "max_tasks": 4,
             "max_parallel_tasks": 2,
             "max_validation_repairs": 1,
             "max_replans": 1,
             "total_timeout_seconds": 300,
-            "require_parallel_benefit": False,
-        },
+                    },
         "session_id": "sess-validation",
     })
     runtime.initialize_run("run-validation", "validate outputs", start_agent="qa", initial_context={"session_id": "sess-validation"})
@@ -869,8 +858,7 @@ def test_runtime_retries_output_validation_failure_within_repair_budget():
             max_validation_repairs=1,
             max_replans=1,
             total_timeout_seconds=300,
-            require_parallel_benefit=False,
-        ),
+                    ),
         planner=planner,
         dispatcher=dispatcher,
         pending_registry=runtime.task_pending_registry,
@@ -895,7 +883,7 @@ def test_runtime_retries_output_validation_failure_within_repair_budget():
     assert llm.calls == 2
     assert rag.calls == 1
     assert len(planner_calls) == 1
-    assert any(item["mode"] == "multi_agent_validation_repair" for item in state.context["orchestration_decisions"])
+    assert any(item["mode"] == "main_agent_validation_repair" for item in state.context["orchestration_decisions"])
 
 
 def test_runtime_tool_permissions_do_not_disable_delegable_agents():
@@ -929,10 +917,9 @@ def test_runtime_returns_planner_direct_answer_and_clarification_without_qa_fall
         runtime.register_agent("task_llm", UnusedAgent())
         runtime.register_agent("task_rag", UnusedAgent())
         runtime.initialize({
-            "enable_multi_agent_orchestration": True,
+            "enable_main_agent_orchestration": True,
             "orchestration_policy": {
-                "enabled": True,
-                "max_tasks": 4,
+                                "max_tasks": 4,
                 "max_parallel_tasks": 2,
             },
             "session_id": "sess-planner-decision",
@@ -944,7 +931,7 @@ def test_runtime_returns_planner_direct_answer_and_clarification_without_qa_fall
             initial_context={"session_id": "sess-planner-decision"},
         )
         runtime.orchestrator = MultiAgentOrchestrator(
-            OrchestrationPolicy(enabled=True, allow_single_agent_fallback=True),
+            OrchestrationPolicy(),
             planner=lambda request: PlanOutput(
                 fallback_reason=fallback_reason,
                 final_answer=answer,
@@ -955,35 +942,40 @@ def test_runtime_returns_planner_direct_answer_and_clarification_without_qa_fall
 
         assert state.status == RuntimeStatus.COMPLETED
         assert state.final_result == answer
-        assert state.current_agent == "planning"
+        assert state.current_agent == "orchestrator"
         assert state.context["orchestration_decisions"][-1]["mode"] == expected_action
 
     async def run():
-        await run_case("planner_completed", "Direct answer", "single_agent")
+        await run_case("planner_completed", "Direct answer", "main_agent_completed")
         await run_case(
             "planner_clarification",
             "Which deployment environment should I target?",
-            "clarification_requested",
+            "main_agent_completed",
         )
 
     asyncio.run(run())
 
 
-def test_runtime_falls_back_to_normal_path_when_orchestration_disabled():
+def test_runtime_fails_closed_when_orchestrator_is_unavailable():
     class QA:
         name = "qa"
+        calls = 0
         async def execute(self, input_data, context, private_context, stream_callback=None):
-            return AgentResult(AgentStatus.COMPLETE, "normal")
+            self.calls += 1
+            return AgentResult(AgentStatus.COMPLETE, "legacy-path")
 
+    qa = QA()
     runtime = AgentRuntime(None, max_iterations=3)
-    runtime.register_agent("qa", QA())
+    runtime.register_agent("qa", qa)
     runtime.initialize()
     state = asyncio.run(runtime.execute("hello", start_agent="qa"))
-    assert state.status == RuntimeStatus.COMPLETED
-    assert state.final_result == "normal"
+
+    assert state.status == RuntimeStatus.FAILED
+    assert state.final_result is None
+    assert qa.calls == 0
 
 
-def test_runtime_does_not_use_multi_agent_when_policy_disallows():
+def test_runtime_does_not_use_main_agent_when_policy_disallows():
     class QA:
         name = "qa"
         async def execute(self, input_data, context, private_context, stream_callback=None):
@@ -994,13 +986,13 @@ def test_runtime_does_not_use_multi_agent_when_policy_disallows():
     runtime.register_agent("task_llm", FakeAgent("task_llm", "llm-answer"))
     runtime.register_agent("task_rag", FakeAgent("task_rag", "rag-answer"))
     runtime.initialize({
-        "enable_multi_agent_orchestration": True,
+        "enable_main_agent_orchestration": True,
         "orchestration_policy": {"enabled": False},
         "session_id": "sess-1",
     })
     runtime.initialize_run("run-1", "hello", start_agent="qa", initial_context={"session_id": "sess-1"})
     dispatcher = AgentTaskDispatcher("run-1", {"task_llm": runtime.agents["task_llm"], "task_rag": runtime.agents["task_rag"]}, session_id="sess-1", runtime_context=dict(runtime.state.context))
-    runtime.orchestrator = MultiAgentOrchestrator(OrchestrationPolicy(enabled=False), planner=lambda req: (_ for _ in ()).throw(AssertionError("planner should not run")), dispatcher=dispatcher, session_id="sess-1")
+    runtime.orchestrator = MultiAgentOrchestrator(OrchestrationPolicy(), planner=lambda req: (_ for _ in ()).throw(AssertionError("planner should not run")), dispatcher=dispatcher, session_id="sess-1")
     runtime.orchestration_dispatcher = dispatcher
     runtime.orchestration_result_aggregator = TaskResultAggregator(dispatcher.result_loader())
 
@@ -1021,7 +1013,7 @@ def test_runtime_falls_back_when_planner_returns_no_plan():
     runtime.register_agent("task_llm", FakeAgent("task_llm", "llm-answer"))
     runtime.register_agent("task_rag", FakeAgent("task_rag", "rag-answer"))
     runtime.initialize({
-        "enable_multi_agent_orchestration": True,
+        "enable_main_agent_orchestration": True,
         "orchestration_policy": {"enabled": True, "require_parallel_benefit": True},
         "session_id": "sess-1",
     })
@@ -1039,7 +1031,7 @@ def test_runtime_falls_back_when_planner_returns_no_plan():
     state = asyncio.run(runtime.execute("hello", start_agent="qa"))
     assert state.status == RuntimeStatus.COMPLETED
     assert state.final_result == "normal"
-    assert any(d["mode"] == "single_agent" for d in state.context.get("orchestration_decisions", []))
+    assert any(d["mode"] == "main_agent" for d in state.context.get("orchestration_decisions", []))
 
 
 def test_runtime_orchestration_uses_original_query_and_records_audit():
@@ -1055,7 +1047,7 @@ def test_runtime_orchestration_uses_original_query_and_records_audit():
     runtime.register_agent("task_llm", FakeAgent("task_llm", "llm-answer"))
     runtime.register_agent("task_rag", FakeAgent("task_rag", "rag-answer"))
     runtime.initialize({
-        "enable_multi_agent_orchestration": True,
+        "enable_main_agent_orchestration": True,
         "orchestration_policy": {"enabled": True, "require_parallel_benefit": True},
         "session_id": "sess-1",
     })
@@ -1103,14 +1095,14 @@ def test_runtime_orchestration_waits_and_resumes_single_human_task():
     rag = HumanThenSuccess()
     runtime.register_agent("task_rag", rag)
     runtime.initialize({
-        "enable_multi_agent_orchestration": True,
+        "enable_main_agent_orchestration": True,
         "orchestration_policy": {"enabled": True, "require_parallel_benefit": False},
         "session_id": "sess-1",
     })
     runtime.initialize_run("run-1", "goal", start_agent="qa", initial_context={"session_id": "sess-1"})
     dispatcher = AgentTaskDispatcher("run-1", {"task_llm": runtime.agents["task_llm"], "task_rag": runtime.agents["task_rag"]}, session_id="sess-1", runtime_context=dict(runtime.state.context))
     runtime.orchestrator = MultiAgentOrchestrator(
-        OrchestrationPolicy(require_parallel_benefit=False),
+        OrchestrationPolicy(),
         planner=lambda req: PlanOutput({"completed": False, "plan": [
             {"task_id": "T1", "description": "llm", "agent_type": "llm", "dependencies": [], "timeout_seconds": 60, "output_schema": {"type": "string"}},
             {"task_id": "T2", "description": "rag", "agent_type": "rag", "dependencies": ["T1"], "timeout_seconds": 60, "output_schema": {"type": "string"}},
@@ -1148,7 +1140,7 @@ def test_runtime_does_not_fallback_after_dispatch_side_effects():
     runtime.register_agent("task_llm", FakeAgent("task_llm", "llm-answer"))
     runtime.register_agent("task_rag", BadAgent())
     runtime.initialize({
-        "enable_multi_agent_orchestration": True,
+        "enable_main_agent_orchestration": True,
         "orchestration_policy": {"enabled": True, "require_parallel_benefit": True, "allow_single_agent_fallback": True},
         "session_id": "sess-1",
     })
@@ -1169,7 +1161,7 @@ def test_runtime_does_not_fallback_after_dispatch_side_effects():
     state = asyncio.run(runtime.execute("goal", start_agent="qa"))
     assert state.status == RuntimeStatus.FAILED
     assert state.final_result is None
-    assert any(d["mode"] == "multi_agent_failed" for d in state.context.get("orchestration_decisions", []))
+    assert any(d["mode"] == "main_agent_failed" for d in state.context.get("orchestration_decisions", []))
 
 
 def test_runtime_keeps_independent_progress_while_dependency_task_waits_for_human():
@@ -1209,15 +1201,13 @@ def test_runtime_keeps_independent_progress_while_dependency_task_waits_for_huma
     runtime.register_agent("task_llm", llm)
     runtime.register_agent("task_rag", rag)
     runtime.initialize({
-        "enable_multi_agent_orchestration": True,
+        "enable_main_agent_orchestration": True,
         "orchestration_policy": {
-            "enabled": True,
-            "max_tasks": 6,
+                        "max_tasks": 6,
             "max_parallel_tasks": 2,
             "max_parallel_tasks_per_agent": 1,
             "max_replans": 1,
-            "require_parallel_benefit": False,
-        },
+                    },
         "session_id": "sess-partial-progress",
     })
     runtime.initialize_run(
@@ -1238,8 +1228,7 @@ def test_runtime_keeps_independent_progress_while_dependency_task_waits_for_huma
             max_parallel_tasks=2,
             max_parallel_tasks_per_agent=1,
             max_replans=1,
-            require_parallel_benefit=False,
-        ),
+                    ),
         planner=lambda request: PlanOutput({"completed": False, "plan": [
             {"task_id": "T1", "description": "approval-gated task", "agent_type": "llm", "dependencies": [], "timeout_seconds": 60, "output_schema": {"type": "string"}},
             {"task_id": "T2", "description": "independent task", "agent_type": "rag", "dependencies": [], "timeout_seconds": 60, "output_schema": {"type": "string"}},
@@ -1296,7 +1285,7 @@ def test_runtime_resumes_multiple_independent_human_pending_tasks_one_at_a_time(
     runtime.register_agent("task_llm", llm)
     runtime.register_agent("task_rag", rag)
     runtime.initialize({
-        "enable_multi_agent_orchestration": True,
+        "enable_main_agent_orchestration": True,
         "orchestration_policy": {"enabled": True, "require_parallel_benefit": False},
         "session_id": "sess-1",
     })
@@ -1308,7 +1297,7 @@ def test_runtime_resumes_multiple_independent_human_pending_tasks_one_at_a_time(
         runtime_context=dict(runtime.state.context),
     )
     runtime.orchestrator = MultiAgentOrchestrator(
-        OrchestrationPolicy(require_parallel_benefit=False),
+        OrchestrationPolicy(),
         planner=lambda req: PlanOutput({"completed": False, "plan": [
             {"task_id": "T1", "description": "llm", "agent_type": "llm", "dependencies": [], "timeout_seconds": 60, "output_schema": {"type": "string"}},
             {"task_id": "T2", "description": "rag", "agent_type": "rag", "dependencies": [], "timeout_seconds": 60, "output_schema": {"type": "string"}},
@@ -1389,7 +1378,7 @@ def test_runtime_resumes_multiple_client_pending_tasks_independently():
     runtime.register_agent("task_llm", ClientAgent("task_llm", ""))
     runtime.register_agent("task_rag", ClientAgent("task_rag", ""))
     runtime.initialize({
-        "enable_multi_agent_orchestration": True,
+        "enable_main_agent_orchestration": True,
         "orchestration_policy": {"enabled": True, "require_parallel_benefit": True},
         "session_id": "sess-multi-pending",
     })
@@ -1414,7 +1403,7 @@ def test_runtime_resumes_multiple_client_pending_tasks_independently():
         private_contexts=runtime.state.private_contexts,
     )
     runtime.orchestrator = MultiAgentOrchestrator(
-        OrchestrationPolicy(require_parallel_benefit=True),
+        OrchestrationPolicy(),
         planner=lambda req: PlanOutput({"completed": False, "plan": [
             {"task_id": "T1", "description": "client llm", "agent_type": "llm", "dependencies": [], "timeout_seconds": 60, "output_schema": {"type": "string"}},
             {"task_id": "T2", "description": "client rag", "agent_type": "rag", "dependencies": [], "timeout_seconds": 60, "output_schema": {"type": "string"}},
@@ -1468,7 +1457,7 @@ def test_runtime_cancel_propagates_to_orchestration_pending_tasks():
     runtime.register_agent("task_llm", WaitingAgent("task_llm", ""))
     runtime.register_agent("task_rag", FakeAgent("task_rag", "rag"))
     runtime.initialize({
-        "enable_multi_agent_orchestration": True,
+        "enable_main_agent_orchestration": True,
         "orchestration_policy": {"enabled": True, "require_parallel_benefit": True},
         "session_id": "sess-cancel",
     })
@@ -1523,16 +1512,14 @@ def test_runtime_task_deadline_cancels_active_tasks():
     runtime.register_agent("task_llm", hanging)
     runtime.register_agent("task_rag", FakeAgent("task_rag", "rag"))
     runtime.initialize({
-        "enable_multi_agent_orchestration": True,
+        "enable_main_agent_orchestration": True,
         "orchestration_policy": {
-            "enabled": True,
-            "max_tasks": 4,
+                        "max_tasks": 4,
             "max_parallel_tasks": 2,
             "max_replans": 0,
             "max_validation_repairs": 0,
             "total_timeout_seconds": 0.2,
-            "require_parallel_benefit": False,
-        },
+                    },
         "session_id": "sess-timeout",
     })
     runtime.initialize_run("run-timeout", "deadline test", start_agent="qa", initial_context={"session_id": "sess-timeout"})
@@ -1566,8 +1553,7 @@ def test_runtime_task_deadline_cancels_active_tasks():
             max_replans=0,
             max_validation_repairs=0,
             total_timeout_seconds=0.2,
-            require_parallel_benefit=False,
-        ),
+                    ),
         planner=planner,
         dispatcher=dispatcher,
         pending_registry=runtime.task_pending_registry,
@@ -1576,11 +1562,11 @@ def test_runtime_task_deadline_cancels_active_tasks():
     runtime.orchestration_dispatcher = dispatcher
     runtime.orchestration_result_aggregator = TaskResultAggregator(dispatcher.result_loader(), max_replans=0)
 
-    assert runtime._orchestration_enabled()
+    assert runtime.orchestrator is not None
     assert runtime.state.iteration_count == 0
     input_data = runtime._build_orchestration_input("deadline test")
     assert set(input_data.allowed_agent_names) == {"task_llm", "task_rag"}
-    assert runtime.orchestrator.select_execution_mode(input_data, input_data.policy.min_tasks_for_orchestration) == "multi_agent"
+    assert runtime.orchestrator.select_execution_mode(input_data, 1) == "main_agent"
     state = asyncio.run(runtime.execute("deadline test", start_agent="qa"))
     assert len(planner_calls) == 1
 
@@ -1702,15 +1688,13 @@ def _build_replan_pending_runtime(pending_ttl=None):
     runtime.register_agent("task_llm", llm)
     runtime.register_agent("task_rag", rag)
     runtime.initialize({
-        "enable_multi_agent_orchestration": True,
+        "enable_main_agent_orchestration": True,
         "orchestration_policy": {
-            "enabled": True,
-            "max_tasks": 4,
+                        "max_tasks": 4,
             "max_parallel_tasks": 2,
             "max_replans": 1,
             "total_timeout_seconds": 600,
-            "require_parallel_benefit": False,
-        },
+                    },
         "session_id": "sess-replan-interleaving",
     })
     runtime.initialize_run(
@@ -1732,8 +1716,7 @@ def _build_replan_pending_runtime(pending_ttl=None):
             max_parallel_tasks=2,
             max_replans=1,
             total_timeout_seconds=600,
-            require_parallel_benefit=False,
-        ),
+                    ),
         planner=planner,
         dispatcher=dispatcher,
         pending_registry=runtime.task_pending_registry,
@@ -1797,7 +1780,7 @@ def test_replan_pending_expiry_fails_run_without_restarting_completed_branches()
     assert llm_budget.snapshot()["requests"] == 2
 
 
-def test_runtime_records_multi_agent_failure_when_resumed_dag_fails():
+def test_runtime_records_main_agent_failure_when_resumed_dag_fails():
     from types import SimpleNamespace
 
     runtime = AgentRuntime(None, max_iterations=3)
@@ -1829,7 +1812,7 @@ def test_runtime_records_multi_agent_failure_when_resumed_dag_fails():
 
     assert state.status == RuntimeStatus.FAILED
     assert any(
-        decision["mode"] == "multi_agent_failed"
+        decision["mode"] == "main_agent_failed"
         and decision["reason"] == "orchestration_resume_error:RuntimeError"
         for decision in state.context["orchestration_decisions"]
     )
