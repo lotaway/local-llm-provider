@@ -779,7 +779,7 @@
 1. 先完成 AGORCH-001 至 AGORCH-005，建立编排服务、Dispatcher、Planner 接入和 RuntimeFactory 装配。
 2. 再完成 AGORCH-010 至 AGORCH-013，接入 AgentRuntime 主链路并打通结果回传与最终提交。
 3. 随后完成 AGORCH-020 至 AGORCH-023，打通 Pending、恢复、失败策略、重规划和取消清理。
-4. 再完成 AGORCH-030 至 AGORCH-042，补齐客户端状态、事件、安全、配额和降级策略。
+4. 再完成 AGORCH-030 至 AGORCH-042，补齐客户端状态、事件、安全和配额策略。
 5. AGORCH 项目仅完成编排基础设施；最终产品架构必须完成本文开头的 AGMAIN-001 至 AGMAIN-009。\n6. 所有开发任务完成后，再执行 AGMAIN-TEST-001 至 AGMAIN-TEST-007 和既有 AGTEST 验收任务。
 
 > S9 全部任务完成前，不得仅凭 S5 的 DAG / Scheduler 单元测试通过，就宣称主 Agent 已具备完整的自主多子 Agent 委派与并行执行能力。
