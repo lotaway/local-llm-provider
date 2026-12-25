@@ -869,38 +869,6 @@ class MultiAgentOrchestrator:
         version = len(self._plan_records) + 1
         policy_version = str(input_data.context_snapshot.policy_version)
 
-        if not policy.enabled:
-            if not policy.allow_single_agent_fallback:
-                raise OrchestrationError(
-                    "orchestration_disabled",
-                    phase=self._phase,
-                    code="orchestration_disabled",
-                )
-            self._record_fallback(
-                input_data,
-                version,
-                {},
-                (),
-                "orchestration_disabled",
-                policy_version=policy_version,
-            )
-            return None
-        if len(input_data.allowed_agent_names) < 2 and not is_replan:
-            if not policy.allow_single_agent_fallback:
-                raise OrchestrationError(
-                    "insufficient_allowed_agents",
-                    phase=self._phase,
-                    code="insufficient_allowed_agents",
-                )
-            self._record_fallback(
-                input_data,
-                version,
-                {},
-                (),
-                "insufficient_allowed_agents",
-                policy_version=policy_version,
-            )
-            return None
         if self._planner is None:
             raise OrchestrationError(
                 "planner is not configured",
