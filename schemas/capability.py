@@ -1,5 +1,6 @@
 from dataclasses import dataclass, field
 from enum import Enum
+import math
 from typing import Any, Dict, List, Optional
 
 from schemas.permission import SafetyLevel
@@ -35,6 +36,19 @@ class Capability:
     execution_mode: str = "normal"
     requires_wait: bool = False
     estimated_duration_seconds: Optional[float] = None
+
+    def __post_init__(self) -> None:
+        if self.execution_mode not in {"normal", "long_running", "interactive"}:
+            raise ValueError("capability execution_mode is invalid")
+        if not isinstance(self.requires_wait, bool):
+            raise ValueError("capability requires_wait must be a boolean")
+        if self.estimated_duration_seconds is not None and (
+            isinstance(self.estimated_duration_seconds, bool)
+            or not isinstance(self.estimated_duration_seconds, (int, float))
+            or not math.isfinite(self.estimated_duration_seconds)
+            or self.estimated_duration_seconds <= 0
+        ):
+            raise ValueError("capability estimated duration must be positive and finite")
 
     def to_dict(self) -> Dict[str, Any]:
         return {
