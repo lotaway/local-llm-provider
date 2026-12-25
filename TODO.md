@@ -499,12 +499,12 @@
 - [x] **AGORCH-010** 将 Orchestrator 接入 AgentRuntime 执行循环
   - 已将 AgentRuntime 所有 Run 入口收敛到主 Agent Orchestrator；Planner 直接完成、澄清或生成子 Task DAG，不再选择旧 Agent loop。
   - Planner 输入保留 original_query、当前轮输入和 ContextSnapshot；DAG 执行不再通过 current_agent 顺序切换。
-  - 已覆盖普通路径兼容、Pending/HITL、Run deadline、取消和 RuntimeStatus 终态。
+  - 已覆盖主 Agent 直接完成、子 Task DAG、Pending/HITL、Run deadline、取消和 RuntimeStatus 终态。
   - 回归测试：`tests/test_runtime_orchestration_entry.py`、`tests/test_agent_host_api.py`
-  - 调整 AgentRuntime._run_loop / 对应执行入口，使主 Agent 能根据当前请求决定走普通 Agent step 或 Orchestrator 路径。
+  - 调整 AgentRuntime._run_loop / 对应执行入口，使所有 Run 固定进入主 Agent Planner/Orchestrator；由 Planner 决定直接完成、澄清或创建子 Task DAG。
   - 不再把多 Agent 执行表达为简单切换 current_agent 的顺序循环；由 Orchestrator 管理一个 Run 内的多个 Task。
   - 将用户原始目标、当前轮输入和 ContextSnapshot 明确传递给 Planner，避免多轮执行中任务目标被中间 Agent 输入覆盖。
-  - 保留现有 max_iterations、Run timeout、取消、HITL 和 RuntimeStatus 语义。
+  - 保留 Run timeout、取消、HITL 和 RuntimeStatus 语义。
   - 简单对话由主 Agent Planner 直接完成；需要工具执行的请求仍通过已注册子 Agent 能力执行。
 - [x] **AGORCH-011** 定义主 Agent 的委派决策策略（开发完成；剩余真实模型 Endpoint 评估归入测试/验收任务）
   - 已完成服务端 Agent allowlist：新增 `AGENT_ORCHESTRATION_ALLOWED_AGENTS`，并与主 Run 授权能力及 Agent available/delegable 状态取交集。
@@ -727,7 +727,7 @@
   - 验证子 Agent 无法读取其他 Task 的 private_context 或未授权结果。
   - 验证任务数量、并发度、LLM token、工具调用和总 deadline 在重试/重规划后仍受限。
   - 验证权限撤销、恶意 TaskResult、Prompt Injection 和不可信工具输出不能改变授权策略。
-  - 验证超限、权限拒绝和安全校验失败不会被单 Agent 降级路径绕过。
+  - 验证超限、权限拒绝和安全校验失败直接 fail closed，不存在可绕过的旧执行路径。
 - [x] **AGORCH-054** 完成多 Agent 编排文档与运行验收（文档和验收用例已实现；剩余外部服务及发布验收归入测试/验收任务）
   - 已新增 `docs/multi-agent-orchestration.md` 并链接到 README，记录职责/时序、Plan schema、Task/Run 状态、Pending 恢复、重试/重规划、权限、API/event schema、配置和故障排查。
   - 已列出验收清单；per-user/per-Session Redis quota 和共享 Run Store、idempotency、Client Registry、active Run admission、global concurrency、resource lock 的组件级多实例测试已实现。新增 Redis Runtime worker directory、owner worker ID 持久化，以及 Run 读取/context/events、Session status、decision、Client result、cancel 的 owner forwarding；跨实例 idempotency replay 直接返回共享 accepted-Run snapshot，不重建远端 Runtime。转发保留原客户端认证头并由 owner 重新鉴权，使用至少 32 字符的共享 AGENT_HOST_INTERNAL_TOKEN 认证内部转发并防止循环，同时剥离不可信 X-Forwarded 头；owner lease 缺失/过期时 fail closed。Session deletion 在 owner worker 在线时转发至 owner；owner worker registry lease 过期/不存在时，删除路由允许 replacement Host 接手，SessionDeletionService 根据 Redis worker directory 的在线 worker 集合调用 Mongo deletion job claim，只有确认原 owner 不在线才允许重绑定 job owner；普通 Run/Session 状态请求仍对 owner 离线 fail closed。 runs_cleared、complete 和 retry 状态写入同时校验当前 worker owner，旧 worker 丢失 job ownership 后停止后续清理；新增 stale worker regression。SessionDeletionService 通过 async process_next_async 在 Host 原事件循环执行 Run deletion，Mongo/索引仓储调用使用线程池；新增真实 Redis+Mongo takeover 集成测试、Repository/Service/API 回归测试，验证 owner lease 过期后 replacement worker 可接管 job；扩展双 Uvicorn Host 进程测试，owner 进程崩溃且 Redis worker lease 过期后，DELETE Session 请求落到 replacement Host 并清理共享 Run snapshot。两进程 Redis+Mongo 集成测试继续验证 owner Host 实际 claim 并完成删除 job；删除阶段使用真实 Redis Run Store 与 Mongo Session/Message/Summary/Memory/MemoryExtractionJob repositories，并断言各集合及 Run snapshot 确实清理。多实例注册要求 Run Store、active Run admission、resource lock、global concurrency、quota 五个 backend 全部为 Redis；新增 worker 生命周期字段初始化、配置约束、owner 解析、租约失效、权限、转发头/查询参数/循环检测及路由测试；增加两个独立 FastAPI Host app 的 ASGI 转发集成测试，验证请求只在 owner 实例执行。该集成测试使用共享状态/HTTP transport 替身；另新增 `tests/test_runtime_worker_redis_integration.py`，覆盖两个独立 Redis client 的 owner lookup、主动释放和 TTL lease expiry；两个独立 Uvicorn Host 进程之间的真实 HTTP forwarding（Run read/context/events、decisions、Client results、cancel、Session status/deletion）、直接 owner 请求、伪造内部 token 拒绝和 owner crash fail-closed，并加入带 Redis service 的独立 CI job。
@@ -739,7 +739,7 @@
   - 更新 Agent Runtime / Host / RuntimeFactory / Planner / Orchestrator / Dispatcher / Scheduler 的职责和调用时序图。
   - 记录计划 schema、Task 状态机、Run 状态映射、Pending 恢复、重试/重规划和结果聚合协议。
   - 更新 API / streaming event schema、配置项、默认值、权限边界和错误语义。
-  - 提供单 Agent 与多 Agent 的配置示例、故障排查步骤、指标说明和灰度/回滚流程。
+  - 提供主 Agent 自动委派配置示例、故障排查步骤、指标说明和故障恢复流程。
   - 明确多 Agent 功能的验收标准：至少两个子 Agent 可并行执行、依赖任务可串联、Pending 可独立恢复、结果只汇总提交一次、取消和失败可正确收敛。
 
 ## 尚未完成的开发任务
