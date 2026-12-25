@@ -153,7 +153,7 @@ def test_dependents_only_run_after_upstream_success():
     started = []
     llm = FakeAgent(observe=lambda task_id: asyncio.sleep(0, result=started.append(task_id)))
     rag = FakeAgent(observe=lambda task_id: asyncio.sleep(0, result=started.append(task_id)))
-    data = input_data(policy=OrchestrationPolicy(require_parallel_benefit=False))
+    data = input_data(policy=OrchestrationPolicy())
     orch = MultiAgentOrchestrator(
         planner=lambda request: PlanOutput(raw_plan(
             plan_task("T1"),
