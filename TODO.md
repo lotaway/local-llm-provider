@@ -46,7 +46,7 @@
   - 移除或废弃所有允许客户端选择 Single-Agent 执行路径的字段和配置。
   - RunRequest 不再公开 start_agent，OrchestrationRequestPolicy 不再公开 mode，旧字段由严格 Schema 拒绝；初始 Context 不能覆盖服务端 orchestration_policy 或注入内部 checkpoint，旧 single-agent snapshot 不进入 Host takeover。
   - 更新 API schema、配置说明、环境变量示例和客户端协议。
-- [x] **AGMAIN-009** 更新架构文档与运行手册（`docs/multi-agent-orchestration.md`、`docs/single-agent-run-recovery.md`、`docs/agent-host-operations.md`、`docs/agent-host-api.md`、`.env.example`）
+- [x] **AGMAIN-009** 更新架构文档与运行手册（`docs/multi-agent-orchestration.md`、`docs/single-agent-run-recovery.md`、`docs/agent-host-operations.md`、`docs/agent-host-api.md`、`docs/recovery-schema-compatibility.md`、`.env.example`）
   - 已重写主 Agent + 子 Agent 架构文档，明确直接完成与子任务委派属于同一主 Agent 生命周期；更新运行时序图、自动委派、元数据、Task/Run 生命周期、恢复、失败、API、环境变量和排障说明。
   - 已将 SingleAgentRunRecovery 文档标记为退役历史协议，并更新 Host 运维文档和 `.env.example`，移除多 Agent opt-in 开关。
 
