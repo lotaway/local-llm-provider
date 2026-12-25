@@ -313,6 +313,9 @@ def test_dag_snapshot_roundtrip_preserves_pending_and_side_effect_state():
         pending_id="pending-T1",
         execution_subject="client-1",
         side_effect_state="not_started",
+        execution_mode="long_running",
+        requires_wait=True,
+        estimated_duration_seconds=120,
     )
     updated = AgentTaskDAG(dag.run_id, (pending, dag.task_map["T2"]))
 
@@ -322,6 +325,9 @@ def test_dag_snapshot_roundtrip_preserves_pending_and_side_effect_state():
     assert restored.task_map["T1"].pending_id == "pending-T1"
     assert restored.task_map["T1"].execution_subject == "client-1"
     assert restored.task_map["T1"].side_effect_state == "not_started"
+    assert restored.task_map["T1"].execution_mode == "long_running"
+    assert restored.task_map["T1"].requires_wait is True
+    assert restored.task_map["T1"].estimated_duration_seconds == 120
 
 
 def test_orchestrator_restores_waiting_dag_in_resume_phase():
@@ -493,3 +499,21 @@ def test_deserialize_dag_rejects_unknown_snapshot_schema_version():
             "run_id": "run-1",
             "tasks": [],
         })
+
+
+
+def test_legacy_task_dag_snapshot_migrates_execution_metadata_defaults():
+    planner = ScriptedPlanner(PlanOutput(raw_plan(plan_task("T1"))))
+    dag = asyncio.run(MultiAgentOrchestrator(planner=planner).plan(input_data()))
+    snapshot = serialize_dag(dag, 1)
+    snapshot["schema_version"] = 1
+    for task in snapshot["tasks"]:
+        task.pop("execution_mode", None)
+        task.pop("requires_wait", None)
+        task.pop("estimated_duration_seconds", None)
+
+    restored = deserialize_dag(snapshot)
+
+    assert restored.tasks[0].execution_mode == "normal"
+    assert restored.tasks[0].requires_wait is False
+    assert restored.tasks[0].estimated_duration_seconds is None
