@@ -2,7 +2,7 @@
 
 ## 主 Agent + 子 Agent 唯一执行架构（P0，当前最高优先级）
 
-> 架构约束：每个 Run 都由主 Agent 统一负责理解目标、规划、调度、监督、结果验证和最终答复。系统不存在可切换的 Single-Agent / Multi-Agent 两套执行路径，也不允许通过配置或请求参数关闭主 Agent 编排。简单请求由主 Agent 直接完成；当任务包含编译、构建、测试、代码/文档解析、批量处理、长时间检索或其他耗时且需要等待结果的工作时，主 Agent 必须自动拆分并委派给一个或多个子 Agent。委派后主 Agent 可以继续推进其他工作，并在子任务完成时消费结果。子 Agent 不创建独立 Session/顶层 Run，最终结果由主 Agent 统一验证和提交。
+> 架构约束：每个 Run 都由主 Agent 统一负责理解目标、规划、调度、监督、结果验证和最终答复。系统不存在可切换的 Single-Agent / Multi-Agent 两套执行路径，也不允许通过配置或请求参数关闭主 Agent 编排。简单请求由主 Agent 直接完成；当任务包含编译、构建、测试、代码/文档解析、批量处理、长时间检索或其他耗时且需要等待结果的工作时，主 Agent 必须自动拆分并委派给一个或多个子 Agent。委派后子 Agent 在后台执行；主 Agent 在同一 Run 中异步等待、处理 Pending，并在结果就绪后恢复和消费结果。子 Agent 不创建独立 Session/顶层 Run，最终结果由主 Agent 统一验证和提交。
 
 ### 开发任务（按顺序执行，全部完成后再执行测试验收）
 
@@ -46,7 +46,7 @@
   - 移除或废弃所有允许客户端选择 Single-Agent 执行路径的字段和配置。
   - RunRequest 不再公开 start_agent，OrchestrationRequestPolicy 不再公开 mode，旧字段由严格 Schema 拒绝；初始 Context 不能覆盖服务端 orchestration_policy 或注入内部 checkpoint，旧 single-agent snapshot 不进入 Host takeover。
   - 更新 API schema、配置说明、环境变量示例和客户端协议。
-- [ ] **AGMAIN-009** 更新架构文档与运行手册
+- [x] **AGMAIN-009** 更新架构文档与运行手册（`docs/multi-agent-orchestration.md`、`docs/single-agent-run-recovery.md`、`docs/agent-host-operations.md`、`.env.example`）
   - 重写 `docs/multi-agent-orchestration.md`，明确唯一主 Agent + 子 Agent 架构、自动委派条件、非阻塞执行、任务元数据、恢复和失败策略。
   - 删除单 Agent / 多 Agent 双路径、显式 opt-in 和降级路径示例。
   - 更新运行时序图、配置说明、可观测性指标和排障说明。
@@ -75,7 +75,7 @@
 - [x] 生命周期基础完善（run lock、cancel 接口、shutdown 等待超时、run 级 MCP registry 清理）
 - [x] Client capability 基础绑定（identity 凭证能力校验；admin/* 兼容；未声明能力默认拒绝显式请求能力）
 - [x] 核心回归测试补齐（状态脱敏/非法决策/空ID/授权不丢pending/跨client隔离/并发session/冲突决策/取消/重启后 waiting_human+waiting_client 恢复）
-- [x] Active Runtime / Task 跨 Worker 故障接管、普通 AgentRuntime 单 Agent 接管及 uncertain write reconciliation 已实现；AGHOST-001/002/003 开发项均已完成，测试与 Provider conformance 验收见 AGTEST。
+- [x] Active Runtime / Task 跨 Worker 故障接管及 orchestration Task uncertain-write reconciliation 已实现；AGHOST-001/002 保留为当前 Host 基础设施，AGHOST-003 的 SingleAgentRunRecovery 协议已由 AGMAIN-005 退役，所有新 Run 只使用统一 DAG/Task checkpoint。
 - [x] 能力声明改为凭证/握手注册唯一来源（identity=身份，authorized_capabilities=授权，registered capabilities=声明；注册/心跳/断开；离线不可委派；多客户端独立）
 
 ## Agent Session Context / Conversation Continuity（P0）
@@ -467,7 +467,7 @@
   - 输出至少包括最终 Task DAG、各 TaskResult、聚合结果、执行状态、重规划记录和可供 Run 提交的最终结果。
   - 定义 plan、validate、dispatch、wait、resume、aggregate、verify、replan、complete、fail、cancel 等阶段及合法转换。
   - Orchestrator 负责协调，不直接实现 Agent 的业务执行，不直接访问 HTTP Request/Response，也不绕过现有 Host Service。
-  - 明确单 Agent 普通执行路径与多 Agent 编排路径的选择条件；简单任务不得为了使用 DAG 而强制拆分。
+  - 明确主 Agent 的直接完成、澄清和子 Task DAG 三种结果；简单任务由主 Agent 直接完成，不创建无意义的子 Task。
 - [x] **AGORCH-002** 实现 Agent Task Dispatcher (`tests/test_agent_task_dispatcher.py`)
   - 根据 Task.agent_name 从当前 Run 的 Agent Registry / Runtime Agent 集合解析目标 Agent。
   - 校验目标 Agent 已注册、可用、允许被委派，并满足当前 Run 的授权策略。
@@ -479,9 +479,9 @@
   - 从当前 Run 的用户目标、ContextSnapshot 和可用 Agent 能力目录生成结构化计划。
   - Planner 输出必须复用现有 Agent Plan / Task DAG schema 和 validator，不得维护第二套计划格式。
   - 在执行前完成 Agent allowlist、工具权限、任务数量、依赖关系、预算和输出 schema 校验。
-  - 对无效计划执行有限次数修复；超过上限后返回明确错误或回退到单 Agent 路径，不能执行未经验证的计划。
+  - 对无效计划执行有限次数修复；超过上限后 Run 明确失败，不得切换到旧 Agent loop，也不能执行未经验证的计划。
   - 记录原始计划、规范化计划、plan_version、计划生成模型和修复/拒绝原因。
-  - 明确 Planner 无法可靠拆解、任务没有并行收益或任务预算不足时的单 Agent 降级策略。
+  - 明确 Planner 无法可靠拆解或任务预算不足时的失败/澄清策略；无并行收益但属于耗时工作时仍允许创建单个子 Task。
 - [x] **AGORCH-004** 将现有 TaskDAGScheduler 与 Dispatcher 组合 (`tests/test_orchestration_scheduler_integration.py`)
   - Orchestrator 将已验证 DAG 交给 TaskDAGScheduler，Scheduler 只负责依赖就绪判断、并发调度和任务生命周期，不承担 Agent 选择或计划生成。
   - 为 Scheduler 注入 Dispatcher 的统一 Task 执行回调及现有 Pending、Observability、ResourceLock 等依赖。
@@ -498,7 +498,7 @@
 ### S9.2 AgentRuntime 主执行链路集成
 
 - [x] **AGORCH-010** 将 Orchestrator 接入 AgentRuntime 执行循环
-  - 已在 AgentRuntime 首轮入口调用 Orchestrator，根据策略和授权 Agent 集合选择多 Agent 或原有单 Agent 路径。
+  - 已将 AgentRuntime 所有 Run 入口收敛到主 Agent Orchestrator；Planner 直接完成、澄清或生成子 Task DAG，不再选择旧 Agent loop。
   - Planner 输入保留 original_query、当前轮输入和 ContextSnapshot；DAG 执行不再通过 current_agent 顺序切换。
   - 已覆盖普通路径兼容、Pending/HITL、Run deadline、取消和 RuntimeStatus 终态。
   - 回归测试：`tests/test_runtime_orchestration_entry.py`、`tests/test_agent_host_api.py`
@@ -512,14 +512,14 @@
   - 回归测试：`tests/test_runtime_factory_orchestration.py`、`tests/test_runtime_orchestration_entry.py`
   - 已增加受信任的 `orchestration_policy` 请求字段：允许请求选择 auto/single_agent、缩小 Agent allowlist、降低 max_tasks 和并发上限；请求值只能收紧服务端策略，不能开启服务端关闭的编排或扩大服务端额度。
   - Agent allowlist 与服务端 allowlist 取交集；Agent 仍须 registered、available、delegable。请求上下文中伪造的策略字段会先被清理，再由经过 schema 校验的顶层字段写入。
-  - 新增 RunRequest schema 与 AgentRuntime 策略合并测试，覆盖额度 clamp、allowlist intersection、单 Agent 请求覆盖及服务端禁用不可被请求开启。
+  - 新增 RunRequest schema 与 AgentRuntime 策略合并测试，覆盖额度 clamp、allowlist intersection 和客户端不能关闭服务端主 Agent 编排。
   - Planner 输出现在明确区分 direct completion 与 clarification_required；缺少关键输入时返回一个具体澄清问题，不伪造任务计划。
   - Runtime 将 Planner 的直接答案/澄清问题作为本次 Run 的 final_result 返回，不再丢弃 Planner completion 后继续执行 QA。
   - 新增 PlanOutput normalization 与 Runtime 入口测试，覆盖直接回答、澄清问题和不进入 QA fallback。
   - 新增 Host HTTP 契约测试：Planner clarification 作为唯一 assistant final message 写入 Conversation，Run 返回 completed，QA 不会重复执行。
   - 新增 PlanningAgent 直接回答/澄清输出元数据测试，验证 completed 与 clarification_required 语义不丢失。
-  - 新增 plan_created/plan_revised/orchestration_fallback 结构化事件，记录 execution_mode、稳定 reason_code、plan_version 和 task_count；不记录模型 reasoning 或用户 final_answer。
-  - 已强化 Planner 决策约束：要求比较独立性、真实依赖、规划/调度/协调开销及 token/cost 开销；优先单 Agent 处理简单或主要串行任务，禁止人为拆分和重复工作。
+  - 新增 plan_created/plan_revised/main_agent_completed 结构化事件，记录执行模式、稳定 reason_code、plan_version 和 task_count；不记录模型 reasoning 或用户 final_answer。
+  - 已强化 Planner 决策约束：耗时且需要执行结果的工作必须委派，即使只有一个 Task；简单信息请求由主 Agent 直接完成，禁止人为拆分和重复工作。
   - 新增受限 decision_reason 字段并写入 Plan/直接完成结果元数据，未知值使用安全默认值；新增对应回归测试。
   - 修复 decision_reason 在 PlanningAgent → PlanOutput normalization → Orchestrator PlanRecord/快照链路中的丢失；结构化计划记录和 PlanRecord.to_metadata 现在保留经过白名单校验的决策原因，未知枚举不会进入审计元数据。新增标准化和持久化回归测试。
   - 新增真实模型评估 CLI：复用 PlanningAgent.SYSTEM_PROMPT，对 OpenAI-compatible endpoint 执行直接回答、澄清、独立并行和依赖计划用例；使用 AgentPlanValidator 校验计划结构、依赖拓扑和并行宽度，并将原始模型响应及判定写入 JSONL。新增 8 个评估场景和运行文档。
@@ -697,12 +697,12 @@
 
 - [x] **AGORCH-050** 增加 Planner → Orchestrator → Dispatcher → Scheduler 集成测试
   - 已新增真实 Planner/Orchestrator/Dispatcher/Scheduler pipeline 测试：两个无依赖 Agent 并行，第三个 Task 等待依赖成功并消费结构化输出。
-  - 已覆盖 Agent registry 缺失/不可用、输入 schema 错误、执行异常、工具 capability 校验和单 Agent / 不可拆解请求 fallback。
+  - 已覆盖 Agent registry 缺失/不可用、输入 schema 错误、执行异常、工具 capability 校验、主 Agent 直接完成和单个耗时 Task 委派。
   - 已覆盖失败 Task 的重试/重规划路径；测试验证真实并发、Task 状态和最终聚合结果。
   - 使用真实 DAG / Scheduler / Dispatcher 协作验证两个及以上无依赖子 Agent 并行执行。
   - 验证存在依赖的任务严格等待上游成功，并能消费上游结构化结果。
   - 验证 Agent Registry 解析、Agent 不存在、Agent 初始化失败、输入 schema 错误和执行异常。
-  - 验证单 Agent 请求仍走原有路径，无法拆解的请求不会无意义地产生多个子任务。
+  - 验证简单请求由主 Agent 直接完成；单个耗时操作产生一个子 Task；无法拆解的短任务不会无意义地产生子任务。
   - 测试应验证真实执行结果、并发行为和状态变化，不仅断言 mock 被调用。
 - [x] **AGORCH-051** 增加 AgentRuntime / RuntimeFactory 端到端测试
   - 已通过 RuntimeFactory 创建 Runtime，并由 AgentRuntime.execute 自动触发 Planner→Orchestrator→Dispatcher→Scheduler。
@@ -766,17 +766,7 @@
   - [x] 旧写 checkpoint 缺少 committed state、Tool identity/arguments/operation id 不匹配、interrupted write 和未知 schema 均 fail closed；只读 checkpoint 仅在语义保持时允许 replay。
   - [x] 明确旧版本 Runtime 与新版本 Worker 混部的 reader-first rollout、兼容矩阵和 rollback 策略：docs/recovery-schema-compatibility.md。
   - [x] 权限撤销由 Agent permission gate 终止；client capability 撤销取消对应 Pending 并将 Run 置为 FAILED；预算快照不兼容以 recovery failure 终止；Provider outcome=unknown 保持 uncertain/Pending，不自动重放。
-- [x] **AGHOST-003** Single-Agent Run 跨 Worker 故障恢复（Host 开发实现完成；故障注入和跨 Worker 验收归入 AGTEST）
-  - 新增 SingleAgentRunRecovery，普通 AgentRuntime 每个 Agent step 使用共享 Redis Task Lease，Run owner epoch 与 Task epoch 独立递增；不经过 Orchestrator/TaskDAG 也具备 checkpoint、CAS、续租和接管。
-  - Runtime 在 Agent step 开始前持久化 deterministic task_id、Agent identity、continuation input、budget snapshot 和绝对 deadline；每次 Agent 结果后持久化下一步 continuation，接管后从原 Agent/原输入继续。
-  - Agent result、Callable Tool started/completed observation、operation_id、Provider/transport/schema/arguments identity 和 side_effect_state 绑定 Task lease checkpoint；完成结果恢复不重复调用，identity drift fail closed。
-  - 单 Agent tool execution 传递 agent_fencing (run_id/task_id/worker_id/epoch/run_owner_epoch)；旧 Worker 失去 lease 后不能写入 Task checkpoint/完成状态，支持 Provider 原子 fencing contract。
-  - Human approval 和 Client Execution Pending 关联原 Task lease；批准重放与客户端结果恢复继续使用原 step ID、新 Task epoch 和当前 Run owner epoch。
-  - 非幂等写在工具开始后中断会进入 uncertain Pending；mark_completed 要求提交结果，confirm_retry 必须先持久化 operator reconciliation evidence，再以原 operation_id 和新 epoch 执行；未知结果不会自动重放。
-  - 新增单 Agent 总 deadline，保存绝对时间并在接管/恢复后继续生效；预算用量在普通 step 与 Pending 间持久化和恢复。
-  - 只有 AGENT_RUN_STORE_BACKEND=redis 且 Host worker identity/public URL 完整时才启用跨 Worker 单 Agent 恢复；文件 Run Store 不允许伪装成共享恢复。
-  - 新增 docs/single-agent-run-recovery.md 和 tests/test_single_agent_run_recovery.py；测试执行、首 checkpoint 前故障注入、真实双 Host takeover、旧 Worker 延迟写入和 Provider conformance 归入 AGTEST。
-- 第三方 Provider 是否在副作用事务内原子比较 resource fencing token 与 (run_owner_epoch, task_epoch)，属于 AGTEST-PROVIDER-FENCING 兼容性测试，不是 Host 侧开发任务。
+- [x] **AGHOST-003** 历史 SingleAgentRunRecovery 协议（已由 AGMAIN-005 退役；运行时不再装配或接管该协议，历史文件仅暂时保留供迁移审计）。\n- 第三方 Provider 是否在副作用事务内原子比较 resource fencing token 与 (run_owner_epoch, task_epoch)，属于 AGTEST-PROVIDER-FENCING 兼容性测试，不是 Host 侧开发任务。
 - LLM/RAG 任意中间推理状态恢复不是当前完成标准；它们的纯读取/推理步骤允许在没有最终结果 checkpoint 时重新执行，已完成结果则从 checkpoint 恢复。
 
 ## 待执行测试与外部验收（不代表开发未完成）
