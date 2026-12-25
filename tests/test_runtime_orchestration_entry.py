@@ -1827,3 +1827,26 @@ def test_request_policy_cannot_expand_default_server_task_limits():
     assert policy.max_tasks == 16
     assert policy.max_parallel_tasks == 4
     assert policy.max_parallel_tasks_per_agent == 2
+
+
+
+def test_client_context_cannot_override_server_orchestration_policy_or_capabilities():
+    runtime = AgentRuntime(None, max_iterations=3)
+    runtime.initialize({
+        "orchestration_policy": {"max_tasks": 4},
+        "planning_policy": {"max_tasks": 4},
+        "capabilities": [{"name": "registered-tool"}],
+    })
+    runtime.initialize_run(
+        "run-policy-boundary",
+        "goal",
+        initial_context={
+            "orchestration_policy": {"max_tasks": 128},
+            "planning_policy": {"max_tasks": 128},
+            "capabilities": [{"name": "unregistered-tool"}],
+        },
+    )
+
+    assert runtime.state.context["orchestration_policy"]["max_tasks"] == 4
+    assert runtime.state.context["planning_policy"]["max_tasks"] == 4
+    assert runtime.state.context["capabilities"] == [{"name": "registered-tool"}]
