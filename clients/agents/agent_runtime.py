@@ -1870,8 +1870,10 @@ class AgentRuntime:
         agent = self.agents.get(agent_name)
         execute = getattr(agent, "execute", None)
         if not tool or not callable(execute):
+            self.state.status = RuntimeStatus.FAILED
+            self.state.error_message = "pending_execution_handler_unavailable"
             emit("replay_failed", tool=tool, reason="missing_execution_handler")
-            return self._fallback_input(data)
+            return AgentResult(AgentStatus.FAILURE, None, self.state.error_message)
         arguments = pending.get("arguments")
         if arguments is None:
             arguments = {"description": pending.get("task", "")}
@@ -2028,12 +2030,10 @@ class AgentRuntime:
             for key in ("last_agent_type", "skills_used", "tool_arguments", "last_tool_result"):
                 if key in replay_context:
                     self.state.context[key] = replay_context[key]
-        if result.next_agent:
-            self.state.current_agent = result.next_agent
         if result.status == AgentStatus.FAILURE:
             self.state.status = RuntimeStatus.FAILED
             self.state.error_message = redact_persisted_text(result.message or "")
-        return result.data if result.data is not None else self._fallback_input(data)
+        return result.data
 
 
     def _pending_payload(self, name, result) -> Dict[str, Any]:
