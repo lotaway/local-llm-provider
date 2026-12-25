@@ -172,7 +172,6 @@ def _orchestrated_runtime(session_id, prefix):
             "max_replans": 1,
             "max_validation_repairs": 1,
             "total_timeout_seconds": 300,
-            "require_parallel_benefit": False,
         },
         "runtime_environment_version": "1",
     })
@@ -823,7 +822,7 @@ def test_orchestrated_multiple_pending_tasks_resume_after_host_restart(monkeypat
                 runtime_context=dict(runtime.state.context),
             )
             runtime.orchestrator = MultiAgentOrchestrator(
-                OrchestrationPolicy(require_parallel_benefit=False),
+                OrchestrationPolicy(),
                 planner=lambda request: plan,
                 dispatcher=dispatcher,
                 pending_registry=runtime.task_pending_registry,
@@ -1054,7 +1053,6 @@ def test_host_restart_preserves_replan_pending_and_run_budgets(monkeypatch, tmp_
                     max_parallel_tasks=2,
                     max_replans=1,
                     total_timeout_seconds=600,
-                    require_parallel_benefit=False,
                 ),
                 planner=planner,
                 dispatcher=dispatcher,
@@ -2272,7 +2270,7 @@ def test_host_resumes_multiple_client_pending_tasks_independently(monkeypatch):
                 private_contexts=runtime.state.private_contexts,
             )
             runtime.orchestrator = MultiAgentOrchestrator(
-                OrchestrationPolicy(require_parallel_benefit=True),
+                OrchestrationPolicy(),
                 planner=lambda request: plan,
                 dispatcher=dispatcher,
                 pending_registry=runtime.task_pending_registry,
@@ -2605,7 +2603,6 @@ def test_host_cancel_racing_with_non_idempotent_write_preserves_uncertain_outcom
                     max_parallel_tasks=1,
                     max_replans=0,
                     total_timeout_seconds=120,
-                    require_parallel_benefit=False,
                 ),
                 planner=lambda request: plan,
                 dispatcher=dispatcher,
