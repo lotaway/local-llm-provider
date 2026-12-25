@@ -2003,17 +2003,6 @@ class AgentRuntime:
         context["approval_agent"] = pending.get("agent", "")
         return context
 
-    def _after_replay(self, result, data: Any, replay_context: Optional[Dict[str, Any]] = None) -> Any:
-        if replay_context is not None:
-            for key in ("last_agent_type", "skills_used", "tool_arguments", "last_tool_result"):
-                if key in replay_context:
-                    self.state.context[key] = replay_context[key]
-        if result.status == AgentStatus.FAILURE:
-            self.state.status = RuntimeStatus.FAILED
-            self.state.error_message = redact_persisted_text(result.message or "")
-        return result.data
-
-
     def _pending_payload(self, name, result) -> Dict[str, Any]:
         data = result.data if isinstance(result.data, dict) else {}
         payload = {
