@@ -623,13 +623,6 @@ class MultiAgentOrchestrator:
             raise ValueError("input_data must be an OrchestrationInput")
         if isinstance(planned_task_count, bool) or not isinstance(planned_task_count, int) or planned_task_count < 0:
             raise ValueError("planned_task_count must be a non-negative integer")
-        policy = self._policy_for(input_data)
-        if not policy.enabled:
-            return "single_agent"
-        if len(input_data.allowed_agent_names) < 2:
-            return "single_agent"
-        if planned_task_count < policy.min_tasks_for_orchestration:
-            return "single_agent"
         return "multi_agent"
 
     def should_orchestrate(self, input_data: OrchestrationInput, planned_task_count: int) -> bool:
