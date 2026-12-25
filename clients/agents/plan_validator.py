@@ -93,7 +93,9 @@ class AgentPlanValidator:
         if model_id:
             task_input["model_id"] = model_id
         retry = self._retry_policy(item.get("retry_policy") or {})
-        estimated = task_input.get("estimated_duration_seconds")
+        execution_mode = task_input.pop("execution_mode", "normal")
+        requires_wait = task_input.pop("requires_wait", False)
+        estimated = task_input.pop("estimated_duration_seconds", None)
         timeout_seconds = item.get("timeout_seconds")
         if timeout_seconds is None:
             timeout_seconds = 300.0
@@ -123,6 +125,9 @@ class AgentPlanValidator:
             output_schema=self._output_schema(item["output_schema"]),
             model_id=model_id,
             required=item.get("required", True),
+            execution_mode=execution_mode,
+            requires_wait=requires_wait,
+            estimated_duration_seconds=estimated,
         )
 
     @staticmethod
