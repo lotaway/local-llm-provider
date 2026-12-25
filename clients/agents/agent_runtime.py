@@ -1174,25 +1174,17 @@ class AgentRuntime:
             payload = dict(registered_pending.payload)
             payload["pending_id"] = registered_pending.pending_id
             if payload.get("tool") and payload.get("agent") and payload.get("tool_identity_fingerprint"):
-                replay_value = await self._execute_pending(
+                replay_result = await self._execute_pending(
                     payload,
                     result_payload.get("data") if isinstance(result_payload, dict) else result_payload,
                     approval_required=True,
                 )
-                if self.state.status == RuntimeStatus.FAILED:
-                    return AgentResult(
-                        AgentStatus.FAILURE,
-                        None,
-                        self.state.error_message or "pending_resume_failed",
-                        metadata={"error_code": "resume_execution_failed"},
-                    )
-                if self.state.status == RuntimeStatus.WAITING_HUMAN:
-                    next_pending = self.state.context.get("pending_human_tool") or {}
-                    return AgentResult(AgentStatus.NEEDS_HUMAN, next_pending, metadata={"quality_score": 0.0})
+                if replay_result.status in {AgentStatus.FAILURE, AgentStatus.NEEDS_HUMAN}:
+                    return replay_result
                 metadata = {"quality_score": 1.0}
                 if task.input.get("effect") in {"idempotent_write", "non_idempotent_write"}:
                     metadata["side_effect_state"] = "committed"
-                return AgentResult(AgentStatus.SUCCESS, replay_value, metadata=metadata)
+                return AgentResult(AgentStatus.SUCCESS, replay_result.data, metadata=metadata)
 
             context = dict(request.context)
             context["human_decision"] = {
@@ -1910,10 +1902,8 @@ class AgentRuntime:
         agent = self.agents.get(agent_name)
         execute = getattr(agent, "execute", None)
         if not tool or not callable(execute):
-            self.state.status = RuntimeStatus.FAILED
-            self.state.error_message = "pending_execution_handler_unavailable"
             emit("replay_failed", tool=tool, reason="missing_execution_handler")
-            return AgentResult(AgentStatus.FAILURE, None, self.state.error_message)
+            return AgentResult(AgentStatus.FAILURE, None, "pending_execution_handler_unavailable")
         arguments = pending.get("arguments")
         if arguments is None:
             arguments = {"description": pending.get("task", "")}
@@ -1971,13 +1961,9 @@ class AgentRuntime:
             and tool_info.get("effect") == "non_idempotent_write"
         ):
             if not callable(self._persist_callback):
-                self.state.status = RuntimeStatus.FAILED
-                self.state.error_message = "Unable to persist non-idempotent write recovery checkpoint"
-                return AgentResult(AgentStatus.FAILURE, None, self.state.error_message)
+                return AgentResult(AgentStatus.FAILURE, None, "Unable to persist non-idempotent write recovery checkpoint")
             if not isinstance(saved_operation, dict):
-                self.state.status = RuntimeStatus.FAILED
-                self.state.error_message = "Non-idempotent operation cannot be checkpointed without an operation snapshot"
-                return AgentResult(AgentStatus.FAILURE, None, self.state.error_message)
+                return AgentResult(AgentStatus.FAILURE, None, "Non-idempotent operation cannot be checkpointed without an operation snapshot")
             now = time.time()
             correlation_id = str(uuid.uuid4())
             recovery_pending = {
@@ -2012,9 +1998,7 @@ class AgentRuntime:
                 persisted = False
             if not persisted:
                 self.state.context.pop("pending_human_tool", None)
-                self.state.status = RuntimeStatus.FAILED
-                self.state.error_message = "Unable to persist non-idempotent write recovery checkpoint"
-                return AgentResult(AgentStatus.FAILURE, None, self.state.error_message)
+                return AgentResult(AgentStatus.FAILURE, None, "Unable to persist non-idempotent write recovery checkpoint")
             self.state.context.pop("pending_human_tool", None)
             self.state.status = RuntimeStatus.RUNNING
             context["request_correlation_id"] = correlation_id
@@ -2029,13 +2013,10 @@ class AgentRuntime:
             approval_record.pop("consumed_for_execution", None)
         if result.private_data:
             self.state.private_contexts.setdefault(agent_name, {}).update(result.private_data)
-        if result.status == AgentStatus.NEEDS_HUMAN:
-            self.state.context["pending_human_tool"] = self._pending_payload(agent_name, result)
-            self.state.status = RuntimeStatus.WAITING_HUMAN
         self.state.add_to_history(agent_name, result)
         event = "replay_succeeded" if result.status != AgentStatus.FAILURE else "replay_failed"
         emit(event, tool=tool, agent=agent_name, status=result.status.value)
-        return self._after_replay(result, data, context)
+        return result
 
     def _assert_authorized(self, pending: Dict[str, Any]) -> None:
         provider = str(pending.get("provider") or "")
