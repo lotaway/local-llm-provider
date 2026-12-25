@@ -1,6 +1,7 @@
 import yaml
 import logging
 import copy
+import math
 import os
 import re
 import importlib.util
@@ -32,6 +33,9 @@ class SkillTool:
     input_schema: Dict[str, Any] = field(default_factory=dict)
     output_schema: Dict[str, Any] = field(default_factory=dict)
     required_permissions: List[str] = field(default_factory=list)
+    execution_mode: str = "normal"
+    requires_wait: bool = False
+    estimated_duration_seconds: Optional[float] = None
 
     def __post_init__(self):
         if not isinstance(self.name, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}", self.name):
@@ -54,6 +58,17 @@ class SkillTool:
             raise ValueError("skill tool permissions must be non-empty strings")
         if not isinstance(self.parameters, dict) or not isinstance(self.input_schema, dict) or not isinstance(self.output_schema, dict):
             raise ValueError("skill tool schemas and parameters must be objects")
+        if self.execution_mode not in {"normal", "long_running", "interactive"}:
+            raise ValueError("skill tool execution_mode is invalid")
+        if not isinstance(self.requires_wait, bool):
+            raise ValueError("skill tool requires_wait must be a boolean")
+        if self.estimated_duration_seconds is not None and (
+            isinstance(self.estimated_duration_seconds, bool)
+            or not isinstance(self.estimated_duration_seconds, (int, float))
+            or not math.isfinite(self.estimated_duration_seconds)
+            or self.estimated_duration_seconds <= 0
+        ):
+            raise ValueError("skill tool estimated duration must be positive and finite")
 
     def to_dict(self):
         return {
@@ -66,6 +81,9 @@ class SkillTool:
             "input_schema": copy.deepcopy(self.input_schema or {"type": "object", "properties": self.parameters}),
             "output_schema": copy.deepcopy(self.output_schema),
             "required_permissions": list(self.required_permissions),
+            "execution_mode": self.execution_mode,
+            "requires_wait": self.requires_wait,
+            "estimated_duration_seconds": self.estimated_duration_seconds,
         }
 
 
