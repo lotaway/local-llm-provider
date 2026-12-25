@@ -31,7 +31,7 @@ Session list pagination uses `limit` and `offset`. Conversation history uses an 
 | POST | `/v1/agents/runs/{run_id}/client-results` | Submit a result for the matching Client Execution |
 | POST | `/v1/agents/runs/{run_id}/cancel` | Cancel a Run |
 
-A Run request accepts `query` or `messages`, optional `session_id`, `idempotency_key`, `start_agent`, `context`, `client_capabilities`, `context_policy`, and `background`.
+A Run request accepts `query` or `messages`, optional `session_id`, `idempotency_key`, `context`, `client_capabilities`, `context_policy`, `orchestration_policy`, and `background`. Every accepted Run enters the main Agent orchestration lifecycle; clients cannot select a starting Agent or switch execution modes. The request policy may only narrow the server Agent allowlist and task/concurrency limits.
 
 ### Idempotency and Session selection
 
