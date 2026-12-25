@@ -2673,3 +2673,28 @@ def test_run_request_distinguishes_unspecified_and_empty_agent_allowlists():
 
     assert unrestricted.orchestration_policy.allowed_agents is None
     assert restricted.orchestration_policy.allowed_agents == []
+
+
+
+def test_active_run_takeover_requires_a_compatible_orchestration_checkpoint():
+    manager = agent_routes.AgentRunManager()
+    legacy_pending = {
+        "status": "waiting_human",
+        "context": {
+            "initial_input": "build project",
+            "pending_human_tool": {"pending_id": "legacy-pending"},
+        },
+    }
+    orchestration_pending = {
+        "status": "waiting_human",
+        "context": {
+            "initial_input": "build project",
+            "orchestration_resume_snapshot": {
+                "schema_version": 2,
+                "dag": {"schema_version": 2, "tasks": []},
+            },
+        },
+    }
+
+    assert manager._is_resumable_state({}, legacy_pending) is False
+    assert manager._is_resumable_state({}, orchestration_pending) is True
