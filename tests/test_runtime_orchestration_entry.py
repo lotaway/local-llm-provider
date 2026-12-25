@@ -1788,3 +1788,22 @@ def test_runtime_records_main_agent_failure_when_resumed_dag_fails():
         and decision["reason"] == "orchestration_resume_error:RuntimeError"
         for decision in state.context["orchestration_decisions"]
     )
+
+
+
+def test_legacy_single_agent_pending_decision_fails_closed():
+    runtime = AgentRuntime(None, max_iterations=3)
+    runtime.initialize()
+    runtime.state.status = RuntimeStatus.WAITING_HUMAN
+    runtime.state.context["pending_human_tool"] = {
+        "pending_id": "legacy-pending",
+        "kind": "tool_approval",
+    }
+
+    state = asyncio.run(runtime.handle_decision(
+        approved=True,
+        pending_id="legacy-pending",
+    ))
+
+    assert state.status == RuntimeStatus.FAILED
+    assert state.error_message == "legacy_single_agent_pending_requires_migration"
