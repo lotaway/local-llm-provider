@@ -69,13 +69,15 @@ def _quota_bytes(value: Any, name: str, default: int) -> None:
 
 class OrchestrationRequestPolicy(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    allowed_agents: list[str] = Field(default_factory=list, max_length=5)
+    allowed_agents: Optional[list[str]] = Field(default=None, max_length=5)
     max_tasks: Optional[int] = Field(default=None, ge=1, le=128)
     max_parallel_tasks: Optional[int] = Field(default=None, ge=1, le=64)
     max_parallel_tasks_per_agent: Optional[int] = Field(default=None, ge=1, le=64)
 
     @model_validator(mode="after")
     def validate_agent_names(self):
+        if self.allowed_agents is None:
+            return self
         if any(not name or len(name) > 128 for name in self.allowed_agents):
             raise ValueError("orchestration_agent_name_invalid")
         if len(set(self.allowed_agents)) != len(self.allowed_agents):
