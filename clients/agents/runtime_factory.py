@@ -300,13 +300,12 @@ class RuntimeFactory:
 
     @staticmethod
     def _setup_orchestration_policy(runtime):
-        enabled = os.getenv("AGENT_MULTI_AGENT_ORCHESTRATION_ENABLED", "false").strip().lower() in {"1", "true", "yes", "on"}
+        enabled = True
         max_tasks = RuntimeFactory._bounded_env_int("AGENT_ORCHESTRATION_MAX_TASKS", 12, 128)
         max_parallel_tasks = min(
             RuntimeFactory._bounded_env_int("AGENT_ORCHESTRATION_MAX_PARALLEL_TASKS", 4, 64),
             max_tasks,
         )
-        runtime.state.context["enable_multi_agent_orchestration"] = enabled
         max_parallel_tasks_per_agent = min(
             RuntimeFactory._bounded_env_int("AGENT_ORCHESTRATION_MAX_PARALLEL_PER_AGENT", 2, 64),
             max_parallel_tasks,
@@ -318,7 +317,7 @@ class RuntimeFactory:
         )
         runtime.state.context["orchestration_policy"] = {
             "enabled": enabled,
-            "allow_single_agent_fallback": True,
+            "allow_single_agent_fallback": False,
             "require_parallel_benefit": True,
             "min_tasks_for_orchestration": 2,
             "max_tasks": max_tasks,
