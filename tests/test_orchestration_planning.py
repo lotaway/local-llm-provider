@@ -495,7 +495,7 @@ def test_deserialize_dag_migrates_unversioned_legacy_snapshot():
 def test_deserialize_dag_rejects_unknown_snapshot_schema_version():
     with pytest.raises(PlanGenerationError):
         deserialize_dag({
-            "schema_version": 2,
+            "schema_version": 3,
             "run_id": "run-1",
             "tasks": [],
         })
