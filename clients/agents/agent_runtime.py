@@ -1583,12 +1583,12 @@ class AgentRuntime:
             return self.state
         input_data = self._build_orchestration_input(current_input)
         mode = orchestrator.select_execution_mode(input_data, planned_task_count=1)
-        if mode != "multi_agent":
+        if mode != "main_agent":
             self.state.status = RuntimeStatus.FAILED
             self.state.error_message = "invalid_orchestration_mode"
             return self.state
         self._bind_orchestration_stream(stream_callback)
-        self._record_orchestration_decision("multi_agent_candidate", "policy_allows", allowed_agents=list(input_data.allowed_agent_names))
+        self._record_orchestration_decision("main_agent", "planner_started", allowed_agents=list(input_data.allowed_agent_names))
         try:
             dag = await orchestrator.plan(input_data)
             self.state.context["orchestration_plan_version"] = len(orchestrator.plan_records)
@@ -1599,7 +1599,7 @@ class AgentRuntime:
                 await self.task_observability.flush()
                 self.state.status = RuntimeStatus.FAILED
                 self.state.error_message = "orchestration_cancelled" if error.code == "cancelled" else "orchestration_deadline_exceeded"
-                self._record_orchestration_decision("multi_agent_cancelled" if error.code == "cancelled" else "multi_agent_timed_out", error.code)
+                self._record_orchestration_decision("main_agent_cancelled" if error.code == "cancelled" else "main_agent_timed_out", error.code)
                 return self.state
             self._record_orchestration_decision("orchestration_failed", "planner_error", error_type=type(error).__name__)
             self.state.status = RuntimeStatus.FAILED
@@ -1610,7 +1610,7 @@ class AgentRuntime:
             reason = record.fallback_reason if record else "planner_fallback"
             if record is not None and record.final_answer and reason in {"planner_completed", "planner_clarification"}:
                 self.state.final_result = record.final_answer
-                self.state.current_agent = "planning"
+                self.state.current_agent = "orchestrator"
                 self.state.status = RuntimeStatus.COMPLETED
                 self._record_orchestration_decision(
                     "clarification_requested" if reason == "planner_clarification" else "main_agent_completed",
@@ -1634,7 +1634,7 @@ class AgentRuntime:
         except asyncio.CancelledError:
             self.state.status = RuntimeStatus.FAILED
             self.state.error_message = "orchestration_cancelled"
-            self._record_orchestration_decision("multi_agent_cancelled", "cancelled")
+            self._record_orchestration_decision("main_agent_cancelled", "cancelled")
             raise
         except Exception as error:
             self._log_orchestration_error("lifecycle", error)
