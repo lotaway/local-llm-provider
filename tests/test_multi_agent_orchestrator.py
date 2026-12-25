@@ -575,7 +575,6 @@ def test_replan_preserves_completed_outputs_and_replans_only_unfinished_required
     policy = OrchestrationPolicy(
         max_tasks=4,
         total_timeout_seconds=600,
-        require_parallel_benefit=False,
     )
     data = _input(
         available_agents=(
@@ -764,7 +763,7 @@ def test_replan_budget_counts_started_tasks_cancelled_without_failure():
 
     data = _input(
         available_agents=(AgentDescriptor(name="task_llm"), AgentDescriptor(name="task_rag")),
-        policy=OrchestrationPolicy(max_tasks=4, total_timeout_seconds=60, require_parallel_benefit=False),
+        policy=OrchestrationPolicy(max_tasks=4, total_timeout_seconds=60),
         metadata={"planning_policy": {"max_total_attempts": 3}},
     )
     orchestrator = MultiAgentOrchestrator(planner=planner, dispatcher=Dispatcher())
