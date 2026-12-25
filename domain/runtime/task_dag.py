@@ -1,4 +1,5 @@
 import json
+import math
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
 from enum import Enum
@@ -113,6 +114,7 @@ class AgentTask:
         if self.estimated_duration_seconds is not None and (
             isinstance(self.estimated_duration_seconds, bool)
             or not isinstance(self.estimated_duration_seconds, (int, float))
+            or not math.isfinite(self.estimated_duration_seconds)
             or self.estimated_duration_seconds <= 0
         ):
             raise ValueError("estimated_duration_seconds must be positive")
