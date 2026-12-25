@@ -94,9 +94,7 @@ class AgentPlanValidator:
                 policy["max_task_timeout_seconds"],
                 max(30.0, float(estimated) * 2 if estimated is not None else 300.0),
             )
-        resource_tags = set(item.get("resource_tags") or ())
-        if task_input.get("execution_mode") == "long_running" or task_input.get("requires_wait") is True:
-            resource_tags.add("long_running")
+        resource_tags = tuple(item.get("resource_tags") or ())
         return AgentTask(
             task_id=item["task_id"],
             run_id=run_id,
@@ -106,7 +104,7 @@ class AgentPlanValidator:
             priority=item.get("priority", 0),
             timeout_seconds=timeout_seconds,
             retry_policy=retry,
-            resource_tags=tuple(sorted(resource_tags)),
+            resource_tags=resource_tags,
             input_schema=self._input_schema(agent_type),
             output_schema=self._output_schema(item["output_schema"]),
             model_id=model_id,
