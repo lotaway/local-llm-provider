@@ -377,7 +377,7 @@ class AgentRuntime:
         if isinstance(deadline, bool) or not isinstance(deadline, (int, float)) or not math.isfinite(deadline):
             raise ValueError("Run deadline is invalid")
         self.state.context["run_deadline_at_unix"] = float(deadline)
-        self.state.current_agent = start_agent
+        self.state.current_agent = "orchestrator"
         self._refresh_orchestration_binding()
         self._run_prepared = True
 
