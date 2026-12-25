@@ -408,3 +408,23 @@ def test_mcp_capability_execution_metadata_is_exposed_to_planner():
     assert capability["execution_mode"] == "long_running"
     assert capability["requires_wait"] is True
     assert capability["estimated_duration_seconds"] == 120
+
+
+
+def test_skill_capability_execution_metadata_is_exposed_to_planner():
+    from skills.skill_registry import SkillManifest, SkillTool
+
+    tool = SkillTool(
+        name="build",
+        description="Build the project",
+        execution_mode="long_running",
+        requires_wait=True,
+        estimated_duration_seconds=90,
+    )
+    skill = SkillManifest(name="Build", description="Build operations", tools=[tool])
+
+    capability = RuntimeFactory._skill_to_cap(skill, tool, authorized_capabilities=["*"])
+
+    assert capability["execution_mode"] == "long_running"
+    assert capability["requires_wait"] is True
+    assert capability["estimated_duration_seconds"] == 90
