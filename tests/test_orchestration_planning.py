@@ -139,7 +139,7 @@ def test_plan_repairs_invalid_plan_with_validator_feedback():
     assert "agent_type" in record.attempts[0].reason
 
 
-def test_plan_falls_back_after_repair_limit_and_fails_closed_when_disabled():
+def test_plan_fails_closed_after_validation_repair_limit():
     invalid = raw_plan(plan_task("T1", "python"), plan_task("T2", "rag"))
     data = input_data()
     planner = ScriptedPlanner(PlanOutput(invalid), PlanOutput(invalid))
@@ -155,7 +155,6 @@ def test_plan_falls_back_after_repair_limit_and_fails_closed_when_disabled():
     assert len(record.attempts) == 2
 
     strict = MultiAgentOrchestrator(
-        OrchestrationPolicy(allow_single_agent_fallback=False),
         planner=ScriptedPlanner(PlanOutput(invalid), PlanOutput(invalid)),
     )
     with pytest.raises(OrchestrationError) as err:
@@ -163,7 +162,7 @@ def test_plan_falls_back_after_repair_limit_and_fails_closed_when_disabled():
     assert err.value.code == "invalid_plan"
 
 
-def test_plan_falls_back_for_sequential_plans_without_parallel_benefit():
+def test_plan_accepts_sequential_dependency_chain_without_parallel_benefit():
     planner = ScriptedPlanner(PlanOutput(
         raw_plan(plan_task("T1"), plan_task("T2", "rag", dependencies=("T1",))),
     ))
@@ -171,13 +170,12 @@ def test_plan_falls_back_for_sequential_plans_without_parallel_benefit():
 
     dag = asyncio.run(orch.plan(input_data()))
 
-    assert dag is None
-    assert orch.phase == OrchestrationPhase.PLAN
-    assert orch.last_plan_record.fallback_reason == "no_parallel_benefit"
-    assert orch.last_plan_record.attempts[-1].reason == "no_parallel_benefit"
+    assert dag is not None
+    assert tuple(task.task_id for task in dag.tasks) == ("T1", "T2")
+    assert dag.task_map["T2"].dependencies == ("T1",)
 
 
-def test_plan_uses_planner_single_agent_completion_as_fallback():
+def test_plan_uses_planner_direct_completion_as_main_agent_result():
     planner = ScriptedPlanner(PlanOutput(
         fallback_reason="planner_completed",
         final_answer="one step is enough",
@@ -225,8 +223,8 @@ def test_normalize_plan_output_preserves_planner_clarification_decision():
     assert agent_output.final_answer == "Which deployment environment should I target?"
 
 
-def test_planner_completion_and_clarification_are_not_blocked_by_fallback_policy():
-    policy = OrchestrationPolicy(allow_single_agent_fallback=False)
+def test_planner_completion_and_clarification_are_main_agent_outcomes():
+    policy = OrchestrationPolicy()
     for reason, answer in (
         ("planner_completed", "Direct answer"),
         ("planner_clarification", "Which environment should I target?"),
@@ -251,7 +249,6 @@ def test_plan_rejects_agents_outside_run_allowlist():
     ))
     planner = ScriptedPlanner(PlanOutput(raw_plan(plan_task("T1"), plan_task("T2", "rag"))))
     orch = MultiAgentOrchestrator(
-        OrchestrationPolicy(allow_single_agent_fallback=False),
         planner=planner,
     )
 
