@@ -396,7 +396,7 @@ class AgentRuntime:
     async def execute(
         self,
         initial_input: Any,
-        start_agent: str = "qa",
+        start_agent: str = "orchestrator",
         stream_callback=None,
         initial_context: Dict[str, Any] = None,
     ) -> RuntimeState:
