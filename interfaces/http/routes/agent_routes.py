@@ -68,7 +68,6 @@ def _quota_bytes(value: Any, name: str, default: int) -> None:
 
 
 class OrchestrationRequestPolicy(BaseModel):
-    mode: Literal["auto", "single_agent"] = "auto"
     allowed_agents: list[str] = Field(default_factory=list, max_length=5)
     max_tasks: Optional[int] = Field(default=None, ge=1, le=128)
     max_parallel_tasks: Optional[int] = Field(default=None, ge=1, le=64)
