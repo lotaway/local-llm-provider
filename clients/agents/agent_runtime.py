@@ -183,7 +183,7 @@ class AgentRuntime:
         self.state.context["orchestration_waiting_task_ids"] = []
         self.state.context["task_pending_records"] = []
         self._orchestration_resume = None
-        self._record_orchestration_decision("multi_agent_cancelled", reason)
+        self._record_orchestration_decision("main_agent_cancelled", reason)
 
     async def cancel(self, reason: str = "user_cancelled") -> RuntimeState:
         if self.state.status == RuntimeStatus.COMPLETED:
@@ -762,7 +762,7 @@ class AgentRuntime:
             "running_with_waiting" if active_task_exists else "all_waiting"
         )
         self._record_orchestration_decision(
-            "multi_agent_waiting",
+            "main_agent_waiting",
             "pending_tasks",
             waiting_task_ids=waiting_task_ids,
             pending_count=len(waiting_task_ids),
@@ -1236,7 +1236,7 @@ class AgentRuntime:
             self.state.status = RuntimeStatus.FAILED
             self.state.error_message = f"orchestration_resume_error:{type(error).__name__}"
             self._record_orchestration_decision(
-                "multi_agent_failed",
+                "main_agent_failed",
                 f"orchestration_resume_error:{type(error).__name__}",
             )
             return self.state
@@ -1287,7 +1287,7 @@ class AgentRuntime:
                     await self.task_observability.flush()
                     self.state.status = RuntimeStatus.FAILED
                     self.state.error_message = "orchestration_cancelled"
-                    self._record_orchestration_decision("multi_agent_cancelled", "cancelled", cancelled_task_ids=list(cancelled))
+                    self._record_orchestration_decision("main_agent_cancelled", "cancelled", cancelled_task_ids=list(cancelled))
                     return self.state
 
                 from domain.runtime.task_dag import AgentTaskStatus
@@ -1310,7 +1310,7 @@ class AgentRuntime:
                     self.state.status = RuntimeStatus.FAILED
                     self.state.error_message = "uncertain_side_effect_reconciliation_required"
                     self._record_orchestration_decision(
-                        "multi_agent_failed",
+                        "main_agent_failed",
                         "uncertain_side_effect_reconciliation_required",
                         task_ids=uncertain_tasks,
                     )
@@ -1359,7 +1359,7 @@ class AgentRuntime:
                     if self.trace_collector:
                         self.trace_collector.persist_workflow(str(final.final_answer))
                     self._record_orchestration_decision(
-                        "multi_agent_completed",
+                        "main_agent_completed",
                         "completed_after_resume" if replan_count else "completed",
                         task_count=len(execution.dag.tasks),
                         replan_count=replan_count,
@@ -1370,7 +1370,7 @@ class AgentRuntime:
                 policy = orchestrator._policy_for(input_data)
                 if report.retryable_task_ids and validation_repair_count < policy.max_validation_repairs:
                     self._record_orchestration_decision(
-                        "multi_agent_validation_repair",
+                        "main_agent_validation_repair",
                         "task_output_validation_failed",
                         task_ids=list(report.retryable_task_ids),
                         repair_count=validation_repair_count + 1,
@@ -1389,7 +1389,7 @@ class AgentRuntime:
                 if report.can_replan and replan_count < policy.max_replans:
                     reason = "required task failures: " + ", ".join(sorted(report.failures))
                     self._record_orchestration_decision(
-                        "multi_agent_replanning",
+                        "main_agent_replanning",
                         reason,
                         failed_task_ids=list(report.failures),
                         replan_count=replan_count + 1,
@@ -1420,7 +1420,7 @@ class AgentRuntime:
                 self.state.status = RuntimeStatus.FAILED
                 self.state.error_message = f"orchestration_aggregation_{report.status}"
                 self._record_orchestration_decision(
-                    "multi_agent_failed",
+                    "main_agent_failed",
                     f"aggregation_{report.status}",
                     missing_required=list(report.missing_required),
                     can_replan=report.can_replan,
@@ -1493,7 +1493,7 @@ class AgentRuntime:
             else:
                 self.state.error_message = f"orchestration_resume_error:{type(error).__name__}"
             self._record_orchestration_decision(
-                "multi_agent_failed",
+                "main_agent_failed",
                 f"orchestration_resume_error:{type(error).__name__}",
             )
             return self.state
@@ -1652,13 +1652,13 @@ class AgentRuntime:
                 await asyncio.sleep(0)
                 await self.task_observability.flush()
             if getattr(error, "code", None) == "deadline_exceeded":
-                self._record_orchestration_decision("multi_agent_timed_out", "deadline_exceeded")
+                self._record_orchestration_decision("main_agent_timed_out", "deadline_exceeded")
                 self.state.error_message = "orchestration_deadline_exceeded"
             elif getattr(error, "code", None) == "cancelled" or orchestrator.phase.value == "cancel":
-                self._record_orchestration_decision("multi_agent_cancelled", "cancelled")
+                self._record_orchestration_decision("main_agent_cancelled", "cancelled")
                 self.state.error_message = "orchestration_cancelled"
             else:
-                self._record_orchestration_decision("multi_agent_failed", "orchestration_error", error_type=type(error).__name__)
+                self._record_orchestration_decision("main_agent_failed", "orchestration_error", error_type=type(error).__name__)
                 self.state.error_message = f"orchestration_error:{type(error).__name__}"
             self.state.status = RuntimeStatus.FAILED
             return self.state
