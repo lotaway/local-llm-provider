@@ -5,7 +5,7 @@
 | Artifact | Current version | Legacy version | Migration policy |
 |---|---:|---:|---|
 | Run snapshot | 2 | 1 | Version 1 migrates to 2 only when Run-level LLM and tool budgets are disabled; an empty budget snapshot is materialized. |
-| Task DAG snapshot | 1 | 0 | Missing/zero version migrates task defaults to version 1; unknown versions fail closed. |
+| Task DAG snapshot | 2 | 0 and 1 | Versions 0 and 1 migrate task defaults and execution metadata (`execution_mode`, `requires_wait`, `estimated_duration_seconds`) to version 2; unknown versions fail closed. |
 | Task execution lease | 1 | Unversioned version 1 | Missing version is interpreted as version 1; unsupported versions are rejected. |
 | Task execution checkpoint envelope | 2 | 0 and 1 | Lease claim migrates supported legacy phases and persists the migrated checkpoint with a CAS update. |
 | Agent result checkpoint | 1 | Unversioned version 0 | Legacy read results may infer side-effect state `none`; write results require explicit `committed`. |
