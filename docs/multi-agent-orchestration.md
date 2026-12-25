@@ -99,6 +99,9 @@ Each Task includes:
 | `tool_name` / `arguments` | Required for MCP, REST and Skill-backed Tasks. |
 | `execution_location` | `server` or `client`; local machine actions must use client execution. |
 | `timeout_seconds` | Per-Task timeout bounded by server policy and Run deadline. |
+| `execution_mode` | Server-populated `normal`, `long_running` or `interactive` capability mode. |
+| `requires_wait` | Server-populated flag indicating an external result is required before the main Agent can proceed. |
+| `estimated_duration_seconds` | Server-populated positive estimate used to size the Task deadline. |
 | `retry_policy` | Bounded attempts and backoff. |
 | `priority` | Scheduling priority. |
 | `resource_tags` | Resource-lock scopes only; do not use them as operation labels. |
