@@ -1,3 +1,4 @@
+import re
 from typing import Any, Dict
 
 CLIENT_ONLY_TOOLS = {
@@ -58,6 +59,29 @@ LOCAL_ACTION_HINTS = (
     "打开",
     "是否存在",
 )
+
+
+def requires_external_execution(goal: Any) -> bool:
+    if isinstance(goal, list):
+        goal = " ".join(
+            item.get("content", "")
+            for item in goal
+            if isinstance(item, dict) and isinstance(item.get("content"), str)
+        )
+    if not isinstance(goal, str):
+        return False
+    text = goal.lower()
+    instructional = re.search(
+        r"\b(?:how to|how do i|what is|why|explain|describe|tutorial)\b|如何|怎么|什么是|是什么|为什么|原理|教程|解释|说明|介绍",
+        text,
+    )
+    action = re.search(
+        r"compile|build|package|run tests?|execute tests?|deploy|lint|benchmark|download|crawl|index|编译|构建|打包|运行.*测试|执行测试|部署|静态分析|基准测试|下载|爬取|索引",
+        text,
+    )
+    if instructional and (action is None or instructional.start() < action.start()):
+        return False
+    return action is not None
 
 
 def is_client_only_task(task: Dict[str, Any], context: Dict[str, Any]) -> bool:
