@@ -1678,7 +1678,7 @@ class AgentRuntime:
                 self.state.current_agent = "planning"
                 self.state.status = RuntimeStatus.COMPLETED
                 self._record_orchestration_decision(
-                    "clarification_requested" if reason == "planner_clarification" else "single_agent",
+                    "clarification_requested" if reason == "planner_clarification" else "main_agent_completed",
                     reason,
                 )
                 return self.state
