@@ -1,23 +1,15 @@
-# Single-Agent Run recovery
+# Legacy Single-Agent Run recovery (retired)
 
-Single-Agent Runtime steps use the shared Task Execution Lease Store when the Host uses the Redis Run Store and has a configured worker identity and public URL.
+This document describes the historical `SingleAgentRunRecovery` implementation. It is not part of the current RuntimeFactory or AgentRuntime execution path.
 
-## Execution protocol
+## Current behavior
 
-1. The Run snapshot records the active Agent, deterministic step ID, continuation input, budget usage, and absolute deadline before Agent execution begins.
-2. The worker claims a task lease using the current Run owner epoch. Each claim increments the Task epoch.
-3. Agent and Callable Tool checkpoint callbacks persist execution phase, input fingerprint, tool identity, schema version, arguments fingerprint, stable operation ID, observation, and side-effect state through lease-version CAS.
-4. The worker renews the Task lease while the Agent executes. A failed renewal cancels the local execution. The Host persists the Run continuation after each Agent result.
-5. A replacement Host claims the Run snapshot with a higher Run owner epoch and claims the same deterministic step ID. Old worker checkpoint and completion writes are rejected by the Task lease token/epoch checks.
-6. A completed Agent result or tool observation is restored without repeating the completed work. A read-only interrupted step may be replayed. An idempotent write may be retried with the same operation ID.
-7. An interrupted non-idempotent write becomes uncertain and creates a write_outcome_confirmation Pending. It is never replayed automatically. mark_completed requires a supplied result; confirm_retry records an operator reconciliation decision before the same operation ID is retried under a new lease.
-8. Human and client Pending records retain the originating step identity. Approval replay and client-result replay resume that step under a new lease rather than starting an unrelated step.
+Every new Run enters the mandatory main-Agent orchestration lifecycle. Child work is represented as DAG Tasks and uses the shared Run/DAG checkpoint, Task execution leases, Pending registry, TaskResult snapshots, Run budgets and absolute deadline.
 
-## Recovery boundaries
+Host takeover accepts compatible orchestration snapshots only. A legacy snapshot containing `single_agent_resume` or a legacy Single-Agent Pending continuation is not converted into an orchestration Run and must fail closed. It must never resume through the former sequential Agent loop.
 
-- Run owner CAS, Task lease epoch, and Provider resource fencing are separate protections. The Host passes (run_id, task_id, run_owner_epoch, task_epoch) to fenced Providers when available.
-- A Provider is protected against stale writes only if it atomically enforces the supplied fencing identity at its own side-effect commit boundary.
-- Tool checkpoint restoration validates the current registered tool identity, Provider, transport, schema version, argument fingerprint, and operation ID. Identity drift fails closed.
-- LLM and RAG intermediate reasoning is not persisted. A read-only interrupted inference may be replayed; a completed result is restored from its checkpoint.
-- Single-Agent recovery is disabled unless the Run Store is shared Redis state. File-backed Run snapshots do not authorize cross-worker takeover.
-- The absolute single-Agent deadline is stored in the Run snapshot and remains in force after takeover and Pending resumption.
+## Historical implementation
+
+The previous implementation stored a deterministic Agent-step ID, continuation input, budget usage and absolute deadline. It used a separate `SingleAgentRunRecovery` service and per-step checkpoint protocol. That protocol has been removed from RuntimeFactory assembly and AgentRuntime execution.
+
+The source file and historical tests may remain temporarily as migration references. They must not be reintroduced into the active Run lifecycle. Current recovery requirements are defined in [Main Agent + Child Agent Architecture](multi-agent-orchestration.md), especially its recovery and cancellation section.
