@@ -90,9 +90,11 @@ class AgentPlanValidator:
         estimated = task_input.get("estimated_duration_seconds")
         timeout_seconds = item.get("timeout_seconds")
         if timeout_seconds is None:
+            timeout_seconds = 300.0
+        if estimated is not None:
             timeout_seconds = min(
                 policy["max_task_timeout_seconds"],
-                max(30.0, float(estimated) * 2 if estimated is not None else 300.0),
+                max(float(timeout_seconds), float(estimated) * 2),
             )
         resource_tags = tuple(item.get("resource_tags") or ())
         return AgentTask(
