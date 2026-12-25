@@ -1,7 +1,7 @@
 from collections.abc import Mapping
 from typing import Any
 
-from clients.agents.execution_policy import client_capability_allowed, is_client_only_task
+from clients.agents.execution_policy import client_capability_allowed, is_client_only_task, requires_external_execution
 from domain.runtime.task_dag import AgentTask, AgentTaskDAG, TaskRetryPolicy
 
 
@@ -83,6 +83,12 @@ class AgentPlanValidator:
         if not agent_name or agent_type not in policy["allowed_agent_types"]:
             raise PlanValidationError("task agent_type is not allowed")
         task_input = self._task_input(item, agent_type, capabilities, context)
+        if (
+            requires_external_execution(context.get("original_query"))
+            and agent_type in {"llm", "rag"}
+            and task_input.get("execution_location") != "client"
+        ):
+            raise PlanValidationError("execution request requires a registered tool or client capability")
         model_id = self._resolve_model_id(item.get("model_id"), context)
         if model_id:
             task_input["model_id"] = model_id
