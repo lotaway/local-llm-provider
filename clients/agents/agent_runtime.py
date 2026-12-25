@@ -1670,6 +1670,15 @@ class AgentRuntime:
             if key in RUNTIME_ENVIRONMENT_CONTEXT_KEYS
         }
 
+    ALLOWED_DECISIONS = {"approve", "reject", "authorization_completed", "cancel", "mark_completed", "confirm_retry"}
+    PENDING_DECISIONS = {
+        "mcp_auth_required": {"authorization_completed", "reject", "cancel"},
+        "operation_approval": {"approve", "reject", "cancel"},
+        "tool_approval": {"approve", "reject", "cancel"},
+        "write_outcome_confirmation": {"mark_completed", "confirm_retry", "cancel"},
+        "orchestration_task_waiting": {"approve", "reject", "cancel"},
+    }
+
     async def handle_decision(
         self,
         approved: bool = False,
