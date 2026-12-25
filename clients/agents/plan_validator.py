@@ -91,6 +91,12 @@ class AgentPlanValidator:
         timeout_seconds = item.get("timeout_seconds")
         if timeout_seconds is None:
             timeout_seconds = 300.0
+        elif (
+            isinstance(timeout_seconds, bool)
+            or not isinstance(timeout_seconds, (int, float))
+            or timeout_seconds <= 0
+        ):
+            raise PlanValidationError("task timeout_seconds must be positive")
         if estimated is not None:
             timeout_seconds = min(
                 policy["max_task_timeout_seconds"],
