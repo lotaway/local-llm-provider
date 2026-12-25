@@ -646,17 +646,13 @@ class AgentRuntime:
         request_policy = self.state.context.get("orchestration_request_policy") or {}
         if not isinstance(request_policy, dict):
             request_policy = {}
-        policy_data = {**policy_data, "enabled": True, "allow_single_agent_fallback": False}
+        policy_data = dict(policy_data)
         for field_name in ("max_tasks", "max_parallel_tasks", "max_parallel_tasks_per_agent"):
             requested = request_policy.get(field_name)
             configured = policy_data.get(field_name)
             if isinstance(requested, int) and not isinstance(requested, bool):
                 policy_data[field_name] = min(requested, configured) if isinstance(configured, int) else requested
         policy = OrchestrationPolicy(
-            enabled=bool(policy_data.get("enabled", True)),
-            allow_single_agent_fallback=bool(policy_data.get("allow_single_agent_fallback", True)),
-            require_parallel_benefit=bool(policy_data.get("require_parallel_benefit", True)),
-            min_tasks_for_orchestration=int(policy_data.get("min_tasks_for_orchestration", 2)),
             max_tasks=int(policy_data.get("max_tasks", 16)),
             max_parallel_tasks=min(
                 int(policy_data.get("max_parallel_tasks", 4)),
@@ -1647,7 +1643,7 @@ class AgentRuntime:
             self.state.error_message = "orchestrator_unavailable"
             return self.state
         input_data = self._build_orchestration_input(current_input)
-        mode = orchestrator.select_execution_mode(input_data, planned_task_count=input_data.policy.min_tasks_for_orchestration)
+        mode = orchestrator.select_execution_mode(input_data, planned_task_count=1)
         if mode != "multi_agent":
             self.state.status = RuntimeStatus.FAILED
             self.state.error_message = "invalid_orchestration_mode"
