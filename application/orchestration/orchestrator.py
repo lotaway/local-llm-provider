@@ -117,7 +117,6 @@ class OrchestrationPolicy:
             if not isinstance(getattr(self, name), bool):
                 raise ValueError(f"{name} must be a boolean")
         int_fields = {
-            "min_tasks_for_orchestration": (2, 16),
             "max_tasks": (1, 128),
             "max_parallel_tasks": (1, 64),
             "max_parallel_tasks_per_agent": (1, 64),
