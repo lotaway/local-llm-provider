@@ -58,6 +58,9 @@ class AgentTask:
     started_at: datetime | None = None
     finished_at: datetime | None = None
     required: bool = True
+    execution_mode: str = "normal"
+    requires_wait: bool = False
+    estimated_duration_seconds: float | None = None
 
     def __post_init__(self):
         self._freeze_collections()
@@ -103,6 +106,16 @@ class AgentTask:
             raise ValueError("model_id must be non-empty when provided")
         if not isinstance(self.required, bool):
             raise ValueError("required must be a boolean")
+        if self.execution_mode not in {"normal", "long_running", "interactive"}:
+            raise ValueError("execution_mode is invalid")
+        if not isinstance(self.requires_wait, bool):
+            raise ValueError("requires_wait must be a boolean")
+        if self.estimated_duration_seconds is not None and (
+            isinstance(self.estimated_duration_seconds, bool)
+            or not isinstance(self.estimated_duration_seconds, (int, float))
+            or self.estimated_duration_seconds <= 0
+        ):
+            raise ValueError("estimated_duration_seconds must be positive")
         if not self.input_schema:
             raise ValueError("input_schema is required")
 
