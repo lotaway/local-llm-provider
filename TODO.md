@@ -16,7 +16,7 @@
   - 结合工具/Skill/MCP 的 metadata（执行类型、预估耗时、是否阻塞、是否有副作用、输入输出 schema）识别需要委派的工作，不能只依赖用户显式要求“使用子 Agent”。
   - 对可独立执行的任务自动创建并行子任务；存在前后依赖时建立 DAG。
   - 简单、短时、不可拆分的工作由主 Agent 直接完成；不得为了形式上的多 Agent 而创建空任务。
-  - Planner 输出无法确定是否耗时时，采用明确的保守策略，并记录 decision_reason。已增加单个长任务委派决策、执行意图检查和 MCP 工具执行元数据（execution_mode/requires_wait/estimated_duration_seconds）；真实模型判断准确性归后续测试验收。
+  - Planner 输出无法确定是否耗时时，采用明确的保守策略，并记录 decision_reason。已增加单个长任务委派决策、执行意图检查和 MCP/REST/Skill/Client 执行元数据（execution_mode/requires_wait/estimated_duration_seconds）；编译/构建/测试等必须绑定真实执行工具或授权 Client shell，不能由 LLM-only Task 冒充执行；真实模型判断准确性归后续测试验收。
 - [x] **AGMAIN-003** 建立子 Agent 异步并行执行与 Run 等待/恢复机制（`interfaces/http/routes/agent_run_acceptance.py`、`interfaces/http/routes/agent_routes.py`、`application/runtime/task_dag_scheduler.py`、`application/runtime/task_observability.py`）
   - 子 Agent 任务提交后立即返回可跟踪的 Task 状态，不让主 Agent 的执行协程同步等待单个长任务。
   - Host 默认以后台 Run 承载长时间执行，API 接受请求后立即返回 Run 引用；主 Agent 编排协程异步等待 TaskGroup 结果，独立子任务并行执行，Pending 期间保留 Run 并在回调后恢复。
@@ -36,7 +36,7 @@
   - RuntimeFactory 为主 Agent、Planner、Orchestrator、Dispatcher、Scheduler 装配唯一依赖链。
   - 为编译/构建/测试/解析等工具能力补齐机器可读的执行元数据和 Task schema。
   - 统一任务耗时阈值、最大并发、预算、超时、优先级和委派策略；请求只能收紧服务端限制，不能关闭编排或扩大权限。
-  - 对不具备安全委派条件的工具明确拒绝或要求主 Agent 在授权范围内处理，不得绕过现有 HITL 和 fencing。MCP/REST/Skill 能力均可声明执行模式、是否需要等待及预估耗时；Task validator 将元数据带入子任务，并按预估耗时调整 deadline。
+  - 对不具备安全委派条件的工具明确拒绝或要求主 Agent 在授权范围内处理，不得绕过现有 HITL 和 fencing。MCP/REST/Skill 能力均可声明执行模式、是否需要等待及预估耗时；Client Task 自动标记 long_running/requires_wait，Task validator 将元数据带入子任务并按预估耗时调整 deadline；本地编译/构建/测试要求 shell capability。
 - [x] **AGMAIN-007** 统一主 Agent 与子 Agent 的恢复、取消和最终提交（`clients/agents/agent_runtime.py`、`interfaces/http/routes/agent_routes.py`、`application/runtime/task_dag_scheduler.py`、`application/runtime/task_execution_lease.py`）
   - Run checkpoint 必须覆盖主 Agent 决策状态、计划版本、活动 Task、子任务结果、Pending、预算和绝对 deadline。
   - Host 接管后恢复同一主 Agent 编排状态，不重新执行已提交的 Task，不自动重放 uncertain write。
