@@ -591,11 +591,16 @@ class AgentRuntime:
             "allow_single_agent_fallback",
         ):
             policy_data.pop(legacy_key, None)
-        for field_name in ("max_tasks", "max_parallel_tasks", "max_parallel_tasks_per_agent"):
+        server_defaults = {
+            "max_tasks": 16,
+            "max_parallel_tasks": 4,
+            "max_parallel_tasks_per_agent": 2,
+        }
+        for field_name, default_value in server_defaults.items():
             requested = request_policy.get(field_name)
-            configured = policy_data.get(field_name)
+            configured = policy_data.get(field_name, default_value)
             if isinstance(requested, int) and not isinstance(requested, bool):
-                policy_data[field_name] = min(requested, configured) if isinstance(configured, int) else requested
+                policy_data[field_name] = min(requested, configured) if isinstance(configured, int) else default_value
         total_timeout = float(policy_data.get("total_timeout_seconds", 300.0))
         run_deadline = self.state.context.get("run_deadline_at_unix")
         if run_deadline is not None:
