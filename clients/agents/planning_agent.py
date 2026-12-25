@@ -104,6 +104,16 @@ Return only JSON:
         if not isinstance(goal, str):
             return False
         text = goal.lower()
+        instructional = re.search(
+            r"\b(?:how to|how do i|what is|why|explain|describe|tutorial)\b|如何|怎么|什么是|为什么|原理|教程|解释|说明|介绍",
+            text,
+        )
+        action = re.search(
+            r"compile|build|package|run tests?|execute tests?|test|lint|benchmark|parse|analy[sz]e|index|crawl|download|编译|构建|打包|测试|解析|分析|检查|扫描|压测|批量处理|批量转换|爬取|下载|索引",
+            text,
+        )
+        if instructional and (action is None or instructional.start() < action.start()):
+            return False
         patterns = (
             r"(?:请|帮我|替我|直接|自动)?\s*(?:编译|构建|打包|运行(?:一下)?(?:单元|集成|回归)?测试|执行测试|跑(?:一下)?测试|测试(?:一下)?(?:.{0,8})?(?:项目|代码|用例|套件|接口)|解析(?:一下)?(?:.{0,8})?(?:文件|代码|项目|日志|文档|pdf|json|xml|csv)|(?:分析|检查|扫描)(?:一下)?(?:.{0,8})?(?:代码|项目|文件|仓库|日志|文档)|静态分析|代码分析|基准测试|压测|批量处理|批量转换|爬取|下载|索引)",
             r"\b(?:please\s+)?(?:compile|build|package|run tests?|execute tests?|test|lint|benchmark|parse|analy[sz]e|index|crawl|download)\b.{0,100}\b(?:project|repository|repo|code|source|file|tests?|test suite|benchmark|dataset|api|interface)\b",
