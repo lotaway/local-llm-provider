@@ -87,6 +87,16 @@ class AgentPlanValidator:
         if model_id:
             task_input["model_id"] = model_id
         retry = self._retry_policy(item.get("retry_policy") or {})
+        estimated = task_input.get("estimated_duration_seconds")
+        timeout_seconds = item.get("timeout_seconds")
+        if timeout_seconds is None:
+            timeout_seconds = min(
+                policy["max_task_timeout_seconds"],
+                max(30.0, float(estimated) * 2 if estimated is not None else 300.0),
+            )
+        resource_tags = set(item.get("resource_tags") or ())
+        if task_input.get("execution_mode") == "long_running" or task_input.get("requires_wait") is True:
+            resource_tags.add("long_running")
         return AgentTask(
             task_id=item["task_id"],
             run_id=run_id,
@@ -94,9 +104,9 @@ class AgentPlanValidator:
             input=task_input,
             dependencies=tuple(item.get("dependencies") or ()),
             priority=item.get("priority", 0),
-            timeout_seconds=item.get("timeout_seconds", 300),
+            timeout_seconds=timeout_seconds,
             retry_policy=retry,
-            resource_tags=tuple(item.get("resource_tags") or ()),
+            resource_tags=tuple(sorted(resource_tags)),
             input_schema=self._input_schema(agent_type),
             output_schema=self._output_schema(item["output_schema"]),
             model_id=model_id,
@@ -171,6 +181,9 @@ class AgentPlanValidator:
         task["effect"] = capability.get("effect") or "unknown"
         task["requires_approval"] = bool(capability.get("requires_approval"))
         task["capability_id"] = capability.get("id")
+        task["execution_mode"] = capability.get("execution_mode", "normal")
+        task["requires_wait"] = capability.get("requires_wait") is True
+        task["estimated_duration_seconds"] = capability.get("estimated_duration_seconds")
         if agent_type == "skill":
             task["skill_name"] = capability.get("skill_name")
             if not task["skill_name"]:
