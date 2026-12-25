@@ -241,9 +241,7 @@ def test_planner_clarification_is_persisted_as_final_assistant_message(monkeypat
         runtime.register_agent("task_llm", CompleteAgent())
         runtime.register_agent("task_rag", CompleteAgent())
         runtime.initialize({
-            "enable_multi_agent_orchestration": True,
             "orchestration_policy": {
-                "enabled": True,
                 "max_tasks": 4,
                 "max_parallel_tasks": 2,
             },
@@ -252,7 +250,7 @@ def test_planner_clarification_is_persisted_as_final_assistant_message(monkeypat
 
         def bind():
             runtime.orchestrator = MultiAgentOrchestrator(
-                OrchestrationPolicy(enabled=True),
+                OrchestrationPolicy(),
                 planner=lambda request: PlanOutput(
                     fallback_reason="planner_clarification",
                     final_answer=question,
@@ -395,7 +393,7 @@ def test_decision_is_idempotent(monkeypatch):
     client, _ = _client(monkeypatch, lambda session_id: runtime, messages, {"client_id": "admin", "token_id": "admin", "role": "admin"})
     created = client.post(
         "/v1/agents/runs",
-        json={"query": "hello", "session_id": "s1", "start_agent": "task_mcp", "background": False, "idempotency_key": "decision-run"},
+        json={"query": "hello", "session_id": "s1", "background": False, "idempotency_key": "decision-run"},
     ).json()
     body = {"session_id": "s1", "pending_id": created["pending"]["pending_id"], "decision": "approve"}
     first = client.post(f"/v1/agents/runs/{created['run_id']}/decisions", json=body)
@@ -478,7 +476,7 @@ def test_decision_rejects_globally_valid_but_incompatible_pending_kind(monkeypat
     client, _ = _client(monkeypatch, lambda session_id: runtime)
     created = client.post(
         "/v1/agents/runs",
-        json={"query": "hello", "session_id": "s1", "start_agent": "task_mcp", "background": False},
+        json={"query": "hello", "session_id": "s1", "background": False},
     ).json()
     pending_id = created["pending"]["pending_id"]
 
@@ -513,7 +511,7 @@ def test_authorization_completed_keeps_pending_when_not_authorized(monkeypatch):
         def token_info(self): return {"status": "missing"}
     monkeypatch.setattr("infrastructure.mcp_transport.headers.AuthHeaders", FakeHeaders)
 
-    created = client.post("/v1/agents/runs", json={"query": "hello", "session_id": "s1", "background": False, "start_agent": "task_mcp"}).json()
+    created = client.post("/v1/agents/runs", json={"query": "hello", "session_id": "s1", "background": False}).json()
     pending_id = created["pending"]["pending_id"]
     res = client.post(
         f"/v1/agents/runs/{created['run_id']}/decisions",
@@ -542,13 +540,11 @@ def test_run_orchestration_policy_reaches_runtime_through_http(monkeypatch):
             "background": False,
             "context": {
                 "orchestration_request_policy": {
-                    "mode": "auto",
                     "allowed_agents": ["task_mcp"],
                     "max_tasks": 128,
                 },
             },
             "orchestration_policy": {
-                "mode": "single_agent",
                 "allowed_agents": ["task_llm"],
                 "max_tasks": 4,
                 "max_parallel_tasks": 2,
@@ -558,12 +554,11 @@ def test_run_orchestration_policy_reaches_runtime_through_http(monkeypatch):
 
     assert response.status_code == 200
     assert len(created) == 1
-    assert created[0].state.context["orchestration_request_policy"] == {
-        "mode": "single_agent",
-        "allowed_agents": ["task_llm"],
-        "max_tasks": 4,
-        "max_parallel_tasks": 2,
-    }
+    policy = created[0].state.context["orchestration_request_policy"]
+    assert policy["allowed_agents"] == ["task_llm"]
+    assert policy["max_tasks"] == 4
+    assert policy["max_parallel_tasks"] == 2
+    assert "mode" not in policy
 
 
 def test_run_request_accepts_bounded_orchestration_policy():
@@ -578,7 +573,7 @@ def test_run_request_accepts_bounded_orchestration_policy():
         },
     })
 
-    assert request.orchestration_policy.mode == "auto"
+    assert not hasattr(request.orchestration_policy, "mode")
     assert request.orchestration_policy.allowed_agents == ["task_llm", "task_rag"]
     assert request.orchestration_policy.max_tasks == 8
 
@@ -652,7 +647,7 @@ def test_decision_conflict_on_different_action(monkeypatch):
     runtime.register_agent("task_mcp", agent)
     runtime.register_agent("qa", CompleteAgent())
     client, _ = _client(monkeypatch, lambda session_id: runtime)
-    created = client.post("/v1/agents/runs", json={"query": "hello", "session_id": "s1", "start_agent": "task_mcp", "background": False}).json()
+    created = client.post("/v1/agents/runs", json={"query": "hello", "session_id": "s1", "background": False}).json()
     pending_id = created["pending"]["pending_id"]
     first = client.post(f"/v1/agents/runs/{created['run_id']}/decisions", json={"session_id": "s1", "pending_id": pending_id, "decision": "approve"})
     assert first.status_code == 200
@@ -812,10 +807,7 @@ def test_orchestrated_multiple_pending_tasks_resume_after_host_restart(monkeypat
         runtime.register_agent("task_llm", llm)
         runtime.register_agent("task_rag", rag)
         runtime.initialize({
-            "enable_multi_agent_orchestration": True,
             "orchestration_policy": {
-                "enabled": True,
-                "require_parallel_benefit": False,
             },
             "planning_policy": {"max_tasks": 4},
             "session_id": session_id,
@@ -995,14 +987,11 @@ def test_host_restart_preserves_replan_pending_and_run_budgets(monkeypatch, tmp_
         runtime.register_agent("task_llm", llm)
         runtime.register_agent("task_rag", rag)
         runtime.initialize({
-            "enable_multi_agent_orchestration": True,
             "orchestration_policy": {
-                "enabled": True,
                 "max_tasks": 4,
                 "max_parallel_tasks": 2,
                 "max_replans": 1,
                 "total_timeout_seconds": 600,
-                "require_parallel_benefit": False,
             },
             "session_id": session_id,
         })
@@ -1180,7 +1169,7 @@ def test_waiting_run_can_be_rehydrated_after_restart(monkeypatch, tmp_path):
         return await call_next(request)
     app.include_router(agent_routes.router)
     c = TestClient(app)
-    created = c.post("/v1/agents/runs", json={"query": "hello", "session_id": "s1", "start_agent": "task_mcp", "background": False, "idempotency_key": "restart-initial"}).json()
+    created = c.post("/v1/agents/runs", json={"query": "hello", "session_id": "s1", "background": False, "idempotency_key": "restart-initial"}).json()
     assert created["status"] == "waiting_human"
     run_id = created["run_id"]
     pending_id = created["pending"]["pending_id"]
@@ -1409,7 +1398,7 @@ def test_restarted_waiting_session_does_not_crash_new_run(monkeypatch, tmp_path)
         return await call_next(request)
     app.include_router(agent_routes.router)
     c = TestClient(app)
-    created = c.post("/v1/agents/runs", json={"query": "hello", "session_id": "s1", "start_agent": "task_mcp", "background": False, "idempotency_key": "restart-session-initial"}).json()
+    created = c.post("/v1/agents/runs", json={"query": "hello", "session_id": "s1", "background": False, "idempotency_key": "restart-session-initial"}).json()
     assert created["status"] == "waiting_human"
 
     # restart
@@ -2266,10 +2255,7 @@ def test_host_resumes_multiple_client_pending_tasks_independently(monkeypatch):
         runtime.register_agent("task_llm", llm)
         runtime.register_agent("task_rag", rag)
         runtime.initialize({
-            "enable_multi_agent_orchestration": True,
             "orchestration_policy": {
-                "enabled": True,
-                "require_parallel_benefit": True,
             },
             "planning_policy": {"max_tasks": 4},
             "session_id": session_id,
@@ -2367,7 +2353,6 @@ def test_host_decision_fails_closed_when_agent_is_unavailable_after_restart(monk
         json={
             "query": "hello",
             "session_id": "agent-unavailable-recovery",
-            "start_agent": "task_mcp",
             "background": False,
             "idempotency_key": "agent-unavailable-recovery",
         },
@@ -2496,7 +2481,6 @@ def test_concurrent_decisions_share_one_host_runtime_recovery(monkeypatch, tmp_p
         json={
             "query": "hello",
             "session_id": "decision-lock-recovery",
-            "start_agent": "task_mcp",
             "background": False,
             "idempotency_key": "decision-lock-recovery",
         },
@@ -2596,14 +2580,11 @@ def test_host_cancel_racing_with_non_idempotent_write_preserves_uncertain_outcom
         runtime.register_agent("task_llm", llm)
         runtime.register_agent("task_rag", CompleteAgent())
         runtime.initialize({
-            "enable_multi_agent_orchestration": True,
             "orchestration_policy": {
-                "enabled": True,
                 "max_tasks": 2,
                 "max_parallel_tasks": 1,
                 "max_replans": 0,
                 "total_timeout_seconds": 120,
-                "require_parallel_benefit": False,
             },
             "planning_policy": {"max_tasks": 2},
             "session_id": session_id,
