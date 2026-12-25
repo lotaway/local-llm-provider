@@ -177,7 +177,6 @@ def test_runtime_factory_and_agent_runtime_execute_orchestration_end_to_end(monk
             "planning_hints": {"capabilities": []},
             "planning_policy": {"max_tasks": 4},
             "orchestration_policy": {
-                "enabled": True,
                 "max_tasks": 4,
                 "max_parallel_tasks": 2,
                 "max_replans": 1,
@@ -308,7 +307,6 @@ def test_runtime_factory_can_enable_shared_budget_verification_agent(monkeypatch
         "_setup_context",
         staticmethod(lambda runtime, perm: runtime.state.context.update({
             "orchestration_policy": {
-                "enabled": True,
                 "max_tasks": 4,
                 "max_parallel_tasks": 2,
                 "max_parallel_tasks_per_agent": 1,
