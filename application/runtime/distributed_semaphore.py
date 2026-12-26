@@ -118,11 +118,11 @@ class RedisAsyncGlobalLimiter:
     @asynccontextmanager
     async def hold(self, on_wait=None, on_acquired=None):
         wait_ms = await self.acquire_with_wait(on_wait)
-        if wait_ms > 0 and callable(on_acquired):
-            result = on_acquired(wait_ms)
-            if asyncio.iscoroutine(result):
-                await result
         try:
+            if wait_ms > 0 and callable(on_acquired):
+                result = on_acquired(wait_ms)
+                if asyncio.iscoroutine(result):
+                    await result
             yield self
         finally:
             await self.release_acquired()
