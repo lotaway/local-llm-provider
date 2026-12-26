@@ -71,8 +71,6 @@ class OrchestrationRequestPolicy(BaseModel):
     model_config = ConfigDict(extra="forbid")
     allowed_agents: Optional[list[str]] = Field(default=None, max_length=5)
     max_tasks: Optional[int] = Field(default=None, ge=1, le=128)
-    max_parallel_tasks: Optional[int] = Field(default=None, ge=1, le=64)
-    max_parallel_tasks_per_agent: Optional[int] = Field(default=None, ge=1, le=64)
 
     @model_validator(mode="after")
     def validate_agent_names(self):
@@ -606,7 +604,7 @@ class AgentRunManager(AgentRunAcceptanceMixin, AgentRunStoreMixin, AgentRunConve
         allowed_types = {
             "task_queued", "task_started", "task_completed", "task_failed",
             "task_cancelled", "task_retry", "task_pending", "task_waiting",
-            "dependency_wait", "resource_wait", "tool_call_started",
+            "dependency_wait", "resource_wait", "llm_waiting", "tool_call_started",
             "tool_call_completed", "tool_call_failed", "plan_created",
             "plan_revised", "run_completed", "run_failed", "run_cancelled",
             "llm_call",
