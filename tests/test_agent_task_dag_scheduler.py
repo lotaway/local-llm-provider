@@ -531,3 +531,46 @@ def test_scheduler_emits_resource_lock_wait_reason():
 
     assert event.metadata["reason_code"] == "resource_lock"
     assert not result.completed
+
+
+def test_global_task_limiter_reports_queue_wait():
+    from application.runtime.llm_budget import AsyncGlobalLimiter
+    from application.runtime.task_observability import TaskObservability
+
+    limiter = AsyncGlobalLimiter(1)
+    first_observability = TaskObservability()
+    second_observability = TaskObservability()
+    first_started = asyncio.Event()
+    release_first = asyncio.Event()
+
+    async def first_handler(item):
+        first_started.set()
+        await release_first.wait()
+        return success(item.task_id)
+
+    async def second_handler(item):
+        return success(item.task_id)
+
+    async def run():
+        first = asyncio.create_task(TaskDAGScheduler(
+            max_concurrency=1,
+            global_semaphore=limiter,
+            observability=first_observability,
+        ).execute(dag(task("first")), first_handler))
+        await first_started.wait()
+        second = asyncio.create_task(TaskDAGScheduler(
+            max_concurrency=1,
+            global_semaphore=limiter,
+            observability=second_observability,
+        ).execute(dag(task("second")), second_handler))
+        await asyncio.sleep(0.03)
+        release_first.set()
+        await asyncio.gather(first, second)
+
+    asyncio.run(run())
+
+    event = next(
+        event for event in second_observability.events("run-1")
+        if event.event_type == "task_waiting"
+    )
+    assert event.metadata["reason_code"] == "global_task_concurrency"
