@@ -187,3 +187,46 @@ def test_runtime_factory_llm_quota_environment_is_bounded(monkeypatch):
     assert RuntimeFactory._bounded_env_int("MAX_LLM_TOKENS_PER_RUN", 32768, 131072) == 131072
     assert RuntimeFactory._bounded_env_int("MAX_LLM_CONCURRENCY_PER_RUN", 4, 64) == 8
     assert RuntimeFactory._bounded_env_float("LLM_CALL_TIMEOUT_SECONDS", 120.0, 600.0) == 120.0
+
+
+def test_global_llm_limiter_reports_queue_wait_and_releases_capacity():
+    from application.runtime.llm_budget import AsyncGlobalLimiter
+
+    limiter = AsyncGlobalLimiter(1)
+    waits = []
+    first_entered = asyncio.Event()
+    release_first = asyncio.Event()
+
+    first_budget = LLMCallBudget(Counter(), global_limiter=limiter)
+    second_budget = LLMCallBudget(
+        Counter(),
+        global_limiter=limiter,
+        wait_sink=waits.append,
+    )
+
+    async def first_invoke():
+        first_entered.set()
+        await release_first.wait()
+        return "first"
+
+    async def run():
+        first = asyncio.create_task(first_budget.execute(
+            [{"role": "user", "content": "a"}],
+            first_invoke,
+            "model-a",
+        ))
+        await first_entered.wait()
+        second = asyncio.create_task(second_budget.execute(
+            [{"role": "user", "content": "b"}],
+            lambda: _value("second"),
+            "model-a",
+        ))
+        await asyncio.sleep(0.03)
+        release_first.set()
+        await asyncio.gather(first, second)
+
+    asyncio.run(run())
+
+    assert waits == ["global_llm_concurrency"]
+    assert first_budget.snapshot()["active_calls"] == 0
+    assert second_budget.snapshot()["active_calls"] == 0
