@@ -236,7 +236,7 @@ def test_global_llm_concurrency_configuration_is_bounded(monkeypatch):
     from application.runtime.llm_budget import _global_llm_concurrency
 
     monkeypatch.delenv("MAX_LLM_CONCURRENCY_GLOBAL", raising=False)
-    assert _global_llm_concurrency() == 4
+    assert _global_llm_concurrency() == 2
 
     monkeypatch.setenv("MAX_LLM_CONCURRENCY_GLOBAL", "0")
     assert _global_llm_concurrency() == 1
