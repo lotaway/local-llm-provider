@@ -92,7 +92,7 @@ class TaskObservability:
             str(context.get("agent_name")) if context.get("agent_name") is not None else None,
             str(event_type),
             time.time(),
-            "waiting",
+            "running" if str(event_type).endswith("_wait_completed") else "waiting",
             None,
             None,
             None,
