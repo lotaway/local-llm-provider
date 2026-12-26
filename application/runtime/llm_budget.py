@@ -271,18 +271,33 @@ class LLMCallBudget:
             raise
 
     async def _invoke(self, invoke):
-        if self._semaphore.locked() and callable(self._wait_sink):
-            result = self._wait_sink("run_llm_concurrency")
+        run_wait_started = time.perf_counter() if self._semaphore.locked() else None
+        if run_wait_started is not None and callable(self._wait_sink):
+            result = self._wait_sink("run_llm_concurrency", "llm_waiting")
             if asyncio.iscoroutine(result):
                 await result
         async with self._semaphore:
+            if run_wait_started is not None and callable(self._wait_sink):
+                result = self._wait_sink(
+                    "run_llm_concurrency",
+                    "llm_wait_completed",
+                    (time.perf_counter() - run_wait_started) * 1000,
+                )
+                if asyncio.iscoroutine(result):
+                    await result
             wait_callback = None
+            acquired_callback = None
             if callable(self._wait_sink):
-                wait_callback = lambda: self._wait_sink("global_llm_concurrency")
+                wait_callback = lambda: self._wait_sink(
+                    "global_llm_concurrency", "llm_waiting"
+                )
+                acquired_callback = lambda wait_ms: self._wait_sink(
+                    "global_llm_concurrency", "llm_wait_completed", wait_ms
+                )
             hold = getattr(self._global_limiter, "hold", None)
             async with asyncio.timeout(self._timeout_seconds):
                 if callable(hold):
-                    async with hold(wait_callback):
+                    async with hold(wait_callback, acquired_callback):
                         return await invoke()
                 async with self._global_limiter:
                     return await invoke()
