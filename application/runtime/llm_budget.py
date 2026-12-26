@@ -4,6 +4,7 @@ import logging
 import os
 import time
 import threading
+from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from typing import Callable
 
@@ -16,26 +17,46 @@ class LLMBudgetExceededError(RuntimeError):
 
 
 class AsyncGlobalLimiter:
-    def __init__(self, max_concurrency=16):
+    def __init__(self, max_concurrency=4):
         if isinstance(max_concurrency, bool) or not isinstance(max_concurrency, int) or max_concurrency < 1:
             raise ValueError("global concurrency must be a positive integer")
         self._semaphore = threading.BoundedSemaphore(max_concurrency)
 
-    async def __aenter__(self):
+    async def acquire_with_wait(self, on_wait=None):
+        waiting = False
         while not self._semaphore.acquire(blocking=False):
+            if not waiting and callable(on_wait):
+                result = on_wait()
+                if asyncio.iscoroutine(result):
+                    await result
+                waiting = True
             await asyncio.sleep(0.01)
+
+    def release_acquired(self):
+        self._semaphore.release()
+
+    @asynccontextmanager
+    async def hold(self, on_wait=None):
+        await self.acquire_with_wait(on_wait)
+        try:
+            yield self
+        finally:
+            self.release_acquired()
+
+    async def __aenter__(self):
+        await self.acquire_with_wait()
         return self
 
     async def __aexit__(self, exc_type, exc_value, traceback):
-        self._semaphore.release()
+        self.release_acquired()
 
 
 def _global_llm_concurrency() -> int:
     try:
-        value = int(os.getenv("MAX_LLM_CONCURRENCY_GLOBAL", "16"))
+        value = int(os.getenv("MAX_LLM_CONCURRENCY_GLOBAL", "4"))
     except (TypeError, ValueError):
-        value = 16
-    return min(max(value, 1), 256)
+        value = 4
+    return min(max(value, 1), 64)
 
 
 def _global_limiter(scope: str, limit: int):
@@ -107,6 +128,7 @@ class LLMCallBudget:
         global_limiter=GLOBAL_LLM_LIMITER,
         metric_sink=None,
         quota_ledger=None,
+        wait_sink=None,
     ):
         self._validate_limits(max_requests, max_total_tokens, max_concurrency, max_output_tokens, timeout_seconds)
         self._validate_cost(max_cost, cost_per_1k_tokens)
@@ -114,6 +136,7 @@ class LLMCallBudget:
         self._global_limiter = global_limiter
         self._metric_sink = metric_sink
         self._quota_ledger = quota_ledger
+        self._wait_sink = wait_sink
         self._quota_scopes = ()
         self.max_output_tokens = max_output_tokens
         self._max_requests = max_requests
@@ -248,9 +271,20 @@ class LLMCallBudget:
             raise
 
     async def _invoke(self, invoke):
+        if self._semaphore.locked() and callable(self._wait_sink):
+            result = self._wait_sink("run_llm_concurrency")
+            if asyncio.iscoroutine(result):
+                await result
         async with self._semaphore:
-            async with self._global_limiter:
-                async with asyncio.timeout(self._timeout_seconds):
+            wait_callback = None
+            if callable(self._wait_sink):
+                wait_callback = lambda: self._wait_sink("global_llm_concurrency")
+            hold = getattr(self._global_limiter, "hold", None)
+            async with asyncio.timeout(self._timeout_seconds):
+                if callable(hold):
+                    async with hold(wait_callback):
+                        return await invoke()
+                async with self._global_limiter:
                     return await invoke()
 
     async def _reserve(self, tokens, model_id):
