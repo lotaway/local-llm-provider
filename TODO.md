@@ -742,6 +742,53 @@
   - 提供主 Agent 自动委派配置示例、故障排查步骤、指标说明和故障恢复流程。
   - 明确多 Agent 功能的验收标准：至少两个子 Agent 可并行执行、依赖任务可串联、Pending 可独立恢复、结果只汇总提交一次、取消和失败可正确收敛。
 
+## Agent 子任务并发与资源保护收敛（P1）
+
+> 目标：沿用现有 asyncio Scheduler、LLMCallBudget、全局并发限制器和 ResourceLock，不建设第二套资源调度系统。并发值只允许由当前项目服务端配置修改；用户侧只接收真实的排队/等待提醒，不提供并发配置入口。ResourceLock 负责资源互斥，不等同于 GPU/内存容量监控。
+
+### 开发任务（先完成开发，再执行测试）
+
+- [ ] **AGORCH-055** 统一单 Run 并发配置来源（`clients/agents/runtime_factory.py`、`application/runtime/task_dag_scheduler.py`、`.env.example`）
+  - 正常 RuntimeFactory 路径以服务端 `AGENT_ORCHESTRATION_MAX_PARALLEL_TASKS` 为唯一单 Run Task 并发配置，并继续由 OrchestrationPolicy 传入 Scheduler。
+  - 删除或统一 `MAX_AGENT_TASK_CONCURRENCY_PER_RUN` 备用环境变量，避免它在常规运行中不生效、却让部署者误以为能覆盖实际限制。
+  - 保留独立 Scheduler 的安全默认值，但其默认值必须与服务端策略一致，不得形成第二个可配置来源。
+  - `AGENT_ORCHESTRATION_MAX_PARALLEL_PER_AGENT` 继续作为服务端每 Agent 并发配置；确认所有 Scheduler 创建/恢复路径均使用同一策略值。
+
+- [ ] **AGORCH-056** 收敛全局任务与 LLM 调用并发默认值（`application/runtime/task_dag_scheduler.py`、`application/runtime/llm_budget.py`、`application/runtime/distributed_semaphore.py`、`.env.example`）
+  - 保留全局 Task limiter 和全局 LLM limiter 两层职责：前者限制同时执行的子任务，后者限制实际模型请求；不增加用户级并发开关或额外的 GPU 调度层。
+  - 将全局 Task 并发默认值从 32 调整为保守的 8，避免多 Run 同时执行大量 CPU/工具任务；仍允许部署者通过项目环境配置修改。
+  - 将全局 LLM 并发默认值调整为 4，避免多个 Run 同时向同一模型服务发起过多请求；确认模型服务已有的请求/批处理容量控制后，不再重复添加模型专属限流器。
+  - 保留每 Run LLM 并发预算，核对全局与 Run 级限制的获取顺序、取消释放和异常释放，确保排队不会泄漏 semaphore。
+  - 保留 memory/Redis 两种全局限制后端；单进程默认使用 memory，多 Host 部署继续要求 Redis 共享限制。Redis 不可用时保持 fail closed。
+
+- [ ] **AGORCH-057** 将并发配置收敛为服务端专属策略（`interfaces/http/routes/agent_routes.py`、OrchestrationPolicy 解析逻辑及相关 API 文档）
+  - 从用户 Run 请求 Schema 中移除 `max_parallel_tasks` 和 `max_parallel_tasks_per_agent`，不允许客户端通过请求体修改并发上限，即使只是收紧限制也不开放该入口。
+  - 服务端只从项目环境配置构建并发策略；请求上下文不能覆盖服务端并发配置。
+  - 不新增前端并发设置、权限开关或用户级配置接口；更新 API Schema、文档和 `.env.example`，明确并发配置由项目部署者维护。
+
+- [ ] **AGORCH-058** 完善真实排队状态和用户侧限制提醒（`application/runtime/task_dag_scheduler.py`、`application/runtime/llm_budget.py`、`application/runtime/task_observability.py`、`interfaces/http/routes/agent_routes.py`）
+  - 区分单 Run 并发已满、全局 Task 并发已满、每 Agent 并发已满、ResourceLock 冲突和全局 LLM 并发已满等实际等待原因。
+  - Scheduler 当前的 `task_queued`、`resource_wait` 和 `queue_wait_ms` 事件继续复用；为全局/Run/Agent 容量排队补充必要的状态事件或安全元数据，不能把普通排队错误报告成设备过载。
+  - LLM 请求等待全局 limiter 时提供可观测的等待状态/耗时；任务取消、超时或请求失败时正确释放限制资源。
+  - 通过现有 Run events/状态接口向用户表达“任务正在等待可用执行容量，已排队”等事实；不暴露内部 semaphore、Redis key、设备指标或配置值，不提供修改入口。
+  - 只有存在真实资源锁冲突时才报告资源冲突；不将 ResourceLock 可用性描述为 GPU 显存、CPU 或内存容量检测。
+
+- [ ] **AGORCH-059** 明确资源保护边界并清理配置文档（`docs/multi-agent-orchestration.md`、`docs/agent-host-operations.md`、`.env.example`）
+  - 说明 asyncio Task 并发限制用于约束同时执行的子任务，不为每个子 Agent 创建线程。
+  - 说明全局 Task 限制与全局 LLM 请求限制的不同作用，以及 memory/Redis 后端的进程/多实例边界。
+  - 说明 ResourceLock 只负责同一资源的互斥与 fencing，不代表设备负载检测。
+  - 不引入 GPU 显存动态估算、CPU/内存轮询、动态调度策略或额外资源管理服务；当前并发限制已足以作为第一阶段保护。
+  - 清理重复、无效或仅在独立 Scheduler fallback 中使用的环境变量说明。
+
+### 最后执行的测试与验收任务
+
+- [ ] **AGORCH-RESOURCE-TEST-001** 验证 RuntimeFactory、OrchestrationPolicy、Scheduler 在创建、恢复和重试路径中使用同一单 Run/每 Agent 并发配置；旧的重复环境变量不能造成配置分叉。
+- [ ] **AGORCH-RESOURCE-TEST-002** 验证多 Run 竞争全局 Task/LLM 限制时并发峰值不超过服务端配置；覆盖 memory 与两个独立 Redis client 的共享容量、租约续期、取消和异常释放。
+- [ ] **AGORCH-RESOURCE-TEST-003** 验证用户 Run 请求不能传入或覆盖并发配置；服务端环境配置仍可控制并发，用户侧没有修改接口。
+- [ ] **AGORCH-RESOURCE-TEST-004** 验证各类排队原因通过现有事件/状态接口准确呈现，等待耗时可观测；取消、超时和失败不会遗留占用，且不会把普通排队误报为设备过载。
+- [ ] **AGORCH-RESOURCE-TEST-005** 验证真实模型服务链路在全局 LLM 并发限制下正常排队和恢复；确认没有与模型服务已有容量控制重复限流。
+- [ ] **AGORCH-RESOURCE-TEST-006** 执行相关 targeted suites 和完整回归，记录 commit SHA、配置、并发峰值、事件内容及失败项；CI 状态不阻塞开发任务推进。
+
 ## 尚未完成的开发任务
 
 - [x] **AGHOST-001** Orchestration Active Run / Task 跨 Worker 故障接管与 uncertain write reconciliation（开发实现完成，测试验收见 AGTEST）
