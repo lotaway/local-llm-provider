@@ -79,6 +79,30 @@ class TaskObservability:
         self._send(event)
         return event
 
+    async def emit_context(self, event_type, context, **metadata):
+        context = context if isinstance(context, dict) else {}
+        safe = {key: value for key, value in metadata.items() if key in SAFE_METADATA_KEYS}
+        if "error_code" in safe:
+            safe["error_code"] = self._safe_error_code(safe["error_code"])
+        event = TaskTraceEvent(
+            str(uuid.uuid4()),
+            str(context.get("run_id") or ""),
+            str(context.get("session_id") or ""),
+            str(context.get("task_id")) if context.get("task_id") is not None else None,
+            str(context.get("agent_name")) if context.get("agent_name") is not None else None,
+            str(event_type),
+            time.time(),
+            "waiting",
+            None,
+            None,
+            None,
+            None,
+            safe,
+        )
+        self._record(event)
+        self._send(event)
+        return event
+
     async def emit_run(self, event_type, run_id, session_id="", **metadata):
         safe = {key: value for key, value in metadata.items() if key in SAFE_METADATA_KEYS}
         if "error_code" in safe:
