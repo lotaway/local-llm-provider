@@ -23,14 +23,16 @@ class AsyncGlobalLimiter:
         self._semaphore = threading.BoundedSemaphore(max_concurrency)
 
     async def acquire_with_wait(self, on_wait=None):
-        waiting = False
+        waiting_since = None
         while not self._semaphore.acquire(blocking=False):
-            if not waiting and callable(on_wait):
-                result = on_wait()
-                if asyncio.iscoroutine(result):
-                    await result
-                waiting = True
+            if waiting_since is None:
+                waiting_since = time.perf_counter()
+                if callable(on_wait):
+                    result = on_wait()
+                    if asyncio.iscoroutine(result):
+                        await result
             await asyncio.sleep(0.01)
+        return (time.perf_counter() - waiting_since) * 1000 if waiting_since is not None else 0.0
 
     def release_acquired(self):
         self._semaphore.release()
