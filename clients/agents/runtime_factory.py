@@ -193,12 +193,15 @@ class RuntimeFactory:
         sink = getattr(trace_collector, "record_task_event", None)
         observability = TaskObservability(sink if callable(sink) else None)
 
-        async def llm_wait_sink(reason_code):
+        async def llm_wait_sink(reason_code, event_type="llm_waiting", wait_ms=None):
             from application.runtime.task_observability import TASK_TRACE_CONTEXT
+            metadata = {"reason_code": reason_code}
+            if wait_ms is not None:
+                metadata["wait_ms"] = round(wait_ms, 2)
             await observability.emit_context(
-                "llm_waiting",
+                event_type,
                 TASK_TRACE_CONTEXT.get(),
-                reason_code=reason_code,
+                **metadata,
             )
 
         quota_ledger = get_quota_ledger()
