@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import contextvars
 import os
+import time
 import uuid
 from contextlib import asynccontextmanager
 from typing import Any
@@ -79,7 +80,7 @@ class RedisAsyncGlobalLimiter:
 
     async def acquire_with_wait(self, on_wait=None):
         token = uuid.uuid4().hex
-        waiting = False
+        waiting_since = None
         while True:
             acquire_task = asyncio.create_task(asyncio.to_thread(self.semaphore.acquire, token))
             try:
@@ -92,15 +93,17 @@ class RedisAsyncGlobalLimiter:
                     raise
             if acquired:
                 break
-            if not waiting and callable(on_wait):
-                result = on_wait()
-                if asyncio.iscoroutine(result):
-                    await result
-                waiting = True
+            if waiting_since is None:
+                waiting_since = time.perf_counter()
+                if callable(on_wait):
+                    result = on_wait()
+                    if asyncio.iscoroutine(result):
+                        await result
             await asyncio.sleep(self.poll_interval)
         owner = asyncio.current_task()
         heartbeat = asyncio.create_task(self._renew(token, owner))
         self._state.set((self._state.get() or ()) + ((token, heartbeat),))
+        return (time.perf_counter() - waiting_since) * 1000 if waiting_since is not None else 0.0
 
     async def release_acquired(self):
         state = self._state.get() or ()
@@ -113,8 +116,12 @@ class RedisAsyncGlobalLimiter:
         await asyncio.to_thread(self.semaphore.release, token)
 
     @asynccontextmanager
-    async def hold(self, on_wait=None):
-        await self.acquire_with_wait(on_wait)
+    async def hold(self, on_wait=None, on_acquired=None):
+        wait_ms = await self.acquire_with_wait(on_wait)
+        if wait_ms > 0 and callable(on_acquired):
+            result = on_acquired(wait_ms)
+            if asyncio.iscoroutine(result):
+                await result
         try:
             yield self
         finally:
