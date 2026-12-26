@@ -247,4 +247,4 @@ def test_global_llm_concurrency_configuration_is_bounded(monkeypatch):
     assert _global_llm_concurrency() == 64
 
     monkeypatch.setenv("MAX_LLM_CONCURRENCY_GLOBAL", "invalid")
-    assert _global_llm_concurrency() == 4
+    assert _global_llm_concurrency() == 2
