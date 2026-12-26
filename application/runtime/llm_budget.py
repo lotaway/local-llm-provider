@@ -62,7 +62,7 @@ def _global_llm_concurrency() -> int:
         value = int(os.getenv("MAX_LLM_CONCURRENCY_GLOBAL", "2"))
     except (TypeError, ValueError):
         value = 2
-    return min(max(value, 1), 64)
+    return min(max(value, 1), 256)
 
 
 def _global_limiter(scope: str, limit: int):
