@@ -332,7 +332,13 @@ class TaskDAGScheduler:
                 async with hold(
                     lambda: self._emit(
                         "task_waiting", task, reason_code="global_task_concurrency"
-                    )
+                    ),
+                    lambda wait_ms: self._emit(
+                        "task_wait_completed",
+                        task,
+                        reason_code="global_task_concurrency",
+                        wait_ms=round(wait_ms, 2),
+                    ),
                 ):
                     return await self._invoke_handler_result(handler, task)
             async with self._global_semaphore:
@@ -568,7 +574,13 @@ class TaskDAGScheduler:
                     async with hold(
                         lambda: self._emit(
                             "task_waiting", task, reason_code="global_task_concurrency"
-                        )
+                        ),
+                        lambda wait_ms: self._emit(
+                            "task_wait_completed",
+                            task,
+                            reason_code="global_task_concurrency",
+                            wait_ms=round(wait_ms, 2),
+                        ),
                     ):
                         return await handler(task, pending, decision, result)
                 async with self._global_semaphore:
