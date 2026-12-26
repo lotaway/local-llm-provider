@@ -15,8 +15,9 @@ run_tests -q \
   tests/test_agent_llm_budget.py \
   tests/test_distributed_semaphore.py \
   tests/test_agent_task_observability.py \
-  tests/test_runtime_factory_orchestration.py \
-  tests/test_agent_host_api.py -k "run_orchestration_policy_reaches_runtime_through_http or run_request_accepts_bounded_orchestration_policy or run_request_rejects_invalid_orchestration_agent_policy"
+  tests/test_runtime_factory_orchestration.py
+
+run_tests -q tests/test_agent_host_api.py -k "run_orchestration_policy_reaches_runtime_through_http or run_request_accepts_bounded_orchestration_policy or run_request_rejects_invalid_orchestration_agent_policy"
 
 if [[ "${LLP_RUN_REDIS_INTEGRATION:-0}" == "1" ]]; then
   if [[ -z "${REDIS_URL:-}" ]]; then
