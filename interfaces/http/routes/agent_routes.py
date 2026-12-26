@@ -603,8 +603,8 @@ class AgentRunManager(AgentRunAcceptanceMixin, AgentRunStoreMixin, AgentRunConve
     def _serialize_task_event(event) -> Dict[str, Any]:
         allowed_types = {
             "task_queued", "task_started", "task_completed", "task_failed",
-            "task_cancelled", "task_retry", "task_pending", "task_waiting",
-            "dependency_wait", "resource_wait", "llm_waiting", "tool_call_started",
+            "task_cancelled", "task_retry", "task_pending", "task_waiting", "task_wait_completed",
+            "dependency_wait", "resource_wait", "llm_waiting", "llm_wait_completed", "tool_call_started",
             "tool_call_completed", "tool_call_failed", "plan_created",
             "plan_revised", "run_completed", "run_failed", "run_cancelled",
             "llm_call",
