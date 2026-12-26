@@ -546,7 +546,6 @@ def test_run_orchestration_policy_reaches_runtime_through_http(monkeypatch):
             "orchestration_policy": {
                 "allowed_agents": ["task_llm"],
                 "max_tasks": 4,
-                "max_parallel_tasks": 2,
             },
         },
     )
@@ -556,7 +555,8 @@ def test_run_orchestration_policy_reaches_runtime_through_http(monkeypatch):
     policy = created[0].state.context["orchestration_request_policy"]
     assert policy["allowed_agents"] == ["task_llm"]
     assert policy["max_tasks"] == 4
-    assert policy["max_parallel_tasks"] == 2
+    assert "max_parallel_tasks" not in policy
+    assert "max_parallel_tasks_per_agent" not in policy
     assert "mode" not in policy
 
 
@@ -566,8 +566,6 @@ def test_run_request_accepts_bounded_orchestration_policy():
         "orchestration_policy": {
             "allowed_agents": ["task_llm", "task_rag"],
             "max_tasks": 8,
-            "max_parallel_tasks": 3,
-            "max_parallel_tasks_per_agent": 1,
         },
     })
 
@@ -588,7 +586,13 @@ def test_run_request_rejects_invalid_orchestration_agent_policy():
     with pytest.raises(ValueError):
         agent_routes.RunRequest.model_validate({
             "query": "compare two sources",
-            "orchestration_policy": {"max_parallel_tasks": 65},
+            "orchestration_policy": {"max_parallel_tasks": 3},
+        })
+
+    with pytest.raises(ValueError):
+        agent_routes.RunRequest.model_validate({
+            "query": "compare two sources",
+            "orchestration_policy": {"max_parallel_tasks_per_agent": 1},
         })
 
 
