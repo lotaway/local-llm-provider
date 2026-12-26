@@ -44,6 +44,26 @@ The default `RUN_QUOTA_BACKEND=memory` enforces user and Session quotas within o
 
 Do not raise limits solely to remove a quota error. Check active work, queue backlog, token use, memory pressure, and provider capacity first.
 
+## Agent resource-limit regression
+
+Run the local regression suite from the repository root:
+
+```bash
+bash scripts/test_agent_resource_limits.sh
+```
+
+The default run covers DAG scheduling, per-Agent and global Task concurrency, LLM budget/global concurrency, observability events, RuntimeFactory policy and HTTP rejection of client concurrency overrides.
+
+Optional checks:
+
+```bash
+REDIS_URL=redis://127.0.0.1:6379 LLP_RUN_REDIS_INTEGRATION=1 bash scripts/test_agent_resource_limits.sh
+LLP_RUN_FULL_TEST_SUITE=1 bash scripts/test_agent_resource_limits.sh
+OPENAI_BASE_URL=http://127.0.0.1:8000/v1 OPENAI_MODEL=<model-id> LLP_RUN_REAL_PLANNER_EVAL=1 bash scripts/test_agent_resource_limits.sh
+```
+
+The Redis check uses two independent Redis clients to verify shared global capacity. The real Planner evaluation requires an available OpenAI-compatible endpoint and records its results under `artifacts/planner-decision-evaluation.jsonl`. The real endpoint evaluation checks Planner decisions; it does not replace production GPU load testing or Provider-specific concurrency validation.
+
 ## Health checks
 
 - `GET /health/live` is a process liveness check and performs no dependency calls.
