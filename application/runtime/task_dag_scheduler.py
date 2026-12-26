@@ -563,6 +563,14 @@ class TaskDAGScheduler:
             async with self._agent_semaphore(task):
                 if self._global_semaphore is None:
                     return await handler(task, pending, decision, result)
+                hold = getattr(self._global_semaphore, "hold", None)
+                if callable(hold):
+                    async with hold(
+                        lambda: self._emit(
+                            "task_waiting", task, reason_code="global_task_concurrency"
+                        )
+                    ):
+                        return await handler(task, pending, decision, result)
                 async with self._global_semaphore:
                     return await handler(task, pending, decision, result)
 
