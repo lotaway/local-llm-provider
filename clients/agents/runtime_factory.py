@@ -192,6 +192,15 @@ class RuntimeFactory:
         from application.runtime.task_observability import TaskObservability
         sink = getattr(trace_collector, "record_task_event", None)
         observability = TaskObservability(sink if callable(sink) else None)
+
+        async def llm_wait_sink(reason_code):
+            from application.runtime.task_observability import TASK_TRACE_CONTEXT
+            await observability.emit_context(
+                "llm_waiting",
+                TASK_TRACE_CONTEXT.get(),
+                reason_code=reason_code,
+            )
+
         quota_ledger = get_quota_ledger()
         budget = LLMCallBudget(
             AdaptiveTokenCounter(router),
@@ -205,6 +214,7 @@ class RuntimeFactory:
             cost_per_1k_tokens=rates or None,
             metric_sink=observability.record_llm_metric,
             quota_ledger=quota_ledger,
+            wait_sink=llm_wait_sink,
         )
         runtime.quota_ledger = quota_ledger
         runtime.set_llm_budget(budget, router)
