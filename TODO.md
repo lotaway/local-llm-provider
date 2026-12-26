@@ -757,7 +757,7 @@
 - [ ] **AGORCH-056** 收敛全局任务与 LLM 调用并发默认值（`application/runtime/task_dag_scheduler.py`、`application/runtime/llm_budget.py`、`application/runtime/distributed_semaphore.py`、`.env.example`）
   - 保留全局 Task limiter 和全局 LLM limiter 两层职责：前者限制同时执行的子任务，后者限制实际模型请求；不增加用户级并发开关或额外的 GPU 调度层。
   - 将全局 Task 并发默认值从 32 调整为保守的 8，避免多 Run 同时执行大量 CPU/工具任务；仍允许部署者通过项目环境配置修改。
-  - 将全局 LLM 并发默认值调整为 4，避免多个 Run 同时向同一模型服务发起过多请求；确认模型服务已有的请求/批处理容量控制后，不再重复添加模型专属限流器。
+  - 将全局 LLM 并发默认值调整为 2，避免多个 Run 同时向同一模型服务发起过多请求；确认模型服务已有的请求/批处理容量控制后，不再重复添加模型专属限流器。
   - 保留每 Run LLM 并发预算，核对全局与 Run 级限制的获取顺序、取消释放和异常释放，确保排队不会泄漏 semaphore。
   - 保留 memory/Redis 两种全局限制后端；单进程默认使用 memory，多 Host 部署继续要求 Redis 共享限制。Redis 不可用时保持 fail closed。
 
