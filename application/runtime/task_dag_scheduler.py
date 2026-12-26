@@ -17,7 +17,7 @@ def _global_task_concurrency() -> int:
         value = int(os.getenv("MAX_AGENT_TASK_CONCURRENCY_GLOBAL", "8"))
     except (TypeError, ValueError):
         value = 8
-    return min(max(value, 1), 128)
+    return min(max(value, 1), 512)
 
 
 def _global_task_limiter():
