@@ -301,11 +301,12 @@ class LLMCallBudget:
                     "global_llm_concurrency", "llm_wait_completed", wait_ms
                 )
             hold = getattr(self._global_limiter, "hold", None)
-            async with asyncio.timeout(self._timeout_seconds):
-                if callable(hold):
-                    async with hold(wait_callback, acquired_callback):
+            if callable(hold):
+                async with hold(wait_callback, acquired_callback):
+                    async with asyncio.timeout(self._timeout_seconds):
                         return await invoke()
-                async with self._global_limiter:
+            async with self._global_limiter:
+                async with asyncio.timeout(self._timeout_seconds):
                     return await invoke()
 
     async def _reserve(self, tokens, model_id):
