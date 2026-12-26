@@ -201,7 +201,7 @@ def test_global_llm_limiter_reports_queue_wait_and_releases_capacity():
     second_budget = LLMCallBudget(
         Counter(),
         global_limiter=limiter,
-        wait_sink=waits.append,
+        wait_sink=lambda reason_code, event_type="llm_waiting", wait_ms=None: waits.append((reason_code, event_type, wait_ms)),
     )
 
     async def first_invoke():
@@ -227,7 +227,9 @@ def test_global_llm_limiter_reports_queue_wait_and_releases_capacity():
 
     asyncio.run(run())
 
-    assert waits == ["global_llm_concurrency"]
+    assert waits[0][:2] == ("global_llm_concurrency", "llm_waiting")
+    assert waits[1][:2] == ("global_llm_concurrency", "llm_wait_completed")
+    assert waits[1][2] > 0
     assert first_budget.snapshot()["active_calls"] == 0
     assert second_budget.snapshot()["active_calls"] == 0
 
