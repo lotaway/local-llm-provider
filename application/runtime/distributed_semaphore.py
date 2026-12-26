@@ -4,6 +4,7 @@ import asyncio
 import contextvars
 import os
 import uuid
+from contextlib import asynccontextmanager
 from typing import Any
 
 
@@ -76,8 +77,9 @@ class RedisAsyncGlobalLimiter:
         self.poll_interval = poll_interval
         self._state = contextvars.ContextVar(f"redis_global_limiter_{id(self)}", default=None)
 
-    async def __aenter__(self):
+    async def acquire_with_wait(self, on_wait=None):
         token = uuid.uuid4().hex
+        waiting = False
         while True:
             acquire_task = asyncio.create_task(asyncio.to_thread(self.semaphore.acquire, token))
             try:
@@ -90,13 +92,17 @@ class RedisAsyncGlobalLimiter:
                     raise
             if acquired:
                 break
+            if not waiting and callable(on_wait):
+                result = on_wait()
+                if asyncio.iscoroutine(result):
+                    await result
+                waiting = True
             await asyncio.sleep(self.poll_interval)
         owner = asyncio.current_task()
         heartbeat = asyncio.create_task(self._renew(token, owner))
         self._state.set((self._state.get() or ()) + ((token, heartbeat),))
-        return self
 
-    async def __aexit__(self, exc_type, exc_value, traceback):
+    async def release_acquired(self):
         state = self._state.get() or ()
         if not state:
             return
@@ -105,6 +111,21 @@ class RedisAsyncGlobalLimiter:
         heartbeat.cancel()
         await asyncio.gather(heartbeat, return_exceptions=True)
         await asyncio.to_thread(self.semaphore.release, token)
+
+    @asynccontextmanager
+    async def hold(self, on_wait=None):
+        await self.acquire_with_wait(on_wait)
+        try:
+            yield self
+        finally:
+            await self.release_acquired()
+
+    async def __aenter__(self):
+        await self.acquire_with_wait()
+        return self
+
+    async def __aexit__(self, exc_type, exc_value, traceback):
+        await self.release_acquired()
 
     async def _renew(self, token: str, owner: asyncio.Task | None):
         interval = max(1.0, self.semaphore.lease_seconds / 3)
