@@ -178,16 +178,20 @@ Server-side limits include:
 - `AGENT_ORCHESTRATION_MAX_TASKS`
 - `AGENT_ORCHESTRATION_MAX_PARALLEL_TASKS`
 - `AGENT_ORCHESTRATION_MAX_PARALLEL_PER_AGENT`
+- `MAX_AGENT_TASK_CONCURRENCY_GLOBAL` (default 8; shared across Hosts only with the Redis global-concurrency backend)
+- `MAX_LLM_CONCURRENCY_GLOBAL` (default 4; shared across Hosts only with the Redis global-concurrency backend)
 - `AGENT_ORCHESTRATION_ALLOWED_AGENTS`
 - `AGENT_ORCHESTRATION_MAX_REPLANS`
 - `AGENT_ORCHESTRATION_MAX_VALIDATION_REPAIRS`
 - `AGENT_ORCHESTRATION_TOTAL_TIMEOUT_SECONDS`
 - `AGENT_RUN_TIMEOUT_SECONDS`
 
-A Run request may restrict the server's Agent allowlist and task/concurrency limits. It cannot disable orchestration, add Agents, expand permissions or raise server limits. `RunRequest` no longer exposes `start_agent`; `OrchestrationRequestPolicy` no longer exposes `mode`. Unknown legacy fields are rejected by the request schema.
+A Run request may restrict the server's Agent allowlist and task count. Task concurrency and per-Agent concurrency are server-only settings and cannot be overridden by the request. `RunRequest` no longer exposes `start_agent`; `OrchestrationRequestPolicy` accepts neither an execution mode nor concurrency fields. Unknown fields are rejected by the request schema.
 
 `AGENT_ORCHESTRATION_VERIFICATION_ENABLED` optionally enables Task output verification. If enabled, the verification Agent must be available; verifier failure or budget exhaustion blocks aggregation rather than silently accepting an unverified result.
 
+Task concurrency defaults to 4 tasks per Run and 2 concurrent Tasks per Agent. The global Task ceiling defaults to 8 and the global LLM-call ceiling defaults to 4. These limits are independent: the Task ceiling bounds active child-task execution, while the LLM ceiling bounds calls into the configured model service. Saturated limits queue work rather than rejecting it. Run events report queue reasons such as `run_task_concurrency`, `agent_task_concurrency`, `global_task_concurrency`, and `global_llm_concurrency`. Resource-lock waits are reported separately as `resource_lock`; they indicate mutual exclusion, not GPU or memory pressure. All concurrency values are changed only in the server deployment configuration.
+ 
 ## 10. Operational checks
 
 When diagnosing a Run, inspect in this order:
