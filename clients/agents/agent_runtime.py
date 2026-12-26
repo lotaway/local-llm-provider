@@ -600,9 +600,7 @@ class AgentRuntime:
         ):
             policy_data.pop(legacy_key, None)
         server_defaults = {
-            "max_tasks": 16,
-            "max_parallel_tasks": 4,
-            "max_parallel_tasks_per_agent": 2,
+            "max_tasks": 12,
         }
         for field_name, default_value in server_defaults.items():
             requested = request_policy.get(field_name)
