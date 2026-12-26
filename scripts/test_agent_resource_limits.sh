@@ -24,7 +24,7 @@ if [[ "${LLP_RUN_REDIS_INTEGRATION:-0}" == "1" ]]; then
     printf '%s\n' "REDIS_URL is required when LLP_RUN_REDIS_INTEGRATION=1" >&2
     exit 2
   fi
-  run_tests -q tests/test_runtime_worker_redis_integration.py -k independent_host_managers_resolve_and_fail_closed_on_shared_owner_lease
+  run_tests -q tests/test_global_concurrency_redis_integration.py tests/test_runtime_worker_redis_integration.py -k "independent_redis_clients_share_global_concurrency_capacity or independent_host_managers_resolve_and_fail_closed_on_shared_owner_lease"
 fi
 
 if [[ "${LLP_RUN_FULL_TEST_SUITE:-0}" == "1" ]]; then
