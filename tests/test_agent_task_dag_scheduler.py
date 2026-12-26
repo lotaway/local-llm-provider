@@ -252,14 +252,14 @@ def test_scheduler_rejects_excessive_concurrency():
         TaskDAGScheduler(max_concurrency_per_agent=65)
 
 
-def test_scheduler_uses_bounded_environment_concurrency(monkeypatch):
-    monkeypatch.setenv("MAX_AGENT_TASK_CONCURRENCY_PER_RUN", "1000")
-    monkeypatch.setenv("AGENT_ORCHESTRATION_MAX_PARALLEL_PER_AGENT", "1000")
+def test_scheduler_uses_server_orchestration_environment_concurrency(monkeypatch):
+    monkeypatch.setenv("AGENT_ORCHESTRATION_MAX_PARALLEL_TASKS", "7")
+    monkeypatch.setenv("AGENT_ORCHESTRATION_MAX_PARALLEL_PER_AGENT", "3")
 
     scheduler = TaskDAGScheduler()
 
-    assert scheduler._max_concurrency == 64
-    assert scheduler._max_concurrency_per_agent == 64
+    assert scheduler._max_concurrency == 7
+    assert scheduler._max_concurrency_per_agent == 3
 
 
 def test_multiple_run_schedulers_share_process_wide_task_limit():
@@ -301,7 +301,7 @@ def test_global_task_concurrency_configuration_is_bounded(monkeypatch):
     assert _global_task_concurrency() == 512
 
     monkeypatch.setenv("MAX_AGENT_TASK_CONCURRENCY_GLOBAL", "invalid")
-    assert _global_task_concurrency() == 32
+    assert _global_task_concurrency() == 8
 
 
 def test_scheduler_uses_process_wide_limiter_by_default():
@@ -478,3 +478,56 @@ def test_scheduler_fails_closed_when_running_snapshot_cannot_be_persisted():
         asyncio.run(scheduler.execute(dag(task("a")), handler))
 
     assert calls == []
+
+
+def test_scheduler_emits_run_and_agent_queue_reasons():
+    from application.runtime.task_observability import TaskObservability
+
+    observability = TaskObservability()
+
+    async def handler(item):
+        await asyncio.sleep(0.01)
+        return success(item.task_id)
+
+    result = asyncio.run(TaskDAGScheduler(
+        max_concurrency=2,
+        max_concurrency_per_agent=1,
+        observability=observability,
+    ).execute(
+        dag(
+            task("a1", agent_name="task_llm"),
+            task("a2", agent_name="task_llm"),
+            task("b1", agent_name="task_rag"),
+            task("b2", agent_name="task_skill"),
+        ),
+        handler,
+    ))
+
+    reasons = {
+        event.metadata.get("reason_code")
+        for event in observability.events("run-1")
+        if event.event_type == "task_waiting"
+    }
+
+    assert "agent_task_concurrency" in reasons
+    assert "run_task_concurrency" in reasons
+    assert result.completed
+
+
+def test_scheduler_emits_resource_lock_wait_reason():
+    from application.runtime.task_observability import TaskObservability
+
+    observability = TaskObservability()
+
+    async def handler(item):
+        return success(item.task_id)
+
+    result = asyncio.run(TaskDAGScheduler(
+        resource_available=lambda item: False,
+        observability=observability,
+    ).execute(dag(task("blocked")), handler))
+
+    event = next(event for event in observability.events("run-1") if event.event_type == "resource_wait")
+
+    assert event.metadata["reason_code"] == "resource_lock"
+    assert not result.completed
