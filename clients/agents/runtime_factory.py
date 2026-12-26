@@ -378,12 +378,21 @@ class RuntimeFactory:
         runtime.orchestration_planning_agent = planning_agent
 
         async def planner(request):
+            from application.runtime.task_observability import TASK_TRACE_CONTEXT
             context = dict(request.runtime_context)
-            return await planning_agent.execute(
-                request.original_query,
-                context,
-                {},
-            )
+            token = TASK_TRACE_CONTEXT.set({
+                "run_id": request.run_id,
+                "session_id": request.session_id,
+                "agent_name": "planning",
+            })
+            try:
+                return await planning_agent.execute(
+                    request.original_query,
+                    context,
+                    {},
+                )
+            finally:
+                TASK_TRACE_CONTEXT.reset(token)
 
         def bind():
             run_id = str(runtime.state.context.get("run_id") or "").strip()
