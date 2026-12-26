@@ -230,3 +230,19 @@ def test_global_llm_limiter_reports_queue_wait_and_releases_capacity():
     assert waits == ["global_llm_concurrency"]
     assert first_budget.snapshot()["active_calls"] == 0
     assert second_budget.snapshot()["active_calls"] == 0
+
+
+def test_global_llm_concurrency_configuration_is_bounded(monkeypatch):
+    from application.runtime.llm_budget import _global_llm_concurrency
+
+    monkeypatch.delenv("MAX_LLM_CONCURRENCY_GLOBAL", raising=False)
+    assert _global_llm_concurrency() == 4
+
+    monkeypatch.setenv("MAX_LLM_CONCURRENCY_GLOBAL", "0")
+    assert _global_llm_concurrency() == 1
+
+    monkeypatch.setenv("MAX_LLM_CONCURRENCY_GLOBAL", "999")
+    assert _global_llm_concurrency() == 64
+
+    monkeypatch.setenv("MAX_LLM_CONCURRENCY_GLOBAL", "invalid")
+    assert _global_llm_concurrency() == 4
