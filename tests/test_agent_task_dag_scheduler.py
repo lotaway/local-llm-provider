@@ -574,3 +574,9 @@ def test_global_task_limiter_reports_queue_wait():
         if event.event_type == "task_waiting"
     )
     assert event.metadata["reason_code"] == "global_task_concurrency"
+    completed = next(
+        event for event in second_observability.events("run-1")
+        if event.event_type == "task_wait_completed"
+    )
+    assert completed.metadata["reason_code"] == "global_task_concurrency"
+    assert completed.metadata["wait_ms"] > 0
