@@ -14,10 +14,10 @@ from domain.runtime.task_dag import AgentTask, AgentTaskDAG, AgentTaskStatus
 
 def _global_task_concurrency() -> int:
     try:
-        value = int(os.getenv("MAX_AGENT_TASK_CONCURRENCY_GLOBAL", "32"))
+        value = int(os.getenv("MAX_AGENT_TASK_CONCURRENCY_GLOBAL", "8"))
     except (TypeError, ValueError):
-        value = 32
-    return min(max(value, 1), 512)
+        value = 8
+    return min(max(value, 1), 128)
 
 
 def _global_task_limiter():
@@ -111,7 +111,7 @@ class TaskDAGScheduler:
     ):
         if max_concurrency is None:
             try:
-                max_concurrency = int(os.getenv("MAX_AGENT_TASK_CONCURRENCY_PER_RUN", "4"))
+                max_concurrency = int(os.getenv("AGENT_ORCHESTRATION_MAX_PARALLEL_TASKS", "4"))
             except (TypeError, ValueError):
                 max_concurrency = 4
             max_concurrency = min(max(max_concurrency, 1), 64)
@@ -235,15 +235,17 @@ class TaskDAGScheduler:
         available = []
         agent_counts = {}
         for task in tasks:
+            if len(available) >= self._max_concurrency:
+                await self._emit("task_waiting", task, reason_code="run_task_concurrency")
+                continue
             if agent_counts.get(task.agent_name, 0) >= self._max_concurrency_per_agent:
+                await self._emit("task_waiting", task, reason_code="agent_task_concurrency")
                 continue
             if await self._has_resources(task):
                 available.append(task)
                 agent_counts[task.agent_name] = agent_counts.get(task.agent_name, 0) + 1
             else:
-                await self._emit("resource_wait", task)
-            if len(available) == self._max_concurrency:
-                break
+                await self._emit("resource_wait", task, reason_code="resource_lock")
         return available
 
     async def _has_resources(self, task):
@@ -325,6 +327,14 @@ class TaskDAGScheduler:
         async with asyncio.timeout(task.timeout_seconds):
             if self._global_semaphore is None:
                 return await self._invoke_handler_result(handler, task)
+            hold = getattr(self._global_semaphore, "hold", None)
+            if callable(hold):
+                async with hold(
+                    lambda: self._emit(
+                        "task_waiting", task, reason_code="global_task_concurrency"
+                    )
+                ):
+                    return await self._invoke_handler_result(handler, task)
             async with self._global_semaphore:
                 return await self._invoke_handler_result(handler, task)
 
