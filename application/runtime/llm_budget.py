@@ -17,7 +17,7 @@ class LLMBudgetExceededError(RuntimeError):
 
 
 class AsyncGlobalLimiter:
-    def __init__(self, max_concurrency=4):
+    def __init__(self, max_concurrency=2):
         if isinstance(max_concurrency, bool) or not isinstance(max_concurrency, int) or max_concurrency < 1:
             raise ValueError("global concurrency must be a positive integer")
         self._semaphore = threading.BoundedSemaphore(max_concurrency)
@@ -53,9 +53,9 @@ class AsyncGlobalLimiter:
 
 def _global_llm_concurrency() -> int:
     try:
-        value = int(os.getenv("MAX_LLM_CONCURRENCY_GLOBAL", "4"))
+        value = int(os.getenv("MAX_LLM_CONCURRENCY_GLOBAL", "2"))
     except (TypeError, ValueError):
-        value = 4
+        value = 2
     return min(max(value, 1), 64)
 
 
