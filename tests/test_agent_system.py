@@ -73,6 +73,7 @@ async def _run_agent_system():
         dag = runtime.orchestrator.dag
         tasks = list(dag.tasks)
         assert len(tasks) >= 2, f"Expected delegated child tasks, got {len(tasks)}"
+        assert all(task.agent_name in runtime.agents for task in tasks)
 
         required_tasks = [
             task for task in tasks
