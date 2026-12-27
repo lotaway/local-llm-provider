@@ -6,6 +6,7 @@
 
 - [ ] **AGTEST-ORCHESTRATION-LIFECYCLE** 验证唯一主 Agent 入口、旧执行模式拒绝、长任务异步委派、DAG 并行与依赖、Pending/resume、部分失败、重规划、取消、超时、聚合和最终提交。
 - [ ] **AGTEST-REAL-AGENT** 扩展现有真实模型端到端测试：复用应用模型发现、`LocalLLModel` 和 `RuntimeFactory.create_with_all_agents()`；补充简单请求直接回答且不创建子任务、已注册 MCP/Skill 能力的真实调用、依赖执行和结果聚合。当前脚本已覆盖本地模型加载、多子任务委派、子任务完成和最终结果校验。没有可用模型或能力时明确报告环境缺失，不另建模型加载流程，不使用 Mock 代替真实执行。
+- [ ] **AGTEST-GPU-COMPATIBILITY** 验证程序的通用 GPU 能力：设备发现、模型实际加速设备、推理执行、显存分配与释放、并发推理和资源清理。按推理引擎实际支持情况验证设备后端；CUDA、ROCm、MPS 等仅作为运行环境，不将测试逻辑绑定到某一种后端。无可用 GPU 时明确标记环境不满足，不将 CPU 测试冒充 GPU 验收。
 - [ ] **AGTEST-RECOVERY-MULTIHOST** 验证 Run/DAG/Lease/Agent/Tool/Pending schema 迁移、旧协议 fail-closed、Host 重启及跨 Worker takeover、预算/deadline 恢复、Pending/Client continuation、uncertain write reconciliation 和 stale Worker 写入拒绝。
 - [ ] **AGTEST-SECURITY-BUDGET** 验证工具授权、能力撤销、Prompt Injection、Run/user/Session 配额、并发限制、Provider identity drift 和权限边界。
 - [ ] **AGTEST-PROVIDER-FENCING** 对实际接入的第三方写 Provider 执行事务级 conformance test，确认 Provider 在副作用提交边界原子比较 fencing token。
@@ -18,4 +19,5 @@
 - 测试入口统一使用 `python scripts/test_agent.py`。
 - 第三方环境统一使用 `docker-compose.env.yml`，测试脚本不得启动或创建重复服务。
 - 真实模型、Redis、数据库和 GPU 验收使用现有服务与项目配置。
+- GPU 测试验证程序和推理引擎的通用加速能力，不以 ROCm、CUDA 或其他单一后端作为测试体系边界。
 - 这些项目是测试验收，不代表有对应功能未开发。
