@@ -12,6 +12,33 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(__file__)))
 from model_providers import LocalLLModel
 from clients.agents.runtime_factory import RuntimeFactory
 from rag import LocalRAG
+from utils import DeviceUtils
+
+
+def _accelerator_snapshot(device):
+    if device.type == "cuda":
+        torch.cuda.synchronize()
+        return torch.cuda.memory_allocated(0)
+    if device.type == "mps":
+        torch.mps.synchronize()
+        return torch.mps.current_allocated_memory()
+    return None
+
+
+def _engine_uses_accelerator(engine, device):
+    if device.type == "cpu":
+        return False
+    if engine.model_type == "transformers":
+        model = getattr(engine, "model", None)
+        return model is not None and any(
+            parameter.device.type == device.type
+            for parameter in model.parameters()
+        )
+    if engine.model_type == "gguf":
+        return getattr(engine, "n_gpu_layers", 0) != 0
+    if engine.model_type == "vllm":
+        return bool(getattr(engine, "_initialized", False)) and device.type == "cuda"
+    return False
 
 
 def test_agent_system():
@@ -27,17 +54,13 @@ async def _run_agent_system():
     if llm.cur_model_name not in available_models:
         llm = LocalLLModel.init_local_model(available_models[0])
 
-    gpu_available = torch.cuda.is_available()
+    device = DeviceUtils.get_optimal_device()
+    gpu_available = device.type != "cpu"
     if os.getenv("LLP_REQUIRE_GPU") == "1" and not gpu_available:
-        raise RuntimeError("GPU validation requested, but PyTorch reports no CUDA/ROCm device")
+        raise RuntimeError("GPU validation requested, but no supported PyTorch accelerator is available")
 
-    if gpu_available:
-        torch.cuda.synchronize()
-        memory_before = torch.cuda.memory_allocated(0)
-        device_name = torch.cuda.get_device_name(0)
-    else:
-        memory_before = None
-        device_name = None
+    memory_before = _accelerator_snapshot(device)
+    device_name = DeviceUtils.get_device_name(device) if gpu_available else None
 
     runtime = None
     try:
@@ -75,10 +98,7 @@ async def _run_agent_system():
         assert len(tasks) >= 2, f"Expected delegated child tasks, got {len(tasks)}"
         assert all(task.agent_name in runtime.agents for task in tasks)
 
-        required_tasks = [
-            task for task in tasks
-            if task.input.get("required", True) is not False
-        ]
+        required_tasks = [task for task in tasks if task.required]
         failed_tasks = [
             {
                 "task_id": task.task_id,
@@ -93,11 +113,13 @@ async def _run_agent_system():
 
         assert llm.engine is not None
 
-        if gpu_available:
-            torch.cuda.synchronize()
-            memory_after = torch.cuda.memory_allocated(0)
-        else:
-            memory_after = None
+        memory_after = _accelerator_snapshot(device)
+        accelerator_used_by_engine = _engine_uses_accelerator(llm.engine, device)
+        if os.getenv("LLP_REQUIRE_GPU") == "1":
+            assert accelerator_used_by_engine, (
+                f"The selected inference engine did not confirm accelerator execution: "
+                f"engine={llm.engine.model_type}, device={device}"
+            )
 
         model = getattr(llm.engine, "model", None)
         model_device = getattr(model, "device", None) or getattr(llm.engine, "device", None)
@@ -110,9 +132,11 @@ async def _run_agent_system():
             "engine": type(llm.engine).__name__,
             "model_device": str(model_device) if model_device is not None else None,
             "gpu_available": gpu_available,
-            "gpu_name": device_name,
-            "gpu_memory_allocated_before": memory_before,
-            "gpu_memory_allocated_after": memory_after,
+            "accelerator_device": str(device),
+            "accelerator_name": device_name,
+            "accelerator_used_by_engine": accelerator_used_by_engine,
+            "accelerator_memory_allocated_before": memory_before,
+            "accelerator_memory_allocated_after": memory_after,
             "capability_count": len(capabilities),
             "task_count": len(tasks),
             "tasks": [
