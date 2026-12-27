@@ -125,7 +125,7 @@ async def _run_agent_system():
                 "gpu_layer_offload_configured",
                 "gpu_engine_initialized",
             }, (
-                f"The selected inference engine did not confirm accelerator execution: "
+                f"No supported accelerator execution evidence was found for the selected inference engine: "
                 f"engine={llm.engine.model_type}, device={device}"
             )
 
