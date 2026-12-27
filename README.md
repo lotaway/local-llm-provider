@@ -618,7 +618,7 @@ LLP_RUN_FULL_TEST_SUITE=1 python scripts/test_agent.py
 
 - Redis integration tests require the existing Compose Redis service and a matching `REDIS_URL`; they never start a Redis container themselves.
 - Local Agent smoke uses the application's existing local model registry, selects an available model, and runs it through `LocalLLModel` and `RuntimeFactory.create_with_all_agents()`. It verifies real model loading, multi-task delegation, child-task completion and final aggregation. It does not create a separate model loader or require a separately configured OpenAI endpoint.
-- GPU check runs the same real local-model Agent test and additionally requires `torch.cuda.is_available()`. Run it in WSL with ROCm and PyTorch installed; PyTorch exposes ROCm devices through the `torch.cuda` API.
+- GPU check runs the same real local-model Agent test and additionally requires a supported PyTorch accelerator. It checks the selected device, inference-engine accelerator usage and accelerator memory metrics through the program's device abstraction. The test is not tied to ROCm; run it on any environment and backend supported by the selected inference engine.
 - Full-suite mode runs the repository's complete pytest suite after the focused Agent regression groups.
 
 These are manually invoked checks. They are not run on every commit and do not require a GitHub Actions or self-hosted GPU runner.
