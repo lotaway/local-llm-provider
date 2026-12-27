@@ -124,14 +124,16 @@ async def _run_agent_system():
             "final_result": state.final_result,
         }, ensure_ascii=False, indent=2))
     finally:
-        if runtime is not None:
-            await runtime.aclose()
-        task = llm.task
-        if task is not None and not task.done():
-            task.cancel()
-            with suppress(asyncio.CancelledError):
-                await task
-        llm.unload_model()
+        try:
+            if runtime is not None:
+                await runtime.aclose()
+        finally:
+            task = llm.task
+            if task is not None and not task.done():
+                task.cancel()
+                with suppress(asyncio.CancelledError):
+                    await task
+            llm.unload_model()
 
 
 if __name__ == "__main__":
