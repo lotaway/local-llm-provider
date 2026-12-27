@@ -81,7 +81,7 @@ if [[ "${LLP_RUN_REAL_PLANNER_EVAL:-0}" == "1" ]]; then
 fi
 
 if [[ "${LLP_RUN_LOCAL_AGENT_SMOKE:-0}" == "1" ]]; then
-  printf '\\n%s\\n' "=== Real local model Agent execution ==="
+  printf '\n%s\n' "=== Real local model Agent execution ==="
   run_tests tests/test_agent_system.py
 fi
 
