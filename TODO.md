@@ -786,12 +786,12 @@
 - [x] **AGORCH-RESOURCE-TEST-002** 已覆盖多 Scheduler 竞争 memory 全局限制、LLM 全局限制、Redis limiter 共享容量及等待取消；新增两个独立 Redis client 的真实集成测试 `tests/test_global_concurrency_redis_integration.py`。
 - [x] **AGORCH-RESOURCE-TEST-003** 已覆盖 API 请求拒绝 `max_parallel_tasks` / `max_parallel_tasks_per_agent`，并验证请求策略不再携带并发配置。
 - [x] **AGORCH-RESOURCE-TEST-004** 已覆盖 Run/Agent/全局 Task/全局 LLM/ResourceLock 等等待原因，以及全局 Task/LLM 等待完成事件和等待耗时字段。
-- [x] **AGORCH-RESOURCE-TEST-006-AUTO** 新增一键脚本 `bash scripts/test_agent_resource_limits.sh`，默认运行并发、预算、Scheduler、Observability、RuntimeFactory 和 API 相关回归；支持 `LLP_RUN_REDIS_INTEGRATION=1`、`LLP_RUN_FULL_TEST_SUITE=1` 和 `LLP_RUN_REAL_PLANNER_EVAL=1`。使用方式见 `docs/agent-host-operations.md`。
+- [x] **AGORCH-RESOURCE-TEST-006-AUTO** 将资源限制回归并入统一 Python 一键入口 `python scripts/test_agent.py`，默认运行并发、预算、Scheduler、Observability、RuntimeFactory 和 API 相关回归；支持 `LLP_RUN_REDIS_INTEGRATION=1`、`LLP_RUN_FULL_TEST_SUITE=1` 和 `LLP_RUN_REAL_PLANNER_EVAL=1`。Redis 等第三方服务统一复用 `docker-compose.env.yml` 中的定义，测试入口不得自行启动容器或创建重复环境。使用方式见 `docs/agent-host-operations.md`。
 
 ### 仍需执行的测试与外部验收
 
 - [ ] **AGORCH-RESOURCE-TEST-005** 使用真实模型服务验证 Planner/子 Agent 的并发请求、排队和恢复；确认真实推理后端已有的请求/批处理容量控制，不发生重复限流或 GPU 资源争用。脚本已支持真实 Planner 决策评估，但真实模型并发压力验收仍需部署端点。
-- [ ] **AGORCH-RESOURCE-TEST-006** 执行 `bash scripts/test_agent_resource_limits.sh` 和完整回归，记录 commit SHA、配置、并发峰值、事件内容及失败项。Redis 集成需要设置 `REDIS_URL`；完整发布回归可通过 `LLP_RUN_FULL_TEST_SUITE=1` 启动。CI 状态不阻塞开发任务推进。
+- [ ] **AGORCH-RESOURCE-TEST-006** 执行 `python scripts/test_agent.py` 和完整回归，记录 commit SHA、配置、并发峰值、事件内容及失败项。Redis 集成复用 `docker-compose.env.yml` 中已定义的 Redis 服务并设置正确的 `REDIS_URL`，不得额外启动 Redis 容器；完整发布回归可通过 `LLP_RUN_FULL_TEST_SUITE=1` 启动。CI 状态不阻塞开发任务推进。
 
 ## 尚未完成的开发任务
 
