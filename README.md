@@ -611,16 +611,14 @@ Optional checks:
 
 ```bash
 REDIS_URL=redis://:123123@127.0.0.1:6379/0 LLP_RUN_REDIS_INTEGRATION=1 python scripts/test_agent.py
-OPENAI_BASE_URL=http://127.0.0.1:8000/v1 OPENAI_MODEL="your-model-id" LLP_RUN_REAL_PLANNER_EVAL=1 python scripts/test_agent.py
 LLP_RUN_LOCAL_AGENT_SMOKE=1 python scripts/test_agent.py
 LLP_RUN_GPU_CHECK=1 python scripts/test_agent.py
 LLP_RUN_FULL_TEST_SUITE=1 python scripts/test_agent.py
 ```
 
 - Redis integration tests require the existing Compose Redis service and a matching `REDIS_URL`; they never start a Redis container themselves.
-- Real Planner evaluation requires an available OpenAI-compatible endpoint and `OPENAI_MODEL`. It evaluates Planner decisions and plan structure; it does not alone prove the full real-tool Agent lifecycle.
-- Local Agent smoke runs `tests/test_agent_system.py`.
-- GPU check verifies PyTorch accelerator availability and executes a tensor operation. Run it in the WSL ROCm environment for AMD GPU validation; PyTorch exposes ROCm devices through the `torch.cuda` API.
+- Local Agent smoke uses the application's existing local model registry, selects an available model, and runs it through `LocalLLModel` and `RuntimeFactory.create_with_all_agents()`. It verifies real model loading, multi-task delegation, child-task completion and final aggregation. It does not create a separate model loader or require a separately configured OpenAI endpoint.
+- GPU check runs the same real local-model Agent test and additionally requires `torch.cuda.is_available()`. Run it in WSL with ROCm and PyTorch installed; PyTorch exposes ROCm devices through the `torch.cuda` API.
 - Full-suite mode runs the repository's complete pytest suite after the focused Agent regression groups.
 
 These are manually invoked checks. They are not run on every commit and do not require a GitHub Actions or self-hosted GPU runner.
