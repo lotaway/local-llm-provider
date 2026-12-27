@@ -12,7 +12,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(__file__)))
 from model_providers import LocalLLModel
 from clients.agents.runtime_factory import RuntimeFactory
 from rag import LocalRAG
-from utils import DeviceUtils
+from utils.device import get_device_name, get_optimal_device
 
 
 def _accelerator_snapshot(device):
@@ -54,13 +54,13 @@ async def _run_agent_system():
     if llm.cur_model_name not in available_models:
         llm = LocalLLModel.init_local_model(available_models[0])
 
-    device = DeviceUtils.get_optimal_device()
+    device = get_optimal_device()
     gpu_available = device.type != "cpu"
     if os.getenv("LLP_REQUIRE_GPU") == "1" and not gpu_available:
         raise RuntimeError("GPU validation requested, but no supported PyTorch accelerator is available")
 
     memory_before = _accelerator_snapshot(device)
-    device_name = DeviceUtils.get_device_name(device) if gpu_available else None
+    device_name = get_device_name(device) if gpu_available else None
 
     runtime = None
     try:
