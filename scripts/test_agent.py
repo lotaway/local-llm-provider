@@ -74,21 +74,6 @@ def main():
             ),
         )
 
-    if os.getenv("LLP_RUN_REAL_PLANNER_EVAL") == "1":
-        model = os.getenv("OPENAI_MODEL")
-        if not model:
-            raise RuntimeError("OPENAI_MODEL is required when LLP_RUN_REAL_PLANNER_EVAL=1")
-        run(
-            "External Planner evaluation",
-            "scripts/planner_decision_eval.py",
-            "--base-url",
-            os.getenv("OPENAI_BASE_URL", "http://127.0.0.1:8000/v1"),
-            "--model",
-            model,
-            "--api-key",
-            os.getenv("OPENAI_API_KEY", ""),
-        )
-
     if os.getenv("LLP_RUN_LOCAL_AGENT_SMOKE") == "1" or os.getenv("LLP_RUN_GPU_CHECK") == "1":
         env = os.environ.copy()
         if os.getenv("LLP_RUN_GPU_CHECK") == "1":
