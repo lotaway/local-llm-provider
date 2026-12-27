@@ -59,6 +59,7 @@ Optional checks:
 ```bash
 REDIS_URL=redis://127.0.0.1:6379 LLP_RUN_REDIS_INTEGRATION=1 bash scripts/test_agent.sh
 OPENAI_BASE_URL=http://127.0.0.1:8000/v1 OPENAI_MODEL="your-model-id" LLP_RUN_REAL_PLANNER_EVAL=1 bash scripts/test_agent.sh
+LLP_RUN_LOCAL_AGENT_SMOKE=1 bash scripts/test_agent.sh
 LLP_RUN_GPU_CHECK=1 bash scripts/test_agent.sh
 LLP_RUN_FULL_TEST_SUITE=1 bash scripts/test_agent.sh
 ```
