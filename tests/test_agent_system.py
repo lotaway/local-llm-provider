@@ -49,12 +49,12 @@ async def _run_agent_system():
         )
 
         query = (
-            "请完成一个需要主 Agent 协调的多步骤任务。"
-            "分别分析以下三个方面："
-            "一、本地模型发现与模型标识解析；"
-            "二、模型加载器如何根据模型类型和引擎偏好选择推理引擎；"
-            "三、Agent Runtime 如何调用模型并汇总任务结果。"
-            "请将三个方面作为独立子任务执行，等待全部子任务完成后再综合回答。"
+            "主 Agent 必须拆分并执行以下三个相互独立的子任务："
+            "子任务一计算 17 乘以 19；"
+            "子任务二计算 23 乘以 29；"
+            "子任务三计算 31 乘以 37。"
+            "三个子任务全部完成后，汇总各自结果并计算总和。"
+            "最终答案必须列出三个乘积以及总和 2137。"
         )
         state = await runtime.execute(
             query,
@@ -66,6 +66,8 @@ async def _run_agent_system():
 
         assert state.status.value == "completed", state.error_message or state.status.value
         assert isinstance(state.final_result, str) and state.final_result.strip()
+        normalized_result = state.final_result.replace(",", "").replace("，", "")
+        assert "2137" in normalized_result, state.final_result
         assert state.final_meta.get("orchestrated") is True
 
         dag = runtime.orchestrator.dag
