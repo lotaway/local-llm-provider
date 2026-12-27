@@ -25,20 +25,24 @@ def _accelerator_snapshot(device):
     return None
 
 
-def _engine_uses_accelerator(engine, device):
+def _engine_accelerator_evidence(engine, device):
     if device.type == "cpu":
-        return False
+        return "cpu"
     if engine.model_type == "transformers":
         model = getattr(engine, "model", None)
-        return model is not None and any(
+        if model is not None and any(
             parameter.device.type == device.type
             for parameter in model.parameters()
-        )
+        ):
+            return "model_parameters_on_accelerator"
+        return "model_parameters_not_on_accelerator"
     if engine.model_type == "gguf":
-        return getattr(engine, "n_gpu_layers", 0) != 0
+        return "gpu_layer_offload_configured" if getattr(engine, "n_gpu_layers", 0) != 0 else "gpu_layer_offload_disabled"
     if engine.model_type == "vllm":
-        return bool(getattr(engine, "_initialized", False)) and device.type == "cuda"
-    return False
+        if device.type == "cuda" and getattr(engine, "_initialized", False):
+            return "gpu_engine_initialized"
+        return "gpu_engine_not_initialized"
+    return "unverified"
 
 
 def test_agent_system():
@@ -114,9 +118,13 @@ async def _run_agent_system():
         assert llm.engine is not None
 
         memory_after = _accelerator_snapshot(device)
-        accelerator_used_by_engine = _engine_uses_accelerator(llm.engine, device)
+        accelerator_evidence = _engine_accelerator_evidence(llm.engine, device)
         if os.getenv("LLP_REQUIRE_GPU") == "1":
-            assert accelerator_used_by_engine, (
+            assert accelerator_evidence in {
+                "model_parameters_on_accelerator",
+                "gpu_layer_offload_configured",
+                "gpu_engine_initialized",
+            }, (
                 f"The selected inference engine did not confirm accelerator execution: "
                 f"engine={llm.engine.model_type}, device={device}"
             )
@@ -134,9 +142,9 @@ async def _run_agent_system():
             "gpu_available": gpu_available,
             "accelerator_device": str(device),
             "accelerator_name": device_name,
-            "accelerator_used_by_engine": accelerator_used_by_engine,
-            "accelerator_memory_allocated_before": memory_before,
-            "accelerator_memory_allocated_after": memory_after,
+            "accelerator_execution_evidence": accelerator_evidence,
+            "pytorch_accelerator_memory_allocated_before": memory_before,
+            "pytorch_accelerator_memory_allocated_after": memory_after,
             "capability_count": len(capabilities),
             "task_count": len(tasks),
             "tasks": [
