@@ -27,7 +27,7 @@ def test_agent_system():
     if state.error_message:
         print(f"Error: {state.error_message}")
 
-    return state.status.value == "completed"
+    assert state.status.value == "completed", state.error_message or state.status.value
 
 
 if __name__ == "__main__":
