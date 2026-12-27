@@ -77,7 +77,7 @@ The system uses **MongoDB as Source of Truth** with unified storage for document
 ```
 
 ### Data Flow
-1. Load documents from `DATA_PATH` (default: `./docs`)
+1. Load documents from `DATA_PATH` (default: `./docs`, a runtime document directory rather than repository documentation)
 2. Split into chunks and save to MongoDB
 3. Generate embeddings → Milvus
 4. Index full-text → Elasticsearch
@@ -590,7 +590,7 @@ Configure the model provider, model identifier, `ADMIN_TOKEN`, database URLs and
 python main.py
 ```
 
-The default local API origin is `http://127.0.0.1:8000`. Check process liveness and Conversation Store readiness with:
+The default local API origin is `http://127.0.0.1:8434`. Check process liveness and Conversation Store readiness with:
 
 - `GET /health/live`
 - `GET /health/ready`
