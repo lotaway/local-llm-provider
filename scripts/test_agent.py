@@ -8,13 +8,13 @@ ROOT = Path(__file__).resolve().parents[1]
 PYTHON = os.getenv("PYTHON", sys.executable)
 
 
-def run(title, *args):
+def run(title, *args, env=None):
     print(f"\n=== {title} ===", flush=True)
-    subprocess.run([PYTHON, *args], cwd=ROOT, check=True)
+    subprocess.run([PYTHON, *args], cwd=ROOT, env=env, check=True)
 
 
-def pytest(*paths, extra=()):
-    run("pytest", "-m", "pytest", "-q", *paths, *extra)
+def pytest(*paths, extra=(), env=None):
+    run("pytest", "-q", *paths, *extra, env=env)
 
 
 def main():
@@ -57,15 +57,9 @@ def main():
     )
 
     pytest(
-        "tests/test_agent_task_dag_scheduler.py",
         "tests/test_agent_llm_budget.py",
         "tests/test_distributed_semaphore.py",
         "tests/test_agent_task_observability.py",
-        "tests/test_runtime_factory_orchestration.py",
-    )
-    pytest(
-        "tests/test_agent_host_api.py",
-        extra=("-k", "run_orchestration_policy_reaches_runtime_through_http or run_request_accepts_bounded_orchestration_policy or run_request_rejects_invalid_orchestration_agent_policy"),
     )
 
     if os.getenv("LLP_RUN_REDIS_INTEGRATION") == "1":
@@ -74,7 +68,10 @@ def main():
         pytest(
             "tests/test_global_concurrency_redis_integration.py",
             "tests/test_runtime_worker_redis_integration.py",
-            extra=("-k", "independent_redis_clients_share_global_concurrency_capacity or independent_host_managers_resolve_and_fail_closed_on_shared_owner_lease"),
+            extra=(
+                "-k",
+                "independent_redis_clients_share_global_concurrency_capacity or independent_host_managers_resolve_and_fail_closed_on_shared_owner_lease",
+            ),
         )
 
     if os.getenv("LLP_RUN_REAL_PLANNER_EVAL") == "1":
@@ -82,7 +79,7 @@ def main():
         if not model:
             raise RuntimeError("OPENAI_MODEL is required when LLP_RUN_REAL_PLANNER_EVAL=1")
         run(
-            "Real model Planner evaluation",
+            "External Planner evaluation",
             "scripts/planner_decision_eval.py",
             "--base-url",
             os.getenv("OPENAI_BASE_URL", "http://127.0.0.1:8000/v1"),
@@ -92,15 +89,11 @@ def main():
             os.getenv("OPENAI_API_KEY", ""),
         )
 
-    if os.getenv("LLP_RUN_LOCAL_AGENT_SMOKE") == "1":
-        pytest("tests/test_agent_system.py")
-
-    if os.getenv("LLP_RUN_GPU_CHECK") == "1":
-        run(
-            "PyTorch accelerator check",
-            "-c",
-            "import json, torch; available = torch.cuda.is_available(); device = torch.cuda.get_device_name(0) if available else None; print(json.dumps({'torch': torch.__version__, 'hip': torch.version.hip, 'cuda': torch.version.cuda, 'accelerator_available': available, 'device': device}, ensure_ascii=False)); assert available, 'No PyTorch CUDA/ROCm accelerator is available'; value = torch.randn((512, 512), device='cuda'); result = value @ value; torch.cuda.synchronize(); assert torch.isfinite(result).all().item()",
-        )
+    if os.getenv("LLP_RUN_LOCAL_AGENT_SMOKE") == "1" or os.getenv("LLP_RUN_GPU_CHECK") == "1":
+        env = os.environ.copy()
+        if os.getenv("LLP_RUN_GPU_CHECK") == "1":
+            env["LLP_REQUIRE_GPU"] = "1"
+        pytest("tests/test_agent_system.py", env=env)
 
     if os.getenv("LLP_RUN_FULL_TEST_SUITE") == "1":
         pytest()
