@@ -49,29 +49,29 @@ Do not raise limits solely to remove a quota error. Check active work, queue bac
 Run the Agent workflow regression from the repository root:
 
 ```bash
-bash scripts/test_agent.sh
+python scripts/test_agent.py
 ```
 
-The default run covers the main Agent planning and delegation path, DAG scheduling, task dispatch, Pending/resume, cancellation, result aggregation, Host API, authorization, task leases, worker recovery and resource limits. It runs locally on the configured Python environment and does not require GitHub Actions.
+The Python runner executes focused pytest groups for planning, delegation, DAG scheduling, task dispatch, Pending/resume, cancellation, result aggregation, Host API, authorization, task leases, worker recovery and resource limits. It runs locally and does not require GitHub Actions or a shell-specific test implementation.
 
 Optional checks:
 
 ```bash
-REDIS_URL=redis://127.0.0.1:6379 LLP_RUN_REDIS_INTEGRATION=1 bash scripts/test_agent.sh
-OPENAI_BASE_URL=http://127.0.0.1:8000/v1 OPENAI_MODEL="your-model-id" LLP_RUN_REAL_PLANNER_EVAL=1 bash scripts/test_agent.sh
-LLP_RUN_LOCAL_AGENT_SMOKE=1 bash scripts/test_agent.sh
-LLP_RUN_GPU_CHECK=1 bash scripts/test_agent.sh
-LLP_RUN_FULL_TEST_SUITE=1 bash scripts/test_agent.sh
+REDIS_URL=redis://127.0.0.1:6379 LLP_RUN_REDIS_INTEGRATION=1 python scripts/test_agent.py
+OPENAI_BASE_URL=http://127.0.0.1:8000/v1 OPENAI_MODEL="your-model-id" LLP_RUN_REAL_PLANNER_EVAL=1 python scripts/test_agent.py
+LLP_RUN_LOCAL_AGENT_SMOKE=1 python scripts/test_agent.py
+LLP_RUN_GPU_CHECK=1 python scripts/test_agent.py
+LLP_RUN_FULL_TEST_SUITE=1 python scripts/test_agent.py
 ```
 
-The real Planner evaluation sends decision cases to the configured OpenAI-compatible model endpoint. It validates planning decisions and plan structure; it does not by itself prove that an entire Agent Run executed through every real external tool. The GPU check verifies that the selected Python environment can execute a PyTorch tensor operation on its CUDA/ROCm device. Run it in the WSL ROCm environment for AMD GPU verification. The full pytest option runs the repository test suite after the focused Agent checks.
+The real Planner evaluation sends decision cases to the configured OpenAI-compatible model endpoint. It validates planning decisions and plan structure; it does not by itself prove that an entire Agent Run executed through every real external tool. The local Agent smoke test uses the configured project model runtime. The GPU check verifies that the selected Python environment can execute a PyTorch tensor operation on its CUDA/ROCm device. Run it in the WSL ROCm environment for AMD GPU verification. The full pytest option runs the repository test suite after the focused Agent checks.
 
 ## Agent resource-limit regression
 
 Run the local regression suite from the repository root:
 
 ```bash
-bash scripts/test_agent_resource_limits.sh
+python scripts/test_agent.py
 ```
 
 The default run covers DAG scheduling, per-Agent and global Task concurrency, LLM budget/global concurrency, observability events, RuntimeFactory policy and HTTP rejection of client concurrency overrides.
@@ -79,9 +79,9 @@ The default run covers DAG scheduling, per-Agent and global Task concurrency, LL
 Optional checks:
 
 ```bash
-REDIS_URL=redis://127.0.0.1:6379 LLP_RUN_REDIS_INTEGRATION=1 bash scripts/test_agent_resource_limits.sh
-LLP_RUN_FULL_TEST_SUITE=1 bash scripts/test_agent_resource_limits.sh
-OPENAI_BASE_URL=http://127.0.0.1:8000/v1 OPENAI_MODEL="your-model-id" LLP_RUN_REAL_PLANNER_EVAL=1 bash scripts/test_agent_resource_limits.sh
+REDIS_URL=redis://127.0.0.1:6379 LLP_RUN_REDIS_INTEGRATION=1 python scripts/test_agent.py
+LLP_RUN_FULL_TEST_SUITE=1 python scripts/test_agent.py
+OPENAI_BASE_URL=http://127.0.0.1:8000/v1 OPENAI_MODEL="your-model-id" LLP_RUN_REAL_PLANNER_EVAL=1 python scripts/test_agent.py
 ```
 
 The Redis check uses two independent Redis clients to verify shared global capacity. The real Planner evaluation requires an available OpenAI-compatible endpoint and records its results under `artifacts/planner-decision-evaluation.jsonl`. The real endpoint evaluation checks Planner decisions; it does not replace production GPU load testing or Provider-specific concurrency validation.
