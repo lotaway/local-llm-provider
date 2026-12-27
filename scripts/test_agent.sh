@@ -22,7 +22,6 @@ run_tests() {
 
 printf '\n%s\n' "=== Agent orchestration and lifecycle ==="
 run_tests \
-  tests/test_agent_system.py \
   tests/test_planning_agent.py \
   tests/test_agent_plan_validation.py \
   tests/test_orchestration_planning.py \
@@ -79,6 +78,11 @@ if [[ "${LLP_RUN_REAL_PLANNER_EVAL:-0}" == "1" ]]; then
     --base-url "${OPENAI_BASE_URL:-http://127.0.0.1:8000/v1}" \
     --model "$OPENAI_MODEL" \
     --api-key "${OPENAI_API_KEY:-}"
+fi
+
+if [[ "${LLP_RUN_LOCAL_AGENT_SMOKE:-0}" == "1" ]]; then
+  printf '\\n%s\\n' "=== Real local model Agent execution ==="
+  run_tests tests/test_agent_system.py
 fi
 
 if [[ "${LLP_RUN_GPU_CHECK:-0}" == "1" ]]; then
