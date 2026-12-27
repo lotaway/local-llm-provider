@@ -39,7 +39,16 @@ local-llm-provider
 
 ## Agent Orchestration
 
-See [Multi-Agent Orchestration](docs/multi-agent-orchestration.md) for the RuntimeFactory/AgentRuntime execution flow, Planner contract, Task and Run states, Pending recovery, authorization boundaries, configuration, API/event schema and operational checks.
+Every Run enters the same main-Agent orchestration lifecycle. The main Agent plans the request and either answers directly, asks for clarification, or delegates work to registered child-Agent capabilities.
+
+- Long-running work such as builds, tests, parsing and batch processing is delegated to child Tasks. A single indivisible long-running operation is still delegated as one Task.
+- Independent Tasks run concurrently; dependent Tasks follow the DAG dependency graph.
+- Child Agents receive only their task input, read-only context and successful dependency outputs. They cannot finalize the Run or write the final Conversation message.
+- The main Agent owns Run state, budgets, deadlines, Pending/resume, recovery, result validation, aggregation and the final response.
+- Missing capabilities, invalid plans, permission failures and incompatible recovery checkpoints fail explicitly. The runtime does not silently fall back to a legacy single-agent execution path.
+- Task and LLM concurrency limits are server-owned. Saturated capacity queues work; clients cannot override the limits.
+
+The Agent Host API, lifecycle states, Pending decisions, Client Execution, recovery and deployment instructions are documented in the sections below.
 
 ## RAG Architecture
 
@@ -200,7 +209,7 @@ Create run request:
 {
   "query": "user task",
   "session_id": "optional-session-id",
-  "start_agent": "qa",
+  "idempotency_key": "optional-stable-request-key",
   "client_capabilities": ["filesystem", "shell"],
   "background": false,
   "context": {}
@@ -528,3 +537,155 @@ cannot silently upgrade torch either. CI applies the same constraint file.
 
 and `python scripts/todo_guard.py --check` (checked TODO references resolve).
 The CI job additionally asserts those referenced tests are green in the JUnit report.
+
+
+## Development and Operations
+
+### Python environment
+
+Install the PyTorch build that matches the host before installing project extras. This is important for ROCm and CUDA environments because a generic dependency installation may replace the accelerator-specific PyTorch wheel.
+
+```bash
+bash scripts/install.sh
+```
+
+For TTS, initialize the bundled StyleTTS2 dependency and install its runtime requirements after activating the intended Python environment:
+
+```bash
+mamba activate py313
+bash scripts/setup_styletts2.sh
+```
+
+To run only the StyleTTS2 environment diagnostics:
+
+```bash
+bash scripts/setup_styletts2.sh --check-only
+```
+
+### Third-party services
+
+All third-party infrastructure used by this repository is declared in `docker-compose.env.yml`. Do not create separate Redis, MongoDB, Milvus, Elasticsearch or Neo4j containers for development or tests.
+
+Start only Redis when running Redis-specific tests:
+
+```bash
+docker compose -f docker-compose.env.yml up -d redis
+```
+
+Start the common data services when required by the selected feature:
+
+```bash
+docker compose -f docker-compose.env.yml up -d mongodb redis elasticsearch neo4j milvus
+```
+
+Docker Compose starts Milvus dependencies such as etcd and MinIO through its declared dependency graph. Optional model-serving services use the `rocm`, `cuda` or `cpu` profiles in the same Compose file. On macOS, run Apple Metal model servers natively rather than expecting Docker Desktop to expose Metal acceleration.
+
+Configure the project connection variables in `.env`. The Redis password defaults to `123123` in the Compose file; if it is overridden, use the same password in `REDIS_URL`. Existing Compose services should be reused rather than starting duplicate instances.
+
+### Start the Agent Host
+
+Configure the model provider, model identifier, `ADMIN_TOKEN`, database URLs and other required settings in `.env`. Install the project dependencies, then start the FastAPI application:
+
+```bash
+python main.py
+```
+
+The default local API origin is `http://127.0.0.1:8000`. Check process liveness and Conversation Store readiness with:
+
+- `GET /health/live`
+- `GET /health/ready`
+
+Readiness checks the Conversation Store and does not invoke an LLM.
+
+### One-click Agent regression
+
+Run from the repository root:
+
+```bash
+python scripts/test_agent.py
+```
+
+The Python runner executes focused regression groups for Planner, orchestration, DAG scheduling, Task dispatch, Pending/resume, cancellation, result aggregation, Host API, authorization, task leases, worker recovery and resource limits. It does not start Docker containers or provision third-party services.
+
+Optional checks:
+
+```bash
+REDIS_URL=redis://:123123@127.0.0.1:6379/0 LLP_RUN_REDIS_INTEGRATION=1 python scripts/test_agent.py
+OPENAI_BASE_URL=http://127.0.0.1:8000/v1 OPENAI_MODEL="your-model-id" LLP_RUN_REAL_PLANNER_EVAL=1 python scripts/test_agent.py
+LLP_RUN_LOCAL_AGENT_SMOKE=1 python scripts/test_agent.py
+LLP_RUN_GPU_CHECK=1 python scripts/test_agent.py
+LLP_RUN_FULL_TEST_SUITE=1 python scripts/test_agent.py
+```
+
+- Redis integration tests require the existing Compose Redis service and a matching `REDIS_URL`; they never start a Redis container themselves.
+- Real Planner evaluation requires an available OpenAI-compatible endpoint and `OPENAI_MODEL`. It evaluates Planner decisions and plan structure; it does not alone prove the full real-tool Agent lifecycle.
+- Local Agent smoke runs `tests/test_agent_system.py`.
+- GPU check verifies PyTorch accelerator availability and executes a tensor operation. Run it in the WSL ROCm environment for AMD GPU validation; PyTorch exposes ROCm devices through the `torch.cuda` API.
+- Full-suite mode runs the repository's complete pytest suite after the focused Agent regression groups.
+
+These are manually invoked checks. They are not run on every commit and do not require a GitHub Actions or self-hosted GPU runner.
+
+### Agent API and lifecycle
+
+All `/v1/agents/*` endpoints require an authenticated Bearer token. The authenticated client identity determines Session ownership.
+
+| Method | Path | Purpose |
+| --- | --- | --- |
+| POST | `/v1/agents/sessions` | Create a Session |
+| GET | `/v1/agents/sessions` | List owned Sessions |
+| GET | `/v1/agents/sessions/{session_id}` | Read a Session |
+| POST | `/v1/agents/sessions/{session_id}/archive` | Archive a Session |
+| DELETE | `/v1/agents/sessions/{session_id}` | Start Session deletion |
+| GET | `/v1/agents/sessions/{session_id}/messages` | Read Conversation history |
+| POST | `/v1/agents/runs` | Create a Run |
+| GET | `/v1/agents/runs/{run_id}` | Read Run state |
+| GET | `/v1/agents/runs/{run_id}/events` | Read Run lifecycle events |
+| GET | `/v1/agents/runs/{run_id}/context` | Read safe context projection |
+| POST | `/v1/agents/runs/{run_id}/decisions` | Resolve a human Pending action |
+| POST | `/v1/agents/runs/{run_id}/client-results` | Submit a Client Execution result |
+| POST | `/v1/agents/runs/{run_id}/cancel` | Cancel a Run |
+| GET | `/v1/agents/metrics` | Read admin-only aggregate metrics |
+
+A Run request uses `query` or `messages`, with optional `session_id`, `idempotency_key`, `context`, `client_capabilities`, `context_policy`, `orchestration_policy` and `background`. There is no client-selectable starting Agent or single-agent execution mode.
+
+Omitting `session_id` creates or resolves the Session associated with the authenticated owner and idempotency key. Supplying a Session ID requires an active Session owned by the caller. Reuse the same idempotency key when retrying the same logical request.
+
+Run states such as `queued`, `running`, `waiting_human` and `waiting_client` are non-terminal. A waiting Run remains active in its Session. Only the main Agent commits the final assistant Conversation message after required Tasks and result aggregation complete.
+
+When a Run is `waiting_human`, submit a decision using the current `pending_id`. The decision must match the Pending kind. Repeated identical decisions are idempotent; do not blindly retry tool execution after a conflict.
+
+When a Run is `waiting_client`, execute the requested action only on the authorized client and submit its result with the matching `execution_id`. Client capabilities must be registered and remain active. The server does not execute client-only local filesystem, process or desktop actions.
+
+### Run Store and multi-instance deployment
+
+The default file Run Store is intended for a single-process deployment. Production deployments must enable durable Run persistence and select a compatible shared backend. Redis-backed multi-instance operation additionally requires shared Run snapshots, active-Run admission, resource locks, global concurrency, idempotency reservations, Client Registry and owner-worker routing.
+
+Each Host instance must run one application process, use a unique `AGENT_HOST_WORKER_ID`, publish its direct `AGENT_HOST_PUBLIC_URL`, and share a strong `AGENT_HOST_INTERNAL_TOKEN` with peer instances. Do not use a load-balancer URL as the worker's public URL. Use HTTPS or a trusted private network for Host-to-Host traffic.
+
+Do not assume that Redis ContextStorage alone makes a deployment multi-instance safe. Live Runtime instances and asyncio Tasks remain process-local. A replacement Host may recover only compatible orchestration checkpoints; unsupported or uncertain non-idempotent operations fail closed and require reconciliation.
+
+### Concurrency and observability
+
+The main server-side controls are:
+
+- `AGENT_ORCHESTRATION_MAX_PARALLEL_TASKS`: concurrent child Tasks per Run.
+- `AGENT_ORCHESTRATION_MAX_PARALLEL_PER_AGENT`: concurrent Tasks per Agent.
+- `MAX_AGENT_TASK_CONCURRENCY_GLOBAL`: global child Task capacity.
+- `MAX_LLM_CONCURRENCY_PER_RUN` and `MAX_LLM_CONCURRENCY_GLOBAL`: model request capacity.
+- `GLOBAL_CONCURRENCY_BACKEND`: process-local memory or shared Redis capacity.
+
+Capacity limits are configured by the server, not by Run requests. Saturated capacity queues work. Resource locks represent mutual exclusion and fencing; they are not GPU, CPU or memory monitoring.
+
+Use `session_id`, `run_id` and `task_id` to correlate logs and events. The admin-only metrics endpoint exposes bounded aggregate counters, not prompts, credentials or raw tool arguments. Task lifecycle events include queue waits, execution, retries, Pending, completion and failure.
+
+### Data ownership and recovery
+
+MongoDB is the authoritative store for Sessions, committed Conversation messages, summaries and memory records. The Agent Run Store owns Run identity, idempotency, Pending actions and recovery checkpoints. ContextStorage contains Run-scoped execution snapshots and does not replace the Run Store. Milvus, Elasticsearch and Neo4j are derived retrieval indexes and can be rebuilt from authoritative records.
+
+Conversation history is append-only. Summaries and long-term memory are derived context and never replace original messages. MCP registries, transports, subprocesses, live clients and asyncio Tasks are recreated after recovery; they are not restored from serialized state.
+
+For backup and restore, back up the Conversation database, Run Store and selected ContextStorage backend independently with a common timestamp. Restore them from a compatible point, verify readiness and worker ownership, and rebuild derived indexes if needed. Reconcile uncertain external writes against the authoritative provider before retrying.
+
+### Configuration reference
+
+`.env.example` is the source of truth for environment variable names and defaults. Keep deployment-specific values in `.env`; do not add client-facing controls for server-owned orchestration or concurrency policy.
