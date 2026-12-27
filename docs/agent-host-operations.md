@@ -52,12 +52,12 @@ Run the Agent workflow regression from the repository root:
 python scripts/test_agent.py
 ```
 
-The Python runner executes focused pytest groups for planning, delegation, DAG scheduling, task dispatch, Pending/resume, cancellation, result aggregation, Host API, authorization, task leases, worker recovery and resource limits. It runs locally and does not require GitHub Actions or a shell-specific test implementation.
+The Python runner executes focused pytest groups for planning, delegation, DAG scheduling, task dispatch, Pending/resume, cancellation, result aggregation, Host API, authorization, task leases, worker recovery and resource limits. It runs locally and does not require GitHub Actions or a shell-specific test implementation. Third-party services are managed only by the repository's `docker-compose.env.yml`. The runner never starts containers or creates test services. Reuse the existing Compose Redis service; if it is not running, start that declared service with `docker compose -f docker-compose.env.yml up -d redis` rather than creating another Redis container.
 
 Optional checks:
 
 ```bash
-REDIS_URL=redis://127.0.0.1:6379 LLP_RUN_REDIS_INTEGRATION=1 python scripts/test_agent.py
+REDIS_URL=redis://:123123@127.0.0.1:6379/0 LLP_RUN_REDIS_INTEGRATION=1 python scripts/test_agent.py
 OPENAI_BASE_URL=http://127.0.0.1:8000/v1 OPENAI_MODEL="your-model-id" LLP_RUN_REAL_PLANNER_EVAL=1 python scripts/test_agent.py
 LLP_RUN_LOCAL_AGENT_SMOKE=1 python scripts/test_agent.py
 LLP_RUN_GPU_CHECK=1 python scripts/test_agent.py
@@ -79,7 +79,7 @@ The default run covers DAG scheduling, per-Agent and global Task concurrency, LL
 Optional checks:
 
 ```bash
-REDIS_URL=redis://127.0.0.1:6379 LLP_RUN_REDIS_INTEGRATION=1 python scripts/test_agent.py
+REDIS_URL=redis://:123123@127.0.0.1:6379/0 LLP_RUN_REDIS_INTEGRATION=1 python scripts/test_agent.py
 LLP_RUN_FULL_TEST_SUITE=1 python scripts/test_agent.py
 OPENAI_BASE_URL=http://127.0.0.1:8000/v1 OPENAI_MODEL="your-model-id" LLP_RUN_REAL_PLANNER_EVAL=1 python scripts/test_agent.py
 ```
