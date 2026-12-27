@@ -44,6 +44,27 @@ The default `RUN_QUOTA_BACKEND=memory` enforces user and Session quotas within o
 
 Do not raise limits solely to remove a quota error. Check active work, queue backlog, token use, memory pressure, and provider capacity first.
 
+## Agent one-click regression
+
+Run the Agent workflow regression from the repository root:
+
+```bash
+bash scripts/test_agent.sh
+```
+
+The default run covers the main Agent planning and delegation path, DAG scheduling, task dispatch, Pending/resume, cancellation, result aggregation, Host API, authorization, task leases, worker recovery and resource limits. It runs locally on the configured Python environment and does not require GitHub Actions.
+
+Optional checks:
+
+```bash
+REDIS_URL=redis://127.0.0.1:6379 LLP_RUN_REDIS_INTEGRATION=1 bash scripts/test_agent.sh
+OPENAI_BASE_URL=http://127.0.0.1:8000/v1 OPENAI_MODEL="your-model-id" LLP_RUN_REAL_PLANNER_EVAL=1 bash scripts/test_agent.sh
+LLP_RUN_GPU_CHECK=1 bash scripts/test_agent.sh
+LLP_RUN_FULL_TEST_SUITE=1 bash scripts/test_agent.sh
+```
+
+The real Planner evaluation sends decision cases to the configured OpenAI-compatible model endpoint. It validates planning decisions and plan structure; it does not by itself prove that an entire Agent Run executed through every real external tool. The GPU check verifies that the selected Python environment can execute a PyTorch tensor operation on its CUDA/ROCm device. Run it in the WSL ROCm environment for AMD GPU verification. The full pytest option runs the repository test suite after the focused Agent checks.
+
 ## Agent resource-limit regression
 
 Run the local regression suite from the repository root:
