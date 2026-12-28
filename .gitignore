@@ -174,3 +174,7 @@ __marimo__/
 llama.cpp
 # Local credentials and audit data
 .auth/
+
+# Pytest reports
+/reports/*.html
+/reports/*.xml
