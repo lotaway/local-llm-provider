@@ -47,6 +47,20 @@ build-backend = "setuptools.build_meta"
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
+addopts = "-v -ra --strict-markers --strict-config --durations=20 --html=reports/pytest-report.html --self-contained-html --junitxml=reports/junit.xml"
+log_cli = true
+log_cli_level = "INFO"
+markers = [
+  "unit: isolated unit tests",
+  "integration: tests requiring external services",
+  "agent: Agent orchestration and runtime tests",
+  "llm: tests requiring a local or remote language model",
+  "gpu: tests requiring an available accelerator",
+  "e2e: end-to-end workflow tests",
+  "security: security and authorization tests",
+  "slow: long-running tests",
+  "optional: tests requiring optional dependencies",
+]
 
 # Note: torch installation reference
 # torch install: https://rocm.docs.amd.com/projects/radeon-ryzen/en/latest/docs/install/installrad/wsl/install-pytorch.html#verify-pytorch-installation
@@ -91,6 +105,13 @@ acp-agent = "adapters.stdio_adapter:main"
 
 # Optional dependencies
 [project.optional-dependencies]
+test = [
+    "pytest>=8.3",
+    "pytest-asyncio>=1.2",
+    "pytest-cov>=6.0",
+    "pytest-html>=4.1",
+    "pytest-timeout>=2.3",
+]
 # Quantization is optional: bitsandbytes pulls torch>=2.3, which can replace
 # a host ROCm/CUDA wheel during a plain "pip install -e .". Install the host
 # PyTorch build first, then use scripts/install.sh and the [quantization] extra.
