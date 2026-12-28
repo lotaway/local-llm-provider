@@ -12,11 +12,11 @@
 - [ ] **AGTEST-PROVIDER-FENCING** 对实际接入的第三方写 Provider 执行事务级 conformance test，确认 Provider 在副作用提交边界原子比较 fencing token。
 - [ ] **AGTEST-LIVE-INDEX** 使用 Compose 中已有的 Milvus、Elasticsearch 和 Neo4j，验证 owner/Session scope 删除及相邻数据保留。
 - [ ] **AGTEST-RESOURCE-LIVE** 使用同一套真实模型运行时验证 Planner/子 Agent 并发、排队和恢复；使用 Compose 中已有 Redis 验证跨客户端全局并发容量，不创建额外容器。
-- [ ] **AGTEST-RELEASE** 执行 `python scripts/test_agent.py`、所需的真实服务集成测试及 `LLP_RUN_FULL_TEST_SUITE=1`，记录环境、模型、commit SHA 和失败项。
+- [ ] **AGTEST-RELEASE** 执行 `python scripts/test_agent.py`，自动运行完整 pytest、可用本地模型测试、受支持 GPU 测试及已配置的 Redis 集成测试，记录环境、模型、commit SHA 和失败项。
 
 ## 执行约束
 
-- 测试入口统一使用 `python scripts/test_agent.py`。
+- 测试入口统一使用 `python scripts/test_agent.py`，不要求通过环境变量选择测试类别；脚本根据模型、GPU 和已配置服务自动决定执行或明确跳过。
 - 第三方环境统一使用 `docker-compose.env.yml`，测试脚本不得启动或创建重复服务。
 - 真实模型、Redis、数据库和 GPU 验收使用现有服务与项目配置。
 - GPU 测试验证程序和推理引擎的通用加速能力，不以 ROCm、CUDA 或其他单一后端作为测试体系边界。
