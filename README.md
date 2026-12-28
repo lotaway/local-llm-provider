@@ -100,15 +100,26 @@ Install Vscode Continue Plugin and connect to the server.
 
 ### Install Requirements
 
-Install the PyTorch build for your host first (see HARDWARE.md), then use the
-guarded installer so pip cannot replace it with the default PyPI wheel:
+For a standard installation, use the dependencies declared in
+`pyproject.toml`:
 
 ```bash
-bash scripts/install.sh
+pip install -e .
 ```
 
-Plain `pip install -e .` (or `uv pip install -e .`) skips the pin and may
-silently replace a ROCm/CUDA `torch` build with the PyPI default.
+The base dependencies include `sentence-transformers`, which can install or
+upgrade PyTorch during dependency resolution. If you need to preserve an
+already installed host-specific PyTorch build (ROCm, CUDA or CPU), install
+that build first and use the optional protected installer:
+
+```bash
+bash scripts/install-with-torch-protection.sh
+```
+
+The protected installer pins the installed `torch`, `torchaudio` and
+`torchvision` versions during dependency resolution, then verifies that
+they remain unchanged. It is not required when replacing the existing
+PyTorch build is acceptable.
 
 ### StyleTTS2 Voice Engine
 
@@ -527,7 +538,7 @@ pip replace a host-specific ROCm/CUDA wheel with the default PyPI build.
 2. Verify it and pin its exact versions:
    `python scripts/check_torch_build.py --constraints /tmp/torch-constraints.txt`
 3. Install through the guarded entry point:
-   `bash scripts/install.sh` or `EXTRAS=tts,quantization bash scripts/install.sh`
+   `bash scripts/install-with-torch-protection.sh` or `bash scripts/install-with-torch-protection.sh tts,quantization`
    (writes a temp constraints file, runs
    `pip install -c <tmp> -e ".[...]"`, then re-verifies the pinned versions
    with `check_torch_build.py --expect <tmp>`).
@@ -546,7 +557,7 @@ The CI job additionally asserts those referenced tests are green in the JUnit re
 Install the PyTorch build that matches the host before installing project extras. This is important for ROCm and CUDA environments because a generic dependency installation may replace the accelerator-specific PyTorch wheel.
 
 ```bash
-bash scripts/install.sh
+bash scripts/install-with-torch-protection.sh
 ```
 
 For TTS, initialize the bundled StyleTTS2 dependency and install its runtime requirements after activating the intended Python environment:
@@ -599,10 +610,17 @@ Readiness checks the Conversation Store and does not invoke an LLM.
 
 ### Automated tests
 
-Install the test dependencies into the currently active Python environment. The guarded installer preserves the host-specific PyTorch build:
+Install test dependencies using the standard optional dependency group:
 
 ```bash
-bash scripts/install.sh test
+pip install -e ".[test]"
+```
+
+This may resolve or upgrade PyTorch through the base dependencies. To preserve
+an already installed ROCm, CUDA or CPU PyTorch build, use the protected installer:
+
+```bash
+bash scripts/install-with-torch-protection.sh test
 ```
 
 Run the complete test suite from the repository root:
