@@ -30,6 +30,10 @@ def manager_for_worker(worker_id, store, registry):
     manager.shared_run_store = store
     manager.runtime_worker_id = worker_id
     manager.runtime_worker_registry = registry
+    manager.session_latest = {}
+    manager._store_versions = {}
+    manager.runs = {}
+    manager.tasks = {}
     return manager
 
 
