@@ -1,25 +1,23 @@
-import torch
 from importlib.metadata import PackageNotFoundError, version
-from transformers import (
-    BitsAndBytesConfig,
-)
+
+import pytest
 
 
+@pytest.mark.optional
 def test_bitsandbytes():
+    torch = pytest.importorskip("torch")
+    transformers = pytest.importorskip("transformers")
+
     try:
-        # Ensure bitsandbytes is actually installed before constructing the config
         version("bitsandbytes")
     except PackageNotFoundError:
-        print("bitsandbytes is not installed or not available on this platform. Skipping test.")
-        return
+        pytest.skip("bitsandbytes is not installed")
 
-    quantization_config = BitsAndBytesConfig(
+    quantization_config = transformers.BitsAndBytesConfig(
         load_in_4bit=True,
         bnb_4bit_quant_type="nf4",
         bnb_4bit_compute_dtype=torch.float16,
         llm_int8_enable_fp32_cpu_offload=True,
     )
-    print("Successfully created BitsAndBytesConfig:", quantization_config)
 
-if __name__ == '__main__':
-    test_bitsandbytes()
+    assert quantization_config.load_in_4bit
