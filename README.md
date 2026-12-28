@@ -554,7 +554,14 @@ The CI job additionally asserts those referenced tests are green in the JUnit re
 
 ### Python environment
 
-Install the PyTorch build that matches the host before installing project extras. This is important for ROCm and CUDA environments because a generic dependency installation may replace the accelerator-specific PyTorch wheel.
+Install project dependencies through the standard package metadata:
+
+```bash
+pip install -e .
+```
+
+If the environment already has a ROCm, CUDA or CPU PyTorch build that must
+remain unchanged, install that build first and use the protected installer:
 
 ```bash
 bash scripts/install-with-torch-protection.sh
