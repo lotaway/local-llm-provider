@@ -1,22 +1,15 @@
+import ctypes.util
+
+import pytest
+
+
+@pytest.mark.gpu
 def test_cuda():
-    import sys
-    import os
+    torch = pytest.importorskip("torch")
+    if not torch.cuda.is_available():
+        pytest.skip("No CUDA-compatible PyTorch accelerator is available")
 
-    print(os.path.dirname(sys.executable))
-    print(sys.exec_prefix)
-    import ctypes.util
-
-    print(f'nvcuda lib path: {ctypes.util.find_library("nvcuda")}')
-    import torch
-
-    is_cuda = torch.cuda.is_available()
-    print(f"cuda available: {is_cuda}")
-    print(f"cuda version: {torch.version.cuda}")
-    if is_cuda:
-        print(f"cuda device: {torch.cuda.get_device_name(0)}")
-    else:
-        print("No cuda device available")
-
-
-if __name__ == "__main__":
-    test_cuda()
+    print(torch.__file__)
+    print(torch.version.cuda)
+    print(ctypes.util.find_library("nvcuda"))
+    print(torch.cuda.get_device_name(0))
