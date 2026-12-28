@@ -11,8 +11,8 @@ from application.runtime.distributed_semaphore import RedisAsyncGlobalLimiter, R
 pytestmark = [
     pytest.mark.integration,
     pytest.mark.skipif(
-    not os.getenv("REDIS_URL", "").strip(),
-    reason="REDIS_URL is required for shared global concurrency integration",
+        not os.getenv("REDIS_URL", "").strip(),
+        reason="REDIS_URL is required for shared global concurrency integration",
     ),
 ]
 
