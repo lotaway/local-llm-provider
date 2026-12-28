@@ -51,6 +51,9 @@ testpaths = ["tests"]
 addopts = "-v -ra --strict-markers --strict-config --durations=20 --html=reports/pytest-report.html --self-contained-html --junitxml=reports/junit.xml"
 log_cli = true
 log_cli_level = "INFO"
+log_file = "reports/pytest.log"
+log_file_level = "INFO"
+log_file_format = "%(asctime)s %(levelname)s %(name)s %(message)s"
 markers = [
   "unit: isolated unit tests",
   "integration: tests requiring external services",
