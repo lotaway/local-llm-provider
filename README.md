@@ -597,21 +597,36 @@ The default local API origin is `http://127.0.0.1:8434`. Check process liveness 
 
 Readiness checks the Conversation Store and does not invoke an LLM.
 
-### One-click Agent regression
+### Automated tests
 
-Run from the repository root:
+Install the test dependencies into the currently active Python environment. The guarded installer preserves the host-specific PyTorch build:
 
 ```bash
-python scripts/test_agent.py
+EXTRAS=test bash scripts/install.sh
 ```
 
-The runner executes the complete pytest suite with one command. The real-model Agent test automatically uses the application's local model registry when a model is available and reports a skip when no local model is installed. It automatically checks accelerator execution when a supported PyTorch accelerator is available; otherwise the model test can still run on CPU and reports the detected device. The runner does not start Docker containers or provision third-party services.
+Run the complete test suite from the repository root:
 
-If `REDIS_URL` is present, the runner also executes the Redis integration cases against that existing service. No separate flag is required, and no Redis container is started.
+```bash
+pytest
+```
 
-The real-model Agent test uses `LocalLLModel` and `RuntimeFactory.create_with_all_agents()`. It verifies real model loading, multi-task delegation, child-task completion and final aggregation. GPU checks use the supported accelerator exposed by the project and the selected inference engine; they are not tied to ROCm, CUDA or MPS specifically. PyTorch memory values cover allocations managed by PyTorch, not total device memory or external inference-process allocations.
+Pytest discovers test modules and cases under `tests/` automatically. Test categories use registered markers:
 
-These checks are run manually with the single test command and do not require GitHub Actions or a self-hosted GPU runner.
+```bash
+pytest -m unit
+pytest -m integration
+pytest -m "agent or llm"
+pytest -m gpu
+```
+
+The default command runs all discovered tests. Tests that require unavailable optional dependencies, a local model, a supported accelerator or explicitly configured external services report `SKIPPED` with a reason. Tests never start or create duplicate infrastructure; use the existing services declared in `docker-compose.env.yml`.
+
+Each run prints verbose case results, captured application logs, skip reasons and the slowest tests. It also writes `reports/pytest-report.html` and `reports/junit.xml`. The HTML report is suitable for local inspection, while JUnit XML can be consumed by CI or other report tools.
+
+The real-model Agent test uses `LocalLLModel` and `RuntimeFactory.create_with_all_agents()`. It verifies real model loading, multi-task delegation, child-task completion and final aggregation. Accelerator checks use the backend supported by the selected inference engine rather than assuming ROCm, CUDA or MPS.
+
+`python scripts/test_agent.py` remains as a compatibility alias for `pytest`; it does not implement a separate test-discovery or scheduling path. Tests are run manually and do not require GitHub Actions or a self-hosted GPU runner.
 
 ### Agent API and lifecycle
 
