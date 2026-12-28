@@ -52,9 +52,6 @@ def _engine_accelerator_evidence(engine, device):
 @pytest.mark.agent
 @pytest.mark.llm
 @pytest.mark.e2e
-@pytest.mark.agent
-@pytest.mark.llm
-@pytest.mark.e2e
 def test_agent_system():
     asyncio.run(_run_agent_system())
 
