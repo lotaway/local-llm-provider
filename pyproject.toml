@@ -117,8 +117,8 @@ test = [
     "pytest-timeout>=2.3",
 ]
 # Quantization is optional: bitsandbytes pulls torch>=2.3, which can replace
-# a host ROCm/CUDA wheel during a plain "pip install -e .". Install the host
-# PyTorch build first, then use scripts/install.sh and the [quantization] extra.
+# a host ROCm/CUDA wheel during dependency resolution. Install the host
+# PyTorch build first, then use scripts/install-with-torch-protection.sh.
 quantization = [
     "bitsandbytes>=0.43.0",
 ]
@@ -156,5 +156,5 @@ tts = [
 ]
 # 使用方式: pip install -e .[vllm] / pip install -e .[tts]
 # 注意: [tts] 不包含 torch/torchaudio，需先按宿主安装对应的 ROCm/CUDA/CPU 构建。
-# 安装顺序见 scripts/install.sh：check_torch_build.py 生成 constraints，
+# 安装顺序见 scripts/install-with-torch-protection.sh：check_torch_build.py 生成 constraints，
 # pip install -c <constraints> -e . 保证不会覆盖宿主 torch。
