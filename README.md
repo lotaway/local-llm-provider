@@ -602,7 +602,7 @@ Readiness checks the Conversation Store and does not invoke an LLM.
 Install the test dependencies into the currently active Python environment. The guarded installer preserves the host-specific PyTorch build:
 
 ```bash
-EXTRAS=test bash scripts/install.sh
+bash scripts/install.sh test
 ```
 
 Run the complete test suite from the repository root:
