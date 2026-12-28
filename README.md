@@ -620,9 +620,9 @@ pytest -m "agent or llm"
 pytest -m gpu
 ```
 
-The default command runs all discovered tests. Tests that require unavailable optional dependencies, a local model, a supported accelerator or explicitly configured external services report `SKIPPED` with a reason. Tests never start or create duplicate infrastructure; use the existing services declared in `docker-compose.env.yml`.
+The default command runs all discovered tests. The test setup loads the project `.env` before collection. Tests that require unavailable optional dependencies, a local model, a supported accelerator or explicitly configured external services report `SKIPPED` with a reason. Tests never start or create duplicate infrastructure; use the existing services declared in `docker-compose.env.yml`.
 
-Each run prints verbose case results, captured application logs, skip reasons and the slowest tests. It also writes `reports/pytest-report.html` and `reports/junit.xml`. The HTML report is suitable for local inspection, while JUnit XML can be consumed by CI or other report tools.
+Each run prints verbose case results, live application logs, skip reasons and the slowest tests. It also writes `reports/pytest.log`, `reports/pytest-report.html` and `reports/junit.xml`. The HTML report is suitable for local inspection, while JUnit XML can be consumed by CI or other report tools.
 
 The real-model Agent test uses `LocalLLModel` and `RuntimeFactory.create_with_all_agents()`. It verifies real model loading, multi-task delegation, child-task completion and final aggregation. Accelerator checks use the backend supported by the selected inference engine rather than assuming ROCm, CUDA or MPS.
 
