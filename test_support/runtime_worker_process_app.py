@@ -34,6 +34,16 @@ manager.shared_run_store = run_store
 manager.runtime_worker_registry = worker_registry
 manager.runtime_worker_id = worker_id
 manager.runtime_worker_internal_token = os.environ["AGENT_HOST_INTERNAL_TOKEN"]
+manager.session_latest = {session_id: run_id}
+manager._store_versions = {}
+manager.tasks = {}
+stored_run = run_store.get(run_id)
+stored_snapshot = stored_run[1] if stored_run else {}
+manager.runs = (
+    {run_id: {"runtime": SimpleNamespace(_active_run_task=None)}}
+    if stored_snapshot.get("runtime_owner_worker_id") == worker_id
+    else {}
+)
 run_id = os.environ["TEST_RUN_ID"]
 session_id = os.environ["TEST_SESSION_ID"]
 
