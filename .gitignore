@@ -178,3 +178,4 @@ llama.cpp
 # Pytest reports
 /reports/*.html
 /reports/*.xml
+/reports/*.log
