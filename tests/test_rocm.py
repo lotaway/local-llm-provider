@@ -1,12 +1,13 @@
-def test_ROCm():
-    import torch
-
-    print(f"amd hip version: {torch.version.hip}")  # Will have hip version '6.4.2'
-    print(f"gpu cuda is available: {torch.cuda.is_available()}")
-    print(
-        f"gpu device: {torch.cuda.current_device()}"
-    )  # Must be have device index such as '0', or can't run in gpu
+import pytest
 
 
-if __name__ == "__main__":
-    test_ROCm()
+@pytest.mark.gpu
+def test_rocm():
+    torch = pytest.importorskip("torch")
+    if torch.version.hip is None:
+        pytest.skip("The installed PyTorch build does not use ROCm")
+    if not torch.cuda.is_available():
+        pytest.skip("No ROCm accelerator is available")
+
+    print(torch.version.hip)
+    print(torch.cuda.get_device_name(torch.cuda.current_device()))
