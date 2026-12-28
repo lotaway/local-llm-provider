@@ -605,23 +605,13 @@ Run from the repository root:
 python scripts/test_agent.py
 ```
 
-The Python runner executes focused regression groups for Planner, orchestration, DAG scheduling, Task dispatch, Pending/resume, cancellation, result aggregation, Host API, authorization, task leases, worker recovery and resource limits. It does not start Docker containers or provision third-party services.
+The runner executes the complete pytest suite with one command. The real-model Agent test automatically uses the application's local model registry when a model is available and reports a skip when no local model is installed. It automatically checks accelerator execution when a supported PyTorch accelerator is available; otherwise the model test can still run on CPU and reports the detected device. The runner does not start Docker containers or provision third-party services.
 
-Optional checks:
+If `REDIS_URL` is present, the runner also executes the Redis integration cases against that existing service. No separate flag is required, and no Redis container is started.
 
-```bash
-REDIS_URL=redis://:123123@127.0.0.1:6379/0 LLP_RUN_REDIS_INTEGRATION=1 python scripts/test_agent.py
-LLP_RUN_LOCAL_AGENT_SMOKE=1 python scripts/test_agent.py
-LLP_RUN_GPU_CHECK=1 python scripts/test_agent.py
-LLP_RUN_FULL_TEST_SUITE=1 python scripts/test_agent.py
-```
+The real-model Agent test uses `LocalLLModel` and `RuntimeFactory.create_with_all_agents()`. It verifies real model loading, multi-task delegation, child-task completion and final aggregation. GPU checks use the supported accelerator exposed by the project and the selected inference engine; they are not tied to ROCm, CUDA or MPS specifically. PyTorch memory values cover allocations managed by PyTorch, not total device memory or external inference-process allocations.
 
-- Redis integration tests require the existing Compose Redis service and a matching `REDIS_URL`; they never start a Redis container themselves.
-- Local Agent smoke uses the application's existing local model registry, selects an available model, and runs it through `LocalLLModel` and `RuntimeFactory.create_with_all_agents()`. It verifies real model loading, multi-task delegation, child-task completion and final aggregation. It does not create a separate model loader or require a separately configured OpenAI endpoint.
-- GPU check runs the same real local-model Agent test and additionally requires a supported PyTorch accelerator. It checks the selected device, evidence of inference-engine accelerator execution and PyTorch-reported accelerator memory. Memory values cover allocations managed by PyTorch, not total device memory or external inference-process allocations. The test is not tied to ROCm; run it on any environment and backend supported by the selected inference engine.
-- Full-suite mode runs the repository's complete pytest suite after the focused Agent regression groups.
-
-These are manually invoked checks. They are not run on every commit and do not require a GitHub Actions or self-hosted GPU runner.
+These checks are run manually with the single test command and do not require GitHub Actions or a self-hosted GPU runner.
 
 ### Agent API and lifecycle
 
