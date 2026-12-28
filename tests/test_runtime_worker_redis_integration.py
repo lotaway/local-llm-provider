@@ -18,8 +18,8 @@ from interfaces.http.routes.agent_routes import AgentRunManager
 pytestmark = [
     pytest.mark.integration,
     pytest.mark.skipif(
-    not os.getenv("REDIS_URL", "").strip(),
-    reason="REDIS_URL is required for the Redis integration test",
+        not os.getenv("REDIS_URL", "").strip(),
+        reason="REDIS_URL is required for the Redis integration test",
     ),
 ]
 
