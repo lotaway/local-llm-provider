@@ -8,10 +8,13 @@ import redis
 from application.runtime.distributed_semaphore import RedisAsyncGlobalLimiter, RedisLeaseSemaphore
 
 
-pytestmark = pytest.mark.skipif(
+pytestmark = [
+    pytest.mark.integration,
+    pytest.mark.skipif(
     not os.getenv("REDIS_URL", "").strip(),
     reason="REDIS_URL is required for shared global concurrency integration",
-)
+    ),
+]
 
 
 def test_independent_redis_clients_share_global_concurrency_capacity():
