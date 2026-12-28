@@ -22,49 +22,9 @@ def main():
         raise RuntimeError("Run this script from a valid project checkout")
 
     run("Python environment", "-c", "import pytest")
+    pytest()
 
-    pytest(
-        "tests/test_planning_agent.py",
-        "tests/test_agent_plan_validation.py",
-        "tests/test_orchestration_planning.py",
-        "tests/test_multi_agent_orchestrator.py",
-        "tests/test_agent_task_dag.py",
-        "tests/test_agent_task_dag_scheduler.py",
-        "tests/test_agent_task_dispatcher.py",
-        "tests/test_agent_task_context.py",
-        "tests/test_agent_result_aggregator.py",
-        "tests/test_agent_task_pending.py",
-        "tests/test_agent_task_cancellation.py",
-        "tests/test_task_failure_policy.py",
-        "tests/test_orchestration_scheduler_integration.py",
-        "tests/test_runtime_factory_orchestration.py",
-        "tests/test_runtime_orchestration_entry.py",
-        "tests/test_agent_runtime_cleanup.py",
-    )
-
-    pytest(
-        "tests/test_agent_host_api.py",
-        "tests/test_agent_host_boundaries.py",
-        "tests/test_runtime_factory_authorization.py",
-        "tests/test_orchestration_security.py",
-        "tests/test_agent_protocol.py",
-        "tests/test_agent_protocol_integration.py",
-        "tests/test_task_execution_lease.py",
-        "tests/test_runtime_worker_takeover.py",
-        "tests/test_runtime_worker_routing.py",
-        "tests/test_shared_run_store.py",
-        "tests/test_agent_run_store_versioning.py",
-    )
-
-    pytest(
-        "tests/test_agent_llm_budget.py",
-        "tests/test_distributed_semaphore.py",
-        "tests/test_agent_task_observability.py",
-    )
-
-    if os.getenv("LLP_RUN_REDIS_INTEGRATION") == "1":
-        if not os.getenv("REDIS_URL"):
-            raise RuntimeError("REDIS_URL is required when LLP_RUN_REDIS_INTEGRATION=1")
+    if os.getenv("REDIS_URL"):
         pytest(
             "tests/test_global_concurrency_redis_integration.py",
             "tests/test_runtime_worker_redis_integration.py",
@@ -73,15 +33,6 @@ def main():
                 "independent_redis_clients_share_global_concurrency_capacity or independent_host_managers_resolve_and_fail_closed_on_shared_owner_lease",
             ),
         )
-
-    if os.getenv("LLP_RUN_LOCAL_AGENT_SMOKE") == "1" or os.getenv("LLP_RUN_GPU_CHECK") == "1":
-        env = os.environ.copy()
-        if os.getenv("LLP_RUN_GPU_CHECK") == "1":
-            env["LLP_REQUIRE_GPU"] = "1"
-        pytest("tests/test_agent_system.py", env=env)
-
-    if os.getenv("LLP_RUN_FULL_TEST_SUITE") == "1":
-        pytest()
 
     print("\nAgent test run completed", flush=True)
 
