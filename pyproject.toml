@@ -47,6 +47,7 @@ build-backend = "setuptools.build_meta"
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
+testpaths = ["tests"]
 addopts = "-v -ra --strict-markers --strict-config --durations=20 --html=reports/pytest-report.html --self-contained-html --junitxml=reports/junit.xml"
 log_cli = true
 log_cli_level = "INFO"
