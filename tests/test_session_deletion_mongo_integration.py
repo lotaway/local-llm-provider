@@ -13,10 +13,13 @@ from infrastructure.conversation.mongo_session_deletion_repository import (
 
 MONGODB_URL = os.getenv("MONGODB_URL", "").strip()
 
-pytestmark = pytest.mark.skipif(
+pytestmark = [
+    pytest.mark.integration,
+    pytest.mark.skipif(
     not MONGODB_URL,
     reason="MONGODB_URL is required for the Mongo Session deletion integration test",
-)
+    ),
+]
 
 
 def _claim_job(mongodb_url, database_name, worker_id, result_queue):
