@@ -34,6 +34,8 @@ manager.shared_run_store = run_store
 manager.runtime_worker_registry = worker_registry
 manager.runtime_worker_id = worker_id
 manager.runtime_worker_internal_token = os.environ["AGENT_HOST_INTERNAL_TOKEN"]
+run_id = os.environ["TEST_RUN_ID"]
+session_id = os.environ["TEST_SESSION_ID"]
 manager.session_latest = {session_id: run_id}
 manager._store_versions = {}
 manager.tasks = {}
@@ -44,8 +46,6 @@ manager.runs = (
     if stored_snapshot.get("runtime_owner_worker_id") == worker_id
     else {}
 )
-run_id = os.environ["TEST_RUN_ID"]
-session_id = os.environ["TEST_SESSION_ID"]
 
 
 def response_for(endpoint):
