@@ -6,7 +6,7 @@ import uuid
 from contextlib import suppress
 
 import pytest
-import torch
+torch = pytest.importorskip("torch")
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(__file__)))
 
@@ -49,6 +49,9 @@ def _engine_accelerator_evidence(engine, device):
     return "unverified"
 
 
+@pytest.mark.agent
+@pytest.mark.llm
+@pytest.mark.e2e
 def test_agent_system():
     asyncio.run(_run_agent_system())
 
