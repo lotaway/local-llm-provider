@@ -6,7 +6,7 @@ ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT_DIR"
 
 PYTHON="${PYTHON:-python}"
-EXTRAS="${EXTRAS:-}"
+EXTRAS="${1:-${EXTRAS:-}}"
 REQUIRE_ACCELERATOR="${REQUIRE_ACCELERATOR:-0}"
 CONSTRAINTS_FILE="$(mktemp "${TMPDIR:-/tmp}/llp-torch-constraints.XXXXXX")"
 trap 'rm -f "$CONSTRAINTS_FILE"' EXIT
