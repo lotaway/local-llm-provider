@@ -15,10 +15,13 @@ from infrastructure.conversation.mongo_session_deletion_repository import (
 from interfaces.http.routes.agent_routes import AgentRunManager
 
 
-pytestmark = pytest.mark.skipif(
+pytestmark = [
+    pytest.mark.integration,
+    pytest.mark.skipif(
     not os.getenv("REDIS_URL", "").strip(),
     reason="REDIS_URL is required for the Redis integration test",
-)
+    ),
+]
 
 
 def manager_for_worker(worker_id, store, registry):
