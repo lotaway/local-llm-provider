@@ -16,8 +16,8 @@ MONGODB_URL = os.getenv("MONGODB_URL", "").strip()
 pytestmark = [
     pytest.mark.integration,
     pytest.mark.skipif(
-    not MONGODB_URL,
-    reason="MONGODB_URL is required for the Mongo Session deletion integration test",
+        not MONGODB_URL,
+        reason="MONGODB_URL is required for the Mongo Session deletion integration test",
     ),
 ]
 
