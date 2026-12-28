@@ -7,9 +7,9 @@ import pytest
 pytestmark = [
     pytest.mark.integration,
     pytest.mark.skipif(
-    not os.getenv("MOLT_LTM_MILVUS_URI", "").strip()
-    or not os.getenv("MOLT_LTM_ELASTICSEARCH_URL", "").strip(),
-    reason="MOLT_LTM_MILVUS_URI and MOLT_LTM_ELASTICSEARCH_URL are required",
+        not os.getenv("MOLT_LTM_MILVUS_URI", "").strip()
+        or not os.getenv("MOLT_LTM_ELASTICSEARCH_URL", "").strip(),
+        reason="MOLT_LTM_MILVUS_URI and MOLT_LTM_ELASTICSEARCH_URL are required",
     ),
 ]
 
