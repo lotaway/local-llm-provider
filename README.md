@@ -88,78 +88,52 @@ The system uses **MongoDB as Source of Truth** with unified storage for document
 
 ## Usage
 
-### Download Models
+### Install
 
-Download the openai standard model from [Hugging Face](https://huggingface.co) and put it into the `model` directory.
-
-Change the `model_name` in `model_provider.py` to the downloaded model name.
-
-Run the `main.py` file to start the server.
-
-Install Vscode Continue Plugin and connect to the server.
-
-### Install Requirements
-
-For a standard installation, use the dependencies declared in
-`pyproject.toml`:
+Install the project and its dependencies:
 
 ```bash
 pip install -e .
 ```
 
-The base dependencies include `sentence-transformers`, which can install or
-upgrade PyTorch during dependency resolution. If you need to preserve an
-already installed host-specific PyTorch build (ROCm, CUDA or CPU), install
-that build first and use the optional protected installer:
+Install test dependencies when you want to run the test suite:
+
+```bash
+pip install -e ".[test]"
+pytest
+```
+
+The base dependencies include packages that may install or upgrade PyTorch. If you need to keep an existing ROCm, CUDA or CPU PyTorch build, use the protected installer instead:
 
 ```bash
 bash scripts/install-with-torch-protection.sh
+bash scripts/install-with-torch-protection.sh test
 ```
 
-The protected installer pins the installed `torch`, `torchaudio` and
-`torchvision` versions during dependency resolution, then verifies that
-they remain unchanged. It is not required when replacing the existing
-PyTorch build is acceptable.
+The first command installs the base project; the second also installs test dependencies. You can pass other extras, such as `tts,quantization`, in the same way. PyTorch must already be installed and importable when using this installer.
 
-### StyleTTS2 Voice Engine
+### Run
 
-The TTS adapter uses the vendored StyleTTS2 checkout under
-`third_party/StyleTTS2`. The setup script initializes the submodule, installs
-the runtime dependencies and verifies the model imports:
+Download a supported model from [Hugging Face](https://huggingface.co), configure the model and required service settings in `.env`, then start the server:
+
+```bash
+python main.py
+```
+
+The default API address is `http://127.0.0.1:8434`.
+
+### Optional voice engine
+
+The TTS adapter uses the bundled StyleTTS2 checkout. Activate the intended Python environment and run:
 
 ```bash
 mamba activate py313
 bash scripts/setup_styletts2.sh
 ```
 
-To re-run only the diagnostics:
+PyTorch/torchaudio are not included in the `tts` extra. Install the host-matching build first. The setup script installs the remaining dependencies without replacing it. Use `bash scripts/setup_styletts2.sh --check-only` to run diagnostics only.
 
-```bash
-bash scripts/setup_styletts2.sh --check-only
-```
-
-PyTorch/torchaudio are intentionally **not** part of the `tts` extra. Install
-the ROCm/CUDA/CPU build that matches your host first; the setup script then
-installs only the remaining `[tts]` dependencies from `pyproject.toml` and
-never resolves or upgrades torch. This keeps an existing `torch+rocm`
-installation intact.
-
-If you prefer pip directly, install torch/torchaudio first and then run
-`pip install -e ".[tts]"`. Do not add torch/torchaudio to the extra or to a
-separate requirements file, otherwise pip may replace the accelerator build
-with the default PyPI wheel. `vector-quantize-pytorch` still requires
-`torch>=2.4` transitively; if your ROCm/CUDA build is older, pip may try to
-upgrade it. The setup script avoids this by pinning the installed torch build
-through a pip constraint.
-
-The adapter loads the bundled espeak-ng through `espeakng-loader`, so a
-system-wide `espeak-ng` install is not required. `ffmpeg` is only needed for
-non-WAV reference audio in `POST /tts/clone`.
-
-Finally, download the desired pretrained weights into `models/tts/`
-(LJSpeech for a single speaker or LibriTTS for multi-speaker cloning). The
-setup checker also honours `TTS_MODEL_DIR` and `TTS_MODEL_CHECKPOINT` when the
-weights live elsewhere.
+Download the required pretrained weights into `models/tts/`, or set `TTS_MODEL_DIR` / `TTS_MODEL_CHECKPOINT` if they are stored elsewhere. The adapter bundles espeak-ng; ffmpeg is only needed for non-WAV reference audio in `POST /tts/clone`.
 
 ## GitHub MCP Authorization
 
@@ -528,57 +502,7 @@ if not hasattr(transformers, "PreTrainedTokenizer"):
     transformers.PreTrainedTokenizer = PreTrainedTokenizer
 ```
 
-## Dependency install order (torch / bitsandbytes)
-
-`bitsandbytes` is no longer a base dependency. It lives in the
-`[quantization]` extra because its transitive `torch>=2.3` requirement can make
-pip replace a host-specific ROCm/CUDA wheel with the default PyPI build.
-
-1. Install the host PyTorch build first (ROCm / CUDA / CPU); see HARDWARE.md.
-2. Verify it and pin its exact versions:
-   `python scripts/check_torch_build.py --constraints /tmp/torch-constraints.txt`
-3. Install through the guarded entry point:
-   `bash scripts/install-with-torch-protection.sh` or `bash scripts/install-with-torch-protection.sh tts,quantization`
-   (writes a temp constraints file, runs
-   `pip install -c <tmp> -e ".[...]"`, then re-verifies the pinned versions
-   with `check_torch_build.py --expect <tmp>`).
-
-`scripts/setup_styletts2.sh` uses the same constraints generator, so TTS extras
-cannot silently upgrade torch either. CI applies the same constraint file.
-
-and `python scripts/todo_guard.py --check` (checked TODO references resolve).
-The CI job additionally asserts those referenced tests are green in the JUnit report.
-
-
 ## Development and Operations
-
-### Python environment
-
-Install project dependencies through the standard package metadata:
-
-```bash
-pip install -e .
-```
-
-If the environment already has a ROCm, CUDA or CPU PyTorch build that must
-remain unchanged, install that build first and use the protected installer:
-
-```bash
-bash scripts/install-with-torch-protection.sh
-```
-
-For TTS, initialize the bundled StyleTTS2 dependency and install its runtime requirements after activating the intended Python environment:
-
-```bash
-mamba activate py313
-bash scripts/setup_styletts2.sh
-```
-
-To run only the StyleTTS2 environment diagnostics:
-
-```bash
-bash scripts/setup_styletts2.sh --check-only
-```
 
 ### Third-party services
 
@@ -614,44 +538,6 @@ The default local API origin is `http://127.0.0.1:8434`. Check process liveness 
 - `GET /health/ready`
 
 Readiness checks the Conversation Store and does not invoke an LLM.
-
-### Automated tests
-
-Install test dependencies using the standard optional dependency group:
-
-```bash
-pip install -e ".[test]"
-```
-
-This may resolve or upgrade PyTorch through the base dependencies. To preserve
-an already installed ROCm, CUDA or CPU PyTorch build, use the protected installer:
-
-```bash
-bash scripts/install-with-torch-protection.sh test
-```
-
-Run the complete test suite from the repository root:
-
-```bash
-pytest
-```
-
-Pytest discovers test modules and cases under `tests/` automatically. Test categories use registered markers:
-
-```bash
-pytest -m unit
-pytest -m integration
-pytest -m "agent or llm"
-pytest -m gpu
-```
-
-The default command runs all discovered tests. The test setup loads the project `.env` before collection. Tests that require unavailable optional dependencies, a local model, a supported accelerator or explicitly configured external services report `SKIPPED` with a reason. Tests never start or create duplicate infrastructure; use the existing services declared in `docker-compose.env.yml`.
-
-Each run prints verbose case results, live application logs, skip reasons and the slowest tests. It also writes `reports/pytest.log`, `reports/pytest-report.html` and `reports/junit.xml`. The HTML report is suitable for local inspection, while JUnit XML can be consumed by CI or other report tools.
-
-The real-model Agent test uses `LocalLLModel` and `RuntimeFactory.create_with_all_agents()`. It verifies real model loading, multi-task delegation, child-task completion and final aggregation. Accelerator checks use the backend supported by the selected inference engine rather than assuming ROCm, CUDA or MPS.
-
-`python scripts/test_agent.py` remains as a compatibility alias for `pytest`; it does not implement a separate test-discovery or scheduling path. Tests are run manually and do not require GitHub Actions or a self-hosted GPU runner.
 
 ### Agent API and lifecycle
 
