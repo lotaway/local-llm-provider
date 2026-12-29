@@ -13,6 +13,8 @@ CLIENT_ONLY_TOOLS = {
     "read_file",
     "list_dir",
     "check_dir",
+    "check_directory",
+    "desktop_app",
 }
 
 LOCAL_RESOURCE_HINTS = (
@@ -106,11 +108,11 @@ def requires_external_execution(goal: Any) -> bool:
 def is_client_only_task(task: Dict[str, Any], context: Dict[str, Any]) -> bool:
     if not isinstance(task, dict):
         return False
-    if str(task.get("agent_type") or "").lower() != "mcp":
-        return False
     tool = str(task.get("tool_name") or "").lower()
     if tool in CLIENT_ONLY_TOOLS:
         return True
+    if str(task.get("agent_type") or "").lower() != "mcp":
+        return False
     return _matches_local_action(task, context)
 
 
