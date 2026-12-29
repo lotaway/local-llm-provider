@@ -108,8 +108,6 @@ def is_client_only_task(task: Dict[str, Any], context: Dict[str, Any]) -> bool:
         return False
     if str(task.get("agent_type") or "").lower() != "mcp":
         return False
-    if str(task.get("execution_location") or "").lower() == "client":
-        return True
     tool = str(task.get("tool_name") or "").lower()
     if tool in CLIENT_ONLY_TOOLS:
         return True
