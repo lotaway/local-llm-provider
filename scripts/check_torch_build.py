@@ -35,6 +35,10 @@ def _accelerator(torch_module) -> str:
         return "rocm"
     if getattr(version, "cuda", None):
         return "cuda"
+    backends = getattr(torch_module, "backends", None)
+    mps = getattr(backends, "mps", None)
+    if mps is not None and mps.is_available():
+        return "mps"
     return "cpu"
 
 
