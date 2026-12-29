@@ -591,9 +591,14 @@ def _build_tool_callable(conn: MCPConnection, spec: MCPToolSpec):
                 fencing["operation_id"] = resolved_operation_id
             task_fencing = (context or {}).get("agent_fencing")
             if task_fencing is not None:
+                if not isinstance(task_fencing, dict):
+                    raise RuntimeError("mcp_task_execution_fencing_mismatch")
+                run_id = run_id or str(task_fencing.get("run_id") or "")
+                task_id = task_id or str(task_fencing.get("task_id") or "")
+                task_epoch = task_fencing.get("epoch") if task_epoch is None else task_epoch
+                run_owner_epoch = task_fencing.get("run_owner_epoch") if run_owner_epoch is None else run_owner_epoch
                 if (
-                    not isinstance(task_fencing, dict)
-                    or str(task_fencing.get("run_id") or "") != run_id
+                    str(task_fencing.get("run_id") or "") != run_id
                     or str(task_fencing.get("task_id") or "") != task_id
                     or task_fencing.get("epoch") != task_epoch
                     or task_fencing.get("run_owner_epoch") != run_owner_epoch
