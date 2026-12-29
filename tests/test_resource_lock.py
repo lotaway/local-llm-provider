@@ -306,7 +306,7 @@ def test_callable_tool_agent_propagates_valid_fencing_token_to_provider():
             return token == 7
 
     class Provider:
-        async def execute_fenced(self, *, query, task, context, resource_key, fencing_token):
+        async def execute_fenced(self, *, query, task, context, resource_key, fencing_token, operation_id):
             return {
                 "token": fencing_token,
                 "key": resource_key,
