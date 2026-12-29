@@ -146,6 +146,8 @@ def test_host_recovery_restores_user_and_session_quota_scopes():
         "session_id": "session-recovery-quota",
         "owner_id": "owner-recovery-quota",
         "client_id": "client-recovery-quota",
+        "initial_input": "recovery query",
+        "orchestration_resume_snapshot": {"schema_version": 2, "dag": {}},
     })
     runtime.quota_ledger = InMemoryQuotaLedger(60)
 
