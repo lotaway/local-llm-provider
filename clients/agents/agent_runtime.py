@@ -615,7 +615,6 @@ class AgentRuntime:
         ):
             policy_data.pop(legacy_key, None)
         server_defaults = {
-            "max_tasks": 12,
             "max_parallel_tasks": 4,
             "max_parallel_tasks_per_agent": 2,
         }
