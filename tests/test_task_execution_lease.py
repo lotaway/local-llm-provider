@@ -52,7 +52,7 @@ class FakeRedis:
             self.values[key] = json.dumps(value)
             return json.dumps(value)
 
-        if "record.expires_at = now + tonumber(ARGV[4])" in script:
+        if "record.status ~= \"running\"" in script and "record.expires_at = now + tonumber(ARGV[4])" in script:
             worker_id, token, epoch, lease_ms, owner_epoch = args
             if not self._owns(record, worker_id, token, epoch, owner_epoch):
                 return None
