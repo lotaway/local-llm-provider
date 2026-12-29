@@ -76,7 +76,6 @@ def _input_fingerprint(
         "content_type": content_type.value,
         "query": request.query,
         "messages": request.messages,
-        "start_agent": request.start_agent,
         "context": request.context,
         "client_capabilities": request.client_capabilities,
         "context_policy": {
