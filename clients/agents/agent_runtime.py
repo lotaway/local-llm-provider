@@ -340,6 +340,20 @@ class AgentRuntime:
             raise TypeError("Runtime context must be a dictionary")
         return dict(context)
 
+    def _save_current_state(self) -> None:
+        run_id = str(self.state.context.get("run_id") or "")
+        snapshot = self.state.to_dict()
+        snapshot = redact_public_data(snapshot)
+        context = snapshot.get("context")
+        if isinstance(context, dict):
+            for key in CLIENT_FORBIDDEN_CONTEXT_KEYS | frozenset(RUNTIME_ENVIRONMENT_CONTEXT_KEYS):
+                context.pop(key, None)
+        if self.context_storage is not None and run_id:
+            if not self.context_storage.save(run_id, snapshot):
+                raise RuntimeError("Run context snapshot could not be persisted")
+        if callable(self._persist_callback) and self._persist_callback() is False:
+            raise RuntimeError("Run store snapshot could not be persisted")
+
     def get_state(self) -> RuntimeState:
         return self.state
 
