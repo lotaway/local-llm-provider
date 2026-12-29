@@ -171,6 +171,29 @@ def test_router_returns_client_execution_for_local_action():
     assert result.data["execution_location"] == "client"
 
 
+def test_mcp_agent_rejects_unknown_tool_instead_of_requesting_client_execution():
+    from clients.agents.task_agents.mcp_agent import MCPTaskAgent
+
+    async def run():
+        agent = MCPTaskAgent(None, "task_mcp")
+        return await agent.execute(
+            {
+                "tool_name": "unknown_tool",
+                "description": "check local directory",
+            },
+            {
+                "client_capabilities": ["filesystem"],
+                "authorized_capabilities": ["filesystem"],
+                "run_id": "run-1",
+            },
+            {},
+        )
+
+    result = asyncio.run(run())
+    assert result.status == AgentStatus.FAILURE
+    assert "not registered" in result.message
+
+
 def test_mcp_agent_does_not_execute_local_action_on_server():
     from clients.agents.task_agents.mcp_agent import MCPTaskAgent
 
