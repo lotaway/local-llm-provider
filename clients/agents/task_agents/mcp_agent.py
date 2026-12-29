@@ -115,6 +115,8 @@ class MCPTaskAgent(CallableToolAgent):
 
     def _handle_missing_tool(self, name, desc, context, task: Dict[str, Any] = None) -> AgentResult:
         task_payload = task or {"tool_name": name, "description": desc}
+        if not is_client_only_task(task_payload, context):
+            return AgentResult(AgentStatus.FAILURE, None, f"Tool {name} is not registered")
         payload = build_client_execution_payload(task_payload, context)
         required = str(payload.get("required_capability") or required_client_capability(task_payload))
         if not client_capability_allowed(task_payload, context):
