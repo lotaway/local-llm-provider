@@ -38,7 +38,7 @@ dependencies = [
   "slowapi>=0.1.9",
   "Pillow>=10.0.0",
   "cryptography>=42.0.0",
-  "agent-client-protocol>=1.1.0",
+  "agent-client-protocol>=0.12.1,<1.0",
 ]
 
 [build-system]
