@@ -125,18 +125,18 @@ PY
 #    dependencies cannot trigger a torch re-resolution.
 # ---------------------------------------------------------------------------
 log "Installing [tts] dependencies declared in pyproject.toml"
-mapfile -t TTS_DEPENDENCIES < <("$PYTHON" - <<'PY'
+TTS_DEPENDENCIES=()
+while IFS= read -r dependency; do
+    TTS_DEPENDENCIES+=("$dependency")
+done < <("$PYTHON" - <<'PY'
 import tomllib
 from pathlib import Path
 
 with Path("pyproject.toml").open("rb") as handle:
     project = tomllib.load(handle)
 for dependency in project["project"]["optional-dependencies"]["tts"]:
-    # monotonic-align is handled in step 4, where it is skipped when already
-    # importable so a normal setup run does not rebuild the extension.
-    if dependency.startswith("monotonic-align"):
-        continue
-    print(dependency)
+    if not dependency.startswith("monotonic-align"):
+        print(dependency)
 PY
 )
 if [[ ${#TTS_DEPENDENCIES[@]} -eq 0 ]]; then
