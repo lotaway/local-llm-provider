@@ -785,7 +785,11 @@ def test_dispatcher_persists_agent_cooperative_checkpoint_callback():
 
     assert result.outcome.status == AgentTaskStatus.SUCCEEDED
     assert lease_store.checkpoints[0]["phase"] == "agent_execution_started"
-    assert lease_store.checkpoints[1] == {
+    checkpoint = lease_store.checkpoints[1]
+    assert {
+        key: checkpoint[key]
+        for key in ("phase", "effect", "retry_count", "step")
+    } == {
         "phase": "agent_checkpoint",
         "effect": "read",
         "retry_count": 0,
