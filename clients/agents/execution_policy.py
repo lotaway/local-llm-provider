@@ -106,6 +106,8 @@ def requires_external_execution(goal: Any) -> bool:
 def is_client_only_task(task: Dict[str, Any], context: Dict[str, Any]) -> bool:
     if not isinstance(task, dict):
         return False
+    if str(task.get("agent_type") or "").lower() != "mcp":
+        return False
     if str(task.get("execution_location") or "").lower() == "client":
         return True
     tool = str(task.get("tool_name") or "").lower()
@@ -115,6 +117,8 @@ def is_client_only_task(task: Dict[str, Any], context: Dict[str, Any]) -> bool:
 
 
 def _matches_local_action(task: Dict[str, Any], context: Dict[str, Any]) -> bool:
+    if str(task.get("agent_type") or "").lower() != "mcp" or task.get("tool_name"):
+        return False
     text = _task_text(task)
     if not _has_hint(text, LOCAL_RESOURCE_HINTS) or not _has_hint(text, LOCAL_ACTION_HINTS):
         return False
