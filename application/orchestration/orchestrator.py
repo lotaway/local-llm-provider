@@ -1013,7 +1013,7 @@ class MultiAgentOrchestrator:
                 phase=self._phase.value,
                 plan_version=version,
                 task_count=len(dag.tasks),
-                execution_mode="multi_agent",
+                execution_mode="main_agent",
                 reason_code="initial_plan_accepted" if version == 1 else "replan_accepted",
                 decision_reason=decision_reason,
                 replan_count=len(self._replan_records),
