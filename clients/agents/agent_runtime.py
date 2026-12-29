@@ -14,6 +14,7 @@ from .agent_base import BaseAgent, AgentResult, AgentStatus
 from .context_storage import ContextStorage
 from domain.sensitive_data import (
     is_sensitive_key,
+    redact_public_data,
     redact_persisted_data,
     redact_persisted_text,
 )
