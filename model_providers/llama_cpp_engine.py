@@ -77,7 +77,9 @@ class LlamaCppEngine(InferenceEngine):
     @staticmethod
     def _local_process_environment():
         env = os.environ.copy()
-        if sys.platform != "darwin":
+        if sys.platform == "darwin":
+            env.pop("HSA_OVERRIDE_GFX_VERSION", None)
+        else:
             env["HSA_OVERRIDE_GFX_VERSION"] = os.getenv("HSA_OVERRIDE_GFX_VERSION", "11.0.0")
         return env
 
