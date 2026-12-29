@@ -95,7 +95,12 @@ class BaseAgent(ABC):
             return None
         if checkpoint.get("phase") != "agent_result_completed":
             return None
-        checkpoint = migrate_agent_checkpoint(checkpoint)
+        try:
+            checkpoint = migrate_agent_checkpoint(checkpoint)
+        except RecoverySchemaError:
+            if checkpoint.get("effect") == "read" and checkpoint.get("side_effect_state") == "none":
+                return None
+            raise
         if (
             checkpoint.get("agent_name") != self.name
             or checkpoint.get("input_fingerprint") != fingerprint
