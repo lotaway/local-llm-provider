@@ -45,6 +45,16 @@ def task(task_id="a", agent_name="task_llm", **overrides):
         output_schema={"type": "object", "required": ["answer"], "properties": {"answer": {"type": "string"}}},
     )
     values.update(overrides)
+    if values.get("status") in {
+        AgentTaskStatus.RUNNING,
+        AgentTaskStatus.WAITING_HUMAN,
+        AgentTaskStatus.WAITING_CLIENT,
+        AgentTaskStatus.SUCCEEDED,
+        AgentTaskStatus.FAILED,
+    } and values.get("started_at") is None:
+        created_at = values.get("created_at") or datetime.now(timezone.utc)
+        values["created_at"] = created_at
+        values["started_at"] = created_at
     return AgentTask(**values)
 
 
