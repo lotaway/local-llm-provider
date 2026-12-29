@@ -847,7 +847,7 @@ def test_uncertain_non_idempotent_resume_creates_write_outcome_pending():
     asyncio.run(run())
 
 
-def test_pending_snapshot_v1_includes_schema_version():
+def test_pending_snapshot_v2_includes_schema_version():
     async def run():
         registry = TaskPendingRegistry()
         await registry.register(
@@ -862,7 +862,7 @@ def test_pending_snapshot_v1_includes_schema_version():
 
         snapshot = await registry.snapshot_run("run-1")
 
-        assert snapshot[0]["schema_version"] == 1
+        assert snapshot[0]["schema_version"] == 2
 
     asyncio.run(run())
 
@@ -900,7 +900,7 @@ def test_pending_registry_rejects_unknown_snapshot_schema_version():
         registry = TaskPendingRegistry()
         with pytest.raises(TaskPendingError, match="schema version is unsupported"):
             await registry.restore_run("run-1", [{
-                "schema_version": 2,
+                "schema_version": 99,
                 "run_id": "run-1",
                 "task_id": "a",
                 "agent_name": "task_mcp",
@@ -922,7 +922,7 @@ def test_cancel_pending_marks_revoked_client_action_cancelled():
         "task_mcp",
         "pending-1",
         "browser",
-        "client_execution",
+        "client_execution_required",
         {"required_capability": "filesystem"},
         expires_at=time.time() + 600,
     ))
