@@ -1,5 +1,6 @@
 import asyncio
 import subprocess
+import shutil
 import httpx
 import json
 import os
@@ -157,12 +158,18 @@ class LlamaCppEngine(InferenceEngine):
             )
         else:
             # Start via local process
-            binary_path = os.path.join(
-                self.project_root, "llama.cpp", "bin", "llama-server"
-            )
-            if not os.path.exists(binary_path):
-                binary_path = os.path.join(
-                    self.project_root, "llama.cpp", "build", "bin", "llama-server"
+            binary_path = os.getenv("LLAMA_CPP_SERVER_PATH")
+            if not binary_path:
+                candidates = (
+                    os.path.join(self.project_root, "llama.cpp", "bin", "llama-server"),
+                    os.path.join(self.project_root, "llama.cpp", "build", "bin", "llama-server"),
+                )
+                binary_path = next((path for path in candidates if os.path.isfile(path)), None)
+            if not binary_path:
+                binary_path = shutil.which("llama-server")
+            if not binary_path or not os.path.isfile(binary_path):
+                raise FileNotFoundError(
+                    "llama-server was not found; set LLAMA_CPP_SERVER_PATH or install/build llama.cpp"
                 )
 
             env = os.environ.copy()
