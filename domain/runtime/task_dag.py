@@ -163,6 +163,7 @@ class AgentTask:
             error=error,
             result_ref=None,
             retry_count=self.retry_count + 1,
+            started_at=self.started_at or self.created_at,
             finished_at=datetime.now(timezone.utc),
         )
 
