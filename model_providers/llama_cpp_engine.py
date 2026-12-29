@@ -4,6 +4,7 @@ import shutil
 import httpx
 import json
 import os
+import sys
 import signal
 import socket
 import atexit
@@ -72,6 +73,13 @@ class LlamaCppEngine(InferenceEngine):
                             os.kill(pid, signal.SIGKILL)
         except Exception as e:
             logger.warning(f"Warning during stale process cleanup: {e}")
+
+    @staticmethod
+    def _local_process_environment():
+        env = os.environ.copy()
+        if sys.platform != "darwin":
+            env["HSA_OVERRIDE_GFX_VERSION"] = os.getenv("HSA_OVERRIDE_GFX_VERSION", "11.0.0")
+        return env
 
     def _start_server(self):
         self._cleanup_stale_processes()
@@ -172,9 +180,6 @@ class LlamaCppEngine(InferenceEngine):
                     "llama-server was not found; set LLAMA_CPP_SERVER_PATH or install/build llama.cpp"
                 )
 
-            env = os.environ.copy()
-            env["HSA_OVERRIDE_GFX_VERSION"] = gfx_version
-
             cmd = [
                 binary_path,
                 "-m",
@@ -191,8 +196,7 @@ class LlamaCppEngine(InferenceEngine):
                 "on",
             ]
 
-            run_env = os.environ.copy()
-            run_env["HSA_OVERRIDE_GFX_VERSION"] = gfx_version
+            run_env = self._local_process_environment()
 
             log_file = os.path.join(self.project_root, "logs", "llama_server.log")
             os.makedirs(os.path.dirname(log_file), exist_ok=True)
