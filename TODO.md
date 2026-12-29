@@ -2,6 +2,16 @@
 
 > 仅保留尚未完成的测试与外部验收任务。已完成的开发任务不在此重复记录。
 
+## 待处理开发问题
+
+- [ ] **AGDEV-CLIENT-EXECUTION-BOUNDARY** 修复客户端本地任务识别边界。CI #3129 中 tests/test_client_execution.py 暴露出当前执行策略过度收紧：合法 MCP 本地动作和 desktop/app 动作未能进入 Client Execution；同时必须保留未知 MCP 工具拒绝、非 MCP LLM/RAG 不得自动转成客户端执行、客户端能力缺失或撤销时 fail-closed。统一检查 Router、MCP Agent、Planner、Plan Validator 和 Host 的执行位置判定，避免不同入口采用互相矛盾的规则。
+- [ ] **AGDEV-ORCHESTRATION-ENTRY** 修复主 Agent orchestration 入口失败。CI #3129 中 tests/test_runtime_initialization.py、tests/test_runtime_orchestration_entry.py、tests/test_multi_agent_orchestrator.py 及 tests/test_mcp_failure_injection.py 有失败；重点处理无子任务直接完成/澄清、输出修复、重规划、取消、初始化状态和 MCP 单任务失败隔离。保持唯一主 Agent 路径，不恢复旧单 Agent loop。
+- [ ] **AGDEV-PENDING-RESUME** 修复正式 Run/DAG Pending、审批、Client continuation 与恢复链路。CI #3129 中 Host API、MCP approval/replay、Skill、Figma REST 和 Client Execution 大量出现 Runtime failed、Pending 丢失或恢复后状态不正确。沿正式 orchestration state / Pending schema 排查持久化、恢复、decision idempotence、授权复核和最终消息提交；不得恢复旧 pending_human_tool、pending_client_execution 或 start_agent 请求协议。
+- [ ] **AGDEV-RECOVERY-IDENTITY** 修复 Agent/Task checkpoint 和 uncertain-write reconciliation 的恢复身份问题。CI #3129 中 legacy read checkpoint migration、unknown Agent checkpoint、explicit uncertain retry、lease takeover、reconciliation pending 和 stale owner 测试失败。保持写操作 fail-closed、lease fencing 和 provider 原子 fencing 要求；不能通过删除身份校验或放宽恢复约束让测试通过。
+- [ ] **AGDEV-ORCHESTRATION-POLICY** 修复规划策略与 Agent allowlist 错误。CI #3129 中 replan budget、validation repair limit、insufficient allowed agents、planner direct completion 等用例失败。检查 Planner 输入、可用 Agent 过滤、策略错误码及 Plan repair 状态转换。
+- [ ] **AGDEV-HOST-WORKER-BOUNDARY** 修复 Host/Worker 路由和启动边界。CI #3129 中 Host boundary 测试错误消息不匹配，Worker routing fake 不符合 allow_offline 接口；同时核实 worker_id、Redis store、internal token、owner routing 和 runtime rehydration 的生产校验，测试夹具必须匹配真实接口。
+- [ ] **AGDEV-TEST-FIXTURES** 清理与当前协议不一致的测试夹具。仅迁移仍在验证有效不变量但使用旧 start_agent、旧 pending 字段、旧单 Agent fake runtime、旧 provider/reconciliation 签名或缺失 run/lease identity 的测试；对旧协议明确验证拒绝，不删除安全边界测试、不把生产失败简单改成 skip。
+
 ## 测试与外部验收
 
 - [ ] **AGTEST-ORCHESTRATION-LIFECYCLE** 验证唯一主 Agent 入口、旧执行模式拒绝、长任务异步委派、DAG 并行与依赖、Pending/resume、部分失败、重规划、取消、超时、聚合和最终提交。
