@@ -112,7 +112,7 @@ bash scripts/install-with-torch-protection.sh test
 
 The first command installs the base project; the second also installs test dependencies. You can pass other extras, such as `tts,quantization`, in the same way. PyTorch must already be installed and importable when using this installer.
 
-On Apple Silicon, install the macOS PyTorch build first. The protected installer detects an available MPS backend and preserves the installed PyTorch build. For native Metal inference with GGUF models, install `llama.cpp` with `brew install llama.cpp`; the provider can discover `llama-server` from `PATH`, or use `LLAMA_CPP_SERVER_PATH` to specify its executable. Do not use the ROCm or CUDA Docker Compose profiles on macOS.
+On Apple Silicon, install the macOS PyTorch build first. The protected installer detects an available MPS backend and preserves the installed PyTorch build. MPS model loading and acceleration depend on the installed PyTorch, Transformers and Accelerate versions and the model's operators; MPS detection alone does not guarantee that every model can run on MPS. For native Metal inference with GGUF models, install `llama.cpp` with `brew install llama.cpp`; the provider can discover `llama-server` from `PATH`, or use `LLAMA_CPP_SERVER_PATH` to specify its executable. macOS support is best-effort: unsupported optional backends may be skipped, and macOS compatibility must not change or reduce Linux/WSL ROCm or CUDA behavior. Do not use the ROCm or CUDA Docker Compose profiles on macOS.
 
 ### Run
 
