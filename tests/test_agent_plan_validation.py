@@ -269,6 +269,24 @@ def test_planner_propagates_capability_execution_metadata_and_sizes_task_timeout
     assert child.timeout_seconds >= 240
 
 
+def test_planner_does_not_infer_client_execution_for_unknown_or_non_mcp_tasks():
+    unknown = plan_task(
+        agent_type="mcp",
+        tool_name="unknown",
+        execution_location="client",
+        arguments={},
+    )
+    with pytest.raises(PlanValidationError, match="client execution is only allowed"):
+        AgentPlanValidator().validate(plan([unknown]), context(), "run-1")
+
+    llm_local = plan_task(
+        agent_type="llm",
+        description="Read files from the local project",
+    )
+    dag = AgentPlanValidator().validate(plan([llm_local]), context(), "run-1")
+    assert dag.tasks[0].input["execution_location"] == "server"
+
+
 def test_planner_rejects_llm_only_build_and_test_tasks():
     data = context()
     data["original_query"] = "Please build this project"
