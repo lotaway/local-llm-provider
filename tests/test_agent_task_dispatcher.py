@@ -1747,7 +1747,8 @@ def test_llm_agent_replays_unknown_agent_checkpoint_schema():
         agent = LLMTaskAgent(model, name="task_llm")
         input_data = {"description": "answer question"}
         context = {"original_query": "question"}
-        fingerprint = agent._agent_checkpoint_fingerprint(input_data, context)
+        messages = agent._build_task_messages(input_data, context)
+        fingerprint = agent._agent_checkpoint_fingerprint(messages)
         legacy_checkpoint = {
             "agent_checkpoint_schema_version": 999,
             "phase": "agent_result_completed",
