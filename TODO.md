@@ -4,7 +4,7 @@
 
 ## 待处理开发问题
 
-> 最近一次回归：CI #3141（commit `068b5323ec3610bb0a3a0d9b2592e1e9ac6d1868`）为 1,300 passed、92 failed、1 skipped。Runtime worker 与 Session deletion integration job 通过；Targeted tests 仍失败。失败项必须按生产缺陷、旧协议夹具和外部环境依赖分类处理，不得通过恢复旧执行协议或无条件 skip 消除。
+> 最近一次回归：CI #3144（commit `c338ab50180b6686e786263f4a236089ac04eb5d`）为 1,300 passed、93 failed、1 skipped。Runtime worker 与 Session deletion integration job 通过；Targeted tests 仍失败。之后已在 `agent_runtime.py` 加强 Pending 的 Run/session/owner/client 身份完整性校验，并新增缺失身份 fail-closed 回归用例；该修复尚未获得 CI 验证。后续失败必须按生产缺陷、旧协议夹具和外部环境依赖分类处理，不得通过恢复旧执行协议或无条件 skip 消除。
 
 - [ ] **AGDEV-CLIENT-EXECUTION-BOUNDARY** 修复客户端本地任务识别边界。CI #3141 中 tests/test_client_execution.py 仍使用已废弃的 `start_agent` 请求字段，导致请求 schema 返回 422；同时继续验证合法 MCP 本地动作和 desktop/app 动作应进入 Client Execution，同时必须保留未知 MCP 工具拒绝、非 MCP LLM/RAG 不得自动转成客户端执行、客户端能力缺失或撤销时 fail-closed。统一检查 Router、MCP Agent、Planner、Plan Validator 和 Host 的执行位置判定，避免不同入口采用互相矛盾的规则。
 - [ ] **AGDEV-ORCHESTRATION-ENTRY** 修复主 Agent orchestration 入口失败。CI #3141 中 tests/test_mcp_failure_injection.py 仍使用旧 `start_agent` 直达 Agent 的方式，且 runtime 未构造正式 orchestrator；tests/test_runtime_orchestration_entry.py 与 tests/test_multi_agent_orchestrator.py 仍有策略和生命周期失败；重点处理无子任务直接完成/澄清、输出修复、重规划、取消、初始化状态和 MCP 单任务失败隔离。保持唯一主 Agent 路径，不恢复旧单 Agent loop。
