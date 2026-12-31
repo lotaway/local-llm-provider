@@ -713,7 +713,7 @@ def test_mcp_reconciliation_tool_returns_authoritative_operation_evidence(monkey
     assert result["result"] == {"record_id": "record-1", "updated": True}
     assert result["evidence_ref"] == "provider-operation-1"
     called_spec, arguments, metadata = transport.calls[0]
-    assert called_spec.name == "get_operation_status"
+    assert called_spec["name"] == "get_operation_status"
     assert arguments["operation_id"] == "operation-1"
     assert arguments["run_owner_epoch"] == 3
     assert arguments["task_epoch"] == 7

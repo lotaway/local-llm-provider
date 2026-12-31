@@ -423,6 +423,9 @@ def test_callable_tool_agent_invokes_authoritative_provider_reconciliation_contr
         def __init__(self):
             self.calls = []
 
+        def __call__(self, query, task, context=None):
+            raise AssertionError("reconciliation must not invoke the write operation")
+
         async def reconcile_fenced(self, **kwargs):
             self.calls.append(kwargs)
             return {
