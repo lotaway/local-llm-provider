@@ -348,6 +348,27 @@ def normalize_plan_output(value: Any, request: PlanRequest) -> PlanOutput:
             fallback_reason="planner_clarification" if clarification_required else "planner_completed",
             final_answer=value.final_answer or _extract_final_answer(value.data),
         )
+def test_explicit_plan_output_normalizes_direct_completion():
+    request = PlanRequest(
+        run_id="run-direct",
+        session_id="session-direct",
+        original_query="hello",
+        attempt=1,
+        runtime_context={},
+        available_agents=(),
+        planning_policy={},
+    )
+
+    output = normalize_plan_output(
+        PlanOutput({"completed": True, "final_answer": "direct answer"}),
+        request,
+    )
+
+    assert output.fallback_reason == "planner_completed"
+    assert output.final_answer == "direct answer"
+    assert output.metadata["decision_reason"] == "direct_answer"
+
+
 
     if isinstance(value, AgentResult):
         metadata = dict(value.metadata or {})
