@@ -1633,6 +1633,7 @@ class AgentRuntime:
             self.state.context["orchestration_plan_version"] = len(orchestrator.plan_records)
             self.state.context["orchestration_replan_count"] = len(orchestrator.replan_records)
         except Exception as error:
+            self._log_orchestration_error("planning", error)
             if getattr(error, "code", None) in {"cancelled", "deadline_exceeded"}:
                 await asyncio.sleep(0)
                 await self.task_observability.flush()
