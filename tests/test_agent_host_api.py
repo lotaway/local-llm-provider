@@ -1680,9 +1680,10 @@ def test_run_recovery_failure_is_persisted_when_runtime_factory_is_unavailable(m
         "runtime_state": {
             "status": "waiting_client",
             "context": {
-                "pending_client_execution": {
-                    "execution_id": "exec-1",
-                    "expires_at": 9999999999,
+                "initial_input": "resume this run",
+                "orchestration_resume_snapshot": {
+                    "schema_version": 2,
+                    "dag": {},
                 },
             },
         },
@@ -1693,6 +1694,37 @@ def test_run_recovery_failure_is_persisted_when_runtime_factory_is_unavailable(m
 
     assert response["status"] == "failed"
     assert response["state"]["error_message"] == "Runtime reconstruction failed (RuntimeError)"
+    assert record["runtime_state"] is None
+
+
+def test_non_resumable_active_run_is_marked_failed(monkeypatch):
+    manager = agent_routes.AgentRunManager()
+    calls = []
+    monkeypatch.setattr(manager, "create_runtime", lambda session_id: calls.append(session_id))
+
+    record = {
+        "run_id": "legacy-run",
+        "session_id": "legacy-session",
+        "client_id": "client-1",
+        "runtime": None,
+        "runtime_state": {
+            "status": "waiting_client",
+            "context": {
+                "initial_input": "legacy request",
+                "pending_client_execution": {
+                    "execution_id": "legacy-exec",
+                    "expires_at": 9999999999,
+                },
+            },
+        },
+    }
+
+    assert manager._rehydrate_runtime(record) is None
+    response = manager._response(record)
+
+    assert calls == []
+    assert response["status"] == "failed"
+    assert response["state"]["error_message"] == "Run recovery snapshot is missing or unsupported"
     assert record["runtime_state"] is None
 
 

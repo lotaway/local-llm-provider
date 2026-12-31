@@ -11,7 +11,7 @@
 - [x] **AGDEV-PENDING-RESUME** 开发配置完成；Pending/审批/Client continuation 使用正式 Run/DAG 身份和恢复契约，不恢复旧 pending_human_tool、pending_client_execution 或 start_agent 协议。运行链路验收见 AGTEST-ORCHESTRATION-LIFECYCLE、AGTEST-RECOVERY-MULTIHOST。
 - [x] **AGDEV-RECOVERY-IDENTITY** 开发配置完成；checkpoint、lease 和 provider reconciliation 保持身份验证与写入 fail-closed。运行链路验收见 AGTEST-RECOVERY-MULTIHOST、AGTEST-PROVIDER-FENCING。
 - [x] **AGDEV-ORCHESTRATION-POLICY** 开发配置完成；Planner repair/replan、allowlist 和策略边界按当前策略实现。运行链路验收见 AGTEST-ORCHESTRATION-LIFECYCLE。
-- [x] **AGDEV-HOST-WORKER-BOUNDARY** 开发配置完成；Host/Worker 路由、owner takeover 和 runtime context identity 配置已调整。运行链路验收见 AGTEST-RECOVERY-MULTIHOST。
+- [x] **AGDEV-HOST-WORKER-BOUNDARY** 开发配置完成；Host/Worker 路由、owner takeover 和 runtime context identity 配置已调整；不具备受支持 Orchestration 恢复快照的活动 Run 会 fail-closed，不再保留为无法恢复的 waiting 状态。运行链路验收见 AGTEST-RECOVERY-MULTIHOST。
 - [x] **AGDEV-TEST-FIXTURES** 开发配置完成；本轮涉及的 MCP failure isolation、Worker routing、Dispatcher Pending/Lease identity、provider checkpoint 和 OAuth replay fixtures 已迁移到当前契约。其余回归覆盖统一归入下方测试验收任务。
 
 ## 测试与外部验收

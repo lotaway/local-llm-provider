@@ -1039,6 +1039,8 @@ class AgentRunManager(AgentRunAcceptanceMixin, AgentRunStoreMixin, AgentRunConve
             return runtime
         state_dict = record.get("runtime_state")
         if not self._is_resumable_state(record, state_dict):
+            if self._record_status(record) in {"running", "waiting_human", "waiting_client"}:
+                self._mark_recovery_failed(record, "Run recovery snapshot is missing or unsupported")
             return None
         try:
             runtime = self.create_runtime(str(record.get("session_id") or ""))
