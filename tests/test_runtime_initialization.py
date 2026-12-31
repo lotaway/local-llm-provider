@@ -36,11 +36,24 @@ def test_runtime_initialize_preserves_factory_context():
 
 def test_runtime_execute_does_not_reset_initialized_state():
     runtime = AgentRuntime(None, max_iterations=3)
+    from application.orchestration.orchestrator import MultiAgentOrchestrator, OrchestrationPolicy
+    from application.orchestration.planning import PlanOutput
+
     runtime.register_agent("qa", CompleteAgent())
-    runtime.initialize({"prepared": "value"})
+    runtime.register_agent("task_llm", CompleteAgent())
+    runtime.initialize({"prepared": "value", "session_id": "session-prepared"})
+    runtime.initialize_run("run-prepared", "hello", initial_context={"session_id": "session-prepared"})
+    runtime.orchestrator = MultiAgentOrchestrator(
+        OrchestrationPolicy(),
+        planner=lambda request: PlanOutput(
+            fallback_reason="planner_completed",
+            final_answer="done",
+        ),
+        session_id="session-prepared",
+    )
     runtime.state.iteration_count_round = 2
 
-    state = asyncio.run(runtime.execute("hello", start_agent="qa"))
+    state = asyncio.run(runtime.execute("hello"))
 
     assert state.context["prepared"] == "value"
     assert state.context["initial_input"] == "hello"
