@@ -1393,6 +1393,8 @@ def test_runtime_resumes_multiple_client_pending_tasks_independently():
     state = asyncio.run(runtime.execute("complete two client tasks", start_agent="qa"))
 
     assert state.status == RuntimeStatus.WAITING_CLIENT
+    assert state.context["pending_client_execution"]["owner_id"] == "owner-1"
+    assert state.context["pending_client_execution"]["client_id"] == "client-1"
     pending = list(state.context["pending_tasks"])
     assert len(pending) == 2
 
