@@ -25,7 +25,10 @@ class CompleteAgent:
 class WaitAgent:
     name = "qa"
 
-    async def execute(self, *args, **kwargs):
+    async def execute(self, input_data, context, *args, **kwargs):
+        decision = context.get("human_decision")
+        if isinstance(decision, dict):
+            return AgentResult(AgentStatus.SUCCESS, "approved" if decision.get("approved") else "rejected")
         return AgentResult(
             AgentStatus.NEEDS_HUMAN,
             {"kind": "tool_approval", "action": "tool_approval", "tool": "t", "task": "d", "arguments": {"x": 1}, "effect": "read", "tool_schema_version": "1"},
@@ -54,7 +57,9 @@ class ReplayAgent:
 class AuthWaitAgent:
     name = "task_mcp"
 
-    async def execute(self, *args, **kwargs):
+    async def execute(self, input_data, context, *args, **kwargs):
+        if isinstance(context.get("human_decision"), dict):
+            return AgentResult(AgentStatus.SUCCESS, "authorized")
         return AgentResult(
             AgentStatus.NEEDS_HUMAN,
             {"kind": "mcp_auth_required", "action": "mcp_auth_required", "provider": "github", "tool": "push", "task": "t", "arguments": {}},
@@ -82,7 +87,6 @@ def _runtime(agent):
     runtime.register_agent("task_llm", agent)
     runtime.register_agent("qa", CompleteAgent())
     RuntimeFactory._setup_orchestration(runtime, None, None)
-    runtime.initialize()
     return runtime
 
 
