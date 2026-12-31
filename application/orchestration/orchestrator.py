@@ -1051,8 +1051,9 @@ class MultiAgentOrchestrator:
                 fallback_reason=reason,
                 policy_version=policy_version,
             ))
+        failure_reason = attempts[-1].reason if attempts else "no_plan_attempts"
         raise OrchestrationError(
-            f"plan validation failed after {max_attempts} attempt(s)",
+            f"plan validation failed after {max_attempts} attempt(s): {failure_reason}",
             phase=self._phase,
             code="invalid_plan",
         )
