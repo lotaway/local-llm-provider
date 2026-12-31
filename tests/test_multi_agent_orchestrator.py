@@ -202,7 +202,7 @@ def test_orchestrator_emits_auditable_plan_created_event():
     asyncio.run(run())
 
 
-def test_orchestrator_emits_main_agent_completion_event():
+def test_orchestrator_emits_clarification_requested_event():
     from application.runtime.task_observability import TaskObservability
 
     async def run():
@@ -226,7 +226,7 @@ def test_orchestrator_emits_main_agent_completion_event():
         await asyncio.sleep(0)
         await observability.flush()
 
-        event = next(item for item in observability.events(data.run_id) if item.event_type == "main_agent_completed")
+        event = next(item for item in observability.events(data.run_id) if item.event_type == "clarification_requested")
         assert event.metadata["execution_mode"] == "main_agent"
         assert event.metadata["reason_code"] == "planner_clarification"
         assert "final_answer" not in event.metadata

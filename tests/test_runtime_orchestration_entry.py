@@ -1051,7 +1051,7 @@ def test_runtime_orchestration_uses_original_query_and_records_audit():
     assert captured["original_query"] == "original goal"
     assert captured["session_id"] == "sess-1"
     assert state.status == RuntimeStatus.COMPLETED
-    assert state.context["orchestration_decisions"][0]["reason"] == "policy_allows"
+    assert state.context["orchestration_decisions"][0]["reason"] == "planner_started"
 
 
 def test_runtime_orchestration_waits_and_resumes_single_human_task():
