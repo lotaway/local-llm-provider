@@ -745,7 +745,6 @@ def test_replan_budget_counts_started_tasks_cancelled_without_failure():
                     "task_id": task_id,
                     "description": task_id,
                     "agent_type": agent_type,
-                    "input_schema": {"type": "object"},
                     "dependencies": [],
                     "retry_policy": {"max_attempts": 1, "backoff_seconds": 0, "max_backoff_seconds": 0},
                     "timeout_seconds": 10,

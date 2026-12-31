@@ -784,7 +784,6 @@ def test_runtime_retries_output_validation_failure_within_repair_budget():
                 "task_id": "T1",
                 "description": "structured answer",
                 "agent_type": "llm",
-                "input_schema": {"type": "object"},
                 "dependencies": [],
                 "retry_policy": {"max_attempts": 2, "backoff_seconds": 0, "max_backoff_seconds": 0},
                 "timeout_seconds": 60,

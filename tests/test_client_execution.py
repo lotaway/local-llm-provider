@@ -39,7 +39,6 @@ def _runtime(agent):
                     "agent_type": "mcp",
                     "tool_name": "create_file",
                     "execution_location": "client",
-                    "required_capability": "filesystem",
                     "arguments": {"path": "demo.txt"},
                     "dependencies": [],
                     "timeout_seconds": 60,
