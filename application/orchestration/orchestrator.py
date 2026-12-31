@@ -1038,6 +1038,19 @@ class MultiAgentOrchestrator:
             return dag
 
         reason = "plan_validation_failed"
+        if attempts:
+            last_attempt = attempts[-1]
+            self._plan_records.append(PlanRecord(
+                run_id=input_data.run_id,
+                session_id=input_data.session_id,
+                version=version,
+                raw_plan=last_attempt.raw_plan,
+                normalized_plan={},
+                model_id=last_attempt.model_id,
+                attempts=tuple(attempts),
+                fallback_reason=reason,
+                policy_version=policy_version,
+            ))
         raise OrchestrationError(
             f"plan validation failed after {max_attempts} attempt(s)",
             phase=self._phase,

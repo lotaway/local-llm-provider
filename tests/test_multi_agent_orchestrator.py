@@ -732,9 +732,14 @@ def test_replan_budget_counts_started_tasks_cancelled_without_failure():
 
     async def planner(request):
         calls.append(request)
+        tasks = (
+            (("T2", "rag"), ("T3", "llm"))
+            if request.runtime_context.get("replan_context")
+            else (("T1", "llm"), ("T2", "rag"), ("T3", "llm"))
+        )
         return PlanOutput(data={
             "completed": False,
-            "reasoning": "initial plan",
+            "reasoning": "unfinished work only" if request.runtime_context.get("replan_context") else "initial plan",
             "plan": [
                 {
                     "task_id": task_id,
@@ -746,7 +751,7 @@ def test_replan_budget_counts_started_tasks_cancelled_without_failure():
                     "timeout_seconds": 10,
                     "output_schema": {"type": "string"},
                 }
-                for task_id, agent_type in (("T1", "llm"), ("T2", "rag"), ("T3", "llm"))
+                for task_id, agent_type in tasks
             ],
         })
 

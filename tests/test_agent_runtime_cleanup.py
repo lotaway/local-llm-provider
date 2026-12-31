@@ -115,7 +115,7 @@ def test_runtime_context_storage_is_run_scoped_and_excludes_conversation_data():
     context = snapshot["context"]
     assert snapshot["run_id"] == "run-1"
     assert snapshot["session_id"] == "session-1"
-    assert context["current_plan"] == {"plan_id": "plan-1"}
+    assert "current_plan" not in context
     assert context["tool_results"] == [{"content": "ordinary result"}]
     assert "conversation_history" not in context
     assert "session_summary" not in context

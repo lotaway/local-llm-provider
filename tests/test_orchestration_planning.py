@@ -145,21 +145,16 @@ def test_plan_fails_closed_after_validation_repair_limit():
     planner = ScriptedPlanner(PlanOutput(invalid), PlanOutput(invalid))
     orch = MultiAgentOrchestrator(planner=planner)
 
-    dag = asyncio.run(orch.plan(data))
+    with pytest.raises(OrchestrationError) as err:
+        asyncio.run(orch.plan(data))
 
-    assert dag is None
+    assert err.value.code == "invalid_plan"
     assert orch.phase == OrchestrationPhase.PLAN
     record = orch.last_plan_record
     assert record is not None
     assert record.fallback_reason == "plan_validation_failed"
     assert len(record.attempts) == 2
-
-    strict = MultiAgentOrchestrator(
-        planner=ScriptedPlanner(PlanOutput(invalid), PlanOutput(invalid)),
-    )
-    with pytest.raises(OrchestrationError) as err:
-        asyncio.run(strict.plan(input_data()))
-    assert err.value.code == "invalid_plan"
+    assert [item.status for item in record.attempts] == ["rejected", "rejected"]
 
 
 def test_plan_accepts_sequential_dependency_chain_without_parallel_benefit():

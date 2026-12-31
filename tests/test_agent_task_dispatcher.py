@@ -1103,6 +1103,8 @@ def test_dispatcher_converts_interrupted_non_idempotent_write_into_reconciliatio
             "provider": "test-provider",
             "transport": "mcp",
             "tool_schema_version": "schema-1",
+            "tool_checkpoint_schema_version": 1,
+            "tool_identity_schema_version": 1,
             "tool_identity_fingerprint": "tool-identity-1",
             "arguments_fingerprint": fingerprint,
             "operation_id": "operation-1",
@@ -1777,6 +1779,12 @@ def test_llm_agent_replays_unknown_agent_checkpoint_schema():
         async def chat_at_once(self, messages, **kwargs):
             self.calls += 1
             return "fresh answer"
+
+        def extract_after_think(self, response):
+            return response
+
+        def extract_thought(self, response):
+            return ""
 
     async def run():
         model = FakeLLM()
