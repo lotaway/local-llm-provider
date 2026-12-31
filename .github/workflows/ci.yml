@@ -7,7 +7,7 @@ on:
 
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   targeted-tests:
@@ -169,7 +169,7 @@ jobs:
             tests/test_runtime_clock.py \
             tests/test_ingestion_retry.py \
             tests/test_molt_composition.py \
-            tests/test_safety_level_alignment.py
+            tests/test_safety_level_alignment.py \
             tests/test_torch_build.py
             tests/test_llama_cpp_environment.py
             tests/test_transformers_engine_memory.py

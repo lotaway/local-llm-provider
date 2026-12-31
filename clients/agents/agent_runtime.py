@@ -1880,8 +1880,10 @@ class AgentRuntime:
             if not value and not pending_value:
                 continue
             if not value or not pending_value or pending_value != value:
-                if key in {"owner_id", "client_id"}:
-                    raise ValueError("pending decision identity mismatch")
+                if key == "owner_id":
+                    raise ValueError("pending decision owner mismatch")
+                if key == "client_id":
+                    raise ValueError("pending decision client mismatch")
                 raise ValueError("pending decision belongs to another Run identity")
 
     def _validate_operation_pending(self, pending: Dict[str, Any]) -> None:
