@@ -1795,6 +1795,7 @@ def test_runtime_records_main_agent_failure_when_resumed_dag_fails():
 
 def test_legacy_single_agent_pending_decision_fails_closed():
     runtime = AgentRuntime(None, max_iterations=3)
+    runtime.register_agent("qa", FakeAgent("qa", "qa"))
     runtime.initialize()
     runtime.state.status = RuntimeStatus.WAITING_HUMAN
     runtime.state.context["pending_human_tool"] = {

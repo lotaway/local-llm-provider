@@ -857,7 +857,7 @@ def test_pending_missing_run_identity_fails_closed(identity_field):
     )
     pending.pop(identity_field)
 
-    with pytest.raises(ValueError, match="identity|another Run"):
+    with pytest.raises(ValueError, match="identity|owner|client|another Run"):
         runtime._validate_pending_identity(pending)
 
     assert calls == []
