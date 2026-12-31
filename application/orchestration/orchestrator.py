@@ -1127,8 +1127,9 @@ class MultiAgentOrchestrator:
         )
         self._plan_records.append(record)
         reason_code = "planner_clarification" if reason == "planner_clarification" else "planner_completed"
+        event_type = "clarification_requested" if reason == "planner_clarification" else "main_agent_completed"
         self._schedule_run_event(
-            "main_agent_completed",
+            event_type,
             input_data,
             phase=self._phase.value,
             plan_version=version,
