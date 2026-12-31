@@ -840,3 +840,24 @@ def test_operation_approval_rejects_unsupported_tool_identity_schema_version():
         asyncio.run(runtime.handle_decision(decision="approve", pending_id="pending-1"))
 
     assert calls == []
+
+
+@pytest.mark.parametrize(
+    "identity_field",
+    ["run_id", "session_id", "owner_id", "client_id"],
+)
+def test_pending_missing_run_identity_fails_closed(identity_field):
+    agent, manager, calls = _agent()
+    runtime, pending = _runtime_with_pending(
+        agent,
+        "operation_approval",
+        {"owner": "o"},
+        "idempotent_write",
+        agent._build_operation("push_files", {"owner": "o"}),
+    )
+    pending.pop(identity_field)
+
+    with pytest.raises(ValueError, match="identity|another Run"):
+        runtime._validate_pending_identity(pending)
+
+    assert calls == []
