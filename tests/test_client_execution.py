@@ -23,7 +23,7 @@ class ClientWaitAgent:
     async def execute(self, *args, **kwargs):
         return AgentResult(
             AgentStatus.NEEDS_CLIENT_EXECUTION,
-            {"kind": "client_execution_required", "action": "client_execution_required", "tool": "create_file", "task": "create local file", "arguments": {"path": "demo.txt"}},
+            {"kind": "client_execution_required", "action": "client_execution_required", "tool": "create_file", "task": "create local file", "arguments": {"path": "demo.txt"}, "required_capability": "filesystem"},
             next_agent="task_mcp",
         )
 
