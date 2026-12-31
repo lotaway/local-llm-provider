@@ -63,10 +63,26 @@ class AuthWaitAgent:
 
 
 def _runtime(agent):
+    class PlanningAgent:
+        async def execute(self, input_data, context, private_context, stream_callback=None):
+            return AgentResult(AgentStatus.SUCCESS, {
+                "completed": False,
+                "plan": [{
+                    "task_id": "T1",
+                    "description": str(input_data),
+                    "agent_type": "llm",
+                    "dependencies": [],
+                    "timeout_seconds": 60,
+                    "output_schema": {"type": "string"},
+                }],
+            })
+
     runtime = AgentRuntime(None, max_iterations=5)
-    runtime.register_agent(agent.name, agent)
-    if agent.name != "qa":
-        runtime.register_agent("qa", CompleteAgent())
+    runtime.register_agent("planning", PlanningAgent())
+    runtime.register_agent("task_llm", agent)
+    runtime.register_agent("qa", CompleteAgent())
+    RuntimeFactory._setup_orchestration(runtime, None, None)
+    runtime.initialize()
     return runtime
 
 
