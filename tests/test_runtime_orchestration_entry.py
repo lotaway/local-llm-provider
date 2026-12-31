@@ -1839,6 +1839,7 @@ def test_request_policy_cannot_expand_default_server_task_limits():
 
 def test_client_context_cannot_override_server_orchestration_policy_or_capabilities():
     runtime = AgentRuntime(None, max_iterations=3)
+    runtime.register_agent("task_llm", FakeAgent("task_llm", "llm"))
     runtime.initialize({
         "orchestration_policy": {"max_tasks": 4},
         "planning_policy": {"max_tasks": 4},

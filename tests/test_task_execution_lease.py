@@ -319,7 +319,11 @@ def test_explicit_uncertain_retry_resets_interrupted_execution_checkpoint():
 
     second = store.claim("run-1", "task-1", "worker-b", lease_seconds=10)
 
-    assert second.checkpoint == {"phase": "reconciled_retry"}
+    assert second.checkpoint == {
+        "phase": "reconciled_retry",
+        "effect": "non_idempotent_write",
+        "retry_count": 1,
+    }
     assert second.checkpoint_version == 2
 
 
@@ -461,6 +465,13 @@ def test_legacy_v1_read_checkpoint_migrates_and_persists_replay_disposition():
             "phase": "tool_execution_started",
             "effect": "read",
             "tool_name": "search_records",
+            "transport": "mcp",
+            "tool_schema_version": "1",
+            "tool_identity_fingerprint": "legacy-tool-fingerprint",
+            "arguments_fingerprint": "legacy-arguments-fingerprint",
+            "operation_id": "legacy-operation-1",
+            "provider": "github",
+            "tool_identity_schema_version": 1,
         },
     })
 

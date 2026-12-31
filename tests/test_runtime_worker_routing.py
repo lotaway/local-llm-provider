@@ -352,7 +352,7 @@ def test_two_host_apps_forward_active_run_request_to_owner(monkeypatch):
         runtime_worker_id = "worker-a"
         runtime_worker_internal_token = "s" * 32
 
-        def get_runtime_owner_worker(self, run_id, client_id="", client_identity=None):
+        def get_runtime_owner_worker(self, run_id, client_id="", client_identity=None, allow_offline=False):
             return None
 
         def get_run(self, run_id, client_id="", client_identity=None):

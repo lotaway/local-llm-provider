@@ -954,6 +954,12 @@ class MultiAgentOrchestrator:
                 dag = self._validate_plan_data(input_data, raw_plan, context, planning_policy)
             except PlanValidationError as error:
                 reason = str(error)
+                if reason == "task agent is not in the run allowlist" and len(input_data.allowed_agent_names) < 2:
+                    raise OrchestrationError(
+                        "the Run does not have enough allowed agents for the requested plan",
+                        phase=self._phase,
+                        code="insufficient_allowed_agents",
+                    ) from error
                 attempts.append(PlanAttempt(
                     attempt_number,
                     "rejected",

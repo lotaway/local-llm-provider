@@ -695,14 +695,16 @@ def test_output_validation_repair_does_not_consume_task_retry_attempts():
             agent_name="task_llm",
             input={"required": True},
             input_schema={"type": "object"},
-            status=AgentTaskStatus.SUCCEEDED,
-            result_ref="result://T1",
             retry_policy=TaskRetryPolicy(max_attempts=1),
             output_schema={
                 "type": "object",
                 "properties": {"answer": {"type": "string"}},
                 "required": ["answer"],
             },
+        )
+        task = task.transition(AgentTaskStatus.READY).transition(AgentTaskStatus.RUNNING).transition(
+            AgentTaskStatus.SUCCEEDED,
+            result_ref="result://T1",
         )
         dag = AgentTaskDAG("run-validation", (task,))
         aggregator = TaskResultAggregator(
