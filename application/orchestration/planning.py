@@ -332,7 +332,22 @@ def normalize_plan_output(value: Any, request: PlanRequest) -> PlanOutput:
     model_id: str | None = None
 
     if isinstance(value, PlanOutput):
-        return value
+        if value.fallback_reason is not None or value.data.get("completed") is not True:
+            return value
+        clarification_required = value.data.get("clarification_required") is True
+        decision_reason = _validated_decision_reason(value.metadata.get("decision_reason"))
+        return PlanOutput(
+            data=value.data,
+            model_id=value.model_id,
+            metadata={
+                **dict(value.metadata),
+                "decision_reason": decision_reason or (
+                    "clarification_required" if clarification_required else "direct_answer"
+                ),
+            },
+            fallback_reason="planner_clarification" if clarification_required else "planner_completed",
+            final_answer=value.final_answer or _extract_final_answer(value.data),
+        )
 
     if isinstance(value, AgentResult):
         metadata = dict(value.metadata or {})
