@@ -798,7 +798,6 @@ def test_runtime_retries_output_validation_failure_within_repair_budget():
                 "task_id": "T2",
                 "description": "supporting answer",
                 "agent_type": "rag",
-                "input_schema": {"type": "object"},
                 "dependencies": [],
                 "timeout_seconds": 60,
                 "output_schema": {"type": "string"},
