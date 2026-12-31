@@ -355,6 +355,9 @@ def test_two_host_apps_forward_active_run_request_to_owner(monkeypatch):
         def get_runtime_owner_worker(self, run_id, client_id="", client_identity=None, allow_offline=False):
             return None
 
+        async def takeover_offline_runtime(self, run_id, client_id="", client_identity=None):
+            return False
+
         def get_run(self, run_id, client_id="", client_identity=None):
             owner_calls.append(run_id)
             return {

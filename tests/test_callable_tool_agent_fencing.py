@@ -447,6 +447,8 @@ def test_callable_tool_agent_invokes_authoritative_provider_reconciliation_contr
     arguments = {"record_id": "record-1"}
     tool = agent.tools["write_record"]
     checkpoint = {
+        "tool_checkpoint_schema_version": 1,
+        "tool_identity_schema_version": 1,
         "phase": "tool_execution_started",
         "tool_name": "write_record",
         "effect": "non_idempotent_write",

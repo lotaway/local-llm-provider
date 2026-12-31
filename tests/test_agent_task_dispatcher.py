@@ -1219,6 +1219,9 @@ def test_dispatcher_resolves_uncertain_write_as_safe_retry_with_operator_evidenc
         input={"description": "write", "effect": "non_idempotent_write"},
     )
     pending = SimpleNamespace(
+        run_id="run-1",
+        task_id="a",
+        agent_name="task_llm",
         kind="write_outcome_confirmation",
         decision_id="decision-1",
         payload={
@@ -1270,6 +1273,9 @@ def test_dispatcher_resolves_uncertain_write_as_completed_and_persists_result():
         input={"description": "write", "effect": "non_idempotent_write"},
     )
     pending = SimpleNamespace(
+        run_id="run-1",
+        task_id="a",
+        agent_name="task_llm",
         kind="write_outcome_confirmation",
         decision_id="decision-2",
         payload={
@@ -1332,6 +1338,9 @@ def test_dispatcher_rejects_stale_owner_during_uncertain_write_reconciliation():
         input={"description": "write", "effect": "non_idempotent_write"},
     )
     pending = SimpleNamespace(
+        run_id="run-1",
+        task_id="a",
+        agent_name="task_llm",
         kind="write_outcome_confirmation",
         decision_id="decision-3",
         payload={
@@ -1554,6 +1563,9 @@ def test_dispatcher_closes_uncertain_write_as_failed_when_manual_retry_budget_is
     )
     waiting = task(status=AgentTaskStatus.WAITING_HUMAN)
     pending = SimpleNamespace(
+        run_id="run-1",
+        task_id="a",
+        agent_name="task_llm",
         kind="write_outcome_confirmation",
         decision_id="decision-4",
         payload={
@@ -1705,7 +1717,12 @@ def test_dispatcher_fails_closed_for_legacy_write_checkpoint_without_recovery_id
             "legacy_checkpoint_schema_version": 1,
         },
     })
-    dispatcher = dispatcher_for(FakeAgent(), task_execution_lease_store=lease_store)
+    dispatcher = dispatcher_for(
+        FakeAgent(),
+        task_execution_lease_store=lease_store,
+        worker_id="worker-a",
+        run_owner_epoch=1,
+    )
     running = task(
         status=AgentTaskStatus.RUNNING,
         input={"effect": "non_idempotent_write"},
@@ -1731,7 +1748,12 @@ def test_dispatcher_replays_legacy_read_checkpoint_after_safe_migration():
             "legacy_checkpoint_schema_version": 1,
         },
     })
-    dispatcher = dispatcher_for(FakeAgent(), task_execution_lease_store=lease_store)
+    dispatcher = dispatcher_for(
+        FakeAgent(),
+        task_execution_lease_store=lease_store,
+        worker_id="worker-a",
+        run_owner_epoch=1,
+    )
     running = task(
         status=AgentTaskStatus.RUNNING,
         input={"effect": "read"},

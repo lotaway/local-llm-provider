@@ -50,23 +50,48 @@ def test_mcp_connection_failure_does_not_block_unrelated_agent_tasks(monkeypatch
         def get_available_tools(self):
             return []
 
-    class CompleteAgent:
-        name = "qa"
+    class PlanningAgent:
+        async def execute(self, input_data, context, private_context, stream_callback=None):
+            return AgentResult(AgentStatus.SUCCESS, {
+                "completed": False,
+                "plan": [{
+                    "task_id": "T1",
+                    "description": "Complete an unrelated task",
+                    "agent_type": "llm",
+                    "dependencies": [],
+                    "timeout_seconds": 60,
+                    "output_schema": {"type": "string"},
+                }],
+            })
 
-        async def execute(self, *args, **kwargs):
-            return AgentResult(AgentStatus.COMPLETE, "unrelated task completed")
+    class TaskLLMAgent:
+        async def execute(self, input_data, context, private_context, stream_callback=None):
+            return AgentResult(AgentStatus.SUCCESS, "unrelated task completed")
 
     monkeypatch.setattr(
         "utils.mcp_loader.load_from_env",
         lambda agent, registry: (_ for _ in ()).throw(OSError("MCP transport unavailable")),
     )
     runtime = AgentRuntime(None, max_iterations=3)
-    runtime.register_agent("qa", CompleteAgent())
-
+    runtime.register_agent("planning", PlanningAgent())
+    runtime.register_agent("task_llm", TaskLLMAgent())
     RuntimeFactory._load_mcp(AvailableTools(), runtime)
-    state = asyncio.run(runtime.execute("continue without MCP", start_agent="qa"))
+    RuntimeFactory._setup_orchestration_policy(runtime)
+    RuntimeFactory._setup_orchestration(runtime, None, None)
+    runtime.initialize_run(
+        "run-mcp-isolation",
+        "continue without MCP",
+        "orchestrator",
+        {
+            "session_id": "session-mcp-isolation",
+            "authorized_capabilities": [],
+            "capabilities": [],
+            "planning_hints": {"capabilities": []},
+        },
+    )
+    state = asyncio.run(runtime.execute("continue without MCP"))
 
     assert runtime.state.context["available_mcp_tools"] == []
     assert "mcp_registry" not in runtime.state.context
     assert state.status.value == "completed"
-    assert state.final_result == "unrelated task completed"
+    assert "unrelated task completed" in str(state.final_result)

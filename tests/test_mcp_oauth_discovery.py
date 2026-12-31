@@ -125,18 +125,11 @@ def test_replay_audit_events(tmp_path, monkeypatch):
     import asyncio
     import json
     from clients.agents.agent_base import AgentResult, AgentStatus
-    from clients.agents.agent_runtime import AgentRuntime, RuntimeStatus
+    from clients.agents.agent_runtime import AgentRuntime
+    from clients.agents.callable_tool_agent import CallableToolAgent
 
     audit_path = tmp_path / "audit.jsonl"
     monkeypatch.setenv("LLP_AUTH_AUDIT_FILE", str(audit_path))
-
-    from clients.agents.callable_tool_agent import CallableToolAgent
-
-    class CompleteAgent:
-        name = "verification"
-
-        async def execute(self, *args, **kwargs):
-            return AgentResult(AgentStatus.COMPLETE, "verified")
 
     class ReplayAgent:
         name = "task_mcp"
@@ -144,7 +137,7 @@ def test_replay_audit_events(tmp_path, monkeypatch):
         tools = {"push": {"effect": "read", "schema_version": "1"}}
 
         async def execute(self, *args, **kwargs):
-            return AgentResult(AgentStatus.SUCCESS, "done", next_agent="verification")
+            return AgentResult(AgentStatus.SUCCESS, "done")
 
     class FailAgent:
         name = "task_mcp"
@@ -154,32 +147,35 @@ def test_replay_audit_events(tmp_path, monkeypatch):
         async def execute(self, *args, **kwargs):
             return AgentResult(AgentStatus.FAILURE, None, "boom")
 
-    def runtime_with(agent):
-        runtime = AgentRuntime(None, max_iterations=5)
+    async def replay(agent):
+        runtime = AgentRuntime(None, max_iterations=5, session_id="session-1")
         runtime.register_agent("task_mcp", agent)
-        runtime.register_agent("verification", CompleteAgent())
-        runtime.state.status = RuntimeStatus.WAITING_HUMAN
-        runtime.state.current_agent = "task_mcp"
+        runtime.state.context.update({
+            "run_id": "run-1",
+            "session_id": "session-1",
+            "owner_id": "owner-1",
+            "client_id": "client-1",
+        })
         pending = {
             "pending_id": "pending-1",
+            "run_id": "run-1",
+            "session_id": "session-1",
+            "owner_id": "owner-1",
+            "client_id": "client-1",
             "kind": "tool_approval",
-            "action": "tool_approval",
             "agent": "task_mcp",
             "tool": "push",
             "task": "t",
             "arguments": {},
+            "original_query": "replay",
             "effect": "read",
             "tool_schema_version": "1",
+            "tool_identity_fingerprint": agent._tool_identity_fingerprint(agent.tools["push"]),
         }
-        pending["tool_identity_fingerprint"] = CallableToolAgent._tool_identity_fingerprint(agent.tools["push"])
-        runtime.state.context["pending_human_tool"] = pending
-        return runtime
+        return await runtime._execute_pending(pending, None)
 
-    runtime = runtime_with(ReplayAgent())
-    asyncio.run(runtime.handle_decision(decision="approve", pending_id="pending-1"))
-
-    runtime2 = runtime_with(FailAgent())
-    asyncio.run(runtime2.handle_decision(decision="approve", pending_id="pending-1"))
+    asyncio.run(replay(ReplayAgent()))
+    asyncio.run(replay(FailAgent()))
 
     events = [json.loads(line)["event"] for line in audit_path.read_text().splitlines() if line.strip()]
     assert "replay_succeeded" in events

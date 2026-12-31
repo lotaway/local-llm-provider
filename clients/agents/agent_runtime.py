@@ -351,6 +351,9 @@ class AgentRuntime:
                 context.pop(key, None)
         if self.context_storage is not None and run_id:
             snapshot["run_id"] = run_id
+            session_id = str(self.state.context.get("session_id") or self.session_id or "").strip()
+            if session_id:
+                snapshot["session_id"] = session_id
             if not self.context_storage.save(run_id, snapshot):
                 raise RuntimeError("Run context snapshot could not be persisted")
         if callable(self._persist_callback) and self._persist_callback() is False:

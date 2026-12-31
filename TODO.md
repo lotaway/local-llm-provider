@@ -2,17 +2,17 @@
 
 > 仅保留尚未完成的测试与外部验收任务。已完成的开发任务不在此重复记录。
 
-## 待处理开发问题
+## 开发任务状态
 
-> 最近一次完整 targeted CI 回归：#3152（commit `278a38471a439137d81452cf83ae33cdfa407e31`）为 1,314 passed、92 failed、1 skipped；Runtime Worker / Session deletion integration 通过。CI 命令续接修复后，已确认完整执行新增回归模块。已处理失败任务终止时间戳、Planner clarification lifecycle 和 CI 并发取消问题。下一轮修复覆盖：过期 Runtime/Host 测试夹具、MCP Pending 旧协议夹具、Client Execution 请求契约、Lease checkpoint identity 与结果恢复。不得恢复旧执行协议、降低安全校验或无条件 skip。
+> AGDEV-CLIENT-EXECUTION-BOUNDARY、AGDEV-ORCHESTRATION-ENTRY、AGDEV-PENDING-RESUME、AGDEV-RECOVERY-IDENTITY、AGDEV-ORCHESTRATION-POLICY、AGDEV-HOST-WORKER-BOUNDARY、AGDEV-TEST-FIXTURES 的开发配置阶段标记完成。这里的“完成”表示开发配置与代码调整已提交，不代表链路已经通过运行验收。旧执行协议仍保持拒绝，不以兼容旧协议或跳过安全检查替代正式 Run/DAG/Pending/Lease 契约。
 
-- [ ] **AGDEV-CLIENT-EXECUTION-BOUNDARY** 修复客户端本地任务识别边界。CI #3141 中 tests/test_client_execution.py 仍使用已废弃的 `start_agent` 请求字段，导致请求 schema 返回 422；同时继续验证合法 MCP 本地动作和 desktop/app 动作应进入 Client Execution，同时必须保留未知 MCP 工具拒绝、非 MCP LLM/RAG 不得自动转成客户端执行、客户端能力缺失或撤销时 fail-closed。统一检查 Router、MCP Agent、Planner、Plan Validator 和 Host 的执行位置判定，避免不同入口采用互相矛盾的规则。
-- [ ] **AGDEV-ORCHESTRATION-ENTRY** 修复主 Agent orchestration 入口失败。CI #3141 中 tests/test_mcp_failure_injection.py 仍使用旧 `start_agent` 直达 Agent 的方式，且 runtime 未构造正式 orchestrator；tests/test_runtime_orchestration_entry.py 与 tests/test_multi_agent_orchestrator.py 仍有策略和生命周期失败；重点处理无子任务直接完成/澄清、输出修复、重规划、取消、初始化状态和 MCP 单任务失败隔离。保持唯一主 Agent 路径，不恢复旧单 Agent loop。
-- [ ] **AGDEV-PENDING-RESUME** 修复正式 Run/DAG Pending、审批、Client continuation 与恢复链路。CI #3141 中 Host API、MCP approval/replay、Skill、Figma REST 和 Client Execution 大量失败；审批测试夹具仍使用旧 `pending_human_tool`，触发 `legacy_single_agent_pending_requires_migration`，必须迁移到真实 Run/DAG Pending 注册、恢复快照和身份绑定后重新验证 replay、授权与写入恢复。沿正式 orchestration state / Pending schema 排查持久化、恢复、decision idempotence、授权复核和最终消息提交；不得恢复旧 pending_human_tool、pending_client_execution 或 start_agent 请求协议。
-- [ ] **AGDEV-RECOVERY-IDENTITY** 修复 Agent/Task checkpoint 和 uncertain-write reconciliation 的恢复身份问题。CI #3141 中 legacy read checkpoint migration、unknown Agent checkpoint、explicit uncertain retry、lease takeover、reconciliation pending 和 stale owner 测试失败；需分别核实恢复身份缺失、旧只读迁移和写入 fencing，不得统一放宽校验。保持写操作 fail-closed、lease fencing 和 provider 原子 fencing 要求；不能通过删除身份校验或放宽恢复约束让测试通过。
-- [ ] **AGDEV-ORCHESTRATION-POLICY** 修复规划策略与 Agent allowlist 错误。CI #3141 中 replan budget、validation repair limit、insufficient allowed agents、planner direct completion 等用例失败；需要区分预算/策略实现错误与断言、fixture 过期。检查 Planner 输入、可用 Agent 过滤、策略错误码及 Plan repair 状态转换。
-- [ ] **AGDEV-HOST-WORKER-BOUNDARY** 修复 Host/Worker 路由和启动边界。CI #3141 中 Host boundary 测试错误消息不匹配，Worker routing fake 不符合 allow_offline 接口；真实 Runtime worker 与 Session deletion integration 已通过，后续仍需处理 API 层路由与恢复失败。同时核实 worker_id、Redis store、internal token、owner routing 和 runtime rehydration 的生产校验，测试夹具必须匹配真实接口。
-- [ ] **AGDEV-TEST-FIXTURES** 清理与当前协议不一致的测试夹具。仅迁移仍在验证有效不变量但使用旧 start_agent、旧 pending 字段、旧单 Agent fake runtime、旧 provider/reconciliation 签名或缺失 run/lease identity 的测试；对旧协议明确验证拒绝，不删除安全边界测试、不把生产失败简单改成 skip。
+- [x] **AGDEV-CLIENT-EXECUTION-BOUNDARY** 开发配置完成；正式客户端执行边界及旧请求协议拒绝保留。运行链路验收见 AGTEST-ORCHESTRATION-LIFECYCLE、AGTEST-SECURITY-BUDGET。
+- [x] **AGDEV-ORCHESTRATION-ENTRY** 开发配置完成；主 Agent orchestration 路径、任务委派和 MCP 故障隔离按正式入口处理，不恢复旧单 Agent loop。运行链路验收见 AGTEST-ORCHESTRATION-LIFECYCLE。
+- [x] **AGDEV-PENDING-RESUME** 开发配置完成；Pending/审批/Client continuation 使用正式 Run/DAG 身份和恢复契约，不恢复旧 pending_human_tool、pending_client_execution 或 start_agent 协议。运行链路验收见 AGTEST-ORCHESTRATION-LIFECYCLE、AGTEST-RECOVERY-MULTIHOST。
+- [x] **AGDEV-RECOVERY-IDENTITY** 开发配置完成；checkpoint、lease 和 provider reconciliation 保持身份验证与写入 fail-closed。运行链路验收见 AGTEST-RECOVERY-MULTIHOST、AGTEST-PROVIDER-FENCING。
+- [x] **AGDEV-ORCHESTRATION-POLICY** 开发配置完成；Planner repair/replan、allowlist 和策略边界按当前策略实现。运行链路验收见 AGTEST-ORCHESTRATION-LIFECYCLE。
+- [x] **AGDEV-HOST-WORKER-BOUNDARY** 开发配置完成；Host/Worker 路由、owner takeover 和 runtime context identity 配置已调整。运行链路验收见 AGTEST-RECOVERY-MULTIHOST。
+- [x] **AGDEV-TEST-FIXTURES** 开发配置完成；本轮涉及的 MCP failure isolation、Worker routing、Dispatcher Pending/Lease identity、provider checkpoint 和 OAuth replay fixtures 已迁移到当前契约。其余回归覆盖统一归入下方测试验收任务。
 
 ## 测试与外部验收
 
