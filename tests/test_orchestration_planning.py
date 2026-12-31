@@ -538,3 +538,20 @@ def test_explicit_plan_output_normalizes_direct_completion():
     assert output.final_answer == "direct answer"
     assert output.metadata["decision_reason"] == "direct_answer"
 
+def test_planner_clarification_emits_clarification_lifecycle_event():
+    events = []
+    orchestrator = MultiAgentOrchestrator(
+        planner=lambda request: PlanOutput(
+            {"completed": True, "clarification_required": True, "final_answer": "Need details"}
+        )
+    )
+    orchestrator._schedule_run_event = lambda event_type, input_data, **metadata: events.append(
+        (event_type, metadata)
+    )
+
+    result = asyncio.run(orchestrator.plan(input_data()))
+
+    assert result is None
+    assert events[0][0] == "clarification_requested"
+    assert events[0][1]["reason_code"] == "planner_clarification"
+
