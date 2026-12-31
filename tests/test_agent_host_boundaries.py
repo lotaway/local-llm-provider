@@ -7,6 +7,17 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 
 
+def configure_multi_instance_backends(monkeypatch):
+    monkeypatch.setenv("REDIS_URL", "redis://127.0.0.1:6379/0")
+    for name in (
+        "RUN_ADMISSION_BACKEND",
+        "RESOURCE_LOCK_BACKEND",
+        "GLOBAL_CONCURRENCY_BACKEND",
+        "RUN_QUOTA_BACKEND",
+    ):
+        monkeypatch.setenv(name, "redis")
+
+
 def imports(path):
     tree = ast.parse((ROOT / path).read_text(encoding="utf-8"))
     return {
@@ -169,6 +180,7 @@ def test_agent_host_initializes_runtime_worker_lifecycle_for_file_store(monkeypa
 def test_agent_host_requires_worker_id_when_public_url_is_configured(monkeypatch):
     from interfaces.http.routes.agent_routes import AgentRunManager
 
+    configure_multi_instance_backends(monkeypatch)
     monkeypatch.setenv("AGENT_RUN_STORE_BACKEND", "file")
     monkeypatch.setenv("RUN_ADMISSION_BACKEND", "memory")
     monkeypatch.setenv("AGENT_HOST_PUBLIC_URL", "http://127.0.0.1:8000")
@@ -181,6 +193,7 @@ def test_agent_host_requires_worker_id_when_public_url_is_configured(monkeypatch
 def test_agent_host_requires_redis_store_for_worker_registration(monkeypatch):
     from interfaces.http.routes.agent_routes import AgentRunManager
 
+    configure_multi_instance_backends(monkeypatch)
     monkeypatch.setenv("AGENT_RUN_STORE_BACKEND", "file")
     monkeypatch.setenv("RUN_ADMISSION_BACKEND", "memory")
     monkeypatch.setenv("AGENT_HOST_WORKER_ID", "worker-test")
@@ -231,6 +244,7 @@ def test_agent_host_requires_each_shared_backend_for_worker_registration(monkeyp
 def test_agent_host_requires_long_internal_token_for_worker_registration(monkeypatch):
     from interfaces.http.routes.agent_routes import AgentRunManager
 
+    configure_multi_instance_backends(monkeypatch)
     monkeypatch.setenv("AGENT_RUN_STORE_BACKEND", "redis")
     monkeypatch.setenv("RUN_ADMISSION_BACKEND", "memory")
     monkeypatch.setenv("AGENT_HOST_WORKER_ID", "worker-test")

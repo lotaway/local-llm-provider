@@ -350,6 +350,7 @@ class AgentRuntime:
             for key in CLIENT_FORBIDDEN_CONTEXT_KEYS | frozenset(RUNTIME_ENVIRONMENT_CONTEXT_KEYS):
                 context.pop(key, None)
         if self.context_storage is not None and run_id:
+            snapshot["run_id"] = run_id
             if not self.context_storage.save(run_id, snapshot):
                 raise RuntimeError("Run context snapshot could not be persisted")
         if callable(self._persist_callback) and self._persist_callback() is False:
