@@ -925,7 +925,7 @@ def test_runtime_returns_planner_direct_answer_and_clarification_without_qa_fall
         await run_case(
             "planner_clarification",
             "Which deployment environment should I target?",
-            "main_agent_completed",
+            "clarification_requested",
         )
 
     asyncio.run(run())
