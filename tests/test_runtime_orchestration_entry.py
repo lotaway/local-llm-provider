@@ -18,8 +18,10 @@ class FakeAgent:
     def __init__(self, name, answer="answer"):
         self.name = name
         self.answer = answer
+        self.calls = 0
 
     async def execute(self, input_data, context, private_context, stream_callback=None):
+        self.calls += 1
         return AgentResult(AgentStatus.SUCCESS, self.answer, metadata={"quality_score": 1.0})
 
 
