@@ -261,11 +261,16 @@ class TaskResultStore:
             key = (result.run_id, result.task_id)
             existing = self._task_results.get(key)
             if existing is not None and existing != result:
+                validation_repair = (
+                    existing.status == AgentTaskStatus.SUCCEEDED
+                    and result.status == AgentTaskStatus.SUCCEEDED
+                    and result.retry_count == existing.retry_count + 1
+                )
                 if existing.status in {
                     AgentTaskStatus.SUCCEEDED,
                     AgentTaskStatus.CANCELLED,
                     AgentTaskStatus.SKIPPED,
-                }:
+                } and not validation_repair:
                     raise TaskResultConflictError(f"task {key[1]} already reached a terminal result")
                 if result.retry_count < existing.retry_count:
                     raise TaskResultConflictError(f"task {key[1]} result retry_count went backwards")
