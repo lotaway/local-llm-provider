@@ -51,6 +51,7 @@ def _runtime(agent):
     runtime.register_agent(agent.name, agent)
     runtime.register_agent("qa", CompleteAgent())
     RuntimeFactory._setup_orchestration(runtime, None, None)
+    runtime.initialize()
     return runtime
 
 
