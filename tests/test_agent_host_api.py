@@ -475,8 +475,7 @@ def test_response_state_does_not_leak_internal_context(monkeypatch):
 
 
 def test_invalid_decision_is_rejected(monkeypatch):
-    runtime = _runtime(WaitAgent())
-    runtime.register_agent("task_mcp", ReplayAgent())
+    runtime = _runtime(WaitAgent(), {"task_mcp": ReplayAgent()})
     client, _ = _client(monkeypatch, lambda session_id: runtime)
     created = client.post("/v1/agents/runs", json={"query": "hello", "session_id": "s1", "background": False}).json()
     pending_id = created["pending"]["pending_id"]
