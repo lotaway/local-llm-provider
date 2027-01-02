@@ -55,3 +55,18 @@ def test_report_requires_all_referenced_files_to_be_collected(tmp_path):
     assert report_violations(report, {"tests/test_a.py"}) == []
     violations = report_violations(report, {"tests/test_a.py", "tests/test_b.py"})
     assert any("tests/test_b.py" in item for item in violations)
+
+
+
+def test_report_ignores_skips_outside_checked_todo_tests(tmp_path):
+    report = tmp_path / "junit.xml"
+    report.write_text(
+        "<testsuites><testsuite>"
+        "<testcase classname='tests.test_optional' name='test_live'><skipped/></testcase>"
+        "<testcase classname='tests.test_required' name='test_unit'/>"
+        "</testsuite></testsuites>",
+        encoding="utf-8",
+    )
+    assert report_violations(report, {"tests/test_required.py"}) == []
+    violations = report_violations(report, {"tests/test_optional.py"})
+    assert violations == ["tests.test_optional::test_live is skipped"]

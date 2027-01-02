@@ -76,7 +76,13 @@ def report_violations(report_path: Path, paths: Set[str]) -> List[str]:
     cases = list(root.iter("testcase"))
     covered = {path for path in paths if any(path in case_paths(case) for case in cases)}
     violations = [f"no testcase collected for {path}" for path in sorted(paths - covered)]
-    violations.extend(f"{name} is not green" for name in failing_cases(root))
+    for case in root.iter("testcase"):
+        name = f"{case.get('classname', '?')}::{case.get('name', '?')}"
+        case_files = case_paths(case)
+        if case.find("failure") is not None or case.find("error") is not None:
+            violations.append(f"{name} is not green")
+        elif case.find("skipped") is not None and any(path in case_files for path in paths):
+            violations.append(f"{name} is skipped")
     return violations
 
 
