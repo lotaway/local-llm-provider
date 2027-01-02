@@ -326,6 +326,33 @@ def test_dispatcher_result_store_accepts_validation_repair_result():
     assert asyncio.run(store.get_task_result("run-1", "a")) == repaired
 
 
+def test_dispatcher_result_store_rejects_validation_repair_from_another_agent():
+    store = TaskResultStore()
+    dispatcher = AgentTaskDispatcher(
+        "run-1",
+        {"task_llm": FakeAgent()},
+        session_id="sess-1",
+        runtime_context=runtime_context(),
+        result_store=store,
+    )
+    first = asyncio.run(dispatcher.execute(task()))
+
+    with pytest.raises(Exception, match="terminal"):
+        asyncio.run(store.save_task_result(
+            first.task_result.__class__(
+                task_id="a",
+                run_id="run-1",
+                agent_name="task_rag",
+                status=AgentTaskStatus.SUCCEEDED,
+                result_ref="result://repaired",
+                error_code=None,
+                retry_count=first.task_result.retry_count + 1,
+                started_at=datetime.now(timezone.utc),
+                finished_at=datetime.now(timezone.utc),
+            )
+        ))
+
+
 def test_dispatcher_result_store_rejects_terminal_result_replacement():
     store = TaskResultStore()
     dispatcher = AgentTaskDispatcher(

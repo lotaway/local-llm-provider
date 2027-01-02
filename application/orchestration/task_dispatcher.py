@@ -264,6 +264,7 @@ class TaskResultStore:
                 validation_repair = (
                     existing.status == AgentTaskStatus.SUCCEEDED
                     and result.status == AgentTaskStatus.SUCCEEDED
+                    and result.agent_name == existing.agent_name
                     and result.retry_count == existing.retry_count + 1
                 )
                 if existing.status in {
