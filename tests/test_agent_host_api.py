@@ -67,7 +67,7 @@ class AuthWaitAgent:
         )
 
 
-def _runtime(agent):
+def _runtime(agent, extra_agents=None):
     class PlanningAgent:
         async def execute(self, input_data, context, private_context, stream_callback=None):
             return AgentResult(AgentStatus.SUCCESS, {
@@ -86,6 +86,8 @@ def _runtime(agent):
     runtime.register_agent("planning", PlanningAgent())
     runtime.register_agent("task_llm", agent)
     runtime.register_agent("qa", CompleteAgent())
+    for name, extra_agent in (extra_agents or {}).items():
+        runtime.register_agent(name, extra_agent)
     RuntimeFactory._setup_orchestration(runtime, None, None)
     runtime.initialize()
     return runtime
@@ -369,8 +371,7 @@ def test_run_status_and_session_status(monkeypatch):
 
 
 def test_decision_requires_matching_session_and_pending(monkeypatch):
-    runtime = _runtime(WaitAgent())
-    runtime.register_agent("task_mcp", ReplayAgent())
+    runtime = _runtime(WaitAgent(), {"task_mcp": ReplayAgent()})
     client, _ = _client(monkeypatch, lambda session_id: runtime)
     created = client.post("/v1/agents/runs", json={"query": "hello", "session_id": "s1", "background": False}).json()
     pending = created["pending"]
@@ -520,8 +521,7 @@ def test_missing_ids_are_rejected(monkeypatch):
 
 
 def test_authorization_completed_keeps_pending_when_not_authorized(monkeypatch):
-    runtime = _runtime(AuthWaitAgent())
-    runtime.register_agent("task_mcp", AuthWaitAgent())
+    runtime = _runtime(AuthWaitAgent(), {"task_mcp": AuthWaitAgent()})
     client, _ = _client(monkeypatch, lambda session_id: runtime)
 
     class FakeHeaders:
