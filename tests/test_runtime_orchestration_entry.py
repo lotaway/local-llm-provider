@@ -495,7 +495,6 @@ def test_runtime_replans_failed_required_task_and_preserves_completed_output():
 
     class BudgetedAgent(FakeAgent):
         async def execute(self, input_data, context, private_context, stream_callback=None):
-            self.calls += 1
             assert tool_budget.reserve()
             return await super().execute(input_data, context, private_context, stream_callback)
 
