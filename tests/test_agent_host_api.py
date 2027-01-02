@@ -215,9 +215,7 @@ def test_final_message_persistence_failure_recovers_on_idempotent_replay(monkeyp
     monkeypatch.setattr(messages, "append", flaky_append)
 
     def runtime_factory(session_id):
-        runtime = AgentRuntime(None, max_iterations=3)
-        runtime.register_agent("qa", CompleteAgent())
-        return runtime
+        return _runtime(CompleteAgent())
 
     client, manager = _client(
         monkeypatch,
@@ -1856,9 +1854,7 @@ def test_final_message_store_failure_recovers_on_idempotent_replay(monkeypatch):
     messages = _stub_session_service(monkeypatch)
 
     def runtime_factory(session_id):
-        runtime = AgentRuntime(None, max_iterations=3)
-        runtime.register_agent("qa", CompleteAgent())
-        return runtime
+        return _runtime(CompleteAgent())
 
     client, manager = _client(
         monkeypatch,
@@ -1904,9 +1900,7 @@ def test_shutdown_and_recovery_reconcile_final_message_without_downgrading_compl
     identity = {"client_id": "admin", "token_id": "admin", "role": "admin"}
 
     def runtime_factory(session_id):
-        runtime = AgentRuntime(None, max_iterations=3)
-        runtime.register_agent("qa", CompleteAgent())
-        return runtime
+        return _runtime(CompleteAgent())
 
     client, manager = _client(monkeypatch, runtime_factory, messages, identity)
     save_attempts = 0
@@ -1978,9 +1972,7 @@ def test_conversation_append_failure_preserves_final_result_for_host_recovery(mo
     identity = {"client_id": "admin", "token_id": "admin", "role": "admin"}
 
     def runtime_factory(session_id):
-        runtime = AgentRuntime(None, max_iterations=3)
-        runtime.register_agent("qa", CompleteAgent())
-        return runtime
+        return _runtime(CompleteAgent())
 
     client, manager = _client(monkeypatch, runtime_factory, messages, identity)
     payload = {
@@ -2049,9 +2041,7 @@ def test_conversation_commit_acknowledgement_loss_reconciles_after_restart(monke
     identity = {"client_id": "admin", "token_id": "admin", "role": "admin"}
 
     def runtime_factory(session_id):
-        runtime = AgentRuntime(None, max_iterations=3)
-        runtime.register_agent("qa", CompleteAgent())
-        return runtime
+        return _runtime(CompleteAgent())
 
     client, manager = _client(monkeypatch, runtime_factory, messages, identity)
     payload = {
@@ -2116,9 +2106,7 @@ def test_shutdown_during_conversation_append_preserves_idempotent_recovery(monke
     identity = {"client_id": "admin", "token_id": "admin", "role": "admin"}
 
     def runtime_factory(session_id):
-        runtime = AgentRuntime(None, max_iterations=3)
-        runtime.register_agent("qa", CompleteAgent())
-        return runtime
+        return _runtime(CompleteAgent())
 
     client, manager = _client(monkeypatch, runtime_factory, messages, identity)
     save_attempts = 0
@@ -2193,9 +2181,7 @@ def test_shutdown_and_recovery_preserves_completed_run_and_reconciles_final_mess
     identity = {"client_id": "admin", "token_id": "admin", "role": "admin"}
 
     def runtime_factory(session_id):
-        runtime = AgentRuntime(None, max_iterations=3)
-        runtime.register_agent("qa", CompleteAgent())
-        return runtime
+        return _runtime(CompleteAgent())
 
     client, manager = _client(monkeypatch, runtime_factory, messages, identity)
     save_attempts = 0
