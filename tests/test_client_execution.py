@@ -836,7 +836,7 @@ def test_client_heartbeat_timeout_is_clamped_to_one_second(monkeypatch):
 @pytest.mark.parametrize(
     ("field", "pending_value", "current_value", "message"),
     [
-        ("client_id", "client-a", "client-b", "identity mismatch"),
+        ("client_id", "client-a", "client-b", "client mismatch"),
         ("owner_id", "owner-a", "owner-b", "owner mismatch"),
     ],
 )

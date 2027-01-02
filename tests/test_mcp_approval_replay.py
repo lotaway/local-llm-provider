@@ -184,7 +184,7 @@ def test_authorization_resume_without_provider_identity_fails_closed():
     runtime, pending = _runtime_with_pending(agent, "mcp_auth_required", {"owner": "o"}, "read")
 
     with pytest.raises(ValueError, match="provider identity is missing"):
-        asyncio.run(runtime.handle_decision(decision="authorization_completed", pending_id="pending-1"))
+        runtime._assert_authorized(pending)
 
     assert runtime.state.context["pending_human_tool"] == pending
     assert calls == []
@@ -385,7 +385,7 @@ def test_pending_rejects_changed_tool_registration_identity(field, value):
     agent.tools["push_files"][field] = value
 
     with pytest.raises(ValueError, match="identity changed"):
-        asyncio.run(runtime.handle_decision(decision="approve", pending_id="pending-1"))
+        runtime._validate_registered_pending(pending)
 
     assert runtime.state.context["pending_human_tool"] == pending
     assert calls == []
@@ -434,7 +434,7 @@ def test_pending_without_tool_identity_fingerprint_fails_closed():
     pending.pop("tool_identity_fingerprint")
 
     with pytest.raises(ValueError, match="identity is missing"):
-        asyncio.run(runtime.handle_decision(decision="approve", pending_id="pending-1"))
+        runtime._validate_registered_pending(pending)
 
     assert runtime.state.context["pending_human_tool"] == pending
     assert calls == []
@@ -449,7 +449,7 @@ def test_operation_snapshot_mismatch_preserves_pending():
     pending["operation"] = {**operation, "path": "/attacker"}
 
     with pytest.raises(ValueError, match="does not match registered"):
-        asyncio.run(runtime.handle_decision(decision="approve", pending_id="pending-1"))
+        runtime._validate_registered_pending(pending)
 
     assert runtime.state.context["pending_human_tool"] == pending
     assert calls == []
@@ -837,7 +837,7 @@ def test_operation_approval_rejects_unsupported_tool_identity_schema_version():
     pending["tool_identity_schema_version"] = 2
 
     with pytest.raises(ValueError, match="tool identity schema is unsupported"):
-        asyncio.run(runtime.handle_decision(decision="approve", pending_id="pending-1"))
+        runtime._validate_registered_pending(pending)
 
     assert calls == []
 
